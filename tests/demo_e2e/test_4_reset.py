@@ -35,7 +35,7 @@ def test_the_reset_job_runs_on_its_own(bundle: dict[str, str]) -> None:
     # The job's first run happens when the bundle starts, then every hour.
     # `demo up` recreates the reset container, so its first report may still be
     # on its way when this test starts: wait for it rather than read once.
-    def reports() -> list[dict]:
+    def reports() -> list[dict[str, object]]:
         logs = compose("logs", "--no-color", "--no-log-prefix", "reset")
         return [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
 
