@@ -33,7 +33,11 @@ def test_old_conversations_and_their_contacts_are_deleted(
 
 def test_the_reset_job_runs_on_its_own(bundle: dict[str, str]) -> None:
     # The job's first run happens when the bundle starts, then every hour.
-    logs = compose("logs", "--no-color", "--no-log-prefix", "reset")
-    reports = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
-    assert reports
-    assert {"chatwoot", "core"} <= set(reports[0])
+    # `demo up` recreates the reset container, so its first report may still be
+    # on its way when this test starts: wait for it rather than read once.
+    def reports() -> list[dict]:
+        logs = compose("logs", "--no-color", "--no-log-prefix", "reset")
+        return [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
+
+    first = until(reports, timeout=120)[0]
+    assert {"chatwoot", "core"} <= set(first)
