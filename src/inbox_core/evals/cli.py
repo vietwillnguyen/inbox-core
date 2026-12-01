@@ -9,9 +9,12 @@ These spend real API calls (LiteLLM reads provider keys such as
     python -m inbox_core.evals calibrate --config client.toml --golden golden.toml \\
         --answers answers.json
 
-Files written hold numbers, category names and case ids only.
-``triage`` exits 1 when the executive recall gate fails, ``groundedness`` when
-correctness is below 90 percent.
+Files written hold numbers, category names, case ids and error reasons; the
+reasons never carry message text or API keys. A rate with nothing to measure
+prints as "n/a" and is null in the JSON, never 100 percent.
+``triage`` exits 1 when the executive recall gate fails or any case could not
+be classified, ``groundedness`` when correctness is below 90 percent, and
+``calibrate`` when any case could not be classified.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from inbox_core.adapters.litellm import (
 from inbox_core.config import load_config
 from inbox_core.evals.golden import answerable_cases, load_golden_set
 from inbox_core.evals.judge import LiteLLMJudge
-from inbox_core.evals.metrics import format_table, percentage
+from inbox_core.evals.metrics import format_table, percentage, summarize_errors
 from inbox_core.evals.runners import (
     classify_once,
     evaluate_groundedness,
@@ -88,6 +91,21 @@ def _write(path: Path | None, payload: dict[str, object]) -> None:
         path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def _report_errors(say: Callable[[str], None], errors: Sequence[str], cases: int) -> None:
+    """The collapsed error lines, and what the rates above them cover."""
+    if not errors:
+        return
+    answered = cases - len(errors)
+    say("")
+    if answered:
+        say(f"accuracies cover only the {answered} of {cases} cases that were answered")
+    else:
+        say(f"answered 0 of {cases} cases: nothing was scored")
+    say("why cases were not answered:")
+    for line in summarize_errors(errors):
+        say(f"  {line}")
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -128,13 +146,8 @@ def main(
             cases=len(cases),
         )
         rows = [
-            (
-                name,
-                str(values["support"]),
-                percentage(values["precision"]),
-                percentage(values["recall"]),
-            )
-            for name, values in summary["per_category"].items()  # type: ignore[attr-defined]
+            (name, str(counts.support), percentage(counts.precision), percentage(counts.recall))
+            for name, counts in sorted(metrics.per_category.items())
         ]
         say(format_table(rows, ("category", "cases", "precision", "recall")))
         say()
@@ -142,6 +155,7 @@ def main(
         say(f"language accuracy {percentage(metrics.language_accuracy)}")
         say(f"executive recall  {percentage(metrics.executive_recall)} (the gate: 100.0%)")
         say(f"errors            {len(metrics.errors)}")
+        _report_errors(say, metrics.errors, len(cases))
         _write(args.out, {**meta, **summary})
         return 0 if metrics.passes_executive_gate() else 1
 
@@ -166,6 +180,12 @@ def main(
         )
         say(f"correctness {percentage(grounded.correctness)} (the gate: 90.0%)")
         say(f"judged {grounded.judged}, grounded {grounded.grounded}, refused {grounded.refused}")
+        not_passed = [*grounded.ungrounded, *grounded.failures]
+        if not_passed:
+            say()
+            say("why cases did not pass:")
+            for line in summarize_errors(not_passed):
+                say(f"  {line}")
         _write(args.out, {**meta, **summary})
         _write(
             args.answers_out,
@@ -183,14 +203,22 @@ def main(
                     f"{row['threshold']:.2f}",
                     percentage(row["executive_recall"]),
                     percentage(row["answered_share"]),
-                    str(int(row["missed_executive"])),
+                    str(int(row["missed_executive"] or 0)),
                 )
                 for row in triage_rows
             ],
             ("threshold", "executive recall", "auto-answered", "missed executive"),
         )
     )
-    payload: dict[str, object] = {**meta, "errors": len(errors), "triage_sweep": triage_rows}
+    _report_errors(say, errors, len(cases))
+    payload: dict[str, object] = {
+        **meta,
+        "cases": len(cases),
+        "answered": len(answered),
+        "errors": len(errors),
+        "error_messages": errors,
+        "triage_sweep": triage_rows,
+    }
     if args.answers is not None:
         loaded = json.loads(args.answers.read_text(encoding="utf-8"))
         answers = [
@@ -215,4 +243,4 @@ def main(
         )
         payload["answer_sweep"] = answer_rows
     _write(args.out, payload)
-    return 0
+    return 1 if errors else 0

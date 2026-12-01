@@ -135,6 +135,14 @@ class TestRetryingClassifier:
         assert "ValueError" in str(caught.value)
         assert "m-9" in str(caught.value)
 
+    def test_the_last_unavailable_reason_is_kept(self) -> None:
+        inner = FlakyClassifier([TriageUnavailable("HTTP 403: API_KEY_SERVICE_BLOCKED")] * 2)
+        retrying = RetryingClassifier(inner, attempts=2, backoff=(), sleep=lambda _: None)
+        with pytest.raises(TriageUnavailable) as caught:
+            retrying.classify(message())
+        assert "API_KEY_SERVICE_BLOCKED" in str(caught.value)
+        assert "after 2 attempts" in str(caught.value)
+
     def test_a_keyboard_interrupt_is_not_swallowed(self) -> None:
         inner = FlakyClassifier([KeyboardInterrupt()])
         with pytest.raises(KeyboardInterrupt):
@@ -143,6 +151,14 @@ class TestRetryingClassifier:
     def test_at_least_one_attempt(self) -> None:
         with pytest.raises(ValueError, match="attempts"):
             RetryingClassifier(FlakyClassifier([]), attempts=0)
+
+
+class ProviderError(Exception):
+    """Shaped like a LiteLLM exception: the provider's body in the text, a status code."""
+
+    def __init__(self, text: str, status_code: int | None = None) -> None:
+        super().__init__(text)
+        self.status_code = status_code
 
 
 @dataclass
@@ -232,7 +248,7 @@ class TestLiteLLMClassifier:
         with pytest.raises(TriageUnavailable, match="no choices"):
             LiteLLMClassifier(CONFIG, completion=lambda **_: response).classify(message())
 
-    def test_a_transport_error_carries_its_type_and_never_its_message(self) -> None:
+    def test_a_transport_error_carries_its_type_and_never_the_prompt(self) -> None:
         fake = FakeCompletion(error=ConnectionError(f"echo of prompt: {SECRET_TEXT}"))
         with pytest.raises(TriageUnavailable) as caught:
             LiteLLMClassifier(CONFIG, completion=fake).classify(message(SECRET_TEXT))
@@ -240,6 +256,67 @@ class TestLiteLLMClassifier:
         assert "stolen" not in str(caught.value)
         assert caught.value.__cause__ is None
         assert caught.value.__suppress_context__
+
+    def test_a_provider_rejection_carries_its_reason_but_no_key_or_prompt(self) -> None:
+        body = json.dumps(
+            {
+                "error": {
+                    "code": 403,
+                    "message": "Requests are blocked. key=AIzaSyFAKEFAKEFAKEFAKE " + SECRET_TEXT,
+                    "status": "PERMISSION_DENIED",
+                    "details": [{"reason": "API_KEY_SERVICE_BLOCKED"}],
+                }
+            }
+        )
+        fake = FakeCompletion(error=ProviderError(f"litellm.PermissionDeniedError: {body}", 403))
+        with pytest.raises(TriageUnavailable) as caught:
+            LiteLLMClassifier(CONFIG, completion=fake, api_key="fake-key").classify(
+                message(SECRET_TEXT, message_id="m-7")
+            )
+        text = str(caught.value)
+        assert "ProviderError" in text
+        assert "403" in text
+        assert "Requests are blocked." in text
+        assert "PERMISSION_DENIED" in text
+        assert "API_KEY_SERVICE_BLOCKED" in text
+        assert "m-7" in text
+        assert "AIzaSy" not in text
+        assert "stolen" not in text
+        assert caught.value.__cause__ is None
+
+    def test_an_explicit_key_is_never_repeated(self) -> None:
+        fake = FakeCompletion(
+            error=ProviderError('{"error": {"message": "bad fake-explicit-key"}}')
+        )
+        with pytest.raises(TriageUnavailable) as caught:
+            LiteLLMClassifier(CONFIG, completion=fake, api_key="fake-explicit-key").classify(
+                message()
+            )
+        assert "fake-explicit-key" not in str(caught.value)
+        assert "bad" in str(caught.value)
+
+    def test_a_local_litellm_error_carries_its_text(self) -> None:
+        error = ProviderError(
+            "litellm.ProviderError: gemini does not support parameters: ['temperature'], "
+            "for model=gemini-3.5-flash-lite.",
+            400,
+        )
+        with pytest.raises(TriageUnavailable) as caught:
+            LiteLLMClassifier(CONFIG, completion=FakeCompletion(error=error)).classify(message())
+        assert str(caught.value).endswith(
+            "ProviderError (HTTP 400): gemini does not support parameters: ['temperature'], "
+            "for model=gemini-3.5-flash-lite."
+        )
+
+    def test_a_partial_echo_of_the_prompt_drops_the_text(self) -> None:
+        error = ProviderError(f"invalid input near '{SECRET_TEXT[:30]}...'", 400)
+        with pytest.raises(TriageUnavailable) as caught:
+            LiteLLMClassifier(CONFIG, completion=FakeCompletion(error=error)).classify(
+                message(SECRET_TEXT)
+            )
+        assert "stolen" not in str(caught.value)
+        assert "invalid input" not in str(caught.value)
+        assert str(caught.value).endswith("ProviderError (HTTP 400)")
 
     def test_without_litellm_installed_construction_explains_the_extra(
         self, monkeypatch: pytest.MonkeyPatch
@@ -257,6 +334,7 @@ class TestLiteLLMClassifier:
         monkeypatch.setitem(sys.modules, "litellm", module)
         LiteLLMClassifier(CONFIG).classify(message())
         assert fake.calls
+        assert module.suppress_debug_info is True
 
 
 @dataclass

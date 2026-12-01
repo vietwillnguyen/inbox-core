@@ -1,6 +1,6 @@
 # Evidence
 
-Scored summaries of real-model runs belong here: numbers, category names and case ids only, never keys, message text or raw provider responses.
+Scored summaries of real-model runs belong here: numbers, category names, case ids and redacted error reasons only, never keys, message text or raw provider responses.
 
 **No real-model run has been recorded yet.**
 The test suite uses fakes only, so the model path (classification and generation through LiteLLM) is unproven.

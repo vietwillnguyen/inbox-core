@@ -197,7 +197,8 @@ python -m inbox_core.evals calibrate --config client.toml --golden golden.toml -
 
 No real-model run has been recorded yet; [`docs/evidence/`](docs/evidence/README.md) says how to make the first one.
 What does run in CI is what can be wrong for free: golden-set validation, including that every case's `expected_tier` is what `derive_tier` actually returns for it under the client's table, and the metric arithmetic.
-Summaries written to disk hold numbers, category names and case ids only.
+Summaries written to disk hold numbers, category names, case ids and the redacted reason each failed case gave, never message text or keys.
+A rate with nothing to measure, such as accuracy when every call failed, prints as `n/a` and is `null` in the JSON, never 100 percent.
 
 ## Development
 

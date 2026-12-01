@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import importlib
 import json
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from inbox_core.config import ClientConfig
@@ -26,6 +27,7 @@ __all__ = [
     "DEFAULT_MODEL",
     "LiteLLMClassifier",
     "LiteLLMGenerator",
+    "describe_provider_error",
     "first_content",
     "load_completion",
 ]
@@ -37,13 +39,110 @@ Completion = Callable[..., Any]
 
 
 def load_completion() -> Completion:
-    """``litellm.completion``, or an ImportError that names the extra to install."""
+    """``litellm.completion``, or an ImportError that names the extra to install.
+
+    LiteLLM's "Give Feedback / Get Help" banner, which it prints to stdout on
+    every failed call, is switched off: the failure is already reported.
+    """
     try:
-        module = importlib.import_module("litellm")
+        module: Any = importlib.import_module("litellm")
     except ImportError:
         raise ImportError("the LiteLLM adapter needs: pip install 'inbox-core[litellm]'") from None
+    module.suppress_debug_info = True
     completion: Completion = module.completion
     return completion
+
+
+_SECRETS = (
+    (re.compile(r"(?i)\b(key|api_key|apikey|access_token|token)=[^&\s\"'\\]+"), r"\1=[redacted]"),
+    (re.compile(r"AIza[0-9A-Za-z_\-]{10,}"), "[redacted]"),
+    (re.compile(r"\bsk-[0-9A-Za-z_\-]{6,}"), "[redacted]"),
+    (re.compile(r"(?i)\bbearer\s+[0-9A-Za-z._\-]+"), "Bearer [redacted]"),
+)
+_MAX_PROVIDER_MESSAGE = 300
+
+
+def _provider_error(text: str) -> dict[str, Any] | None:
+    """The provider's ``{"error": {...}}`` body inside an exception's text, if any."""
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    while start != -1:
+        try:
+            found, _ = decoder.raw_decode(text, start)
+        except ValueError:
+            found = None
+        if isinstance(found, dict) and isinstance(found.get("error"), dict):
+            error: dict[str, Any] = found["error"]
+            return error
+        start = text.find("{", start + 1)
+    return None
+
+
+def _scrub(text: str, redact: Iterable[str]) -> str | None:
+    """``text`` with ``redact`` and key-shaped strings replaced, or None if it still leaks.
+
+    A leak is any 16-character run of a ``redact`` string that survives exact
+    replacement, as when a provider echoes a truncated or re-escaped prompt.
+    """
+    secrets = [s for s in redact if len(s.strip()) >= 4]
+    for secret in secrets:
+        for variant in (secret, json.dumps(secret, ensure_ascii=False)[1:-1]):
+            text = text.replace(variant, "[redacted]")
+    for pattern, replacement in _SECRETS:
+        text = pattern.sub(replacement, text)
+    for secret in secrets:
+        starts = {*range(0, max(len(secret) - 15, 0), 8), max(len(secret) - 16, 0)}
+        if len(secret) >= 16 and any(secret[i : i + 16] in text for i in starts):
+            return None
+    return text
+
+
+def describe_provider_error(exc: BaseException, *, redact: Iterable[str] = ()) -> str:
+    """Why a provider call failed, safe to log and to write to an eval summary.
+
+    The exception's type and HTTP status, then the reason: from a structured
+    provider body (Gemini's and OpenAI's ``{"error": {...}}``) its message,
+    status and reasons, such as ``PERMISSION_DENIED`` and
+    ``API_KEY_SERVICE_BLOCKED``; otherwise the exception's own text, as for
+    LiteLLM's ``UnsupportedParamsError``. Every string in ``redact`` (the
+    message text, an explicit key) and anything shaped like an API key is
+    replaced; a reason that still holds part of a ``redact`` string is dropped
+    whole, because a provider can echo the prompt. The reason is cut to 300
+    characters.
+    """
+    raw = str(exc)
+    error = _provider_error(raw)
+    name = type(exc).__name__
+    if error is None:
+        error = {}
+        detail = raw.removeprefix(f"litellm.{name}:").removeprefix(f"{name}:")
+    else:
+        message = error.get("message")
+        detail = message if isinstance(message, str) else ""
+    code = error.get("code")
+    status_code = code if isinstance(code, int) else getattr(exc, "status_code", None)
+    text = name
+    if isinstance(status_code, int):
+        text += f" (HTTP {status_code})"
+    detail = " ".join(detail.split())
+    if len(detail) > _MAX_PROVIDER_MESSAGE:
+        detail = detail[: _MAX_PROVIDER_MESSAGE - 3] + "..."
+    scrubbed = _scrub(detail, redact) if detail else None
+    if scrubbed:
+        text += f": {scrubbed}"
+    details = error.get("details")
+    reasons = (
+        [d.get("reason") for d in details if isinstance(d, dict)]
+        if isinstance(details, list)
+        else []
+    )
+    labels = [
+        label
+        for label in (error.get("status") or error.get("type"), *reasons)
+        if isinstance(label, str) and label
+    ]
+    tail = _scrub(f" [{', '.join(dict.fromkeys(labels))}]", redact) if labels else None
+    return text + (tail or "")
 
 
 def first_content(response: Any) -> str:
@@ -121,10 +220,19 @@ class LiteLLMClassifier:
             raise
         except Exception as exc:
             # ``from None``: a provider exception can echo the prompt, and the
-            # chain is what an error tracker would render.
+            # chain is what an error tracker would render. The description
+            # keeps only the provider's structured reason, redacted.
+            reason = describe_provider_error(
+                exc,
+                redact=(
+                    message.text,
+                    message.subject or "",
+                    json.dumps(classifier_input(message), ensure_ascii=False),
+                    self._api_key or "",
+                ),
+            )
             raise TriageUnavailable(
-                f"LiteLLM classification failed for {message.provider_message_id}: "
-                f"{type(exc).__name__}"
+                f"LiteLLM classification failed for {message.provider_message_id}: {reason}"
             ) from None
 
         try:

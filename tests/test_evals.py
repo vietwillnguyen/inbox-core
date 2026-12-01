@@ -18,7 +18,14 @@ from inbox_core.evals.golden import (
     load_golden_set,
 )
 from inbox_core.evals.judge import Verdict, judge_prompt, parse_verdict, strip_fences
-from inbox_core.evals.metrics import ClassCounts, GroundednessMetrics, TriageMetrics, format_table
+from inbox_core.evals.metrics import (
+    ClassCounts,
+    GroundednessMetrics,
+    TriageMetrics,
+    format_table,
+    percentage,
+    summarize_errors,
+)
 from inbox_core.evals.runners import (
     classify_once,
     evaluate_groundedness,
@@ -223,8 +230,8 @@ class TestMetrics:
         assert counts.support == 5
         assert counts.precision == 0.75
         assert counts.recall == 0.6
-        assert ClassCounts().precision == 1.0
-        assert ClassCounts().recall == 1.0
+        assert ClassCounts().precision is None
+        assert ClassCounts().recall is None
 
     def test_triage_metrics_and_the_executive_gate(self) -> None:
         metrics = TriageMetrics()
@@ -243,14 +250,45 @@ class TestMetrics:
 
     def test_an_error_fails_the_gate_even_with_perfect_recall(self) -> None:
         metrics = TriageMetrics()
+        metrics.record("a", "refund", "refund", "needs_executive", "needs_executive", "en", "en")
         metrics.record_error("x", "classifier unavailable")
         assert metrics.executive_recall == 1.0
         assert not metrics.passes_executive_gate()
 
-    def test_empty_metrics(self) -> None:
+    def test_empty_metrics_measure_nothing_and_fail_the_gate(self) -> None:
         metrics = TriageMetrics()
+        assert metrics.answered == 0
+        assert metrics.category_accuracy is None
+        assert metrics.language_accuracy is None
+        assert metrics.executive_recall is None
+        assert not metrics.passes_executive_gate()
+
+    def test_executive_recall_is_unmeasured_without_executive_cases(self) -> None:
+        metrics = TriageMetrics()
+        metrics.record("a", "faq", "faq", "auto_answer", "auto_answer", "en", "en")
+        assert metrics.answered == 1
+        assert metrics.executive_recall is None
         assert metrics.category_accuracy == 1.0
-        assert metrics.language_accuracy == 1.0
+        assert metrics.passes_executive_gate()
+
+    def test_unmeasured_values_print_as_n_a(self) -> None:
+        assert percentage(None) == "n/a"
+        assert percentage(0.5) == "50.0%"
+        assert ClassCounts(false_negative=1).precision is None
+        assert ClassCounts(false_positive=1).recall is None
+
+    def test_error_lines_collapse_identical_reasons(self) -> None:
+        lines = [f"case-{i}: HTTP 403 blocked" for i in range(41)] + ["odd: timed out"]
+        assert summarize_errors(lines) == ["41 cases: HTTP 403 blocked", "odd: timed out"]
+
+    def test_error_lines_are_truncated_and_bounded(self) -> None:
+        long = summarize_errors(["a: " + "x" * 1000], width=50)
+        assert len(long) == 1
+        assert len(long[0]) <= 50
+        assert long[0].endswith("...")
+        many = summarize_errors([f"c{i}: reason {i}" for i in range(20)], limit=3)
+        assert many[:3] == ["c0: reason 0", "c1: reason 1", "c2: reason 2"]
+        assert many[3] == "... and 17 more"
 
     def test_groundedness_counts_refusals_in_the_denominator(self) -> None:
         metrics = GroundednessMetrics()
@@ -262,7 +300,8 @@ class TestMetrics:
         assert metrics.ungrounded == ["b: ungrounded"]
         assert metrics.answers == [("a", 2.0, True), ("b", 1.0, False)]
         assert not metrics.passes_gate(0.9)
-        assert GroundednessMetrics().correctness == 1.0
+        assert GroundednessMetrics().correctness is None
+        assert not GroundednessMetrics().passes_gate()
 
     def test_format_table(self) -> None:
         table = format_table([("faq", "3")], ("category", "n"))
@@ -379,6 +418,44 @@ class TestRunners:
         assert rows[1]["answered_share"] == pytest.approx(0.0)
         assert fake.calls == len(cases)
 
+    def test_an_unavailable_classifier_keeps_its_reason_and_scores_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        cases = self.cases(tmp_path)
+        failing = FakeClassifier(fail_with=TriageUnavailable("HTTP 403: API_KEY_SERVICE_BLOCKED"))
+        metrics = evaluate_triage(failing, cases, CONFIG.triage)
+        assert len(metrics.errors) == len(cases)
+        assert all("API_KEY_SERVICE_BLOCKED" in line for line in metrics.errors)
+        assert metrics.answered == 0
+        assert metrics.category_accuracy is None
+        assert not metrics.passes_executive_gate()
+        summary = triage_summary(metrics, classifier="fake", threshold=0.6, cases=len(cases))
+        assert summary["errors"] == len(cases)
+        assert summary["answered"] == 0
+        assert summary["error_messages"] == metrics.errors
+        assert summary["category_accuracy"] is None
+        assert summary["language_accuracy"] is None
+        assert summary["executive_recall"] is None
+        assert summary["executive_gate_passed"] is False
+
+    def test_an_error_reason_does_not_repeat_the_message_id(self, tmp_path: Path) -> None:
+        cases = self.cases(tmp_path)
+
+        class Failing:
+            name = "failing"
+
+            def classify(self, message: IncomingMessage) -> TriageSignals:
+                raise TriageUnavailable(f"no luck for {message.provider_message_id}")
+
+        _, errors = classify_once(Failing(), cases)
+        assert errors[0] == f"{cases[0].id}: no luck for the message"
+        assert summarize_errors(errors) == [f"{len(cases)} cases: no luck for the message"]
+
+    def test_a_sweep_without_answers_measures_nothing(self) -> None:
+        rows = sweep_triage_threshold([], CONFIG.triage, thresholds=(0.5,))
+        assert rows[0]["executive_recall"] is None
+        assert rows[0]["category_accuracy"] is None
+
     def test_classify_once_records_errors(self, tmp_path: Path) -> None:
         cases = self.cases(tmp_path)
         answered, errors = classify_once(FakeClassifier(fail_with=TriageUnavailable("x")), cases)
@@ -446,7 +523,7 @@ class TestRunners:
         assert isinstance(per_category, dict)
         assert per_category["faq"] == {"support": 3, "precision": 1.0, "recall": 1.0}
         grounded = groundedness_summary(GroundednessMetrics(), generator="g", judge="j", cases=0)
-        assert grounded["correctness"] == 1.0
+        assert grounded["correctness"] is None
 
 
 @pytest.mark.parametrize(
