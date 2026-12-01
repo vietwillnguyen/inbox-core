@@ -472,13 +472,37 @@ def test_the_litellm_judge(api_base: str | None) -> None:
         content = '{"mentions": {"opens": true}, "grounded": true, "violations": []}'
         return {"choices": [{"message": {"content": content}}]}
 
-    judge = LiteLLMJudge(CONFIG, model="gemini/judge", completion=completion, api_base=api_base)
+    judge = LiteLLMJudge(
+        CONFIG,
+        model="gemini/judge",
+        completion=completion,
+        api_base=api_base,
+        supports_temperature=lambda _: True,
+    )
     verdict = judge(
         question="q", answer="a", context="c", must_mention=("opens",), must_not_answer=()
     )
     assert verdict.passes
     assert calls[0]["model"] == "gemini/judge"
     assert calls[0].get("api_base") == api_base
+    assert calls[0]["temperature"] == 0
+
+
+def test_the_litellm_judge_leaves_out_a_rejected_temperature() -> None:
+    from inbox_core.evals.judge import LiteLLMJudge
+
+    calls: list[dict[str, Any]] = []
+
+    def completion(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        content = '{"mentions": {}, "grounded": true, "violations": []}'
+        return {"choices": [{"message": {"content": content}}]}
+
+    judge = LiteLLMJudge(
+        CONFIG, model="gemini/no-temp", completion=completion, supports_temperature=lambda _: False
+    )
+    judge(question="q", answer="a", context="c", must_mention=(), must_not_answer=())
+    assert "temperature" not in calls[0]
 
 
 def test_a_judged_answer_without_a_score() -> None:

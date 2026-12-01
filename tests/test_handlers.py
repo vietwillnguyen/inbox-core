@@ -426,6 +426,14 @@ class TestLiteLLMGenerator:
         assert call["api_base"] == "http://gw.example"
         assert call["temperature"] == 0
 
+    def test_temperature_is_left_out_for_a_model_that_rejects_it(self) -> None:
+        fake = FakeCompletion()
+        generator = LiteLLMGenerator(
+            model="gemini/no-temp", completion=fake, supports_temperature=lambda _: False
+        )
+        generator.generate(self.generation())
+        assert "temperature" not in fake.calls[0]
+
     def test_no_content_reads_as_a_refusal(self) -> None:
         generator = LiteLLMGenerator(completion=FakeCompletion(content=None))
         assert generator.generate(self.generation()) == REFUSAL_SENTINEL

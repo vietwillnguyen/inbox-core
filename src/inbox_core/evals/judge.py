@@ -172,13 +172,17 @@ class LiteLLMJudge:
         model: str,
         completion: Callable[..., Any] | None = None,
         api_base: str | None = None,
+        supports_temperature: Callable[[str], bool] | None = None,
     ) -> None:
-        from inbox_core.adapters.litellm import load_completion
+        from inbox_core.adapters.litellm import load_completion, model_supports_temperature
 
         self._config = config
         self.model = model
         self._completion = completion if completion is not None else load_completion()
         self._api_base = api_base
+        # Left out for a model that rejects it; such a model runs at its default.
+        supports = supports_temperature or model_supports_temperature
+        self._temperature: dict[str, Any] = {"temperature": 0} if supports(model) else {}
 
     def __call__(
         self,
@@ -203,7 +207,7 @@ class LiteLLMJudge:
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0,
+            **self._temperature,
         }
         if self._api_base:
             kwargs["api_base"] = self._api_base

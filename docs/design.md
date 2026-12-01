@@ -123,6 +123,7 @@ Reasons produced by `escalation_reason` contain only category names from the tab
 
 - `adapters.litellm.LiteLLMClassifier` makes one JSON-schema call through LiteLLM.
   The default model is Gemini Flash-Lite (`gemini/gemini-3.5-flash-lite`); `model` changes it and `api_base` points it at a LiteLLM gateway.
+  Every LiteLLM call (classifier, generator and eval judge) asks for temperature 0, except for a model LiteLLM says rejects the parameter, such as Gemini 3.5 Flash-Lite, which runs at its default temperature and so is less repeatable between eval runs.
 - `adapters.jev.JevClassifier` asks the same four questions through Jev's `system_one`.
   `typesafe_sdk` is imported only by `JevClassifier.from_api_key`, so the extra is optional in practice and not only on paper.
 - `shadow.ShadowingClassifier` runs a decider and a shadow; only the decider's answer is used.
