@@ -1,9 +1,9 @@
 # --- where and what --------------------------------------------------------
 
 variable "region" {
-  description = "AWS region for everything in this configuration."
+  description = "AWS region for everything regional in this configuration. The owner's account allows regional resources only in ap-southeast-2."
   type        = string
-  default     = "us-east-1"
+  default     = "ap-southeast-2"
 }
 
 variable "name" {
@@ -224,7 +224,7 @@ variable "parameter_prefix" {
 }
 
 variable "secret_parameters" {
-  description = "The bundle's secrets: environment variable name => parameter name under parameter_prefix. Create each one as a SecureString yourself (docs/aws.md)."
+  description = "The bundle's secrets: environment variable name => parameter name under parameter_prefix. Create each one as a SecureString yourself (docs/aws.md), except DEMO_TUNNEL_TOKEN with manage_cloudflare, which Terraform writes."
   type        = map(string)
   default = {
     GEMINI_API_KEY    = "gemini-api-key"
@@ -249,7 +249,9 @@ variable "secret_parameters" {
 variable "budget_limit_usd" {
   description = "Monthly AWS budget in US dollars. Mail goes out at 80% and 100% of actual spend and at 100% forecast."
   type        = number
-  default     = 40
+  # The demo costs about 37.50 USD a month in ap-southeast-2 (docs/aws.md), so
+  # 40 would mail the 80% alert every month.
+  default = 50
 
   validation {
     condition     = var.budget_limit_usd > 0
@@ -270,7 +272,7 @@ variable "budget_email" {
 # --- optional: the tunnel and DNS records through Cloudflare's API -------------
 
 variable "manage_cloudflare" {
-  description = "Create the tunnel, its public hostnames and the DNS records with the Cloudflare provider. Needs cloudflare_account_id, cloudflare_zone_id and an API token. When false, make the tunnel in the dashboard (docs/aws.md)."
+  description = "Create the tunnel, its public hostnames and the DNS records with the Cloudflare provider, and write the tunnel's token to Parameter Store. Needs cloudflare_account_id, cloudflare_zone_id and the CLOUDFLARE_API_TOKEN environment variable. The documented path (docs/aws.md); when false, make the tunnel in the dashboard."
   type        = bool
   default     = false
 }
@@ -288,7 +290,7 @@ variable "cloudflare_zone_id" {
 }
 
 variable "cloudflare_api_token" {
-  description = "Cloudflare API token (manage_cloudflare only). Prefer the CLOUDFLARE_API_TOKEN environment variable."
+  description = "Cloudflare API token (manage_cloudflare only). Leave it unset and export CLOUDFLARE_API_TOKEN at apply time instead, so the token is never in a file."
   type        = string
   default     = null
   sensitive   = true

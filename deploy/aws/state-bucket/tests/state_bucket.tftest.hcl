@@ -14,7 +14,7 @@ run "defaults" {
   command = apply
 
   assert {
-    condition     = aws_s3_bucket.state.bucket == "inbox-core-tfstate-123456789012-us-east-1"
+    condition     = aws_s3_bucket.state.bucket == "inbox-core-tfstate-123456789012-ap-southeast-2"
     error_message = "the default bucket name is derived from the account and region"
   }
 

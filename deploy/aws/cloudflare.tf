@@ -1,8 +1,10 @@
-# Optional (manage_cloudflare = true): the tunnel, its three public hostnames
-# pointing at the bundle's proxy, and proxied DNS records for them.
+# With manage_cloudflare = true (the documented path): the tunnel, its three
+# public hostnames pointing at the bundle's proxy, and proxied DNS records for
+# them, so every change to them is reviewed in a plan.
 #
 # The tunnel's token is then read by Terraform and written to Parameter Store,
-# so it is in the Terraform state (encrypted, private, versioned bucket). With
+# so it is in the Terraform state (encrypted, private, versioned bucket), and
+# the only secret you put into Parameter Store by hand is the Gemini key. With
 # manage_cloudflare = false nothing secret is in the state: you make the tunnel
 # in the dashboard and put its token in Parameter Store yourself (docs/aws.md).
 
@@ -69,6 +71,13 @@ resource "aws_ssm_parameter" "tunnel_token" {
   description = "inbox-core demo: the Cloudflare tunnel's token (written by Terraform)"
   type        = "SecureString"
   value_wo    = data.cloudflare_zero_trust_tunnel_cloudflared_token.demo[0].token
-  # Bump to write the token again (a write-only value is not compared).
+  # A write-only value is not compared, so the version is what tells Terraform
+  # to write it again. Bump it to rewrite the token by hand.
   value_wo_version = 1
+
+  lifecycle {
+    # A new tunnel has a new token; without this the parameter would keep the
+    # old tunnel's token, because value_wo_version did not change.
+    replace_triggered_by = [cloudflare_zero_trust_tunnel_cloudflared.demo]
+  }
 }

@@ -8,7 +8,7 @@ Going live needs only:
 
 1. a server (an Oracle Cloud always-free Ampere instance is enough, see [Sizing](#sizing));
 2. a domain name you can add DNS records to;
-3. a Gemini API key, with a daily spend you are comfortable with.
+3. a paid-tier Gemini API key (an AI Studio key on a project with billing; the free tier's limits are too low for a public demo, see [aws.md](aws.md#5-a-paid-tier-gemini-key)), with a daily spend you are comfortable with.
 
 Everything else, including every secret, is generated on the server by the bring-up command.
 
@@ -106,6 +106,8 @@ uv run python -m inbox_core.evals groundedness --config deploy/demo/client/clien
 The triage runner exits 1 if any `needs_executive` case is missed; do not go public until it passes.
 
 ## Bring it up on a server
+
+The public demo is hosted on AWS by following [aws.md](aws.md); the steps below are for a server of your own, such as an Oracle Cloud Ampere instance.
 
 ### 1. The server
 
