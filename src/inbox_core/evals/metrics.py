@@ -153,6 +153,7 @@ class GroundednessMetrics:
     failures: list[str] = field(default_factory=list)
     ungrounded: list[str] = field(default_factory=list)
     answers: list[tuple[str, float, bool]] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
     def record(
         self, case_id: str, is_grounded: bool, reason: str = "", similarity: float | None = None
@@ -171,9 +172,13 @@ class GroundednessMetrics:
         self.refused += 1
         self.failures.append(f"{case_id}: {reason}")
 
+    def record_error(self, case_id: str, reason: str) -> None:
+        """A case that could not be measured, such as a rate-limited call. Fails the gate."""
+        self.errors.append(f"{case_id}: {reason}")
+
     @property
     def total(self) -> int:
-        """Every answerable case, judged or refused."""
+        """Every answerable case that was measured, judged or refused."""
         return self.judged + self.refused
 
     @property
@@ -185,8 +190,8 @@ class GroundednessMetrics:
         return _share(self.grounded, self.total)
 
     def passes_gate(self, threshold: float = 0.9) -> bool:
-        """Whether correctness was measured and reaches ``threshold``."""
-        return self.correctness is not None and self.correctness >= threshold
+        """Whether correctness was measured, reaches ``threshold``, and no case errored."""
+        return self.correctness is not None and self.correctness >= threshold and not self.errors
 
 
 def summarize_errors(lines: Sequence[str], *, width: int = 400, limit: int = 10) -> list[str]:

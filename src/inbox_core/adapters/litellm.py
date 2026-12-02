@@ -30,6 +30,7 @@ __all__ = [
     "describe_provider_error",
     "first_content",
     "load_completion",
+    "provider_error_body",
 ]
 
 DEFAULT_MODEL = "gemini/gemini-3.5-flash-lite"
@@ -62,7 +63,7 @@ _SECRETS = (
 _MAX_PROVIDER_MESSAGE = 300
 
 
-def _provider_error(text: str) -> dict[str, Any] | None:
+def provider_error_body(text: str) -> dict[str, Any] | None:
     """The provider's ``{"error": {...}}`` body inside an exception's text, if any."""
     decoder = json.JSONDecoder()
     start = text.find("{")
@@ -111,7 +112,7 @@ def describe_provider_error(exc: BaseException, *, redact: Iterable[str] = ()) -
     characters.
     """
     raw = str(exc)
-    error = _provider_error(raw)
+    error = provider_error_body(raw)
     name = type(exc).__name__
     if error is None:
         error = {}

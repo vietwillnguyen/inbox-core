@@ -293,3 +293,73 @@ def test_groundedness_prints_why_cases_did_not_pass(files: dict[str, Path]) -> N
     assert code == 1
     assert "correctness 0.0%" in printed
     assert "2 cases: no knowledge entry scored at least 99.00" in printed
+
+
+class QuotaError(Exception):
+    status_code = 429
+
+    def __init__(self) -> None:
+        body = {
+            "error": {"code": 429, "message": "Quota exceeded.", "status": "RESOURCE_EXHAUSTED"}
+        }
+        super().__init__(f"litellm.RateLimitError: {json.dumps(body)}")
+
+
+class RateLimitedJudgeCompletion(FakeCompletion):
+    """A perfect model whose judge is always over its quota."""
+
+    def __call__(self, **kwargs: Any) -> dict[str, Any]:
+        if kwargs["messages"][0]["content"].startswith("You are grading"):
+            self.calls += 1
+            raise QuotaError()
+        return super().__call__(**kwargs)
+
+
+def test_groundedness_reports_a_rate_limited_judge_as_errors(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    slept: list[float] = []
+    out = io.StringIO()
+    grounded = tmp_path / "grounded.json"
+    fake = RateLimitedJudgeCompletion()
+    code = main(
+        [
+            *base(files, "groundedness"),
+            "--knowledge",
+            str(files["knowledge"]),
+            "--min-score",
+            "0.1",
+            "--out",
+            str(grounded),
+        ],
+        completion=fake,
+        sleep=slept.append,
+        stdout=out,
+    )
+    printed = out.getvalue()
+    assert code == 1
+    assert "correctness n/a" in printed
+    assert "correctness 0.0%" not in printed
+    assert "2 cases: judge rate limited, gave up after" in printed
+    assert "Quota exceeded." in printed
+    assert slept, "the judge's 429s were retried with backoff"
+    summary = json.loads(grounded.read_text(encoding="utf-8"))
+    assert summary["errors"] == 2
+    assert summary["correctness"] is None
+    assert all("rate limited" in line for line in summary["error_messages"])
+
+
+def test_triage_retries_a_rate_limit_then_scores_normally(files: dict[str, Path]) -> None:
+    class OnceLimited(FakeCompletion):
+        def __call__(self, **kwargs: Any) -> dict[str, Any]:
+            if self.calls == 0:
+                self.calls += 1
+                raise QuotaError()
+            return super().__call__(**kwargs)
+
+    slept: list[float] = []
+    out = io.StringIO()
+    code = main(base(files, "triage"), completion=OnceLimited(), sleep=slept.append, stdout=out)
+    assert code == 0, out.getvalue()
+    assert "errors            0" in out.getvalue()
+    assert len(slept) == 1

@@ -38,6 +38,7 @@ from inbox_core.config import load_config
 from inbox_core.evals.golden import answerable_cases, load_golden_set
 from inbox_core.evals.judge import LiteLLMJudge
 from inbox_core.evals.metrics import format_table, percentage, summarize_errors
+from inbox_core.evals.ratelimit import RateLimitRetry
 from inbox_core.evals.runners import (
     classify_once,
     evaluate_groundedness,
@@ -91,14 +92,16 @@ def _write(path: Path | None, payload: dict[str, object]) -> None:
         path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def _report_errors(say: Callable[[str], None], errors: Sequence[str], cases: int) -> None:
+def _report_errors(
+    say: Callable[[str], None], errors: Sequence[str], cases: int, rates: str = "accuracies"
+) -> None:
     """The collapsed error lines, and what the rates above them cover."""
     if not errors:
         return
     answered = cases - len(errors)
     say("")
     if answered:
-        say(f"accuracies cover only the {answered} of {cases} cases that were answered")
+        say(f"{rates} cover only the {answered} of {cases} cases that were answered")
     else:
         say(f"answered 0 of {cases} cases: nothing was scored")
     say("why cases were not answered:")
@@ -117,10 +120,12 @@ def main(
     out = stdout or sys.stdout
     args = _parser().parse_args(argv)
     try:
-        call = completion if completion is not None else load_completion()
+        raw = completion if completion is not None else load_completion()
     except ImportError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    # A free-tier key runs out within one eval: wait out a 429 rather than score it.
+    call = RateLimitRetry(raw, sleep=sleep)
     config = load_config(args.config)
     cases = load_golden_set(args.golden, config, require_every_language=args.require_every_language)
     meta = {
@@ -180,6 +185,7 @@ def main(
         )
         say(f"correctness {percentage(grounded.correctness)} (the gate: 90.0%)")
         say(f"judged {grounded.judged}, grounded {grounded.grounded}, refused {grounded.refused}")
+        _report_errors(say, grounded.errors, len(answerable_cases(cases)), "correctness")
         not_passed = [*grounded.ungrounded, *grounded.failures]
         if not_passed:
             say()

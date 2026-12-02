@@ -18,6 +18,7 @@ from inbox_core.config import ClientConfig, TriagePolicy
 from inbox_core.evals.golden import GoldenCase, answerable_cases, as_incoming
 from inbox_core.evals.judge import Judge
 from inbox_core.evals.metrics import GroundednessMetrics, TriageMetrics
+from inbox_core.evals.ratelimit import RateLimited
 from inbox_core.handlers import Handler, HandlerRequest
 from inbox_core.knowledge import KnowledgeEntry
 from inbox_core.triage import (
@@ -142,11 +143,17 @@ def evaluate_groundedness(
     """Answer every answerable case with ``handler`` and have ``judge`` grade it.
 
     A refusal counts against correctness, and a judge that fails is never a pass.
+    A rate-limited generator or judge (:class:`RateLimited`) is neither: the
+    case is recorded as an error, so a quota never reads as a low score.
     """
     metrics = GroundednessMetrics()
     for case in answerable_cases(cases):
         decision = TriageDecision(**vars(case.expected_signals()), tier="auto_answer")
         result = handler.handle(HandlerRequest(as_incoming(case), decision, config))
+        if result.outcome == "hand_off" and f"({RateLimited.__name__})" in result.reason:
+            # GroundedAnswer keeps only the exception's type name.
+            metrics.record_error(case.id, "generator rate limited")
+            continue
         if result.outcome == "hand_off":
             metrics.record_refusal(case.id, result.reason)
             continue
@@ -164,6 +171,9 @@ def evaluate_groundedness(
                 must_mention=case.must_mention,
                 must_not_answer=case.must_not_answer,
             )
+        except RateLimited as exc:
+            metrics.record_error(case.id, f"judge {exc}")
+            continue
         except Exception as exc:
             metrics.record(case.id, False, f"judge failed ({type(exc).__name__})", top)
             continue
@@ -250,6 +260,8 @@ def groundedness_summary(
         "grounded": metrics.grounded,
         "refused": metrics.refused,
         "correctness": _rounded(metrics.correctness),
+        "errors": len(metrics.errors),
+        "error_messages": list(metrics.errors),
         "not_passed_case_ids": sorted(
             {line.split(":", 1)[0] for line in [*metrics.ungrounded, *metrics.failures]}
         ),
