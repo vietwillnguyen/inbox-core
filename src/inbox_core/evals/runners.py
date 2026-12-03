@@ -18,6 +18,7 @@ from inbox_core.config import ClientConfig, TriagePolicy
 from inbox_core.evals.golden import GoldenCase, answerable_cases, as_incoming
 from inbox_core.evals.judge import Judge
 from inbox_core.evals.metrics import GroundednessMetrics, TriageMetrics
+from inbox_core.evals.ratelimit import RateLimited
 from inbox_core.handlers import Handler, HandlerRequest
 from inbox_core.knowledge import KnowledgeEntry
 from inbox_core.triage import (
@@ -49,14 +50,21 @@ Answered = list[tuple[GoldenCase, TriageSignals]]
 def classify_once(
     classifier: TriageClassifier, cases: Sequence[GoldenCase]
 ) -> tuple[Answered, list[str]]:
-    """One classifier call per case, kept for reuse at every threshold."""
+    """One classifier call per case, kept for reuse at every threshold.
+
+    Each error is ``"case_id: reason"``. The reason names the message as "the
+    message" rather than by its id, so that one cause shared by every case
+    reads as one reason (see :func:`inbox_core.evals.metrics.summarize_errors`).
+    """
     answered: Answered = []
     errors: list[str] = []
     for case in cases:
+        message = as_incoming(case)
         try:
-            answered.append((case, classifier.classify(as_incoming(case))))
+            answered.append((case, classifier.classify(message)))
         except TriageUnavailable as exc:
-            errors.append(f"{case.id}: {exc}")
+            reason = str(exc).replace(message.provider_message_id, "the message")
+            errors.append(f"{case.id}: {reason or type(exc).__name__}")
     return answered, errors
 
 
@@ -83,8 +91,9 @@ def evaluate_triage(
     metrics = TriageMetrics()
     answered, errors = classify_once(classifier, cases)
     for line in errors:
-        metrics.record_error(line.split(":", 1)[0], "classifier unavailable")
-    failed = {line.split(":", 1)[0] for line in errors}
+        case_id, _, reason = line.partition(": ")
+        metrics.record_error(case_id, reason)
+    failed = {line.partition(": ")[0] for line in errors}
     for case in cases:
         if case.id in failed and case.is_executive:
             metrics.missed_executive.append(f"{case.id}: classifier unavailable, recall unproven")
@@ -97,9 +106,13 @@ def sweep_triage_threshold(
     answered: Answered,
     policy: TriagePolicy,
     thresholds: Sequence[float] = DEFAULT_TRIAGE_SWEEP,
-) -> list[dict[str, float]]:
-    """What each confidence threshold would have done to the same answers."""
-    rows: list[dict[str, float]] = []
+) -> list[dict[str, float | None]]:
+    """What each confidence threshold would have done to the same answers.
+
+    A rate with nothing to measure (no answers, or no executive case among
+    them) is None, not 1.0.
+    """
+    rows: list[dict[str, float | None]] = []
     for threshold in thresholds:
         at = policy.with_threshold(threshold)
         metrics = TriageMetrics()
@@ -130,11 +143,17 @@ def evaluate_groundedness(
     """Answer every answerable case with ``handler`` and have ``judge`` grade it.
 
     A refusal counts against correctness, and a judge that fails is never a pass.
+    A rate-limited generator or judge (:class:`RateLimited`) is neither: the
+    case is recorded as an error, so a quota never reads as a low score.
     """
     metrics = GroundednessMetrics()
     for case in answerable_cases(cases):
         decision = TriageDecision(**vars(case.expected_signals()), tier="auto_answer")
         result = handler.handle(HandlerRequest(as_incoming(case), decision, config))
+        if result.outcome == "hand_off" and f"({RateLimited.__name__})" in result.reason:
+            # GroundedAnswer keeps only the exception's type name.
+            metrics.record_error(case.id, "generator rate limited")
+            continue
         if result.outcome == "hand_off":
             metrics.record_refusal(case.id, result.reason)
             continue
@@ -152,6 +171,9 @@ def evaluate_groundedness(
                 must_mention=case.must_mention,
                 must_not_answer=case.must_not_answer,
             )
+        except RateLimited as exc:
+            metrics.record_error(case.id, f"judge {exc}")
+            continue
         except Exception as exc:
             metrics.record(case.id, False, f"judge failed ({type(exc).__name__})", top)
             continue
@@ -180,18 +202,29 @@ def sweep_answer_threshold(
     return rows
 
 
+def _rounded(value: float | None) -> float | None:
+    return None if value is None else round(value, 4)
+
+
 def triage_summary(
     metrics: TriageMetrics, *, classifier: str, threshold: float | None, cases: int
 ) -> dict[str, object]:
-    """A JSON-ready summary: numbers, category names and case ids only."""
+    """A JSON-ready summary: numbers, category names, case ids and error reasons.
+
+    A rate with nothing to measure is null. ``errors`` stays a count;
+    ``error_messages`` holds the ``"case_id: reason"`` lines, whose reasons
+    the adapters keep free of message text and keys.
+    """
     return {
         "classifier": classifier,
         "confidence_threshold": threshold,
         "cases": cases,
+        "answered": metrics.answered,
         "errors": len(metrics.errors),
-        "category_accuracy": round(metrics.category_accuracy, 4),
-        "language_accuracy": round(metrics.language_accuracy, 4),
-        "executive_recall": round(metrics.executive_recall, 4),
+        "error_messages": list(metrics.errors),
+        "category_accuracy": _rounded(metrics.category_accuracy),
+        "language_accuracy": _rounded(metrics.language_accuracy),
+        "executive_recall": _rounded(metrics.executive_recall),
         "executive_gate_passed": metrics.passes_executive_gate(),
         "missed_executive_case_ids": sorted(
             {line.split(":", 1)[0] for line in metrics.missed_executive}
@@ -199,13 +232,13 @@ def triage_summary(
         "per_category": {
             name: {
                 "support": counts.support,
-                "precision": round(counts.precision, 4),
-                "recall": round(counts.recall, 4),
+                "precision": _rounded(counts.precision),
+                "recall": _rounded(counts.recall),
             }
             for name, counts in sorted(metrics.per_category.items())
         },
         "per_tier_recall": {
-            name: round(counts.recall, 4) for name, counts in sorted(metrics.per_tier.items())
+            name: _rounded(counts.recall) for name, counts in sorted(metrics.per_tier.items())
         },
         "confusion": [
             {"expected": expected, "actual": actual, "count": count}
@@ -218,7 +251,7 @@ def triage_summary(
 def groundedness_summary(
     metrics: GroundednessMetrics, *, generator: str, judge: str, cases: int
 ) -> dict[str, object]:
-    """A JSON-ready summary: numbers and case ids only."""
+    """A JSON-ready summary: numbers, case ids and why each case did not pass."""
     return {
         "generator": generator,
         "judge": judge,
@@ -226,8 +259,11 @@ def groundedness_summary(
         "judged": metrics.judged,
         "grounded": metrics.grounded,
         "refused": metrics.refused,
-        "correctness": round(metrics.correctness, 4),
+        "correctness": _rounded(metrics.correctness),
+        "errors": len(metrics.errors),
+        "error_messages": list(metrics.errors),
         "not_passed_case_ids": sorted(
             {line.split(":", 1)[0] for line in [*metrics.ungrounded, *metrics.failures]}
         ),
+        "not_passed_messages": [*metrics.ungrounded, *metrics.failures],
     }

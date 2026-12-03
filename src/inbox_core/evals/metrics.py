@@ -11,7 +11,24 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-__all__ = ["ClassCounts", "GroundednessMetrics", "TriageMetrics", "format_table", "percentage"]
+
+def _share(part: int, whole: int) -> float | None:
+    """``part / whole``, or None when there was nothing to measure.
+
+    An empty denominator is not a perfect score: a run in which every call
+    failed must not read as 100 percent.
+    """
+    return None if whole == 0 else part / whole
+
+
+__all__ = [
+    "ClassCounts",
+    "GroundednessMetrics",
+    "TriageMetrics",
+    "format_table",
+    "percentage",
+    "summarize_errors",
+]
 
 
 @dataclass
@@ -28,15 +45,14 @@ class ClassCounts:
         return self.true_positive + self.false_negative
 
     @property
-    def precision(self) -> float:
-        """Of what was called this class, how much was. 1.0 when nothing was."""
-        predicted = self.true_positive + self.false_positive
-        return 1.0 if predicted == 0 else self.true_positive / predicted
+    def precision(self) -> float | None:
+        """Of what was called this class, how much was. None when nothing was."""
+        return _share(self.true_positive, self.true_positive + self.false_positive)
 
     @property
-    def recall(self) -> float:
-        """Of what genuinely was this class, how much was caught."""
-        return 1.0 if self.support == 0 else self.true_positive / self.support
+    def recall(self) -> float | None:
+        """Of what genuinely was this class, how much was caught. None when nothing was."""
+        return _share(self.true_positive, self.support)
 
 
 @dataclass
@@ -88,26 +104,43 @@ class TriageMetrics:
             table[actual].false_positive += 1
 
     @property
-    def executive_recall(self) -> float:
-        """Of the messages that had to reach a senior person, how many did."""
+    def answered(self) -> int:
+        """How many cases the classifier answered, and so how many were scored."""
+        return self.language_total
+
+    @property
+    def executive_recall(self) -> float | None:
+        """Of the messages that had to reach a senior person, how many did.
+
+        None when no answered case was a ``needs_executive`` one.
+        """
         counts = self.per_tier.get("needs_executive")
-        return 1.0 if counts is None else counts.recall
+        return None if counts is None else counts.recall
 
     @property
-    def language_accuracy(self) -> float:
-        """Share of cases whose language was read correctly."""
-        return 1.0 if self.language_total == 0 else self.language_correct / self.language_total
+    def language_accuracy(self) -> float | None:
+        """Share of answered cases whose language was read correctly. None when none were."""
+        return _share(self.language_correct, self.language_total)
 
     @property
-    def category_accuracy(self) -> float:
-        """Share of cases given their expected category."""
+    def category_accuracy(self) -> float | None:
+        """Share of answered cases given their expected category. None when none were."""
         total = sum(counts.support for counts in self.per_category.values())
         correct = sum(counts.true_positive for counts in self.per_category.values())
-        return 1.0 if total == 0 else correct / total
+        return _share(correct, total)
 
     def passes_executive_gate(self) -> bool:
-        """100 percent recall on ``needs_executive`` and no case left unclassified."""
-        return self.executive_recall == 1.0 and not self.missed_executive and not self.errors
+        """100 percent recall on ``needs_executive``, at least one case scored, none failed.
+
+        A golden set with no ``needs_executive`` case passes on its other two
+        conditions: there is no escalation to miss.
+        """
+        return (
+            self.answered > 0
+            and self.executive_recall in (None, 1.0)
+            and not self.missed_executive
+            and not self.errors
+        )
 
 
 @dataclass
@@ -120,6 +153,7 @@ class GroundednessMetrics:
     failures: list[str] = field(default_factory=list)
     ungrounded: list[str] = field(default_factory=list)
     answers: list[tuple[str, float, bool]] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
     def record(
         self, case_id: str, is_grounded: bool, reason: str = "", similarity: float | None = None
@@ -138,24 +172,53 @@ class GroundednessMetrics:
         self.refused += 1
         self.failures.append(f"{case_id}: {reason}")
 
+    def record_error(self, case_id: str, reason: str) -> None:
+        """A case that could not be measured, such as a rate-limited call. Fails the gate."""
+        self.errors.append(f"{case_id}: {reason}")
+
     @property
     def total(self) -> int:
-        """Every answerable case, judged or refused."""
+        """Every answerable case that was measured, judged or refused."""
         return self.judged + self.refused
 
     @property
-    def correctness(self) -> float:
-        """Grounded answers over every answerable case, refusals included."""
-        return 1.0 if self.total == 0 else self.grounded / self.total
+    def correctness(self) -> float | None:
+        """Grounded answers over every answerable case, refusals included.
+
+        None when there was no answerable case.
+        """
+        return _share(self.grounded, self.total)
 
     def passes_gate(self, threshold: float = 0.9) -> bool:
-        """Whether correctness reaches ``threshold``."""
-        return self.correctness >= threshold
+        """Whether correctness was measured, reaches ``threshold``, and no case errored."""
+        return self.correctness is not None and self.correctness >= threshold and not self.errors
 
 
-def percentage(value: float) -> str:
-    """``0.5`` as ``"50.0%"``."""
-    return f"{value * 100:.1f}%"
+def summarize_errors(lines: Sequence[str], *, width: int = 400, limit: int = 10) -> list[str]:
+    """``"case_id: reason"`` lines for a terminal, identical reasons collapsed.
+
+    A reason shared by several cases becomes ``"41 cases: reason"``; one seen
+    once keeps its case id. Reasons come out most frequent first, each line cut
+    to ``width`` characters, and at most ``limit`` of them.
+    """
+    by_reason: dict[str, list[str]] = {}
+    for line in lines:
+        case_id, _, reason = line.partition(": ")
+        by_reason.setdefault(reason, []).append(case_id)
+    ranked = sorted(by_reason.items(), key=lambda item: -len(item[1]))
+    out: list[str] = []
+    for reason, case_ids in ranked[:limit]:
+        label = case_ids[0] if len(case_ids) == 1 else f"{len(case_ids)} cases"
+        text = f"{label}: {reason}"
+        out.append(text if len(text) <= width else text[: width - 3] + "...")
+    if len(ranked) > limit:
+        out.append(f"... and {len(ranked) - limit} more")
+    return out
+
+
+def percentage(value: float | None) -> str:
+    """``0.5`` as ``"50.0%"``, and an unmeasured None as ``"n/a"``."""
+    return "n/a" if value is None else f"{value * 100:.1f}%"
 
 
 def format_table(rows: Sequence[Sequence[str]], headers: Sequence[str]) -> str:

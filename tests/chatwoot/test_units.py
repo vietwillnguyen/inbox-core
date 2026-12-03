@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -178,7 +179,10 @@ class TestWiring:
         with pytest.raises(SettingsError, match="INBOX_CORE_CLASSIFIER"):
             build_service(settings(tmp_path), env={"INBOX_CORE_CLASSIFIER": "magic"})
 
-    def test_litellm_is_the_default_and_needs_its_extra(self, tmp_path: Path) -> None:
+    def test_litellm_is_the_default_and_needs_its_extra(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "litellm", None)  # as if the extra were not installed
         with pytest.raises(ImportError, match="inbox-core\\[litellm\\]"):
             build_service(settings(tmp_path), env={})
 

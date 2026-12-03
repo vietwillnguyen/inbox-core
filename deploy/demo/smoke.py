@@ -161,7 +161,15 @@ def main() -> int:
             bool(reply) and "Source" not in reply and "QCW-" not in reply,
         )
     )
-    sources = audit_sources(args.compose_project, args.compose_env_file, conversation_id)
+    # The pipeline writes its audit record after it has delivered the reply, so
+    # the reply can arrive first: wait for the record rather than race it.
+    deadline = time.monotonic() + 30
+    while True:
+        sources = audit_sources(args.compose_project, args.compose_env_file, conversation_id)
+        found = any(source.startswith("QCW-") for source in sources)
+        if found or conversation_id is None or time.monotonic() >= deadline:
+            break
+        time.sleep(1)
     results.append(
         check(
             "the audit record keeps the answer's sources",
