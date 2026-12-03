@@ -189,3 +189,177 @@ def test_without_litellm_the_command_explains_the_extra(
     monkeypatch.setitem(sys.modules, "litellm", None)
     assert main(base(files, "triage")) == 2
     assert "inbox-core[litellm]" in capsys.readouterr().err
+
+
+class BlockedKeyError(Exception):
+    """Shaped like LiteLLM's error for a key Google refuses."""
+
+    status_code = 403
+
+
+class RejectingCompletion(FakeCompletion):
+    """A perfect model, except that classifying a ``rejected`` case (or any) is refused."""
+
+    def __init__(self, rejected: set[str] | None = None) -> None:
+        super().__init__()
+        self.rejected = rejected
+
+    def __call__(self, **kwargs: Any) -> dict[str, Any]:
+        if "response_format" in kwargs:
+            body = json.loads(kwargs["messages"][1]["content"])["body"]
+            if self.rejected is None or self.cases[body]["id"] in self.rejected:
+                self.calls += 1
+                payload = {
+                    "error": {
+                        "code": 403,
+                        "message": "Requests to this API are blocked. key=AIzaSyFAKEFAKEFAKEFAKE",
+                        "status": "PERMISSION_DENIED",
+                        "details": [{"reason": "API_KEY_SERVICE_BLOCKED"}],
+                    }
+                }
+                raise BlockedKeyError(f"litellm.PermissionDeniedError: {json.dumps(payload)}")
+        return super().__call__(**kwargs)
+
+
+CASES = len(tomllib.loads(GOLDEN)["cases"])
+
+
+def test_triage_with_every_case_refused_shows_why_and_no_score(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    out_path = tmp_path / "triage.json"
+    code, printed = run([*base(files, "triage"), "--out", str(out_path)], RejectingCompletion())
+    assert code == 1
+    assert "100.0%" not in printed.replace("(the gate: 100.0%)", "")
+    assert "category accuracy n/a" in printed
+    assert "language accuracy n/a" in printed
+    assert "executive recall  n/a" in printed
+    assert f"errors            {CASES}" in printed
+    assert f"answered 0 of {CASES} cases" in printed
+    assert f"{CASES} cases: " in printed
+    assert "API_KEY_SERVICE_BLOCKED" in printed
+    assert "Requests to this API are blocked." in printed
+    assert "AIzaSy" not in printed
+    dumped = out_path.read_text(encoding="utf-8")
+    summary = json.loads(dumped)
+    assert summary["errors"] == CASES
+    assert summary["answered"] == 0
+    assert summary["category_accuracy"] is None
+    assert len(summary["error_messages"]) == CASES
+    assert all("API_KEY_SERVICE_BLOCKED" in line for line in summary["error_messages"])
+    assert "AIzaSy" not in dumped
+    for case in tomllib.loads(GOLDEN)["cases"]:
+        assert case["text"] not in dumped
+
+
+def test_triage_with_some_cases_refused_says_what_the_score_covers(
+    files: dict[str, Path],
+) -> None:
+    code, printed = run(base(files, "triage"), RejectingCompletion(rejected={"faq-en"}))
+    assert code == 1
+    assert f"accuracies cover only the {CASES - 1} of {CASES} cases that were answered" in printed
+    assert "faq-en: " in printed
+    assert "API_KEY_SERVICE_BLOCKED" in printed
+
+
+def test_a_clean_triage_run_prints_no_error_lines(files: dict[str, Path]) -> None:
+    code, printed = run(base(files, "triage"), FakeCompletion())
+    assert code == 0
+    assert "errors            0" in printed
+    assert "cover only" not in printed
+
+
+def test_calibrate_with_every_case_refused_shows_why_and_no_score(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    sweep = tmp_path / "sweep.json"
+    code, printed = run([*base(files, "calibrate"), "--out", str(sweep)], RejectingCompletion())
+    assert code == 1
+    assert "100.0%" not in printed
+    assert "n/a" in printed
+    assert f"answered 0 of {CASES} cases" in printed
+    assert "API_KEY_SERVICE_BLOCKED" in printed
+    payload = json.loads(sweep.read_text(encoding="utf-8"))
+    assert payload["errors"] == CASES
+    assert len(payload["error_messages"]) == CASES
+    assert payload["triage_sweep"][0]["executive_recall"] is None
+
+
+def test_groundedness_prints_why_cases_did_not_pass(files: dict[str, Path]) -> None:
+    code, printed = run(
+        [*base(files, "groundedness"), "--knowledge", str(files["knowledge"]), "--min-score", "99"],
+        FakeCompletion(),
+    )
+    assert code == 1
+    assert "correctness 0.0%" in printed
+    assert "2 cases: no knowledge entry scored at least 99.00" in printed
+
+
+class QuotaError(Exception):
+    status_code = 429
+
+    def __init__(self) -> None:
+        body = {
+            "error": {"code": 429, "message": "Quota exceeded.", "status": "RESOURCE_EXHAUSTED"}
+        }
+        super().__init__(f"litellm.RateLimitError: {json.dumps(body)}")
+
+
+class RateLimitedJudgeCompletion(FakeCompletion):
+    """A perfect model whose judge is always over its quota."""
+
+    def __call__(self, **kwargs: Any) -> dict[str, Any]:
+        if kwargs["messages"][0]["content"].startswith("You are grading"):
+            self.calls += 1
+            raise QuotaError()
+        return super().__call__(**kwargs)
+
+
+def test_groundedness_reports_a_rate_limited_judge_as_errors(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    slept: list[float] = []
+    out = io.StringIO()
+    grounded = tmp_path / "grounded.json"
+    fake = RateLimitedJudgeCompletion()
+    code = main(
+        [
+            *base(files, "groundedness"),
+            "--knowledge",
+            str(files["knowledge"]),
+            "--min-score",
+            "0.1",
+            "--out",
+            str(grounded),
+        ],
+        completion=fake,
+        sleep=slept.append,
+        stdout=out,
+    )
+    printed = out.getvalue()
+    assert code == 1
+    assert "correctness n/a" in printed
+    assert "correctness 0.0%" not in printed
+    assert "2 cases: judge rate limited, gave up after" in printed
+    assert "Quota exceeded." in printed
+    assert slept, "the judge's 429s were retried with backoff"
+    summary = json.loads(grounded.read_text(encoding="utf-8"))
+    assert summary["errors"] == 2
+    assert summary["correctness"] is None
+    assert all("rate limited" in line for line in summary["error_messages"])
+
+
+def test_triage_retries_a_rate_limit_then_scores_normally(files: dict[str, Path]) -> None:
+    class OnceLimited(FakeCompletion):
+        def __call__(self, **kwargs: Any) -> dict[str, Any]:
+            if self.calls == 0:
+                self.calls += 1
+                raise QuotaError()
+            return super().__call__(**kwargs)
+
+    slept: list[float] = []
+    out = io.StringIO()
+    code = main(base(files, "triage"), completion=OnceLimited(), sleep=slept.append, stdout=out)
+    assert code == 0, out.getvalue()
+    assert "errors            0" in out.getvalue()
+    assert len(slept) == 1

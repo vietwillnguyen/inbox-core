@@ -74,7 +74,9 @@ class TriageUnavailable(RuntimeError):  # noqa: N818 - the established name clie
     Raised rather than guessed, for a transport failure and for a malformed
     response alike. The pipeline retries a bounded number of times and then
     treats the message as ``needs_admin``: an unavailable classifier must never
-    silently become "probably an FAQ". The message carries ids only.
+    silently become "probably an FAQ". The message carries ids and, for a
+    provider failure, the provider's redacted reason: never message text or
+    API keys.
     """
 
 
@@ -288,9 +290,10 @@ class RetryingClassifier:
 
     Any exception from the inner classifier counts as unavailable, not only
     :class:`TriageUnavailable`: a bug in an adapter must lead to a person, not
-    to a crash that leaves the message unhandled. Only the exception's type
-    name is kept, because a provider error can echo the prompt. ``sleep`` is
-    injectable so tests never wait.
+    to a crash that leaves the message unhandled. The last
+    :class:`TriageUnavailable`'s message is kept, since adapters keep it free
+    of message text; any other exception keeps only its type name, because it
+    can echo the prompt. ``sleep`` is injectable so tests never wait.
     """
 
     def __init__(
@@ -323,8 +326,8 @@ class RetryingClassifier:
                     self._sleep(self._backoff[step])
             try:
                 return self._inner.classify(message)
-            except TriageUnavailable:
-                last = "TriageUnavailable"
+            except TriageUnavailable as exc:
+                last = str(exc) or "TriageUnavailable"
             except Exception as exc:
                 last = type(exc).__name__
         raise TriageUnavailable(
