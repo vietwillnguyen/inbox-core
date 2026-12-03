@@ -12,7 +12,11 @@ from typing import Any
 import pytest
 
 from inbox_core.adapters.jev import JevClassifier, build_questions
-from inbox_core.adapters.litellm import DEFAULT_MODEL, LiteLLMClassifier
+from inbox_core.adapters.litellm import (
+    DEFAULT_MODEL,
+    LiteLLMClassifier,
+    model_supports_temperature,
+)
 from inbox_core.messages import IncomingMessage
 from inbox_core.shadow import ShadowingClassifier, agreement
 from inbox_core.testing.logs import attached_caplog
@@ -215,6 +219,22 @@ class TestLiteLLMClassifier:
         system, user = call["messages"]
         assert "Example Bike Workshop" in system["content"]
         assert json.loads(user["content"]) == {"subject": "Hours", "body": "Hi"}
+
+    def test_temperature_is_left_out_for_a_model_that_rejects_it(self) -> None:
+        fake = FakeCompletion()
+        asked: list[str] = []
+
+        def supports(model: str) -> bool:
+            asked.append(model)
+            return False
+
+        classifier = LiteLLMClassifier(
+            CONFIG, model="gemini/no-temp", completion=fake, supports_temperature=supports
+        )
+        classifier.classify(message())
+        classifier.classify(message())
+        assert "temperature" not in fake.calls[0]
+        assert asked == ["gemini/no-temp"]
 
     def test_key_and_base_are_omitted_when_unset(self) -> None:
         fake = FakeCompletion()
@@ -520,3 +540,39 @@ class TestShadow:
             "asks_for_human": True,
             "mentions_money_or_commitment": False,
         }
+
+
+class TestModelSupportsTemperature:
+    def litellm(self, monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[str]:
+        asked: list[str] = []
+
+        def get_supported_openai_params(*, model: str) -> Any:
+            asked.append(model)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        module = types.ModuleType("litellm")
+        module.get_supported_openai_params = get_supported_openai_params  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "litellm", module)
+        return asked
+
+    def test_a_model_litellm_says_rejects_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        asked = self.litellm(monkeypatch, ["max_tokens", "response_format"])
+        assert model_supports_temperature("gemini/gemini-3.5-flash-lite") is False
+        assert asked == ["gemini/gemini-3.5-flash-lite"]
+
+    def test_a_model_litellm_says_accepts_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.litellm(monkeypatch, ["temperature", "max_tokens"])
+        assert model_supports_temperature("gemini/gemini-2.5-flash-lite") is True
+
+    @pytest.mark.parametrize("answer", [None, ValueError("unknown provider")])
+    def test_a_model_litellm_cannot_place_keeps_it(
+        self, monkeypatch: pytest.MonkeyPatch, answer: Any
+    ) -> None:
+        self.litellm(monkeypatch, answer)
+        assert model_supports_temperature("gateway/flash-lite") is True
+
+    def test_without_litellm_it_is_kept(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(sys.modules, "litellm", None)
+        assert model_supports_temperature("gemini/gemini-3.5-flash-lite") is True

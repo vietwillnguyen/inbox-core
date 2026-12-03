@@ -30,6 +30,7 @@ __all__ = [
     "describe_provider_error",
     "first_content",
     "load_completion",
+    "model_supports_temperature",
     "provider_error_body",
 ]
 
@@ -37,6 +38,29 @@ DEFAULT_MODEL = "gemini/gemini-3.5-flash-lite"
 """Gemini Flash-Lite, the default classifier model. Override with ``model``."""
 
 Completion = Callable[..., Any]
+
+
+def model_supports_temperature(model: str) -> bool:
+    """False only when LiteLLM knows ``model`` rejects ``temperature``.
+
+    Some models (Gemini 3.5 Flash-Lite in LiteLLM's model map, for one) refuse
+    the parameter, and LiteLLM raises ``UnsupportedParamsError`` before any
+    request is made. Asking LiteLLM per model is narrower than its global
+    ``drop_params``, which would silently drop any other parameter too. When
+    LiteLLM is not installed or cannot place the model (a gateway alias, say),
+    the answer is True and temperature 0 is sent as before.
+    """
+    try:
+        module: Any = importlib.import_module("litellm")
+        supported = module.get_supported_openai_params(model=model)
+    except Exception:
+        return True
+    return supported is None or "temperature" in supported
+
+
+def _temperature(model: str, supports_temperature: Callable[[str], bool]) -> dict[str, Any]:
+    """``{"temperature": 0}`` for a model that takes it, else nothing (its default)."""
+    return {"temperature": 0} if supports_temperature(model) else {}
 
 
 def load_completion() -> Completion:
@@ -177,6 +201,7 @@ class LiteLLMClassifier:
         api_key: str | None = None,
         api_base: str | None = None,
         timeout: float = 10.0,
+        supports_temperature: Callable[[str], bool] = model_supports_temperature,
     ) -> None:
         self._policy = config.triage
         self._system = render_triage_prompts(config).system
@@ -186,6 +211,7 @@ class LiteLLMClassifier:
         self._api_key = api_key
         self._api_base = api_base
         self._timeout = timeout
+        self._temperature = _temperature(model, supports_temperature)
 
     @property
     def name(self) -> str:
@@ -207,7 +233,7 @@ class LiteLLMClassifier:
                 "type": "json_schema",
                 "json_schema": {"name": "triage", "schema": self._schema, "strict": True},
             },
-            "temperature": 0,
+            **self._temperature,
             "timeout": self._timeout,
         }
         if self._api_key:
@@ -284,12 +310,14 @@ class LiteLLMGenerator:
         api_key: str | None = None,
         api_base: str | None = None,
         timeout: float = 15.0,
+        supports_temperature: Callable[[str], bool] = model_supports_temperature,
     ) -> None:
         self._model = model
         self._completion = completion if completion is not None else load_completion()
         self._api_key = api_key
         self._api_base = api_base
         self._timeout = timeout
+        self._temperature = _temperature(model, supports_temperature)
 
     @property
     def name(self) -> str:
@@ -310,7 +338,7 @@ class LiteLLMGenerator:
                 {"role": "system", "content": f"{request.instructions}\n\nContext:\n{context}"},
                 {"role": "user", "content": question},
             ],
-            "temperature": 0,
+            **self._temperature,
             "timeout": self._timeout,
         }
         if self._api_key:
