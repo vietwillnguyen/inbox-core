@@ -256,7 +256,7 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 
 Set `DEMO_MODEL=gemini` and `GEMINI_API_KEY` (or back to `stand-in`) in `deploy/demo/.env` and run `demo.sh up` again.
 On your own machine, with no `.env`, see [With Gemini](#with-gemini).
-That is the whole switch: inbox-core always calls the gateway, and the gateway's `stand-in` and `gemini` model groups answer the same calls.
+That is the whole switch: inbox-core always calls the gateway, and the gateway's model groups (`stand-in`, `gemini`, and `openrouter` for local runs) answer the same calls.
 
 ### Upgrading
 

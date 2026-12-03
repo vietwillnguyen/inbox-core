@@ -39,7 +39,7 @@ fail() { echo "FAIL: $*" >&2; printf '%s\n' "$out" | tail -n 30 >&2; exit 1; }
 
 # The scripts and what they read, without any .local/ of this checkout.
 mkdir -p "$work/deploy" "$work/src/inbox_core/examples/tool_library" "$work/bin"
-cp -r "$root/deploy/demo" "$root/deploy/chatwoot" "$work/deploy/"
+cp -R "$root/deploy/demo" "$root/deploy/chatwoot" "$work/deploy/"
 rm -rf "$work/deploy/demo/.local" "$work/deploy/demo/.env" "$work/deploy/chatwoot/.local"
 cp "$root/src/inbox_core/examples/tool_library/client.toml" "$work/src/inbox_core/examples/tool_library/"
 
