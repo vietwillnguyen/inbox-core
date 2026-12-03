@@ -180,7 +180,7 @@ Sign in at `https://chat.DEMO_DOMAIN` and change it under Profile settings.
 
 It checks that the page, Chatwoot and the draft tab are served, that inbox-core's internals and Chatwoot's super-admin pages are not, and asks one question as a new visitor and waits for the grounded answer.
 It then checks that the answer names no knowledge source to the visitor, and that the service's audit record, read from the inbox-core container's log, keeps the answer's sources.
-On a bundle whose `up` has not finished, it stops at once and says to run `up` first.
+On a bundle whose `up` never reached seeding Chatwoot, it stops at once and says to run `up` first.
 Then open `https://DEMO_DOMAIN` in a browser and try the questions the page suggests.
 
 ### Behind a Cloudflare Tunnel instead
