@@ -363,3 +363,44 @@ def test_triage_retries_a_rate_limit_then_scores_normally(files: dict[str, Path]
     assert code == 0, out.getvalue()
     assert "errors            0" in out.getvalue()
     assert len(slept) == 1
+
+
+def test_a_402_out_of_credits_stops_the_run_at_once(
+    files: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Regression: Gemini's 402 RESOURCE_EXHAUSTED was retried as a 429 for about 20 minutes."""
+
+    class CreditsError(Exception):
+        status_code = 402
+
+        def __init__(self) -> None:
+            body = {
+                "error": {
+                    "code": 402,
+                    "message": "Your prepayment credits are depleted.",
+                    "status": "RESOURCE_EXHAUSTED",
+                }
+            }
+            super().__init__(f"litellm.APIError: GeminiException - {json.dumps(body)}")
+
+    class Broke(FakeCompletion):
+        def __call__(self, **kwargs: Any) -> dict[str, Any]:
+            self.calls += 1
+            raise CreditsError()
+
+    slept: list[float] = []
+    fake = Broke()
+    out_path = tmp_path / "triage.json"
+    code = main(
+        [*base(files, "triage"), "--out", str(out_path)],
+        completion=fake,
+        sleep=slept.append,
+        stdout=io.StringIO(),
+    )
+    assert code == 2
+    assert fake.calls == 1, "neither the rate-limit retry nor the triage retry tried again"
+    assert slept == []
+    assert not out_path.exists(), "no score is written for a run that did not happen"
+    err = capsys.readouterr().err
+    assert "out of credits" in err
+    assert "prepayment credits are depleted" in err

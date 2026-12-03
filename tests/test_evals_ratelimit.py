@@ -11,7 +11,13 @@ import pytest
 
 from inbox_core.evals.golden import load_golden_set
 from inbox_core.evals.judge import Verdict
-from inbox_core.evals.ratelimit import RateLimited, RateLimitRetry, is_rate_limit, retry_delay
+from inbox_core.evals.ratelimit import (
+    OutOfCredits,
+    RateLimited,
+    RateLimitRetry,
+    is_rate_limit,
+    retry_delay,
+)
 from inbox_core.evals.runners import evaluate_groundedness
 from inbox_core.handlers import ExtractiveGenerator, GenerationRequest, GroundedAnswer
 from inbox_core.knowledge import InMemoryRetriever
@@ -188,3 +194,71 @@ class TestDetection:
 
         assert retry_delay(OddHeaderError()) is None
         assert not is_rate_limit(OddHeaderError())
+
+
+class GeminiCreditsError(Exception):
+    """The reported case: HTTP 402 with Gemini's RESOURCE_EXHAUSTED body."""
+
+    status_code = 402
+
+    def __init__(self) -> None:
+        body = {
+            "error": {
+                "code": 402,
+                "message": "Your prepayment credits are depleted. Please go to AI Studio.",
+                "status": "RESOURCE_EXHAUSTED",
+            }
+        }
+        super().__init__(f"litellm.APIError: GeminiException - {json.dumps(body)}")
+
+
+class OpenRouterCreditsError(Exception):
+    """OpenRouter's 402, as LiteLLM may wrap it with no status code of its own."""
+
+    def __init__(self) -> None:
+        body = {"error": {"code": 402, "message": "Insufficient credits. Add more using ..."}}
+        super().__init__(f"litellm.APIError: OpenrouterException - {json.dumps(body)}")
+
+
+class TestBillingErrors:
+    @pytest.mark.parametrize("error", [GeminiCreditsError(), OpenRouterCreditsError()])
+    def test_a_billing_error_is_not_a_rate_limit(self, error: Exception) -> None:
+        assert not is_rate_limit(error)
+
+    def test_a_free_tier_quota_429_is_still_a_rate_limit(self) -> None:
+        error = RateLimitError()
+        error.args = (error.args[0].replace("quota.", "quota, check your plan and billing."),)
+        assert is_rate_limit(error)
+
+    @pytest.mark.parametrize("error", [GeminiCreditsError(), OpenRouterCreditsError()])
+    def test_fails_on_the_first_attempt_without_waiting(self, error: Exception) -> None:
+        slept: list[float] = []
+        inner = Scripted(error, error)
+        with pytest.raises(OutOfCredits, match=r"^out of credits, not retried") as caught:
+            RateLimitRetry(inner, sleep=slept.append)(**kwargs())
+        assert inner.calls == 1
+        assert slept == []
+        assert "fake-key" not in str(caught.value)
+
+    def test_gemini_402_names_the_reason(self) -> None:
+        with pytest.raises(OutOfCredits) as caught:
+            RateLimitRetry(Scripted(GeminiCreditsError()), sleep=lambda _: None)(**kwargs())
+        assert "prepayment credits are depleted" in str(caught.value)
+        assert "402" in str(caught.value)
+
+    def test_stops_a_groundedness_run_through_the_per_case_handlers(self, tmp_path: Path) -> None:
+        class OutOfCreditsJudge:
+            calls = 0
+
+            def __call__(self, **_: Any) -> Verdict:
+                OutOfCreditsJudge.calls += 1
+                RateLimitRetry(Scripted(GeminiCreditsError()), sleep=lambda _: None)(**kwargs())
+                raise AssertionError("unreachable")
+
+        cases = load_golden_set(write(tmp_path), CONFIG)
+        handler = GroundedAnswer(InMemoryRetriever(ENTRIES), ExtractiveGenerator(), min_score=0.1)
+        with pytest.raises(OutOfCredits):
+            evaluate_groundedness(
+                handler, OutOfCreditsJudge(), cases, CONFIG, {e.id: e for e in ENTRIES}
+            )
+        assert OutOfCreditsJudge.calls == 1

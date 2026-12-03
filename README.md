@@ -224,6 +224,7 @@ What does run in CI is what can be wrong for free: golden-set validation, includ
 Summaries written to disk hold numbers, category names, case ids and the redacted reason each failed case gave, never message text or keys.
 A rate with nothing to measure, such as accuracy when every call failed, prints as `n/a` and is `null` in the JSON, never 100 percent.
 A provider rate limit (HTTP 429) is retried with exponential backoff, or after the provider's own `retryDelay`, for up to five attempts; a case still refused after that is reported as `rate limited` among the errors, not counted as a wrong answer.
+A billing error is not retried: an HTTP 402 or a provider saying its credits ran out (Gemini's "prepayment credits are depleted", OpenRouter's "Insufficient credits") stops the whole run on the first call, exits 2 and writes no summary.
 
 ## Development
 
