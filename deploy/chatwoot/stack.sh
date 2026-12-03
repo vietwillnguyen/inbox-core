@@ -225,6 +225,7 @@ case "${1:-help}" in
   retention)
     days=${2:?usage: $0 retention DAYS}
     # The administrator's token is passed to this one run only; the service never holds it.
+    [ -f .local/tokens.env ] || { echo "stack.sh: the stack is not running: run ./deploy/chatwoot/stack.sh up first" >&2; exit 1; }
     set -a; . .local/tokens.env; set +a
     "${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_TOKEN="${CHATWOOT_ADMIN_TOKEN}" inbox-core \
       /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$days"
@@ -233,8 +234,11 @@ case "${1:-help}" in
   status) "${COMPOSE[@]}" ps ;;
   down) "${COMPOSE[@]}" stop ;;
   destroy)
-    read -r -p "Delete the ${PROJECT} project's containers and volumes? [y/N] " answer
-    [ "$answer" = "y" ] && "${COMPOSE[@]}" down -v
+    read -r -p "Delete the ${PROJECT} project's containers and volumes? [y/N] " answer || true
+    case "${answer,,}" in
+      y | yes) "${COMPOSE[@]}" down -v ;;
+      *) echo "Nothing was deleted: answer y or yes to delete." ;;
+    esac
     ;;
   *) sed -n '2,20p' "$0" ;;
 esac

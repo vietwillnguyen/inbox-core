@@ -180,6 +180,7 @@ Sign in at `https://chat.DEMO_DOMAIN` and change it under Profile settings.
 
 It checks that the page, Chatwoot and the draft tab are served, that inbox-core's internals and Chatwoot's super-admin pages are not, and asks one question as a new visitor and waits for the grounded answer.
 It then checks that the answer names no knowledge source to the visitor, and that the service's audit record, read from the inbox-core container's log, keeps the answer's sources.
+On a bundle whose `up` has not finished, it stops at once and says to run `up` first.
 Then open `https://DEMO_DOMAIN` in a browser and try the questions the page suggests.
 
 ### Behind a Cloudflare Tunnel instead
@@ -272,6 +273,7 @@ Chatwoot in particular is pinned because the connection was checked against v4.1
 ./deploy/demo/demo.sh destroy      # delete the containers and every volume (asks first)
 ```
 
+`destroy` deletes on `y` or `yes`, in any case; any other answer deletes nothing and says so.
 After `destroy`, delete `deploy/demo/.local/` too, then remove the DNS records and the instance.
 Revoke the Gemini key if it was made for the demo.
 
