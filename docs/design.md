@@ -385,9 +385,12 @@ How one message reaches its decision (each rounded box after the first is a deci
 flowchart TD
     msg(["IncomingMessage"]) --> seen{"Already handled?"}
     seen -- yes --> duplicate(["duplicate"])
-    seen -- no --> lease{"Conversation lease<br/>within lease_wait?"}
+    seen -- no --> conversation["Find or create<br/>the conversation"]
+    conversation --> lease{"Conversation lease<br/>within lease_wait?"}
     lease -- no --> busy(["busy<br/>left unhandled for a retry"])
-    lease -- yes --> record["Record the conversation<br/>and the inbound row"]
+    lease -- yes --> again{"Handled by another<br/>worker meanwhile?"}
+    again -- yes --> duplicate
+    again -- no --> record["Record the inbound row"]
     record --> owns{"Does the bot<br/>own it?"}
     owns -- "no, a person does" --> left(["left_for_person"])
     owns -- yes --> guard{"Guards"}
