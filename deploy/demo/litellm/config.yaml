@@ -2,11 +2,14 @@
 # (INBOX_CORE_MODEL=litellm_proxy/<group>), and it is never published outside
 # the compose network.
 #
-# Two model groups, chosen by DEMO_MODEL in the bundle's .env:
-#   stand-in  the default. A deterministic stand-in served by
-#             standin_provider.py: no key, no network, not a model.
-#   gemini    Gemini Flash-Lite with GEMINI_API_KEY. The only change needed to
-#             switch the demo to the real model is DEMO_MODEL=gemini.
+# Three model groups, chosen by DEMO_MODEL in the bundle's .env:
+#   stand-in    the default. A deterministic stand-in served by
+#               standin_provider.py: no key, no network, not a model.
+#   gemini      Gemini Flash-Lite with GEMINI_API_KEY. The only change needed to
+#               switch the demo to the real model is DEMO_MODEL=gemini.
+#   openrouter  a free OpenRouter model (DEMO_OPENROUTER_MODEL, which demo.sh
+#               accepts only with a :free slug) with OPENROUTER_API_KEY, for
+#               trying the real-model path on your own machine at no cost.
 #
 # The spend cap is LiteLLM's deployment budget: max_budget US dollars per
 # budget_duration, counted in Redis so a restart does not reset it. Once it is
@@ -38,6 +41,18 @@ model_list:
       timeout: 20
       # Gemini's own requests-per-minute bound for this deployment.
       rpm: 30
+      input_cost_per_token: 0.0000005
+      output_cost_per_token: 0.000004
+      max_budget: os.environ/DEMO_DAILY_BUDGET_USD
+      budget_duration: 1d
+  - model_name: openrouter
+    litellm_params:
+      model: os.environ/DEMO_OPENROUTER_MODEL
+      api_key: os.environ/OPENROUTER_API_KEY
+      timeout: 20
+      # OpenRouter's limit for free models is 20 requests a minute.
+      rpm: 20
+      # Free, but priced like the paid model so the cap runs the same way.
       input_cost_per_token: 0.0000005
       output_cost_per_token: 0.000004
       max_budget: os.environ/DEMO_DAILY_BUDGET_USD

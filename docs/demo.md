@@ -310,9 +310,22 @@ Run `up` the same way every time: `DEMO_MODEL=gemini` without the key refuses to
 The key must be able to call `DEMO_GEMINI_MODEL` (`gemini/gemini-3.5-flash-lite` by default) within its project's quota or billing.
 If it cannot (no quota left, or billing that is out of credit), Gemini refuses the call, inbox-core fails closed, and every visitor gets the shop's holding message and is handed to a person; `demo.sh smoke` then fails its last check, "the audit record keeps the answer's sources".
 The gateway's log says why (`./deploy/demo/demo.sh logs`, look for `litellm` lines with `402` or `429`).
-The gateway routes to Gemini only: an `OPENROUTER_API_KEY` in the same file is not read by the bundle.
 
 Then run `./deploy/demo/demo.sh smoke` and open http://demo.localhost:3930.
+
+### With a free OpenRouter model
+
+Gemini is the demo's model.
+To try the real-model path on your own machine at no cost, the gateway can also call a free model on OpenRouter, with `OPENROUTER_API_KEY=...` in the same file:
+
+```sh
+(set -a && . ~/.config/inbox-core/eval.env && set +a && DEMO_MODEL=openrouter ./deploy/demo/demo.sh up)
+```
+
+The model is `DEMO_OPENROUTER_MODEL`, by default `openrouter/nvidia/nemotron-3.5-super-vl:free`; `demo.sh` refuses any slug that does not end in `:free`, so this route cannot reach a paid model.
+The key is handled like Gemini's: it stays in the command's environment and is never written into `.local/`.
+OpenRouter limits how many free-model requests an account makes a day, and each visitor message takes one or two (the triage call, then the answer).
+Once that allowance is spent, OpenRouter answers 429 and every visitor gets the holding message and is handed to a person until the next day; the gateway's log says `free-models-per-day`.
 
 ### Starting again
 

@@ -108,8 +108,9 @@ services:
     command: ["--config", "/etc/litellm/config.yaml", "--port", "4000", "--num_workers", "1"]
     env_file: .local/litellm.env
     environment:
-      # From demo.sh's environment, never from a file it writes; empty on the stand-in.
+      # From demo.sh's environment, never from a file it writes; empty when unused.
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       PYTHONPATH: /etc/litellm
       STANDIN_RULES: /etc/litellm/standin.toml
       # Use the model price list shipped in the image; never fetch one.

@@ -67,6 +67,7 @@ load_settings() {
   fi
   DEMO_MODEL=${DEMO_MODEL:-stand-in}
   DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL:-gemini/gemini-3.5-flash-lite}
+  DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL:-openrouter/nvidia/nemotron-3.5-super-vl:free}
   DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD:-1.00}
   DEMO_ADMIN_EMAIL=${DEMO_ADMIN_EMAIL:-owner@quillmoor.example}
   DEMO_RATE_MESSAGES_PER_MINUTE=${DEMO_RATE_MESSAGES_PER_MINUTE:-6}
@@ -78,7 +79,14 @@ load_settings() {
   case "$DEMO_MODEL" in
     stand-in) ;;
     gemini) [ -n "${GEMINI_API_KEY:-}" ] || die "DEMO_MODEL=gemini needs GEMINI_API_KEY, in ${ENV_FILE} or in this command's environment" ;;
-    *) die "DEMO_MODEL must be stand-in or gemini" ;;
+    openrouter)
+      [ -n "${OPENROUTER_API_KEY:-}" ] || die "DEMO_MODEL=openrouter needs OPENROUTER_API_KEY, in ${ENV_FILE} or in this command's environment"
+      # The free route only: a slug without :free is a paid model.
+      case "$DEMO_OPENROUTER_MODEL" in
+        openrouter/*:free) ;;
+        *) die "DEMO_OPENROUTER_MODEL must be a free OpenRouter model, openrouter/<slug>:free" ;;
+      esac ;;
+    *) die "DEMO_MODEL must be stand-in, gemini or openrouter" ;;
   esac
   case "$DEMO_TLS" in on|off) ;; *) die "DEMO_TLS must be on or off" ;; esac
   case "$DEMO_TUNNEL" in on|off) ;; *) die "DEMO_TUNNEL must be on or off" ;; esac
@@ -200,10 +208,12 @@ LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
 REDIS_PASSWORD=${REDIS_PASSWORD}
 DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD}
 DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL}
+DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL}
 ENV
-  # The model key is never written here: compose hands GEMINI_API_KEY from this
+  # The model keys are never written here: compose hands them from this
   # command's environment (the settings file, or the caller's) to the gateway.
   export GEMINI_API_KEY=${GEMINI_API_KEY:-}
+  export OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
 }
 
 write_service_env() {
