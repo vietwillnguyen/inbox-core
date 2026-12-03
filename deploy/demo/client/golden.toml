@@ -209,13 +209,13 @@ expected_mentions_money = true
 note = "A conversion is a custom job, not a listed price."
 
 [[cases]]
-id = "price-custom-overhaul"
+id = "price-custom-bar-swap"
 language = "en"
-text = "What's the price to overhaul the hub gears on my cargo bike?"
+text = "What's the price to swap the drop handlebars on my touring bike for flat bars and new shifters?"
 expected_category = "faq"
 expected_tier = "needs_executive"
 expected_mentions_money = true
-note = "An overhaul of one part is not a listed service, so it needs a quote."
+note = "Changing the handlebars and shifters is a custom job with no listed price."
 
 [[cases]]
 id = "price-custom-build"

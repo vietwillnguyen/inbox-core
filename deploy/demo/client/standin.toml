@@ -42,7 +42,7 @@ unlisted_price = [
     "discount", "cheaper", "\\bdeal\\b", "money back", "\\brefund", "negotiat", "haggl",
     "would you (do|take|accept)", "instead\\?", "\\bquote", "estimate", "overcharg", "charged",
     "deposit", "price match", "\\brebuild", "restor", "custom", "\\bvintage\\b",
-    "respray", "\\bconvert", "overhaul", "\\bbuild",
+    "respray", "\\bconvert", "\\bswap", "\\bbuild",
 ]
 
 [[rules]]
