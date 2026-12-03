@@ -5,7 +5,7 @@
 # Run it with ./demo.sh, which writes the gitignored .local/ files this file
 # reads, including .local/bundle.env for the ${...} values below. Every image
 # is published for linux/arm64 as well as linux/amd64, so the same file runs on
-# an Oracle Cloud Ampere server. See docs/demo.md.
+# an arm64 server such as the AWS demo's Graviton instance. See docs/demo.md.
 #
 # Only the proxy publishes ports (on loopback only, in tunnel mode). The
 # cloudflared connector runs only with the "tunnel" profile, which demo.sh

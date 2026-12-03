@@ -20,6 +20,29 @@ A message comes in from any channel and takes the same steps:
 5. **Hand off**: anything sensitive, unsure or failed goes to a person, with a holding message and a notification.
 6. **Notify** (optional): hand-offs and held drafts are announced through Apprise to wherever the client's people are, with reminders for anything left waiting.
 
+```mermaid
+flowchart LR
+    channel["Channel adapter<br/>Chatwoot, email, a web widget"]
+    config["Client configuration<br/>category table, delivery, knowledge"]
+    model["A model through LiteLLM<br/>optional extra"]
+
+    subgraph core["inbox-core"]
+        direction LR
+        guard["Guard"] --> triage["Triage<br/>tier decided in code"] --> handle["Handle"] --> deliver["Deliver"]
+        triage --> handoff["Hand off"]
+        handle --> handoff
+        deliver --> handoff
+    end
+
+    channel -- IncomingMessage --> guard
+    config -.-> triage
+    model -. "classifier, generator" .-> core
+    deliver -- ReplySink --> sender(["The sender"])
+    handoff -- "holding message, HandOffActions,<br/>Notifier, notifications" --> person(["A person"])
+    core --> record[("Store and audit record<br/>encrypted content, ids and decisions")]
+```
+
+[`docs/design.md`](docs/design.md#how-the-parts-fit) has the full picture, with every protocol and the extras that implement them, and [the path of one message](docs/design.md#the-pipeline) to its decision.
 Every message produces one audit record with ids and decisions and no content.
 
 It is a library, not a service.
@@ -162,7 +185,7 @@ Webhooks are checked against Chatwoot's signature, held drafts are reviewed in a
 ./deploy/demo/demo.sh up      # Chatwoot, the service, a LiteLLM gateway, a TLS proxy; a made-up bike shop
 ```
 
-A deployable bundle for one small server (an Oracle Cloud Ampere instance is enough): a made-up shop's knowledge base and configuration (it answers its listed prices), per-address rate limits, a daily model spend cap, an hourly reset of conversations, and a stand-in model so it runs and is tested end to end with no key.
+A deployable bundle for one small server (4 GB of memory is enough, amd64 or arm64): a made-up shop's knowledge base and configuration (it answers its listed prices), per-address rate limits, a daily model spend cap, an hourly reset of conversations, and a stand-in model so it runs and is tested end to end with no key.
 Switching to Gemini is one setting.
 [`docs/demo.md`](docs/demo.md) is the runbook: sizing, DNS, settings, bring-up, smoke test, reset and teardown.
 [`docs/aws.md`](docs/aws.md) runs it on AWS with Terraform, behind a Cloudflare Tunnel with no inbound port, deployed by pushing a release tag that the server pulls and smoke-tests.
