@@ -8,7 +8,7 @@ Going live needs only:
 
 1. a server with Ubuntu 24.04, amd64 or arm64, and 4 GB of memory plus a 2 GB swap file (or 6 GB without swap, see [Sizing](#sizing));
 2. a domain name you can add DNS records to;
-3. a paid-tier Gemini API key (an AI Studio key on a project with billing; the free tier's limits are too low for a public demo, see [aws.md](aws.md#5-a-paid-tier-gemini-key)), with a daily spend you are comfortable with.
+3. an OpenRouter API key on an account with credit, for Gemini Flash-Lite (or a paid-tier Gemini API key from Google instead, see [aws.md](aws.md#5-the-models-key)), with a daily spend you are comfortable with.
 
 Everything else, including every secret, is generated on the server by the bring-up command.
 
@@ -91,17 +91,21 @@ The first start under emulation took about twenty minutes; an arm64 server, such
 ## Before you start: prove the real model
 
 The bundle's end-to-end suite runs on the stand-in, which is not a model.
-Before switching the demo to Gemini, score Gemini on the shop's golden set from a development machine (it makes about forty model calls):
+Before switching the demo to Gemini, score Gemini on the shop's golden set from a development machine (it makes about forty model calls).
+Through OpenRouter, name the same model the demo calls, and a judge OpenRouter serves:
 
 ```sh
 uv pip install 'inbox-core[litellm]'
-export GEMINI_API_KEY=...        # in your shell only, never in a file in the repository
+export OPENROUTER_API_KEY=...    # in your shell only, never in a file in the repository
 uv run python -m inbox_core.evals triage --config deploy/demo/client/client.toml \
-    --golden deploy/demo/client/golden.toml --out triage.json
+    --golden deploy/demo/client/golden.toml --model openrouter/google/gemini-3.5-flash-lite --out triage.json
 uv run python -m inbox_core.evals groundedness --config deploy/demo/client/client.toml \
     --golden deploy/demo/client/golden.toml --knowledge deploy/demo/client/knowledge.md \
+    --model openrouter/google/gemini-3.5-flash-lite --judge-model openrouter/google/gemini-3.5-flash \
     --out grounded.json --answers-out answers.json
 ```
+
+With a Google key instead (`GEMINI_API_KEY`), leave out `--model` and `--judge-model`: the defaults are Gemini's own.
 
 The triage runner exits 1 if any `needs_executive` case is missed; do not go public until it passes.
 
@@ -152,10 +156,11 @@ Fill in `deploy/demo/.env`:
 | `DEMO_DOMAIN` | the page's host name, such as `demo.example.com` |
 | `DEMO_ACME_EMAIL` | your address, for Let's Encrypt's expiry notices |
 | `DEMO_ADMIN_EMAIL` | your sign-in for the Chatwoot dashboard |
-| `DEMO_MODEL` | `gemini` (or `stand-in` to start without a key) |
-| `GEMINI_API_KEY` | the key; in Google AI Studio or Cloud, also set a quota or budget alert on it as a second line |
+| `DEMO_MODEL` | `openrouter` (or `stand-in` to start without a key) |
+| `OPENROUTER_API_KEY` | the key; on OpenRouter, also set a credit limit on it as a second line |
 | `DEMO_DAILY_BUDGET_USD` | the most the demo may spend on the model in a day, such as `1.00` |
 
+To call Gemini straight from Google instead, set `DEMO_MODEL=gemini` and `GEMINI_API_KEY` (in Google AI Studio or Cloud, set a quota or budget alert on that key).
 The rate limits and the reset period have sensible defaults, listed in the file.
 `deploy/demo/.env` and everything in `deploy/demo/.local/` are gitignored; never commit either.
 
@@ -256,9 +261,17 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 
 ### Switching the model
 
-Set `DEMO_MODEL=gemini` and `GEMINI_API_KEY` (or back to `stand-in`) in `deploy/demo/.env` and run `demo.sh up` again.
-On your own machine, with no `.env`, see [With Gemini](#with-gemini).
-That is the whole switch: inbox-core always calls the gateway, and the gateway's model groups (`stand-in`, `gemini`, and `openrouter` for local runs) answer the same calls.
+Set `DEMO_MODEL=openrouter` and `OPENROUTER_API_KEY` (or `DEMO_MODEL=gemini` and `GEMINI_API_KEY`, or back to `stand-in`) in `deploy/demo/.env` and run `demo.sh up` again.
+On your own machine, with no `.env`, see [With Gemini through OpenRouter](#with-gemini-through-openrouter).
+That is the whole switch: inbox-core always calls the gateway, and the gateway's model groups (`stand-in`, `openrouter` and `gemini`) answer the same calls.
+
+```mermaid
+flowchart LR
+    core["inbox-core<br/>litellm_proxy/DEMO_MODEL"] --> gateway["LiteLLM gateway<br/>daily spend cap"]
+    gateway -- "stand-in" --> standin["Stand-in<br/>in the gateway, no key"]
+    gateway -- "openrouter (recommended)<br/>OPENROUTER_API_KEY" --> openrouter["OpenRouter"] --> flash["Gemini 3.5 Flash-Lite"]
+    gateway -- "gemini<br/>GEMINI_API_KEY" --> google["Gemini API, Google"] --> flash
+```
 
 ### Upgrading
 
@@ -275,7 +288,7 @@ Chatwoot in particular is pinned because the connection was checked against v4.1
 
 `destroy` deletes on `y` or `yes`, in any case; any other answer deletes nothing and says so.
 After `destroy`, delete `deploy/demo/.local/` too, then remove the DNS records and the instance.
-Revoke the Gemini key if it was made for the demo.
+Revoke the model's key if it was made for the demo.
 
 ## Running it locally
 
@@ -295,38 +308,51 @@ It needs Docker with the compose plugin, and Python 3 for the generated secrets.
 Browsers resolve every `*.localhost` name to this machine.
 Do not create `deploy/demo/.env` for a local run: with that file the bundle runs as a server, on ports 80 and 443 with certificates from Let's Encrypt for `DEMO_DOMAIN`.
 
-### With Gemini
+### With Gemini through OpenRouter
 
-To have the shop answered by Gemini rather than the stand-in, give `up` the key in its environment.
-Keep the key in a file outside the repository, readable only by you, with the line `GEMINI_API_KEY=...`:
+To have the shop answered by Gemini rather than the stand-in, give `up` an OpenRouter key in its environment.
+Keep the key in a file outside the repository, readable only by you, with the line `OPENROUTER_API_KEY=...`:
 
 ```sh
 mkdir -p ~/.config/inbox-core
-install -m 600 /dev/null ~/.config/inbox-core/eval.env   # then add GEMINI_API_KEY=... with an editor
-(set -a && . ~/.config/inbox-core/eval.env && set +a && DEMO_MODEL=gemini ./deploy/demo/demo.sh up)
+install -m 600 /dev/null ~/.config/inbox-core/eval.env   # then add OPENROUTER_API_KEY=... with an editor
+(set -a && . ~/.config/inbox-core/eval.env && set +a && DEMO_MODEL=openrouter ./deploy/demo/demo.sh up)
 ```
 
 The parentheses keep the key in that one command's environment.
 `demo.sh` hands it to the gateway container through compose's environment; it is not written into `deploy/demo/.local/`, the repository or any log.
-Run `up` the same way every time: `DEMO_MODEL=gemini` without the key refuses to start, and a plain `up` switches the bundle back to the stand-in.
+Run `up` the same way every time: `DEMO_MODEL=openrouter` without the key refuses to start, and a plain `up` switches the bundle back to the stand-in.
 
-The key must be able to call `DEMO_GEMINI_MODEL` (`gemini/gemini-3.5-flash-lite` by default) within its project's quota or billing.
-If it cannot (no quota left, or billing that is out of credit), Gemini refuses the call, inbox-core fails closed, and every visitor gets the shop's holding message and is handed to a person; `demo.sh smoke` then fails its last check, "the audit record keeps the answer's sources".
+The model is `DEMO_OPENROUTER_MODEL`, by default `openrouter/google/gemini-3.5-flash-lite`, paid from the OpenRouter account's credit (0.30 and 2.50 US dollars per million input and output tokens; a visitor message is one or two calls, the triage call and then the answer, so a fraction of a cent).
+The gateway's daily cap, `DEMO_DAILY_BUDGET_USD`, counts it at a higher price than that, so the real spend stays below the cap.
+`demo.sh` accepts any free model (`openrouter/<slug>:free`), but of the paid ones only those it lists, so a mistyped or unreviewed slug cannot run up a bill: today the list is Gemini 3.5 Flash-Lite alone.
+To add one, score it as in [Before you start](#before-you-start-prove-the-real-model), add it to the list in `demo.sh`, and check that the prices in `deploy/demo/litellm/config.yaml` are at or above its own.
+
+If OpenRouter refuses the call (the account is out of credit, or the key's limit is reached), inbox-core fails closed, and every visitor gets the shop's holding message and is handed to a person; `demo.sh smoke` then fails its last check, "the audit record keeps the answer's sources".
 The gateway's log says why (`./deploy/demo/demo.sh logs`, look for `litellm` lines with `402` or `429`).
 
 Then run `./deploy/demo/demo.sh smoke` and open http://demo.localhost:3930.
 
-### With a free OpenRouter model
+### With Gemini from Google
 
-Gemini is the demo's model.
-To try the real-model path on your own machine at no cost, the gateway can also call a free model on OpenRouter, with `OPENROUTER_API_KEY=...` in the same file:
+The gateway can also call Gemini straight from Google, with `GEMINI_API_KEY=...` in the same file:
 
 ```sh
-(set -a && . ~/.config/inbox-core/eval.env && set +a && DEMO_MODEL=openrouter ./deploy/demo/demo.sh up)
+(set -a && . ~/.config/inbox-core/eval.env && set +a && DEMO_MODEL=gemini ./deploy/demo/demo.sh up)
 ```
 
-The model is `DEMO_OPENROUTER_MODEL`, by default `openrouter/nvidia/nemotron-3.5-super-vl:free`; `demo.sh` refuses any slug that does not end in `:free`, so this route cannot reach a paid model.
-The key is handled like Gemini's: it stays in the command's environment and is never written into `.local/`.
+The key is handled like OpenRouter's, and must be able to call `DEMO_GEMINI_MODEL` (`gemini/gemini-3.5-flash-lite` by default) within its project's quota or billing; if it cannot, the demo fails closed in the same way.
+
+### With a free OpenRouter model
+
+To try the real-model path at no cost, name a free model, with the same OpenRouter key:
+
+```sh
+(set -a && . ~/.config/inbox-core/eval.env && set +a && \
+  DEMO_MODEL=openrouter DEMO_OPENROUTER_MODEL=openrouter/nvidia/nemotron-3.5-super-vl:free ./deploy/demo/demo.sh up)
+```
+
+Free models are not what the demo runs on: on 25 of the shop's golden cases (2026-12-03), the default free one before this, Nemotron (`openrouter/nvidia/nemotron-3.5-super-vl:free`), answered the custom-quote case (`price-custom-quote`) itself in three runs out of three, where it must go to a person, while Gemini Flash-Lite sent every must-go-to-a-person case to a person in both of its runs.
 Free models allow about 50 requests a day per key on an OpenRouter account without credits, and each visitor message takes one or two (the triage call, then the answer).
 Once that allowance is spent, OpenRouter answers 429, and the assistant hands every message to a person, with the holding message, until the allowance resets the next day; the gateway's log says `free-models-per-day`.
 
@@ -355,7 +381,7 @@ uv run pytest -m demo_e2e tests/demo_e2e
 
 A bundle brought up under another `DEMO_PROJECT` is found by the suite from `.local/bundle.env`; export the same `DEMO_PROJECT` and binds when running it, because the reset and smoke tests call `demo.sh` again.
 It is marked `demo_e2e`, which the default run deselects, and skips itself if the bundle is not up; CI runs it on every push.
-Run it on the stand-in: its spend-cap test restarts the gateway with `docker compose` alone, which does not carry the Gemini key.
+Run it on the stand-in: its spend-cap test restarts the gateway with `docker compose` alone, which does not carry the model's key.
 It posts more than one visitor would from one address, so it runs with raised rate limits and checks that the raised limit holds.
 Everything a visitor or the owner does goes through the proxy.
 It covers: a listed price answered with its page, and a discount and a haggle passed to a person; a hand-off and a held draft assigned to the owner by Chatwoot's rule, each with an assignment notification, and an answered question assigned to nobody; the inbox's business hours, the out-of-office message once a day while closed (with the assistant still answering) and none while open; a grounded answer reached through the gateway, ending with its public link and with no source id or title shown to the visitor, and its sources in a private note and the audit record; the smoke test itself; off-topic questions, a booking and a prompt-injection refund demand passed to a person with the holding message; repair advice held with its link line, then sent edited from the tab, and another discarded; what is stored on a contact; uploads refused; which routes are public; the widget's embedding policy; sign-up closed; the reset deleting old conversations and contacts and keeping recent ones; the spend cap failing closed once spent; no visitor text in any container's log; and the rate limit.
@@ -368,6 +394,6 @@ It is not accurate; it classifies the shop's golden set correctly, which the uni
 
 ## Open questions
 
-- **Prices on the real model.** The stand-in classifies the price cases in the golden set correctly; whether Gemini tells a plain price question from a discount or a custom quote as reliably is unmeasured until the triage runner is pointed at it.
+- **Prices on the real model.** The stand-in classifies the price cases in the golden set correctly. Gemini Flash-Lite, through OpenRouter, sent every discount, haggle and custom-quote case to a person in two runs over 25 of the golden cases (2026-12-03); the full golden set has not been scored on it yet.
 - **The "what it decided" panel and a bot check** from the plan's phase 3 are not built. The panel needs a way to tie the widget's conversation to its audit records without exposing other visitors' decisions; a bot check (such as Turnstile) needs a site key and cannot stop a script calling the widget's API directly.
 - **Notifications outside Chatwoot.** The core's Apprise notifier (`[notifications]`, see [design.md](design.md)) is not turned on in the demo, because the demo has nowhere real to send to; Chatwoot's own notifications cover the owner.

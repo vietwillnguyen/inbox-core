@@ -1,5 +1,5 @@
 # Copy to terraform.tfvars (gitignored) and fill in. No secret belongs here:
-# the Gemini key goes into Parameter Store, and the Cloudflare API token is
+# the model's key goes into Parameter Store, and the Cloudflare API token is
 # exported as CLOUDFLARE_API_TOKEN at apply time only (docs/aws.md).
 
 # Required.
@@ -23,6 +23,6 @@ cloudflare_zone_id    = "0123456789abcdef0123456789abcdef"
 # demo_domain         = "demo.vnlabs.dev"
 # demo_chat_host      = "demo-chat.vnlabs.dev"
 # demo_bot_host       = "demo-bot.vnlabs.dev"
-# demo_model          = "gemini"
+# demo_model          = "openrouter"   # or "gemini", with GEMINI_API_KEY in secret_parameters
 # demo_daily_budget_usd = "1.00"
 # tag_pattern         = "demo-v*"

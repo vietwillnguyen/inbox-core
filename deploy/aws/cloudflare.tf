@@ -4,7 +4,7 @@
 #
 # The tunnel's token is then read by Terraform and written to Parameter Store,
 # so it is in the Terraform state (encrypted, private, versioned bucket), and
-# the only secret you put into Parameter Store by hand is the Gemini key. With
+# the only secret you put into Parameter Store by hand is the model's key. With
 # manage_cloudflare = false nothing secret is in the state: you make the tunnel
 # in the dashboard and put its token in Parameter Store yourself (docs/aws.md).
 

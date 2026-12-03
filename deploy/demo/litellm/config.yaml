@@ -5,11 +5,13 @@
 # Three model groups, chosen by DEMO_MODEL in the bundle's .env:
 #   stand-in    the default. A deterministic stand-in served by
 #               standin_provider.py: no key, no network, not a model.
-#   gemini      Gemini Flash-Lite with GEMINI_API_KEY. The only change needed to
-#               switch the demo to the real model is DEMO_MODEL=gemini.
-#   openrouter  a free OpenRouter model (DEMO_OPENROUTER_MODEL, which demo.sh
-#               accepts only with a :free slug) with OPENROUTER_API_KEY, for
-#               trying the real-model path on your own machine at no cost.
+#   openrouter  the recommended real model: Gemini Flash-Lite through
+#               OpenRouter (DEMO_OPENROUTER_MODEL, by default
+#               openrouter/google/gemini-3.5-flash-lite) with OPENROUTER_API_KEY,
+#               paid from the OpenRouter account's credit. demo.sh accepts any
+#               free (:free) slug and, of the paid ones, only those it lists.
+#   gemini      Gemini Flash-Lite straight from Google with GEMINI_API_KEY,
+#               paid from that key's Google billing.
 #
 # The spend cap is LiteLLM's deployment budget: max_budget US dollars per
 # budget_duration, counted in Redis so a restart does not reset it. Once it is
@@ -20,8 +22,11 @@
 #
 # The prices below are set explicitly rather than read from LiteLLM's model
 # map, so the cap counts even for a model the bundled map does not know, and
-# they are deliberately pessimistic: check them against Google's current price
-# list and lower them only on purpose. The stand-in is given the same prices,
+# they are deliberately pessimistic: check them against Google's and
+# OpenRouter's current price lists (Gemini 3.5 Flash-Lite on OpenRouter is
+# 0.30 and 2.50 US dollars per million input and output tokens) and lower them
+# only on purpose. A paid model added to demo.sh's list needs prices here at or
+# above its own. The stand-in is given the same prices,
 # so the cap is tested the way it runs.
 
 model_list:
@@ -50,9 +55,11 @@ model_list:
       model: os.environ/DEMO_OPENROUTER_MODEL
       api_key: os.environ/OPENROUTER_API_KEY
       timeout: 20
-      # OpenRouter's limit for free models is 20 requests a minute.
+      # OpenRouter's limit for free models is 20 requests a minute; the same
+      # bound keeps a paid model's burst small.
       rpm: 20
-      # Free, but priced like the paid model so the cap runs the same way.
+      # At or above Gemini Flash-Lite's OpenRouter price; a free model is
+      # counted the same way, so the cap runs as it does on the paid one.
       input_cost_per_token: 0.0000005
       output_cost_per_token: 0.000004
       max_budget: os.environ/DEMO_DAILY_BUDGET_USD

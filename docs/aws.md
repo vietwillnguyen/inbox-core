@@ -42,7 +42,7 @@ flowchart TB
     end
 
     subgraph aws["AWS project vnlabs, ap-southeast-2"]
-        ssm[("Parameter Store, SecureString<br/>Gemini key, tunnel token")]
+        ssm[("Parameter Store, SecureString<br/>OpenRouter key, tunnel token")]
         budget["Budget<br/>50 USD a month"]
         subgraph vpc["VPC, one public subnet"]
             sg["Security group<br/>no inbound rule<br/>outbound only to 80, 443, 7844"]
@@ -59,11 +59,11 @@ flowchart TB
         end
     end
 
-    gemini["Gemini API<br/>paid-tier key"]
+    openrouter["OpenRouter<br/>Gemini 3.5 Flash-Lite,<br/>paid from the account's credit"]
 
     visitor -- https --> dns --> tunnel
     cloudflared -- "connects out, port 7844" --> tunnel
-    cloudflared --> traefik --> apps --> litellm -- https --> gemini
+    cloudflared --> traefik --> apps --> litellm -- https --> openrouter
 
     owner -- "git push a demo-v* tag" --> repo
     agent -- "fetch tags" --> repo
@@ -99,7 +99,7 @@ The budget is 50 USD (`budget_limit_usd`), so the 80% alert (40 USD) means somet
   An idle demo stays far below the baseline; the first boot's image build is slower for it.
   `cpu_credits = "unlimited"` removes the throttle, and bills a load held above the baseline.
 - A one-year Savings Plan or a smaller instance lowers the instance line; `t4g.small` (2 GB) is too small for the bundle.
-- The Gemini spend is not on the AWS bill: it is on the Gemini key's billing account, and capped by `DEMO_DAILY_BUDGET_USD` (1 USD a day by default, so at most about 30 USD a month).
+- The model spend is not on the AWS bill: it is on the OpenRouter account's credit (or, with `demo_model = "gemini"`, the Gemini key's billing account), and capped by `DEMO_DAILY_BUDGET_USD` (1 USD a day by default, so at most about 30 USD a month).
 - The budget alerts; it stops nothing.
   If a mail arrives you did not expect, stop the instance ([Teardown](#teardown)).
 - The budget covers the whole AWS account, not only these resources.
@@ -155,7 +155,7 @@ read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN    # paste, then En
 
 Terraform then creates the tunnel, the three hostnames and the records, reads the tunnel's token and writes it to Parameter Store itself.
 The trade-off: the tunnel token is then in Terraform's state, which is in the encrypted, private, versioned state bucket.
-In return, the only secret you put into Parameter Store by hand is the Gemini key.
+In return, the only secret you put into Parameter Store by hand is the model's key.
 `unset CLOUDFLARE_API_TOKEN` when you are done.
 
 **In the dashboard** (`manage_cloudflare = false`; nothing Cloudflare-side in Terraform, and no Cloudflare secret in the state):
@@ -174,26 +174,43 @@ Cloudflare adds the DNS records itself.
 The chat and bot names are one level below the zone on purpose: Cloudflare's free certificate covers `*.vnlabs.dev` but not `*.demo.vnlabs.dev`.
 Terraform makes the same three hostnames, for the same reason.
 
-### 5. A paid-tier Gemini key
+### 5. The model's key
 
-The demo runs on a paid-tier Gemini API key: an API key from [Google AI Studio](https://aistudio.google.com/) on a project with billing turned on.
-The free tier is not enough for a public demo: it allows `gemini-3.5-flash-lite` (the demo's model) 15 requests a minute and `gemini-3.5-flash` (the evaluation judge) 20 a day, and Google may use free-tier prompts to improve its products.
-In AI Studio, also put a budget alert on the key's billing account, as a second line behind `DEMO_DAILY_BUDGET_USD`.
-Before you go public with Gemini, score it on the shop's golden set ([demo.md](demo.md#before-you-start-prove-the-real-model)).
+The demo runs on Gemini 3.5 Flash-Lite through OpenRouter (`demo_model = "openrouter"`, the default): an API key from [OpenRouter](https://openrouter.ai/) on an account with credit.
+On OpenRouter, also put a credit limit on the key, as a second line behind `DEMO_DAILY_BUDGET_USD`.
+OpenRouter's free models are not used: they allow about 50 requests a day without credit, and the free model tried missed a must-go-to-a-person case ([demo.md](demo.md#with-a-free-openrouter-model)).
 
-### 6. The Gemini key in Parameter Store
+To call Gemini straight from Google instead, set `demo_model = "gemini"` and name its key in `secret_parameters`:
 
-The instance reads two SecureString parameters (names from the `secret_parameters` variable): the Gemini key and the tunnel token.
-With `manage_cloudflare = true` Terraform writes the tunnel token, so the Gemini key is the only one you create (the `parameters_to_create` output, shown by `terraform plan`, lists what is left to you).
+```hcl
+demo_model = "gemini"
+secret_parameters = {
+  GEMINI_API_KEY    = "gemini-api-key"
+  DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token"
+}
+```
+
+That key must be a paid-tier one: an API key from [Google AI Studio](https://aistudio.google.com/) on a project with billing turned on, with a budget alert on its billing account.
+Google's free tier is not enough for a public demo: it allows `gemini-3.5-flash-lite` 15 requests a minute and `gemini-3.5-flash` (the evaluation judge) 20 a day, and Google may use free-tier prompts to improve its products.
+`terraform plan` refuses a `demo_model` whose key is not in `secret_parameters`.
+
+Before you go public with a model, score it on the shop's golden set ([demo.md](demo.md#before-you-start-prove-the-real-model)).
+
+### 6. The model's key in Parameter Store
+
+The instance reads two SecureString parameters (names from the `secret_parameters` variable): the model's key and the tunnel token.
+With `manage_cloudflare = true` Terraform writes the tunnel token, so the model's key is the only one you create (the `parameters_to_create` output, shown by `terraform plan`, lists what is left to you).
 Create it before `terraform apply`; if it is missing when the instance boots, the first deploy waits and retries every five minutes.
 Type the value at a prompt so it stays out of your shell history:
 
 ```sh
-read -rsp 'Gemini API key: ' value && echo
-aws ssm put-parameter --region ap-southeast-2 --name /inbox-core/demo/gemini-api-key \
+read -rsp 'OpenRouter API key: ' value && echo
+aws ssm put-parameter --region ap-southeast-2 --name /inbox-core/demo/openrouter-api-key \
   --type SecureString --value "$value" --overwrite
 unset value
 ```
+
+With `demo_model = "gemini"`, put the Gemini key at `/inbox-core/demo/gemini-api-key` the same way.
 
 With the dashboard tunnel (`manage_cloudflare = false`), put its token in the same way:
 
@@ -204,7 +221,7 @@ aws ssm put-parameter --region ap-southeast-2 --name /inbox-core/demo/cloudflare
 unset value
 ```
 
-Why the Gemini key is not in Terraform: a parameter whose value Terraform manages is read back into the state on every refresh, even with `ignore_changes`.
+Why the model's key is not in Terraform: a parameter whose value Terraform manages is read back into the state on every refresh, even with `ignore_changes`.
 Here Terraform only knows the parameter's name, to scope the instance role; the value goes from your prompt to Parameter Store, and from there to the instance.
 It is never in git, in the user data or in the state.
 The tunnel token is the one exception: Terraform reads it from Cloudflare, so it is in the state, and writes it to Parameter Store as a write-only value.
@@ -322,7 +339,9 @@ Without `pause`, the next timer run would move forward to the newest tag again.
 
 ### Settings and secrets
 
-- A new Gemini key: put it into Parameter Store as above, then `sudo inbox-core-deploy redeploy` on the instance (the secrets are read again before every deploy).
+- A new model key: put it into Parameter Store as above, then `sudo inbox-core-deploy redeploy` on the instance (the secrets are read again before every deploy).
+- Another model (`demo_model`, and its key in `secret_parameters`): create the new key's parameter first, then `terraform apply`, which replaces the instance as for any bundle setting below.
+  An instance made before the default became `openrouter` moves from Gemini-direct to OpenRouter this way; afterwards the old `/inbox-core/demo/gemini-api-key` parameter is unused and can be deleted.
 - A new tunnel token: with `manage_cloudflare = true`, `terraform apply -replace='cloudflare_zero_trust_tunnel_cloudflared.demo[0]'` makes a new tunnel, points the records at it and writes its token to Parameter Store (the parameter is replaced with the tunnel); then `sudo inbox-core-deploy redeploy`.
   With the dashboard tunnel, put the new token into Parameter Store as above, then redeploy.
 - A bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
@@ -376,11 +395,11 @@ DEMO_DOMAIN=staging-demo.vnlabs.dev
 DEMO_CHAT_HOST=staging-chat.vnlabs.dev
 DEMO_BOT_HOST=staging-bot.vnlabs.dev
 DEMO_TUNNEL=on
-DEMO_MODEL=gemini
+DEMO_MODEL=openrouter
 DEMO_DAILY_BUDGET_USD=0.50
 EOF
 sudo install -m 600 /dev/null /etc/inbox-core/secrets.env
-sudoedit /etc/inbox-core/secrets.env     # GEMINI_API_KEY=... and DEMO_TUNNEL_TOKEN=...
+sudoedit /etc/inbox-core/secrets.env     # OPENROUTER_API_KEY=... and DEMO_TUNNEL_TOKEN=...
 sudo /opt/inbox-core/deploy/gitops/bootstrap.sh --checkout /opt/inbox-core \
   --settings /etc/inbox-core/demo.settings --secrets-file /etc/inbox-core/secrets.env \
   --tag-pattern 'staging-v*' --swap-size 0 --auto-reboot off
@@ -400,11 +419,12 @@ cd deploy/aws
 read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
 terraform destroy          # the instance, network, role, budget, the tunnel, its records and the tunnel-token parameter
 unset CLOUDFLARE_API_TOKEN
-aws ssm delete-parameters --region ap-southeast-2 --names /inbox-core/demo/gemini-api-key
+aws ssm delete-parameters --region ap-southeast-2 --names /inbox-core/demo/openrouter-api-key
 ```
 
 With the dashboard tunnel, also delete `/inbox-core/demo/cloudflare-tunnel-token` the same way and the tunnel in the Cloudflare dashboard.
-Revoke the Gemini key if it was made for the demo, and the Cloudflare API token once nothing else needs it.
+Delete `/inbox-core/demo/gemini-api-key` the same way if you made it.
+Revoke the model's key if it was made for the demo, and the Cloudflare API token once nothing else needs it.
 The state bucket stays (`prevent_destroy`); to remove it too, delete every object version in it, take `prevent_destroy` out of `deploy/aws/state-bucket/main.tf` and run `terraform destroy` there.
 
 ## Checks
@@ -413,7 +433,8 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
 
 - `terraform fmt`, `validate`, `tflint` (with the AWS rules) and `terraform test` with mock providers, for both configurations.
   The tests assert that the security group has no inbound rule, IMDSv2 is required, the root volume is encrypted, the role reads only the named parameters, the budget exists, the user data carries no secret, and the region and instance type follow their variables.
-  With `manage_cloudflare`, they assert that the token Terraform writes is the parameter the role may read and the instance fetches, under any prefix and name, and that the Gemini key is then the only parameter left to create by hand.
+  With `manage_cloudflare`, they assert that the token Terraform writes is the parameter the role may read and the instance fetches, under any prefix and name, and that the model's key is then the only parameter left to create by hand.
+  They also assert that the instance fetches the key its `demo_model` needs, and that `plan` refuses a model whose key is not named.
 - `checkov` over `deploy/aws`; each skipped check carries its reason next to the resource.
 - `shellcheck` on every script.
 - `deploy/tests/agent_test.sh`: the agent against a local git remote, in an Ubuntu container: a new tag is deployed, a failing one rolled back, nothing happens without a new tag, and the secrets step fails closed.

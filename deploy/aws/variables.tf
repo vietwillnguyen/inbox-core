@@ -165,13 +165,22 @@ variable "demo_bot_host" {
 }
 
 variable "demo_model" {
-  description = "The bundle's model: gemini, or stand-in (no key, not a model)."
+  description = "The bundle's model: openrouter (Gemini Flash-Lite through OpenRouter, with OPENROUTER_API_KEY), gemini (straight from Google, with GEMINI_API_KEY), or stand-in (no key, not a model)."
   type        = string
-  default     = "gemini"
+  default     = "openrouter"
 
   validation {
-    condition     = contains(["gemini", "stand-in"], var.demo_model)
-    error_message = "demo_model must be gemini or stand-in."
+    condition     = contains(["openrouter", "gemini", "stand-in"], var.demo_model)
+    error_message = "demo_model must be openrouter, gemini or stand-in."
+  }
+
+  # demo.sh refuses to start a real model without its key, so the instance must fetch it.
+  validation {
+    condition = (
+      (var.demo_model != "openrouter" || contains(keys(var.secret_parameters), "OPENROUTER_API_KEY")) &&
+      (var.demo_model != "gemini" || contains(keys(var.secret_parameters), "GEMINI_API_KEY"))
+    )
+    error_message = "secret_parameters must name the model's key: OPENROUTER_API_KEY for openrouter, GEMINI_API_KEY for gemini."
   }
 }
 
@@ -224,11 +233,11 @@ variable "parameter_prefix" {
 }
 
 variable "secret_parameters" {
-  description = "The bundle's secrets: environment variable name => parameter name under parameter_prefix. Create each one as a SecureString yourself (docs/aws.md), except DEMO_TUNNEL_TOKEN with manage_cloudflare, which Terraform writes."
+  description = "The bundle's secrets: environment variable name => parameter name under parameter_prefix. Create each one as a SecureString yourself (docs/aws.md), except DEMO_TUNNEL_TOKEN with manage_cloudflare, which Terraform writes. Name the model's key: OPENROUTER_API_KEY with demo_model openrouter, GEMINI_API_KEY with gemini."
   type        = map(string)
   default = {
-    GEMINI_API_KEY    = "gemini-api-key"
-    DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token"
+    OPENROUTER_API_KEY = "openrouter-api-key"
+    DEMO_TUNNEL_TOKEN  = "cloudflare-tunnel-token"
   }
 
   validation {
