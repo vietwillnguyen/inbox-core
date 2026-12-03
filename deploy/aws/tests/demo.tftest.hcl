@@ -10,7 +10,7 @@ mock_provider "aws" {
     defaults = { partition = "aws" }
   }
   mock_data "aws_ec2_instance_type_offerings" {
-    defaults = { locations = ["us-east-1c", "us-east-1a", "us-east-1b"] }
+    defaults = { locations = ["ap-southeast-2c", "ap-southeast-2a", "ap-southeast-2b"] }
   }
   mock_data "aws_ssm_parameter" {
     defaults = { insecure_value = "ami-0123456789abcdef0", value = "ami-0123456789abcdef0" }
@@ -78,7 +78,7 @@ run "defaults" {
     error_message = "the image is Canonical's Ubuntu 24.04 for arm64"
   }
   assert {
-    condition     = aws_subnet.demo.availability_zone == "us-east-1a"
+    condition     = aws_subnet.demo.availability_zone == "ap-southeast-2a"
     error_message = "the first zone (in name order) that offers the instance type"
   }
 
@@ -93,8 +93,8 @@ run "defaults" {
       Effect = "Allow"
       Action = ["ssm:GetParameter", "ssm:GetParameters"]
       Resource = [
-        "arn:aws:ssm:us-east-1:123456789012:parameter/inbox-core/demo/cloudflare-tunnel-token",
-        "arn:aws:ssm:us-east-1:123456789012:parameter/inbox-core/demo/gemini-api-key",
+        "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/cloudflare-tunnel-token",
+        "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/gemini-api-key",
       ]
     }
     error_message = "the role may read exactly the two named parameters"
@@ -124,7 +124,7 @@ run "defaults" {
   assert {
     condition = alltrue([for needle in [
       "DEMO_DOMAIN=demo.vnlabs.dev", "DEMO_CHAT_HOST=demo-chat.vnlabs.dev", "DEMO_TUNNEL=on", "refs/tags/demo-v0.1.0",
-      "GEMINI_API_KEY=/inbox-core/demo/gemini-api-key", "AWS_REGION=us-east-1", "--secrets-command",
+      "GEMINI_API_KEY=/inbox-core/demo/gemini-api-key", "AWS_REGION=ap-southeast-2", "--secrets-command",
     ] : strcontains(aws_instance.demo.user_data, needle)])
     error_message = "the user data pins the initial tag, writes the settings and names the parameters"
   }
@@ -139,18 +139,31 @@ run "defaults" {
 
   # --- the cost guard ------------------------------------------------------------
   assert {
-    condition     = aws_budgets_budget.monthly.limit_amount == "40.00" && aws_budgets_budget.monthly.time_unit == "MONTHLY" && aws_budgets_budget.monthly.limit_unit == "USD"
-    error_message = "a 40 USD monthly budget"
+    condition     = aws_budgets_budget.monthly.limit_amount == "50.00" && aws_budgets_budget.monthly.time_unit == "MONTHLY" && aws_budgets_budget.monthly.limit_unit == "USD"
+    error_message = "a 50 USD monthly budget"
   }
   assert {
     condition     = length(aws_budgets_budget.monthly.notification) == 3 && alltrue([for n in aws_budgets_budget.monthly.notification : n.subscriber_email_addresses == toset(["alerts@example.com"])])
     error_message = "three alerts, all to the configured address"
   }
 
+  # --- the region -------------------------------------------------------------------
+  assert {
+    condition     = output.region == "ap-southeast-2"
+    error_message = "everything regional is in ap-southeast-2 by default, the only region the account allows"
+  }
+
   # --- Cloudflare is off unless asked for -----------------------------------------
   assert {
     condition     = length(cloudflare_zero_trust_tunnel_cloudflared.demo) == 0 && length(cloudflare_dns_record.demo) == 0 && length(aws_ssm_parameter.tunnel_token) == 0
     error_message = "nothing is created in Cloudflare, and no parameter value is written, by default"
+  }
+  assert {
+    condition = output.parameters_to_create == {
+      DEMO_TUNNEL_TOKEN = "/inbox-core/demo/cloudflare-tunnel-token"
+      GEMINI_API_KEY    = "/inbox-core/demo/gemini-api-key"
+    }
+    error_message = "without manage_cloudflare, both secrets are created by hand"
   }
 }
 
@@ -214,6 +227,57 @@ run "cloudflare_managed" {
   assert {
     condition     = aws_ssm_parameter.tunnel_token[0].name == "/inbox-core/demo/cloudflare-tunnel-token" && aws_ssm_parameter.tunnel_token[0].type == "SecureString"
     error_message = "the tunnel's token goes to the parameter the instance reads"
+  }
+  assert {
+    condition     = contains(jsondecode(aws_iam_role_policy.read_secrets.policy).Statement[0].Resource, "arn:aws:ssm:ap-southeast-2:123456789012:parameter${aws_ssm_parameter.tunnel_token[0].name}")
+    error_message = "the instance role may read the parameter Terraform writes"
+  }
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "DEMO_TUNNEL_TOKEN=${aws_ssm_parameter.tunnel_token[0].name}")
+    error_message = "the instance fetches the token from the parameter Terraform writes"
+  }
+  assert {
+    condition     = output.parameters_to_create == { GEMINI_API_KEY = "/inbox-core/demo/gemini-api-key" }
+    error_message = "with manage_cloudflare, the Gemini key is the only secret created by hand"
+  }
+  assert {
+    condition     = output.tunnel_id == "00000000-0000-4000-8000-000000000000"
+    error_message = "the tunnel's ID is an output"
+  }
+}
+
+run "cloudflare_managed_follows_the_parameter_names" {
+  command = apply
+
+  variables {
+    manage_cloudflare     = true
+    cloudflare_account_id = "0123456789abcdef0123456789abcdef"
+    cloudflare_zone_id    = "fedcba9876543210fedcba9876543210"
+    parameter_prefix      = "/demo/sydney"
+    secret_parameters = {
+      GEMINI_API_KEY    = "gemini"
+      DEMO_TUNNEL_TOKEN = "tunnel"
+    }
+  }
+
+  assert {
+    condition     = aws_ssm_parameter.tunnel_token[0].name == "/demo/sydney/tunnel"
+    error_message = "Terraform writes the token under the configured prefix and name"
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.read_secrets.policy).Statement[0].Resource == [
+      "arn:aws:ssm:ap-southeast-2:123456789012:parameter/demo/sydney/gemini",
+      "arn:aws:ssm:ap-southeast-2:123456789012:parameter/demo/sydney/tunnel",
+    ]
+    error_message = "the role reads exactly the renamed parameters"
+  }
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "DEMO_TUNNEL_TOKEN=/demo/sydney/tunnel") && strcontains(aws_instance.demo.user_data, "GEMINI_API_KEY=/demo/sydney/gemini")
+    error_message = "the instance reads the renamed parameters"
+  }
+  assert {
+    condition     = output.parameters_to_create == { GEMINI_API_KEY = "/demo/sydney/gemini" }
+    error_message = "only the Gemini key is left to create by hand"
   }
 }
 

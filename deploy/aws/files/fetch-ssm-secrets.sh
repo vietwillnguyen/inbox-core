@@ -7,7 +7,7 @@
 # Configuration: /etc/inbox-core/ssm-secrets.conf (written by the instance's
 # user data; INBOX_CORE_SSM_SECRETS_CONF overrides), a shell file with
 #
-#   AWS_REGION=us-east-1
+#   AWS_REGION=ap-southeast-2
 #   SECRET_PARAMETERS="GEMINI_API_KEY=/inbox-core/demo/gemini-api-key DEMO_TUNNEL_TOKEN=/inbox-core/demo/cloudflare-tunnel-token"
 #
 # It fails, printing nothing, if any parameter is missing or empty, so a deploy

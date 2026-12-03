@@ -19,8 +19,14 @@ output "hostnames" {
 }
 
 output "secret_parameters" {
-  description = "The SecureString parameters the instance reads; create the ones Terraform does not."
+  description = "The SecureString parameters the instance reads."
   value       = { for key, name in var.secret_parameters : key => "${var.parameter_prefix}/${name}" }
+}
+
+output "parameters_to_create" {
+  description = "The SecureString parameters you create by hand: all of secret_parameters except the tunnel token when Terraform writes it (manage_cloudflare)."
+  value = { for key, name in var.secret_parameters : key => "${var.parameter_prefix}/${name}"
+  if !(var.manage_cloudflare && key == "DEMO_TUNNEL_TOKEN") }
 }
 
 output "tunnel_id" {

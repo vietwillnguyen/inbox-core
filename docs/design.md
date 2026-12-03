@@ -469,14 +469,15 @@ The runners take their model-backed parts as arguments, so they are tested in CI
 ## Deployment
 
 How the public demo is hosted, and why.
-The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this section records the decisions behind them (made 2026-11-25 and 2026-11-26).
+The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this section records the decisions behind them (made 2026-11-25 and 2026-11-26, revised 2026-11-30 to 2026-12-02 for the owner's account).
 
 ### Where it runs
 
-- **Public demo: AWS, `us-east-1`, one `t4g.medium` (4 GB, ARM).**
+- **Public demo: AWS, `ap-southeast-2` (Sydney), one `t4g.medium` (4 GB, ARM).**
   The bundle measured about 2 GB, so the 1 GB free instances are too small.
   AWS was chosen over the Oracle free tier, whose accounts proved hard to get access to, and over cheaper European hosts, because AWS is what clients ask for.
-  The region is a variable and can move later.
+  The account is an AWS "new experience" project that allows regional resources only in `ap-southeast-2`, so the region is fixed by the account; it stays a variable in the code.
+  The CLI and Terraform sign in with `aws login` (profile `vnlabs`); there is no IAM Identity Center.
 - **Staging: a small machine at home**, running the same bootstrap and deploy agent.
   Nothing in `deploy/gitops` is AWS-specific; the AWS parts are the Terraform in `deploy/aws` and one secrets step.
 - **Static sites stay where they are.** Marketing pages and static apps are served free by a pages host; only things that need a running server go on the instance.
@@ -500,7 +501,8 @@ The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this 
 
 - The model key and the tunnel token are **SecureString parameters in Parameter Store**, read at boot by an instance role that may read only those parameters (with an explicit deny on every other one).
 - Terraform refers to the parameters by name and never manages their values, so no secret reaches Terraform state.
-  The one exception is the optional mode where Terraform also creates the tunnel.
+  The one exception is the tunnel token: the owner chose to have Terraform create the tunnel, hostnames and DNS records (`manage_cloudflare = true`) so they are reviewed in a plan, which puts the token in the encrypted state bucket.
+  The Cloudflare API token is supplied only in the environment at apply time; the Gemini key is the only secret put into Parameter Store by hand.
 - IMDSv2 is required with a hop limit of 1, so containers cannot reach the instance's credentials.
 
 ### Releases: pull-based GitOps
@@ -512,13 +514,14 @@ The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this 
 
 ### Cost
 
-- About 31 USD a month on demand (instance, disk, public IPv4), to be checked with the AWS Pricing Calculator.
-- A budget emails at 80% and 100% of 40 USD and at the forecast.
+- About 37.50 USD a month on demand in Sydney (instance, disk, public IPv4), from the AWS Price List on 2026-12-02.
+- A budget emails at 80% and 100% of 50 USD and at the forecast; at 40 USD it would alert every month.
 - CPU credits are `standard`: under heavy load the demo slows down instead of adding to the bill.
 
 ### Models
 
 - The demo uses Gemini Flash-Lite through the LiteLLM gateway, with a daily spend cap that fails closed.
-- On Gemini's free tier, prompts may be used to improve Google's products, which is acceptable for the demo's fictional shop only.
+- The public demo uses a paid-tier key (AI Studio, with billing).
+  The free tier's limits (15 requests a minute for Flash-Lite, 20 a day for Flash) are too low for visitors and the evaluation judge, and on it prompts may be used to improve Google's products.
   Any deployment handling real messages uses a billed project, whose terms exclude that.
 - Other providers, including open models, are a gateway configuration change; they are a fallback, not the default.

@@ -75,6 +75,10 @@ resource "aws_instance" "demo" {
 
   tags = { Name = var.name }
 
+  # With manage_cloudflare, the first deploy reads the tunnel token Terraform
+  # writes, so the instance boots only once the token is in Parameter Store.
+  depends_on = [aws_ssm_parameter.tunnel_token]
+
   lifecycle {
     # A newer Ubuntu image is not a reason to replace the running demo; it gets
     # security updates in place. Replace it on purpose (docs/aws.md).
