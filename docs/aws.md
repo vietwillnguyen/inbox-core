@@ -23,13 +23,60 @@ The budget is not regional: AWS Budgets is a global service whose API endpoint i
 Nothing in `deploy/gitops/` knows about AWS: the only AWS-specific step on the host is `deploy/aws/files/fetch-ssm-secrets.sh`, which reads the secrets from Parameter Store.
 The same agent runs a staging machine at home ([Staging on another machine](#staging-on-another-machine)).
 
-How a request reaches the demo, and how a release reaches the server:
+How a request reaches the demo, how a release reaches the server, and what Terraform manages:
 
-```
-visitor --https--> Cloudflare --tunnel (outbound from the instance)--> cloudflared --> Traefik --> Chatwoot / page / tab
-you --git push tag--> GitHub <--git fetch every 5 min-- deploy agent on the instance --> demo.sh up, demo.sh smoke
+```mermaid
+flowchart TB
+    visitor(["Visitor's browser"])
+    owner(["Owner"])
+    terraform["Terraform on the owner's machine<br/>aws login, Cloudflare API token"]
+    state[("State bucket, S3<br/>versioned, encrypted, never public")]
+
+    subgraph github["GitHub"]
+        repo["inbox-core repository<br/>demo-v* tags: admins only"]
+    end
+
+    subgraph cloudflare["Cloudflare, zone vnlabs.dev"]
+        dns["DNS: demo, demo-chat, demo-bot<br/>proxied CNAMEs to the tunnel"]
+        tunnel["Tunnel inbox-core-demo<br/>https with Cloudflare's certificate"]
+    end
+
+    subgraph aws["AWS project vnlabs, ap-southeast-2"]
+        ssm[("Parameter Store, SecureString<br/>Gemini key, tunnel token")]
+        budget["Budget<br/>50 USD a month"]
+        subgraph vpc["VPC, one public subnet"]
+            sg["Security group<br/>no inbound rule<br/>outbound only to 80, 443, 7844"]
+            subgraph instance["Instance t4g.medium, Ubuntu 24.04"]
+                hardening["No SSH key: Session Manager only<br/>IMDSv2 hop limit 1, encrypted disk<br/>role reads only the two parameters"]
+                agent["Deploy agent<br/>systemd timer, every 5 minutes"]
+                subgraph bundle["Demo bundle, docker compose"]
+                    cloudflared["cloudflared"]
+                    traefik["Traefik<br/>rate limits, loopback only"]
+                    apps["Chatwoot, the page,<br/>inbox-core service"]
+                    litellm["LiteLLM gateway<br/>daily spend cap"]
+                end
+            end
+        end
+    end
+
+    gemini["Gemini API<br/>paid-tier key"]
+
+    visitor -- https --> dns --> tunnel
+    cloudflared -- "connects out, port 7844" --> tunnel
+    cloudflared --> traefik --> apps --> litellm -- https --> gemini
+
+    owner -- "git push a demo-v* tag" --> repo
+    agent -- "fetch tags" --> repo
+    agent -- "read secrets before each deploy" --> ssm
+    agent -- "demo.sh up, then smoke;<br/>roll back on failure" --> bundle
+
+    owner --> terraform
+    terraform -- "state and lock" --> state
+    terraform -- "creates" --> aws
+    terraform -- "creates, and writes<br/>the tunnel token" --> cloudflare
 ```
 
+A visitor's request goes to Cloudflare, down the tunnel that `cloudflared` opened from the instance, and through Traefik to Chatwoot, the page or the draft tab; only the inbox-core service calls the model, through the gateway.
 Nothing connects in to the instance, and GitHub holds no cloud credential.
 
 ## What it costs

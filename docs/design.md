@@ -3,6 +3,68 @@
 This file records the decisions behind the public interface, one section per part of the core.
 It is the place to look before changing a shape that clients depend on.
 
+## How the parts fit
+
+The core is one pipeline that calls protocols, so a client swaps a part without touching the rest.
+Each double-bordered box is a protocol with the implementations the core ships; each dotted arrow is an optional extra that implements one.
+What changes from one client to the next lives in the client's own files, never in the code.
+
+```mermaid
+flowchart TB
+    subgraph client["The client's files"]
+        direction LR
+        config["Configuration, TOML or YAML<br/>organisation, triage table and prices,<br/>templates, delivery, notifications"]
+        knowledge["knowledge.md<br/>entries, keywords, public URLs"]
+    end
+
+    subgraph core["Core: inbox_core, which needs only cryptography"]
+        direction TB
+        pipeline["Pipeline.process<br/>guards, derive_tier, check_prices,<br/>Delivery and its send caps, DraftReview"]
+        subgraph deciding["Protocols for deciding and answering"]
+            direction LR
+            classifier[["TriageClassifier<br/>RetryingClassifier, ShadowingClassifier"]]
+            handler[["Handler<br/>GroundedAnswer, Template, HandOff"]]
+            retriever[["Retriever<br/>InMemoryRetriever"]]
+            generator[["Generator<br/>ExtractiveGenerator"]]
+        end
+        subgraph recording["Protocols for keeping, sending and telling"]
+            direction LR
+            store[["ConversationStore<br/>InMemoryConversationStore"]]
+            sink[["ReplySink"]]
+            actions[["HandOffActions"]]
+            notifier[["Notifier"]]
+            notifications[["NotificationTransport<br/>for Notifications"]]
+            audit[["AuditSink<br/>JSONL, logging, in memory"]]
+        end
+        pipeline --> deciding
+        pipeline --> recording
+        handler --> retriever
+        handler --> generator
+    end
+
+    subgraph extras["Adapters and optional extras"]
+        direction LR
+        litellm["litellm<br/>LiteLLMClassifier, LiteLLMGenerator"]
+        jev["jev<br/>JevClassifier"]
+        sqlalchemy["sqlalchemy<br/>SqlAlchemyConversationStore"]
+        chatwoot["chatwoot<br/>ChatwootReplySink, ChatwootHandOff,<br/>the webhook and draft-tab service"]
+        apprise["notify<br/>AppriseTransport"]
+    end
+
+    config --> pipeline
+    knowledge --> retriever
+
+    litellm -.-> classifier
+    litellm -.-> generator
+    jev -.-> classifier
+    sqlalchemy -.-> store
+    chatwoot -.-> sink
+    chatwoot -.-> actions
+    apprise -.-> notifications
+```
+
+The golden set the evaluations score against is a client file too (see "Evaluation").
+
 ## Message shapes: what is core and what is channel-specific
 
 `IncomingMessage` and `OutboundReply` came from an email-first engine.
@@ -124,7 +186,7 @@ Reasons produced by `escalation_reason` contain only category names from the tab
 - `adapters.litellm.LiteLLMClassifier` makes one JSON-schema call through LiteLLM.
   The default model is Gemini Flash-Lite (`gemini/gemini-3.5-flash-lite`); `model` changes it and `api_base` points it at a LiteLLM gateway.
   Every LiteLLM call (classifier, generator and eval judge) asks for temperature 0, except for a model LiteLLM says rejects the parameter, such as Gemini 3.5 Flash-Lite, which runs at its default temperature and so is less repeatable between eval runs.
-- `adapters.jev.JevClassifier` asks the same four questions through Jev's `system_one`.
+- `adapters.jev.JevClassifier` asks the same questions through Jev's `system_one`: the four, and `asks_listed_price` for a client that answers prices.
   `typesafe_sdk` is imported only by `JevClassifier.from_api_key`, so the extra is optional in practice and not only on paper.
 - `shadow.ShadowingClassifier` runs a decider and a shadow; only the decider's answer is used.
 - `triage.RetryingClassifier` wraps any classifier with a bounded number of attempts and a backoff, and turns every exception, not only `TriageUnavailable`, into `TriageUnavailable` carrying the exception's type name only.
@@ -315,7 +377,49 @@ Errors name the setting, the key id and caller-supplied ids, never key material 
 6. Hand off: the holding message (through the same delivery rules), the notifier, then the pause, then `handled`.
 7. Notify: with `notifications`, a finished hand-off or held draft is announced, best effort (see "Notifications").
 
-Decisions are `duplicate`, `left_for_person`, `dropped`, `skipped`, `answered`, `answer_held`, `handed_off` and `incomplete`.
+Decisions are `duplicate`, `busy`, `left_for_person`, `dropped`, `skipped`, `answered`, `answer_held`, `handed_off` and `incomplete` (`busy` is below, under "Concurrency"); `Pipeline.person_replied` records one more, `person_replied`.
+
+How one message reaches its decision (each rounded box after the first is a decision the audit record can carry):
+
+```mermaid
+flowchart TD
+    msg(["IncomingMessage"]) --> seen{"Already handled?"}
+    seen -- yes --> duplicate(["duplicate"])
+    seen -- no --> conversation["Find or create<br/>the conversation"]
+    conversation --> lease{"Conversation lease<br/>within lease_wait?"}
+    lease -- no --> busy(["busy<br/>left unhandled for a retry"])
+    lease -- yes --> again{"Handled by another<br/>worker meanwhile?"}
+    again -- yes --> duplicate
+    again -- no --> record["Record the inbound row"]
+    record --> owns{"Does the bot<br/>own it?"}
+    owns -- "no, a person does" --> left(["left_for_person"])
+    owns -- yes --> guard{"Guards"}
+    guard -- drop --> dropped(["dropped"])
+    guard -- "hand_off, unclassified" --> handoff
+    guard -- pass --> triage["Triage: classifier with retries,<br/>then derive_tier from the client's table"]
+    triage -- skip --> skipped(["skipped"])
+    triage -- "needs_admin or needs_executive,<br/>or classifier unavailable" --> handoff
+    triage -- auto_answer --> gates{"Delivery not off and<br/>under the reply cap?"}
+    gates -- no --> handoff
+    gates -- yes --> handler["Handler for the category"]
+    handler -- "declines or raises" --> handoff
+    handler -- reply --> prices{"Every price written in<br/>a passage it cites?"}
+    prices -- "no, as needs_executive" --> handoff
+    prices -- yes --> deliver["Delivery: mode, language,<br/>approval and send caps"]
+    deliver -- "fails, or an earlier<br/>attempt did not finish" --> handoff
+    deliver -- send --> answered(["answered<br/>staff note of the sources"])
+    deliver -- hold --> review["Bring in a person for review:<br/>note, labels, open"]
+    review --> held(["answer_held<br/>opened for review"])
+    review -- "cannot open the conversation" --> incomplete
+    handoff["Hand off: holding message, note, labels,<br/>open, assign, notifier, pause"]
+    handoff --> handed(["handed_off"])
+    handoff -- "cannot open the conversation<br/>or tell the notifier" --> incomplete(["incomplete<br/>left unhandled for a retry"])
+    held -. draft_held .-> notify["Notify, best effort"]
+    handed -. hand_off .-> notify
+```
+
+Two exits can happen at any step and are left out of the picture: a person replying while the message is processed makes it `left_for_person` before anything is delivered, and a lost lease or an unexpected error makes it `incomplete`.
+Every path emits exactly one audit record.
 
 ### Concurrency: one worker per conversation
 
@@ -476,7 +580,7 @@ The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this 
 
 - **Public demo: AWS, `ap-southeast-2` (Sydney), one `t4g.medium` (4 GB, ARM).**
   The bundle measured about 2 GB, so the 1 GB free instances are too small.
-  AWS was chosen over the Oracle free tier, whose accounts proved hard to get access to, and over cheaper European hosts, because AWS is what clients ask for.
+  AWS was chosen because it is what clients ask for, over cheaper European hosts and over a free-tier host whose account proved hard to get access to.
   The account is an AWS "new experience" project that allows regional resources only in `ap-southeast-2`, so the region is fixed by the account; it stays a variable in the code.
   The CLI and Terraform sign in with `aws login` (profile `vnlabs`); there is no IAM Identity Center.
 - **Staging: a small machine at home**, running the same bootstrap and deploy agent.

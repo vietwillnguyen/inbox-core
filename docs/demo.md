@@ -6,7 +6,7 @@ It is meant to run on one small server with one command.
 
 Going live needs only:
 
-1. a server (an Oracle Cloud always-free Ampere instance is enough, see [Sizing](#sizing));
+1. a server with Ubuntu 24.04, amd64 or arm64, and 4 GB of memory plus a 2 GB swap file (or 6 GB without swap, see [Sizing](#sizing));
 2. a domain name you can add DNS records to;
 3. a paid-tier Gemini API key (an AI Studio key on a project with billing; the free tier's limits are too low for a public demo, see [aws.md](aws.md#5-a-paid-tier-gemini-key)), with a daily spend you are comfortable with.
 
@@ -47,7 +47,7 @@ Everything about the shop is invented; nothing describes a real business, place 
 - A question the knowledge base covers is answered.
   The visitor never sees a knowledge entry id or title; the owner sees the entries it was based on in a private note on the conversation (which the widget never shows), in the draft tab for held replies, and in the audit record.
   The demo turns `delivery.show_sources` on to show the feature: when an entry the answer used names a public page in a `URL:` line, the answer ends with a link to it, such as `More: https://quillmoor-cycles.example/visit`, which the widget shows as a link.
-  Five entries name one (opening hours and where the shop is share a page, rentals, the free class, and gear advice); the pages are on the reserved `.example` domain and do not exist, so the links lead nowhere.
+  Seven entries name one (opening hours and where the shop is share a page, rentals, the free class, gear advice, and the two price lists, which share a page); the pages are on the reserved `.example` domain and do not exist, so the links lead nowhere.
   An answer from an entry without a page has no line; see "Sources" in [design.md](design.md).
 - Repair advice (`repair_advice`) is drafted and held: the owner sends, edits or discards it from the `inbox-core drafts` tab in the dashboard, and the visitor sees nothing until then (`delivery.approval_categories`).
   The held draft already ends with its link line, so the owner reviews exactly what the visitor will get.
@@ -80,13 +80,13 @@ Measured on the local bundle (amd64) after its end-to-end suite had run:
 Run `./deploy/demo/demo.sh memory` on the server for its own numbers.
 Each container has a memory limit in `compose.yaml` (4.6 GiB in total), so one runaway process cannot take the server down.
 
-- The full always-free Ampere allowance (4 OCPU, 24 GB) is far more than needed.
-- The smallest sensible Ampere shape is **1 OCPU and 6 GB**, which leaves room for the image builds and Postgres's cache; 2 OCPU makes the first start and the image build faster.
-- The always-free AMD micro shapes (1 GB) are too small: Chatwoot alone needs more.
-- Disk: about 6 GB of images plus the data, so the default 47 GB boot volume is plenty.
+- **2 vCPU and 4 GB** is enough: the public demo runs on an AWS `t4g.medium` (2 Graviton vCPU, 4 GB) with a 2 GB swap file for the image build ([aws.md](aws.md)).
+  More memory leaves more room for the image builds and Postgres's cache.
+- Machines with 1 or 2 GB are too small: Chatwoot alone needs more than 1 GB, and the whole bundle about 2 GB.
+- Disk: about 6 GB of images plus the data, so a 30 GB disk is plenty.
 
 The bundle was also brought up with every container on `linux/arm64` (under emulation on an amd64 machine): it seeded, served, and passed `demo.sh smoke`.
-The first start under emulation took about twenty minutes; a real Ampere core runs these images natively.
+The first start under emulation took about twenty minutes; an arm64 server, such as the AWS demo's Graviton instance, runs these images natively.
 
 ## Before you start: prove the real model
 
@@ -107,19 +107,20 @@ The triage runner exits 1 if any `needs_executive` case is missed; do not go pub
 
 ## Bring it up on a server
 
-The public demo is hosted on AWS by following [aws.md](aws.md); the steps below are for a server of your own, such as an Oracle Cloud Ampere instance.
+The public demo is hosted on AWS by following [aws.md](aws.md); the steps below are for a server of your own.
 
 ### 1. The server
 
-Create an Ampere (`VM.Standard.A1.Flex`) instance with Ubuntu 24.04, 1 to 4 OCPU and 6 to 24 GB.
-In its subnet's security list (or network security group), allow ingress on TCP 80 and 443 from anywhere.
-Oracle's Ubuntu images also filter ports with iptables on the instance itself; open the two ports there too:
+Any server with Ubuntu 24.04, amd64 or arm64, and at least 4 GB of memory plus a 2 GB swap file, or 6 GB without swap, will do (see [Sizing](#sizing)).
+On a 4 GB server, add the swap file before the first bring-up, because the image build runs next to the containers:
 
 ```sh
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-sudo netfilter-persistent save
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
+
+Allow inbound TCP 80 and 443 from anywhere: in the hosting provider's firewall or security group, and in a firewall on the server itself if it has one.
 
 Install Docker Engine with the compose plugin, git and Python 3 (Docker's own apt repository has arm64 packages), and add your user to the `docker` group.
 If Redis exits with a warning about `ARM64-COW-BUG`, the kernel is too old for it to save safely: update the kernel rather than silencing the warning (Ubuntu 24.04's is fine).
@@ -165,7 +166,7 @@ The rate limits and the reset period have sensible defaults, listed in the file.
 ```
 
 It generates the secrets into `deploy/demo/.local/`, builds the inbox-core image, starts everything, sets up Chatwoot (the shop's account, your administrator sign-in, the widget inbox, the bot, the labels, the draft tab and the service-down rule) and waits until each part answers.
-The first run takes ten to twenty minutes on an Ampere instance, most of it pulling images and building; later runs take a minute or two.
+The first run takes ten to twenty minutes on a small server, most of it pulling images and building; later runs take a minute or two.
 Running it again is safe: it keeps the data and the secrets.
 
 Your dashboard password is in `deploy/demo/.local/people.env`.
