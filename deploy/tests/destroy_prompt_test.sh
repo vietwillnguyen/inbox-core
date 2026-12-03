@@ -3,9 +3,10 @@
 #
 # destroy must delete on y, Y, yes or YES, and on any other answer (or none)
 # delete nothing and say so. smoke on a bundle that was never brought up must
-# say to run up first instead of failing on a missing file. Each script runs
-# from a copy in a temporary directory with a docker shim that records the
-# commands it is given and runs none, so this needs no Docker.
+# say to run up first instead of failing on a missing file, as must stack.sh
+# mode and retention. Each script runs from a copy in a temporary directory
+# with a docker shim that records the commands it is given and runs none, so
+# this needs no Docker.
 #
 #   ./deploy/tests/destroy_prompt_test.sh
 set -euo pipefail
@@ -56,5 +57,16 @@ out=$(env PATH="$work/bin:$PATH" "$work/deploy/demo/demo.sh" smoke 2>&1) && fail
 [[ "$out" == *"No such file"* ]] && fail "demo.sh: smoke before up failed with a shell error"
 [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] || fail "demo.sh: smoke before up printed more than one line"
 ok "demo.sh: smoke before up says to run up first"
+
+for args in "mode draft" "retention 30"; do
+  : > "$work/docker.log"
+  # shellcheck disable=SC2086
+  out=$(env PATH="$work/bin:$PATH" "$work/deploy/chatwoot/stack.sh" $args 2>&1) && fail "stack.sh: $args before up succeeded"
+  [[ "$out" == *"run ./deploy/chatwoot/stack.sh up first"* ]] || fail "stack.sh: $args before up did not say to run up first"
+  [[ "$out" == *"No such file"* ]] && fail "stack.sh: $args before up failed with a shell error"
+  [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] || fail "stack.sh: $args before up printed more than one line"
+  [ -s "$work/docker.log" ] && fail "stack.sh: $args before up ran docker"
+  ok "stack.sh: $args before up says to run up first"
+done
 
 echo "$passed checks passed"

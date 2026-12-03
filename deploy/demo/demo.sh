@@ -384,8 +384,8 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
   down) "${COMPOSE[@]}" stop ;;
   destroy)
     read -r -p "Delete the ${PROJECT} project's containers and volumes? [y/N] " answer || true
-    case "${answer,,}" in
-      y | yes) "${COMPOSE[@]}" down -v ;;
+    case "$answer" in
+      [Yy] | [Yy][Ee][Ss]) "${COMPOSE[@]}" down -v ;;
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;

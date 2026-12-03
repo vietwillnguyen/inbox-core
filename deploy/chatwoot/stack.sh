@@ -34,6 +34,9 @@ SERVICE_ORIGIN="http://127.0.0.1:${SERVICE_PORT}"
 
 rand() { python3 -c "import secrets,sys; print(secrets.token_urlsafe(int(sys.argv[1])))" "$1"; }
 hex() { python3 -c "import secrets,sys; print(secrets.token_hex(int(sys.argv[1])))" "$1"; }
+require_up() {
+  [ -f .local/tokens.env ] || { echo "stack.sh: the stack is not running: run ./deploy/chatwoot/stack.sh up first" >&2; exit 1; }
+}
 
 write_secrets() {
   mkdir -p .local/demo
@@ -205,6 +208,7 @@ case "${1:-help}" in
     ;;
   mode)
     case "${2:-}" in off|draft|auto) ;; *) echo "usage: $0 mode off|draft|auto" >&2; exit 2;; esac
+    require_up
     echo "$2" > .local/mode
     write_service_env
     "${COMPOSE[@]}" up -d --build --force-recreate inbox-core
@@ -225,7 +229,7 @@ case "${1:-help}" in
   retention)
     days=${2:?usage: $0 retention DAYS}
     # The administrator's token is passed to this one run only; the service never holds it.
-    [ -f .local/tokens.env ] || { echo "stack.sh: the stack is not running: run ./deploy/chatwoot/stack.sh up first" >&2; exit 1; }
+    require_up
     set -a; . .local/tokens.env; set +a
     "${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_TOKEN="${CHATWOOT_ADMIN_TOKEN}" inbox-core \
       /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$days"
@@ -235,8 +239,8 @@ case "${1:-help}" in
   down) "${COMPOSE[@]}" stop ;;
   destroy)
     read -r -p "Delete the ${PROJECT} project's containers and volumes? [y/N] " answer || true
-    case "${answer,,}" in
-      y | yes) "${COMPOSE[@]}" down -v ;;
+    case "$answer" in
+      [Yy] | [Yy][Ee][Ss]) "${COMPOSE[@]}" down -v ;;
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
