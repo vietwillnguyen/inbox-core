@@ -324,8 +324,8 @@ To try the real-model path on your own machine at no cost, the gateway can also 
 
 The model is `DEMO_OPENROUTER_MODEL`, by default `openrouter/nvidia/nemotron-3.5-super-vl:free`; `demo.sh` refuses any slug that does not end in `:free`, so this route cannot reach a paid model.
 The key is handled like Gemini's: it stays in the command's environment and is never written into `.local/`.
-OpenRouter limits how many free-model requests an account makes a day, and each visitor message takes one or two (the triage call, then the answer).
-Once that allowance is spent, OpenRouter answers 429 and every visitor gets the holding message and is handed to a person until the next day; the gateway's log says `free-models-per-day`.
+Free models allow about 50 requests a day per key on an OpenRouter account without credits, and each visitor message takes one or two (the triage call, then the answer).
+Once that allowance is spent, OpenRouter answers 429, and the assistant hands every message to a person, with the holding message, until the allowance resets the next day; the gateway's log says `free-models-per-day`.
 
 ### Starting again
 
