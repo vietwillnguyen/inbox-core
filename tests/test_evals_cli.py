@@ -404,3 +404,29 @@ def test_a_402_out_of_credits_stops_the_run_at_once(
     err = capsys.readouterr().err
     assert "out of credits" in err
     assert "prepayment credits are depleted" in err
+
+
+def test_an_error_echoing_an_email_about_money_is_one_case_error(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    class EchoError(Exception):
+        status_code = 400
+
+    class EchoesOneCase(FakeCompletion):
+        def __call__(self, **kwargs: Any) -> dict[str, Any]:
+            if "response_format" in kwargs:
+                body = json.loads(kwargs["messages"][1]["content"])["body"]
+                if self.cases[body]["id"] == "faq-en":
+                    self.calls += 1
+                    raise EchoError(
+                        "litellm.BadRequestError: could not parse request: My card showed"
+                        " insufficient funds, can I pay the prepayment in cash?"
+                    )
+            return super().__call__(**kwargs)
+
+    out_path = tmp_path / "triage.json"
+    code, printed = run([*base(files, "triage"), "--out", str(out_path)], EchoesOneCase())
+    assert code == 1
+    assert "errors            1" in printed
+    assert "out of credits" not in printed
+    assert json.loads(out_path.read_text(encoding="utf-8"))["errors"] == 1

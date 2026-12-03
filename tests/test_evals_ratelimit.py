@@ -262,3 +262,14 @@ class TestBillingErrors:
                 handler, OutOfCreditsJudge(), cases, CONFIG, {e.id: e for e in ENTRIES}
             )
         assert OutOfCreditsJudge.calls == 1
+
+    def test_an_echoed_email_about_money_on_a_400_is_not_a_billing_error(self) -> None:
+        class EchoError(Exception):
+            status_code = 400
+
+        echoed = "My card showed insufficient funds, can I pay the prepayment in cash?"
+        error = EchoError(f"litellm.BadRequestError: could not parse request: {echoed}")
+        inner = Scripted(error)
+        with pytest.raises(EchoError):
+            RateLimitRetry(inner, sleep=lambda _: None)(**kwargs())
+        assert inner.calls == 1

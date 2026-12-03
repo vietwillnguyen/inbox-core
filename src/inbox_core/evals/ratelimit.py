@@ -9,7 +9,7 @@ it waits and retries a 429 with exponential backoff (or the provider's own
 runners count as an error rather than as a wrong answer.
 
 A billing error is not a rate limit: no wait brings credits back. A 402, or a
-body that says the credits or prepayment ran out, raises :class:`OutOfCredits`
+provider error body whose message says the credits ran out, raises :class:`OutOfCredits`
 on the first attempt. It derives from ``BaseException`` so the per-case
 ``except Exception`` handlers (the triage retry, the grounded handler, the
 judge) cannot turn it into one error per case: it stops the whole run.
@@ -42,7 +42,7 @@ _SECONDS = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*s?\s*$")
 # Not "billing": Gemini's free-tier 429 says "check your plan and billing details".
 _NO_CREDITS = re.compile(
     r"credits? (?:are |is |have been |has been )?(?:depleted|exhausted|used up)"
-    r"|insufficient (?:credits?|balance|funds)|prepayment",
+    r"|insufficient (?:credits?|balance|funds)",
     re.IGNORECASE,
 )
 
@@ -69,12 +69,12 @@ class OutOfCredits(BaseException):
 
 
 def is_billing_error(exc: BaseException) -> bool:
-    """A 402, or a provider body or text saying the credits or prepayment ran out."""
+    """A 402, or a provider error body whose message says the credits ran out."""
     body = provider_error_body(str(exc)) or {}
     if getattr(exc, "status_code", None) == 402 or body.get("code") == 402:
         return True
     message = body.get("message")
-    return bool(_NO_CREDITS.search(message if isinstance(message, str) else str(exc)))
+    return isinstance(message, str) and bool(_NO_CREDITS.search(message))
 
 
 def is_rate_limit(exc: BaseException) -> bool:
