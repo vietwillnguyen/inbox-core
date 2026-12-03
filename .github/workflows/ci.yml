@@ -151,6 +151,8 @@ jobs:
         run: ./deploy/tests/proxy_tunnel_test.sh
       - name: demo.sh and stack.sh against a database volume from an earlier bring-up
         run: ./deploy/tests/stale_volume_test.sh
+      - name: The destroy prompt, and smoke before up
+        run: ./deploy/tests/destroy_prompt_test.sh
 
   tunnel-e2e:
     name: tunnel mode end to end (deploy agent, smoke test through a stand-in edge, rollback)

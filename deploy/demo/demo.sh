@@ -353,6 +353,7 @@ case "${1:-help}" in
     echo "model:           ${DEMO_MODEL}"
     ;;
   smoke)
+    [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
     set -a; . .local/tokens.env; set +a
     python3 smoke.py --page "$PAGE_ORIGIN" --chat "$CHAT_ORIGIN" --bot "$BOT_ORIGIN" \
       --website-token "$CHATWOOT_WEBSITE_TOKEN" \
@@ -382,8 +383,11 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
   logs) "${COMPOSE[@]}" logs --no-color --timestamps ;;
   down) "${COMPOSE[@]}" stop ;;
   destroy)
-    read -r -p "Delete the ${PROJECT} project's containers and volumes? [y/N] " answer
-    [ "$answer" = "y" ] && "${COMPOSE[@]}" down -v
+    read -r -p "Delete the ${PROJECT} project's containers and volumes? [y/N] " answer || true
+    case "$answer" in
+      [Yy] | [Yy][Ee][Ss]) "${COMPOSE[@]}" down -v ;;
+      *) echo "Nothing was deleted: answer y or yes to delete." ;;
+    esac
     ;;
   *) sed -n '2,27p' "$(basename "$0")" ;;
 esac
