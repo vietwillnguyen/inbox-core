@@ -408,7 +408,9 @@ flowchart TD
     prices -- yes --> deliver["Delivery: mode, language,<br/>approval and send caps"]
     deliver -- "fails, or an earlier<br/>attempt did not finish" --> handoff
     deliver -- send --> answered(["answered<br/>staff note of the sources"])
-    deliver -- hold --> held(["answer_held<br/>opened for review"])
+    deliver -- hold --> review["Bring in a person for review:<br/>note, labels, open"]
+    review --> held(["answer_held<br/>opened for review"])
+    review -- "cannot open the conversation" --> incomplete
     handoff["Hand off: holding message, note, labels,<br/>open, assign, notifier, pause"]
     handoff --> handed(["handed_off"])
     handoff -- "cannot open the conversation<br/>or tell the notifier" --> incomplete(["incomplete<br/>left unhandled for a retry"])

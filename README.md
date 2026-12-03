@@ -185,7 +185,7 @@ Webhooks are checked against Chatwoot's signature, held drafts are reviewed in a
 ./deploy/demo/demo.sh up      # Chatwoot, the service, a LiteLLM gateway, a TLS proxy; a made-up bike shop
 ```
 
-A deployable bundle for one small server (4 GB of memory is enough, amd64 or arm64): a made-up shop's knowledge base and configuration (it answers its listed prices), per-address rate limits, a daily model spend cap, an hourly reset of conversations, and a stand-in model so it runs and is tested end to end with no key.
+A deployable bundle for one small server (4 GB of memory plus a 2 GB swap file, or 6 GB without swap, amd64 or arm64): a made-up shop's knowledge base and configuration (it answers its listed prices), per-address rate limits, a daily model spend cap, an hourly reset of conversations, and a stand-in model so it runs and is tested end to end with no key.
 Switching to Gemini is one setting.
 [`docs/demo.md`](docs/demo.md) is the runbook: sizing, DNS, settings, bring-up, smoke test, reset and teardown.
 [`docs/aws.md`](docs/aws.md) runs it on AWS with Terraform, behind a Cloudflare Tunnel with no inbound port, deployed by pushing a release tag that the server pulls and smoke-tests.

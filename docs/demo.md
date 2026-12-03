@@ -6,7 +6,7 @@ It is meant to run on one small server with one command.
 
 Going live needs only:
 
-1. a server with Ubuntu 24.04 and 4 GB of memory, amd64 or arm64 (see [Sizing](#sizing));
+1. a server with Ubuntu 24.04, amd64 or arm64, and 4 GB of memory plus a 2 GB swap file (or 6 GB without swap, see [Sizing](#sizing));
 2. a domain name you can add DNS records to;
 3. a paid-tier Gemini API key (an AI Studio key on a project with billing; the free tier's limits are too low for a public demo, see [aws.md](aws.md#5-a-paid-tier-gemini-key)), with a daily spend you are comfortable with.
 
@@ -111,7 +111,15 @@ The public demo is hosted on AWS by following [aws.md](aws.md); the steps below 
 
 ### 1. The server
 
-Any server with Ubuntu 24.04, amd64 or arm64, and at least 4 GB of memory will do (see [Sizing](#sizing)).
+Any server with Ubuntu 24.04, amd64 or arm64, and at least 4 GB of memory plus a 2 GB swap file, or 6 GB without swap, will do (see [Sizing](#sizing)).
+On a 4 GB server, add the swap file before the first bring-up, because the image build runs next to the containers:
+
+```sh
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
 Allow inbound TCP 80 and 443 from anywhere: in the hosting provider's firewall or security group, and in a firewall on the server itself if it has one.
 
 Install Docker Engine with the compose plugin, git and Python 3 (Docker's own apt repository has arm64 packages), and add your user to the `docker` group.
