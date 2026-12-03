@@ -255,6 +255,7 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 ### Switching the model
 
 Set `DEMO_MODEL=gemini` and `GEMINI_API_KEY` (or back to `stand-in`) in `deploy/demo/.env` and run `demo.sh up` again.
+On your own machine, with no `.env`, see [With Gemini](#with-gemini).
 That is the whole switch: inbox-core always calls the gateway, and the gateway's `stand-in` and `gemini` model groups answer the same calls.
 
 ### Upgrading
@@ -275,7 +276,8 @@ Revoke the Gemini key if it was made for the demo.
 
 ## Running it locally
 
-With no `deploy/demo/.env`, the same command runs the bundle on `127.0.0.1:3930` with the stand-in model, no key and no network beyond pulling images:
+With no `deploy/demo/.env`, the same command runs the bundle on `127.0.0.1:3930` over plain HTTP, with the stand-in model, no key and no network beyond pulling images.
+It needs Docker with the compose plugin, and Python 3 for the generated secrets.
 
 ```sh
 ./deploy/demo/demo.sh up
@@ -285,8 +287,46 @@ With no `deploy/demo/.env`, the same command runs the bundle on `127.0.0.1:3930`
 |---|---|
 | The visitor's page | http://demo.localhost:3930 |
 | The dashboard | http://chat.demo.localhost:3930 (sign-in in `deploy/demo/.local/people.env`) |
+| The draft tab | http://bot.demo.localhost:3930/tab, inside the dashboard |
 
 Browsers resolve every `*.localhost` name to this machine.
+Do not create `deploy/demo/.env` for a local run: with that file the bundle runs as a server, on ports 80 and 443 with certificates from Let's Encrypt for `DEMO_DOMAIN`.
+
+### With Gemini
+
+To have the shop answered by Gemini rather than the stand-in, give `up` the key in its environment.
+Keep the key in a file outside the repository, readable only by you, with the line `GEMINI_API_KEY=...`:
+
+```sh
+mkdir -p ~/.config/inbox-core
+install -m 600 /dev/null ~/.config/inbox-core/eval.env   # then add GEMINI_API_KEY=... with an editor
+(set -a && . ~/.config/inbox-core/eval.env && set +a && DEMO_MODEL=gemini ./deploy/demo/demo.sh up)
+```
+
+The parentheses keep the key in that one command's environment.
+`demo.sh` hands it to the gateway container through compose's environment; it is not written into `deploy/demo/.local/`, the repository or any log.
+Run `up` the same way every time: `DEMO_MODEL=gemini` without the key refuses to start, and a plain `up` switches the bundle back to the stand-in.
+
+The key must be able to call `DEMO_GEMINI_MODEL` (`gemini/gemini-3.5-flash-lite` by default) within its project's quota or billing.
+If it cannot (no quota left, or billing that is out of credit), Gemini refuses the call, inbox-core fails closed, and every visitor gets the shop's holding message and is handed to a person; `demo.sh smoke` then fails its last check, "the audit record keeps the answer's sources".
+The gateway's log says why (`./deploy/demo/demo.sh logs`, look for `litellm` lines with `402` or `429`).
+The gateway routes to Gemini only: an `OPENROUTER_API_KEY` in the same file is not read by the bundle.
+
+Then run `./deploy/demo/demo.sh smoke` and open http://demo.localhost:3930.
+
+### Starting again
+
+The containers and volumes belong to the compose project `inboxcore-demo` on this machine's Docker, shared by every copy of the repository, while the secrets are in this copy's `deploy/demo/.local/`.
+A copy whose `.local/` is new (another checkout, or `.local/` deleted) cannot open a database an earlier bring-up made, and `up` stops at once with a message saying so.
+Either delete that data and start afresh, or keep it and run this copy as a second project:
+
+```sh
+./deploy/demo/demo.sh destroy                            # delete the inboxcore-demo containers and volumes (asks first)
+DEMO_PROJECT=inboxcore-demo2 ./deploy/demo/demo.sh up    # or: a separate copy; pass DEMO_PROJECT to every demo.sh command
+```
+
+A second copy running at the same time also needs its own port: set `DEMO_HTTP_BIND` and `DEMO_HTTPS_BIND` (defaults `127.0.0.1:3930` and `127.0.0.1:3931`).
+When you are done, `./deploy/demo/demo.sh destroy` and delete `deploy/demo/.local/`.
 
 ### The end-to-end suite
 
@@ -299,6 +339,7 @@ uv run pytest -m demo_e2e tests/demo_e2e
 
 A bundle brought up under another `DEMO_PROJECT` is found by the suite from `.local/bundle.env`; export the same `DEMO_PROJECT` and binds when running it, because the reset and smoke tests call `demo.sh` again.
 It is marked `demo_e2e`, which the default run deselects, and skips itself if the bundle is not up; CI runs it on every push.
+Run it on the stand-in: its spend-cap test restarts the gateway with `docker compose` alone, which does not carry the Gemini key.
 It posts more than one visitor would from one address, so it runs with raised rate limits and checks that the raised limit holds.
 Everything a visitor or the owner does goes through the proxy.
 It covers: a listed price answered with its page, and a discount and a haggle passed to a person; a hand-off and a held draft assigned to the owner by Chatwoot's rule, each with an assignment notification, and an answered question assigned to nobody; the inbox's business hours, the out-of-office message once a day while closed (with the assistant still answering) and none while open; a grounded answer reached through the gateway, ending with its public link and with no source id or title shown to the visitor, and its sources in a private note and the audit record; the smoke test itself; off-topic questions, a booking and a prompt-injection refund demand passed to a person with the holding message; repair advice held with its link line, then sent edited from the tab, and another discarded; what is stored on a contact; uploads refused; which routes are public; the widget's embedding policy; sign-up closed; the reset deleting old conversations and contacts and keeping recent ones; the spend cap failing closed once spent; no visitor text in any container's log; and the rate limit.

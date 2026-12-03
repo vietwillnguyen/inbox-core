@@ -164,6 +164,7 @@ Webhooks are checked against Chatwoot's signature, held drafts are reviewed in a
 
 A deployable bundle for one small server (an Oracle Cloud Ampere instance is enough): a made-up shop's knowledge base and configuration (it answers its listed prices), per-address rate limits, a daily model spend cap, an hourly reset of conversations, and a stand-in model so it runs and is tested end to end with no key.
 Switching to Gemini is one setting.
+With no `deploy/demo/.env` it runs on your own machine at http://demo.localhost:3930, over plain HTTP; to have Gemini answer there, pass `DEMO_MODEL=gemini` and `GEMINI_API_KEY` in the command's environment, never in a file in the repository ([Running it locally](docs/demo.md#running-it-locally)).
 [`docs/demo.md`](docs/demo.md) is the runbook: sizing, DNS, settings, bring-up, smoke test, reset and teardown.
 [`docs/aws.md`](docs/aws.md) runs it on AWS with Terraform, behind a Cloudflare Tunnel with no inbound port, deployed by pushing a release tag that the server pulls and smoke-tests.
 

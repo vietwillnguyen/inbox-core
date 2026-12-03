@@ -77,7 +77,7 @@ load_settings() {
   DEMO_RESET_EVERY_SECONDS=${DEMO_RESET_EVERY_SECONDS:-3600}
   case "$DEMO_MODEL" in
     stand-in) ;;
-    gemini) [ -n "${GEMINI_API_KEY:-}" ] || die "DEMO_MODEL=gemini needs GEMINI_API_KEY in deploy/demo/.env" ;;
+    gemini) [ -n "${GEMINI_API_KEY:-}" ] || die "DEMO_MODEL=gemini needs GEMINI_API_KEY, in ${ENV_FILE} or in this command's environment" ;;
     *) die "DEMO_MODEL must be stand-in or gemini" ;;
   esac
   case "$DEMO_TLS" in on|off) ;; *) die "DEMO_TLS must be on or off" ;; esac
@@ -142,6 +142,17 @@ ENV
   printf 'TUNNEL_TOKEN=%s\n' "${DEMO_TUNNEL_TOKEN:-}" > .local/tunnel.env
 }
 
+# compose.yaml names env files that up writes only part way through (service.env
+# after Chatwoot is seeded). After a partial first up, empty ones are enough for
+# the commands that only stop, inspect or delete what was started.
+complete_local() {
+  [ -f .local/bundle.env ] || write_bundle_env
+  local name
+  for name in chatwoot litellm service reset tunnel; do
+    [ -f ".local/${name}.env" ] || (umask 077 && : > ".local/${name}.env")
+  done
+}
+
 write_secrets() {
   umask 077
   if [ ! -f .local/secrets.env ]; then
@@ -189,8 +200,10 @@ LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
 REDIS_PASSWORD=${REDIS_PASSWORD}
 DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD}
 DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL}
-GEMINI_API_KEY=${GEMINI_API_KEY:-}
 ENV
+  # The model key is never written here: compose hands GEMINI_API_KEY from this
+  # command's environment (the settings file, or the caller's) to the gateway.
+  export GEMINI_API_KEY=${GEMINI_API_KEY:-}
 }
 
 write_service_env() {
@@ -233,6 +246,29 @@ wait_for() {
 }
 
 inside() { "${COMPOSE[@]}" exec -T "$1" sh -c "$2"; }
+db_ready() { inside postgres 'pg_isready -q -h postgres -U postgres'; }
+
+# The database keeps the password it was created with, in the project's volume,
+# while .local/secrets.env belongs to this copy of the repository. A volume left
+# by an earlier bring-up (from another copy, or before .local/ was deleted) does
+# not take the password just generated, and Chatwoot would fail to connect.
+check_database() {
+  wait_for "the database" 60 db_ready
+  local out
+  # Over the network, not the local socket, which needs no password.
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  if out=$(inside postgres 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres -U postgres -d postgres -tAc "select 1"' 2>&1); then
+    return 0
+  fi
+  case "$out" in
+    *"password authentication failed"*)
+      die "the ${PROJECT} project's database volume (${PROJECT}_postgres_data) was made with another password than deploy/demo/.local/secrets.env:
+it is left from an earlier bring-up, by another copy of the repository or before .local/ was deleted.
+To delete that data and start afresh, run: ./deploy/demo/demo.sh destroy
+To keep it and run a separate copy, set DEMO_PROJECT to another name for every demo.sh command." ;;
+    *) die "could not sign in to the database: ${out}" ;;
+  esac
+}
 rails_up() { inside rails 'wget -q -O /dev/null http://127.0.0.1:3000/api'; }
 service_up() {
   inside inbox-core "/app/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)\""
@@ -271,13 +307,15 @@ seed() {
 }
 
 load_settings
+case "${1:-help}" in status|memory|reset|logs|down|destroy) complete_local ;; esac
 
 case "${1:-help}" in
   up)
     write_bundle_env
     write_secrets
-    "${COMPOSE[@]}" build inbox-core
     "${COMPOSE[@]}" up -d postgres redis
+    check_database
+    "${COMPOSE[@]}" build inbox-core
     "${COMPOSE[@]}" run --rm rails bundle exec rails db:chatwoot_prepare
     edge=(proxy)
     [ "$DEMO_TUNNEL" = on ] && edge+=(tunnel)

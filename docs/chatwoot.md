@@ -24,6 +24,8 @@ On a machine that already has the images it takes under two minutes.
 
 The compose project is `inboxcore` and every port is published on 127.0.0.1 only.
 For a second copy on one machine, set `STACK_PROJECT` and the three ports (`CHATWOOT_PORT`, `DEMO_PORT`, `SERVICE_PORT`) for every `stack.sh` command; the end-to-end suite reads them back from `.local/stack.env`.
+The project's volumes are shared by every copy of the repository on the machine, while the secrets are in this copy's `.local/`: a copy whose `.local/` is new (another checkout, or `.local/` deleted) cannot open a database an earlier bring-up made, and `up` stops at once saying so.
+Run `stack.sh destroy` to delete that data and start afresh, or use another `STACK_PROJECT`.
 The visitor page uses `localhost` and the dashboard `127.0.0.1` on purpose: browsers share cookies across the ports of one host name, so clearing a visitor's cookies would otherwise sign the agent out.
 
 The local stack's seed sets the hand-off rule (to the administrator) as well as `INBOX_CORE_ASSIGNEE_ID` (the volunteer), to check that the two do not both notify, and no business hours; the demo bundle sets the rule and business hours, and no `INBOX_CORE_ASSIGNEE_ID`.
