@@ -105,6 +105,34 @@ wait_for() {
   echo; echo "$what did not come up at $url" >&2; return 1
 }
 
+# The database keeps the password it was created with, in the project's volume,
+# while .local/chatwoot.env belongs to this copy of the repository. A volume left
+# by an earlier bring-up (from another copy, or before .local/ was deleted) does
+# not take the password just generated, and Chatwoot would fail to connect.
+check_database() {
+  local out
+  printf 'waiting for the database'
+  for _ in $(seq 60); do
+    if "${COMPOSE[@]}" exec -T postgres pg_isready -q -h postgres -U postgres >/dev/null 2>&1; then break; fi
+    printf '.'; sleep 2
+  done
+  echo
+  # Over the network, not the local socket, which needs no password.
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  if out=$("${COMPOSE[@]}" exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres -U postgres -d postgres -tAc "select 1"' 2>&1); then
+    return 0
+  fi
+  case "$out" in
+    *"password authentication failed"*)
+      echo "stack.sh: the ${PROJECT} project's database volume (${PROJECT}_postgres_data) was made with another password than deploy/chatwoot/.local/chatwoot.env:
+it is left from an earlier bring-up, by another copy of the repository or before .local/ was deleted.
+To delete that data and start afresh, run: ./deploy/chatwoot/stack.sh destroy
+To keep it and run a separate copy, set STACK_PROJECT and the three ports for every stack.sh command (docs/chatwoot.md)." >&2 ;;
+    *) echo "stack.sh: could not sign in to the database: ${out}" >&2 ;;
+  esac
+  return 1
+}
+
 seed() {
   set -a; . .local/people.env; . .local/secrets.env; set +a
   local fallback="Thanks for writing to the Brambleford Tool Library. Our assistant is unavailable right now; a volunteer will read your message and reply here."
@@ -148,10 +176,22 @@ INBOX_CORE_MODE=$(cat .local/mode)
 ENV
 }
 
+# compose.yaml names env files that up writes only part way through (service.env
+# after Chatwoot is seeded). After a partial first up, empty ones are enough for
+# the commands that only stop, inspect or delete what was started.
+case "${1:-help}" in
+  logs|status|down|destroy)
+    mkdir -p .local
+    for name in chatwoot service; do
+      [ -f ".local/${name}.env" ] || (umask 077 && : > ".local/${name}.env")
+    done ;;
+esac
+
 case "${1:-help}" in
   up)
     write_secrets
     "${COMPOSE[@]}" up -d postgres redis
+    check_database
     "${COMPOSE[@]}" run --rm rails bundle exec rails db:chatwoot_prepare
     "${COMPOSE[@]}" up -d rails sidekiq
     wait_for "${CHATWOOT_ORIGIN}/api" "Chatwoot on ${CHATWOOT_ORIGIN}"
