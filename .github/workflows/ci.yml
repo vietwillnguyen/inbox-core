@@ -149,6 +149,10 @@ jobs:
         run: docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 /src/deploy/tests/bootstrap_test.sh
       - name: The proxy in tunnel mode
         run: ./deploy/tests/proxy_tunnel_test.sh
+      - name: demo.sh's model guard
+        run: ./deploy/tests/demo_model_test.sh
+      - name: What the gateway asks of OpenRouter
+        run: ./deploy/tests/openrouter_privacy_test.sh
       - name: demo.sh and stack.sh against a database volume from an earlier bring-up
         run: ./deploy/tests/stale_volume_test.sh
       - name: The destroy prompt, and smoke before up

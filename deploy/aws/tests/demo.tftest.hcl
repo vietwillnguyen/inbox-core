@@ -94,7 +94,7 @@ run "defaults" {
       Action = ["ssm:GetParameter", "ssm:GetParameters"]
       Resource = [
         "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/cloudflare-tunnel-token",
-        "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/gemini-api-key",
+        "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/openrouter-api-key",
       ]
     }
     error_message = "the role may read exactly the two named parameters"
@@ -124,12 +124,12 @@ run "defaults" {
   assert {
     condition = alltrue([for needle in [
       "DEMO_DOMAIN=demo.vnlabs.dev", "DEMO_CHAT_HOST=demo-chat.vnlabs.dev", "DEMO_TUNNEL=on", "refs/tags/demo-v0.1.0",
-      "GEMINI_API_KEY=/inbox-core/demo/gemini-api-key", "AWS_REGION=ap-southeast-2", "--secrets-command",
+      "DEMO_MODEL=openrouter", "OPENROUTER_API_KEY=/inbox-core/demo/openrouter-api-key", "AWS_REGION=ap-southeast-2", "--secrets-command",
     ] : strcontains(aws_instance.demo.user_data, needle)])
     error_message = "the user data pins the initial tag, writes the settings and names the parameters"
   }
   assert {
-    condition     = !can(regex("(?m)^\\s*(GEMINI_API_KEY|DEMO_TUNNEL_TOKEN)=[^/]", aws_instance.demo.user_data))
+    condition     = !can(regex("(?m)^\\s*(OPENROUTER_API_KEY|GEMINI_API_KEY|DEMO_TUNNEL_TOKEN)=[^/]", aws_instance.demo.user_data))
     error_message = "the user data never holds a secret's value, only parameter names"
   }
   assert {
@@ -160,8 +160,8 @@ run "defaults" {
   }
   assert {
     condition = output.parameters_to_create == {
-      DEMO_TUNNEL_TOKEN = "/inbox-core/demo/cloudflare-tunnel-token"
-      GEMINI_API_KEY    = "/inbox-core/demo/gemini-api-key"
+      DEMO_TUNNEL_TOKEN  = "/inbox-core/demo/cloudflare-tunnel-token"
+      OPENROUTER_API_KEY = "/inbox-core/demo/openrouter-api-key"
     }
     error_message = "without manage_cloudflare, both secrets are created by hand"
   }
@@ -237,8 +237,8 @@ run "cloudflare_managed" {
     error_message = "the instance fetches the token from the parameter Terraform writes"
   }
   assert {
-    condition     = output.parameters_to_create == { GEMINI_API_KEY = "/inbox-core/demo/gemini-api-key" }
-    error_message = "with manage_cloudflare, the Gemini key is the only secret created by hand"
+    condition     = output.parameters_to_create == { OPENROUTER_API_KEY = "/inbox-core/demo/openrouter-api-key" }
+    error_message = "with manage_cloudflare, the OpenRouter key is the only secret created by hand"
   }
   assert {
     condition     = output.tunnel_id == "00000000-0000-4000-8000-000000000000"
@@ -254,6 +254,7 @@ run "cloudflare_managed_follows_the_parameter_names" {
     cloudflare_account_id = "0123456789abcdef0123456789abcdef"
     cloudflare_zone_id    = "fedcba9876543210fedcba9876543210"
     parameter_prefix      = "/demo/sydney"
+    demo_model            = "gemini"
     secret_parameters = {
       GEMINI_API_KEY    = "gemini"
       DEMO_TUNNEL_TOKEN = "tunnel"
@@ -315,8 +316,62 @@ run "the_tunnel_token_is_required" {
   command = plan
 
   variables {
-    secret_parameters = { GEMINI_API_KEY = "gemini-api-key" }
+    secret_parameters = { OPENROUTER_API_KEY = "openrouter-api-key" }
   }
 
   expect_failures = [var.secret_parameters]
+}
+
+run "gemini_direct_fetches_the_gemini_key" {
+  command = plan
+
+  variables {
+    demo_model = "gemini"
+    secret_parameters = {
+      GEMINI_API_KEY    = "gemini-api-key"
+      DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token"
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "DEMO_MODEL=gemini") && strcontains(aws_instance.demo.user_data, "GEMINI_API_KEY=/inbox-core/demo/gemini-api-key") && !strcontains(aws_instance.demo.user_data, "OPENROUTER_API_KEY")
+    error_message = "with demo_model gemini the instance fetches the Gemini key, and no OpenRouter key"
+  }
+}
+
+run "the_model_key_is_required" {
+  command = plan
+
+  variables {
+    demo_model = "gemini"
+  }
+
+  expect_failures = [var.demo_model]
+}
+
+run "the_openrouter_key_is_required" {
+  command = plan
+
+  variables {
+    secret_parameters = {
+      GEMINI_API_KEY    = "gemini-api-key"
+      DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token"
+    }
+  }
+
+  expect_failures = [var.demo_model]
+}
+
+run "the_stand_in_needs_no_model_key" {
+  command = plan
+
+  variables {
+    demo_model        = "stand-in"
+    secret_parameters = { DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token" }
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "DEMO_MODEL=stand-in")
+    error_message = "the stand-in runs with the tunnel token alone"
+  }
 }

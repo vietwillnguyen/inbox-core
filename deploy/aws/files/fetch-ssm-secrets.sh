@@ -8,7 +8,7 @@
 # user data; INBOX_CORE_SSM_SECRETS_CONF overrides), a shell file with
 #
 #   AWS_REGION=ap-southeast-2
-#   SECRET_PARAMETERS="GEMINI_API_KEY=/inbox-core/demo/gemini-api-key DEMO_TUNNEL_TOKEN=/inbox-core/demo/cloudflare-tunnel-token"
+#   SECRET_PARAMETERS="OPENROUTER_API_KEY=/inbox-core/demo/openrouter-api-key DEMO_TUNNEL_TOKEN=/inbox-core/demo/cloudflare-tunnel-token"
 #
 # It fails, printing nothing, if any parameter is missing or empty, so a deploy
 # never starts with half its secrets.

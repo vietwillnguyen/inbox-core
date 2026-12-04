@@ -67,7 +67,7 @@ load_settings() {
   fi
   DEMO_MODEL=${DEMO_MODEL:-stand-in}
   DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL:-gemini/gemini-3.5-flash-lite}
-  DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL:-openrouter/nvidia/nemotron-3.5-super-vl:free}
+  DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL:-openrouter/google/gemini-3.5-flash-lite}
   DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD:-1.00}
   DEMO_ADMIN_EMAIL=${DEMO_ADMIN_EMAIL:-owner@quillmoor.example}
   DEMO_RATE_MESSAGES_PER_MINUTE=${DEMO_RATE_MESSAGES_PER_MINUTE:-6}
@@ -81,10 +81,13 @@ load_settings() {
     gemini) [ -n "${GEMINI_API_KEY:-}" ] || die "DEMO_MODEL=gemini needs GEMINI_API_KEY, in ${ENV_FILE} or in this command's environment" ;;
     openrouter)
       [ -n "${OPENROUTER_API_KEY:-}" ] || die "DEMO_MODEL=openrouter needs OPENROUTER_API_KEY, in ${ENV_FILE} or in this command's environment"
-      # The free route only: a slug without :free is a paid model.
+      # Any free model, or a paid one named here: a slug without :free costs
+      # money, so a paid model is added to this list on purpose, after it has
+      # been scored and its price checked against the gateway's (litellm/config.yaml).
       case "$DEMO_OPENROUTER_MODEL" in
         openrouter/*:free) ;;
-        *) die "DEMO_OPENROUTER_MODEL must be a free OpenRouter model, openrouter/<slug>:free" ;;
+        openrouter/google/gemini-3.5-flash-lite) ;;
+        *) die "DEMO_OPENROUTER_MODEL must be a free OpenRouter model (openrouter/<slug>:free) or openrouter/google/gemini-3.5-flash-lite" ;;
       esac ;;
     *) die "DEMO_MODEL must be stand-in, gemini or openrouter" ;;
   esac
@@ -351,6 +354,7 @@ case "${1:-help}" in
     echo "bot:             ${BOT_ORIGIN}"
     echo "published ports: ${DEMO_HTTP_BIND} ${DEMO_HTTPS_BIND}"
     echo "model:           ${DEMO_MODEL}"
+    if [ "$DEMO_MODEL" = openrouter ]; then echo "openrouter:      ${DEMO_OPENROUTER_MODEL}"; fi
     ;;
   smoke)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"

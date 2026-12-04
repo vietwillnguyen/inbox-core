@@ -608,7 +608,7 @@ The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this 
 - The model key and the tunnel token are **SecureString parameters in Parameter Store**, read at boot by an instance role that may read only those parameters (with an explicit deny on every other one).
 - Terraform refers to the parameters by name and never manages their values, so no secret reaches Terraform state.
   The one exception is the tunnel token: the owner chose to have Terraform create the tunnel, hostnames and DNS records (`manage_cloudflare = true`) so they are reviewed in a plan, which puts the token in the encrypted state bucket.
-  The Cloudflare API token is supplied only in the environment at apply time; the Gemini key is the only secret put into Parameter Store by hand.
+  The Cloudflare API token is supplied only in the environment at apply time; the model's key (OpenRouter's) is the only secret put into Parameter Store by hand.
 - IMDSv2 is required with a hop limit of 1, so containers cannot reach the instance's credentials.
 
 ### Releases: pull-based GitOps
@@ -627,7 +627,9 @@ The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this 
 ### Models
 
 - The demo uses Gemini Flash-Lite through the LiteLLM gateway, with a daily spend cap that fails closed.
-- The public demo uses a paid-tier key (AI Studio, with billing).
-  The free tier's limits (15 requests a minute for Flash-Lite, 20 a day for Flash) are too low for visitors and the evaluation judge, and on it prompts may be used to improve Google's products.
-  Any deployment handling real messages uses a billed project, whose terms exclude that.
-- Other providers, including open models, are a gateway configuration change; they are a fallback, not the default.
+- The public demo reaches Gemini through OpenRouter, paid from the account's credit (`DEMO_MODEL=openrouter`); calling Google directly with a paid-tier AI Studio key (`DEMO_MODEL=gemini`) works the same way.
+  Google's free tier is not used: its limits (15 requests a minute for Flash-Lite, 20 a day for Flash) are too low for visitors and the evaluation judge, and on it prompts may be used to improve Google's products.
+  Any deployment handling real messages uses a billed account: Google's paid terms exclude that.
+  On OpenRouter, credit alone does not decide it: the account's privacy settings (prompt logging and training turned off) and the provider preferences the gateway sends on every call do: `data_collection: deny` skips providers that store user data non-transiently and may train on it, and `zdr: true` keeps to endpoints with a zero data retention policy.
+- The OpenRouter route accepts any free model, but of the paid ones only those `demo.sh` lists (Gemini 3.5 Flash-Lite), so a mistyped slug cannot run up a bill; a paid model is added on purpose, after it is scored and its price checked against the gateway's.
+- Free models are a way to try the real-model path at no cost, with fake data only, not the default, and they may find no endpoint under those preferences; the free model tried (Nemotron) answered a custom-quote question itself, where it must go to a person.
