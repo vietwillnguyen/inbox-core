@@ -33,13 +33,22 @@ _ASKS_FOR_HUMAN = (
 )
 
 
+# A listed price is one price list entry: the same for every customer. The
+# classifier never sees the knowledge base, so "is this price listed?" is asked
+# as "could this price be listed at all?": a job whose price turns on the
+# sender's own item, parts or plans needs a quote, however plainly it is asked.
 _LISTED_PRICE = (
-    "Is every mention of money in this message only a question about what something "
-    "usually costs, such as the standard price of a service, a product or a rental "
-    "that {name} would publish? Answer no if the message also asks for or about a "
-    "refund, money back, a discount, a deal or a lower price, a dispute or a problem "
-    "with a charge or a payment, a negotiation, or a quote for a custom or unusual "
-    "job, and answer no if it mentions no money."
+    "Is every mention of money in this message only a question about the standard "
+    "price of a routine service, a product or a rental that {name} would publish "
+    "on a price list, a price that is the same for every customer? A routine "
+    "service stays a standard price whatever the sender's own item is like. "
+    "Answer no if the message asks what a custom or one-off job would cost, that "
+    "is, work whose price depends on the sender's own item, parts or plans, such "
+    "as building, rebuilding, converting, modifying, restoring or refinishing "
+    "something, even when it is asked as a plain 'how much'. Answer no if the "
+    "message also asks for or about a refund, money back, a discount, a deal or a "
+    "lower price, a dispute or a problem with a charge or a payment, or a "
+    "negotiation, and answer no if it mentions no money."
 )
 
 
