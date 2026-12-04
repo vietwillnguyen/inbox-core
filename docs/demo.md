@@ -105,6 +105,16 @@ uv run python -m inbox_core.evals groundedness --config deploy/demo/client/clien
     --out grounded.json --answers-out answers.json
 ```
 
+These direct calls do not send the demo's provider preferences (`data_collection: deny` and `zdr: true`, see [With Gemini through OpenRouter](#with-gemini-through-openrouter)), so OpenRouter may serve them from a different endpoint than the demo uses.
+To score the route the demo runs, send the triage through a gateway started from the bundle's LiteLLM image with `deploy/demo/litellm/config.yaml` and the same `OPENROUTER_API_KEY`, using its group name and address:
+
+```sh
+export LITELLM_PROXY_API_KEY=...    # the gateway's master key
+uv run python -m inbox_core.evals triage --config deploy/demo/client/client.toml \
+    --golden deploy/demo/client/golden.toml --model litellm_proxy/openrouter \
+    --api-base <gateway URL> --out triage.json
+```
+
 With a Google key instead (`GEMINI_API_KEY`), leave out `--model` and `--judge-model`: the defaults are Gemini's own.
 
 The triage runner exits 1 if any `needs_executive` case is missed; do not go public until it passes.
@@ -326,6 +336,7 @@ Run `up` the same way every time: `DEMO_MODEL=openrouter` without the key refuse
 The model is `DEMO_OPENROUTER_MODEL`, by default `openrouter/google/gemini-3.5-flash-lite`, paid from the OpenRouter account's credit (0.30 and 2.50 US dollars per million input and output tokens; a visitor message is one or two calls, the triage call and then the answer, so a fraction of a cent).
 The gateway's daily cap, `DEMO_DAILY_BUDGET_USD`, counts it at a higher price than that, so the real spend stays below the cap.
 Every call sends OpenRouter's provider preferences `data_collection: deny`, which skips providers that store user data non-transiently and may train on it, and `zdr: true`, which keeps to endpoints with a zero data retention policy.
+A live call through the gateway with both preferences was verified on 2026-12-04: OpenRouter served Gemini 3.5 Flash-Lite from Google Vertex (`google-vertex/global`).
 On the account itself, in OpenRouter's [privacy settings](https://openrouter.ai/settings/privacy), also turn off logging of prompts and the endpoints that may train on them; credit on the account does not do that by itself.
 `demo.sh` accepts any free model (`openrouter/<slug>:free`), but of the paid ones only those it lists, so a mistyped or unreviewed slug cannot run up a bill: today the list is Gemini 3.5 Flash-Lite alone.
 To add one, score it as in [Before you start](#before-you-start-prove-the-real-model), add it to the list in `demo.sh`, and check that the prices in `deploy/demo/litellm/config.yaml` are at or above its own.
@@ -400,5 +411,7 @@ It is not accurate; it classifies the shop's golden set correctly, which the uni
 - **Prices on the real model.** Measured on 2026-12-04 with Gemini 3.5 Flash Lite via OpenRouter on the demo golden set.
   Before the custom-quote triage rule, executive recall was 86.7%, missing `price-custom-build` and `price-custom-ebike-conversion`.
   After it, two runs had 100% executive recall, and listed-price questions were still answered (auto_answer recall 100%).
+  Those runs called OpenRouter directly, without the demo's provider preferences.
+  Through the gateway, with `data_collection: deny` and `zdr: true` (served by Vertex), all 47 cases scored 100% category accuracy, 100% language accuracy and 100% executive recall, with no errors, for a few US cents.
 - **The "what it decided" panel and a bot check** from the plan's phase 3 are not built. The panel needs a way to tie the widget's conversation to its audit records without exposing other visitors' decisions; a bot check (such as Turnstile) needs a site key and cannot stop a script calling the widget's API directly.
 - **Notifications outside Chatwoot.** The core's Apprise notifier (`[notifications]`, see [design.md](design.md)) is not turned on in the demo, because the demo has nowhere real to send to; Chatwoot's own notifications cover the owner.
