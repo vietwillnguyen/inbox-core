@@ -91,7 +91,7 @@ The first start under emulation took about twenty minutes; an arm64 server, such
 ## Before you start: prove the real model
 
 The bundle's end-to-end suite runs on the stand-in, which is not a model.
-Before switching the demo to Gemini, score Gemini on the shop's golden set from a development machine (it makes about forty model calls):
+Before switching the demo to Gemini, score Gemini on the shop's golden set from a development machine (it makes about fifty model calls):
 
 ```sh
 uv pip install 'inbox-core[litellm]'
