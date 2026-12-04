@@ -212,18 +212,24 @@ def document_entries(
 
     Each entry is titled with its own heading; the headings above it and the
     document's title become its keywords. Sections with less than
-    :data:`MIN_SECTION_CHARS` of text are dropped.
+    :data:`MIN_SECTION_CHARS` of text are dropped. In a Google Drive document,
+    a line that is only bold text is a heading. A section left out is named by
+    its document's key and its position, never its heading, which is not
+    checked by the gate and may hold the very value it was excluded for.
     """
     entries: list[KnowledgeEntry] = []
     skipped: list[Skipped] = []
     seen: dict[str, int] = {}
-    for section in split_sections(
-        clean_markdown(document.markdown), bold_headings=bool(source.bold_headings)
-    ):
+    sections = split_sections(
+        clean_markdown(document.markdown), bold_headings=source.type == "google_drive"
+    )
+    for position, section in enumerate(sections, start=1):
         path = section.path or (document.title,)
         title = path[-1] or document.title
         if _excluded(path, source.exclude_sections):
-            skipped.append(Skipped(source.id, f"{document.title}: {title}", "excluded section"))
+            skipped.append(
+                Skipped(source.id, f"{document.key} section {position}", "excluded section")
+            )
             continue
         if len(section.text) < MIN_SECTION_CHARS:
             continue

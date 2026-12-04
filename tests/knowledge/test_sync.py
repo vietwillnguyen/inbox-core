@@ -142,10 +142,32 @@ class TestDocumentEntries:
         assert "The team" not in titles
         assert "A named volunteer" not in titles
         assert [s.what for s in skipped] == [
-            "About us | Example: The team",
-            "About us | Example: A named volunteer",
+            "https://www.example.org/about/ section 4",
+            "https://www.example.org/about/ section 5",
         ]
         assert {s.reason for s in skipped} == {"excluded section"}
+
+    def test_an_excluded_heading_is_never_reported(self) -> None:
+        source = KnowledgeSource(
+            id="docs",
+            type="google_drive",
+            folder="1FolderIdDDDDDDDDDDDDDDD",
+            exclude_sections=("(?i)lock",),
+        )
+        markdown = "**Lock combination 4-1-7-2**\nTurn it twice before you pull the shackle."
+        entries, skipped = document_entries(source, Document("doc-1", "Guide", markdown))
+        assert entries == []
+        assert [s.what for s in skipped] == ["doc-1 section 1"]
+
+    def test_bold_lines_are_headings_in_drive_documents_only(self) -> None:
+        markdown = (
+            "**Before class**\nArrive ten minutes early.\n"
+            "**After class**\nTidy the room up before leaving."
+        )
+        drive, _ = document_entries(DRIVE, Document("doc-1", "Guide", markdown))
+        assert [e.title for e in drive] == ["Before class", "After class"]
+        web, _ = document_entries(WEB, self.document(markdown))
+        assert [e.title for e in web] == ["About us | Example"]
 
     def test_repeated_headings_get_distinct_ids(self) -> None:
         markdown = "## FAQ\n\nThe first answer is long enough.\n\n## FAQ\n\nThe second answer too."

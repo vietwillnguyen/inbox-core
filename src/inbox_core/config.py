@@ -602,8 +602,6 @@ _SOURCE_OPTIONS: Mapping[str, tuple[str, ...]] = {
         "exclude",
         "exclude_sections",
         "link_to_source",
-        "bold_headings",
-        "max_pages",
     ),
     "google_drive": (
         "folder",
@@ -611,8 +609,6 @@ _SOURCE_OPTIONS: Mapping[str, tuple[str, ...]] = {
         "exclude",
         "exclude_sections",
         "link_to_source",
-        "bold_headings",
-        "max_files",
     ),
     "markdown": ("path",),
 }
@@ -648,11 +644,11 @@ class KnowledgeSource:
     ``type`` picks the adapter and which options apply:
 
     - ``website``: ``url`` is the site (an absolute https URL); its pages are
-      the ones its sitemap lists under that URL, at most ``max_pages``.
+      the ones its sitemap lists under that URL.
       ``include`` and ``exclude`` are shell-style patterns such as
       ``"/careers/*"`` matched against each page's path.
     - ``google_drive``: ``folder`` is a link-shared folder's link or id; its
-      Google Docs are read, at most ``max_files``. ``include`` and ``exclude``
+      Google Docs are read. ``include`` and ``exclude``
       are patterns matched against each document's name, ignoring case.
     - ``markdown``: ``path`` is a hand-written knowledge file, relative to the
       configuration file, in the ``## <id> <title>`` format. Its entries win
@@ -662,8 +658,6 @@ class KnowledgeSource:
     above a section as well as its own, so excluding a heading excludes the
     sections under it. ``link_to_source`` gives each entry the public link of
     its page or document (on by default for a website, off for Drive).
-    ``bold_headings`` treats a line that is only bold text as a heading, for
-    documents that use bold paragraphs as headings (on by default for Drive).
     """
 
     id: str
@@ -675,9 +669,6 @@ class KnowledgeSource:
     exclude: tuple[str, ...] = ()
     exclude_sections: tuple[str, ...] = ()
     link_to_source: bool | None = None
-    bold_headings: bool | None = None
-    max_pages: int = 50
-    max_files: int = 50
 
     def __post_init__(self) -> None:
         for name in ("include", "exclude", "exclude_sections"):
@@ -686,8 +677,6 @@ class KnowledgeSource:
                 object.__setattr__(self, name, tuple(value))
         if self.link_to_source is None:
             object.__setattr__(self, "link_to_source", self.type == "website")
-        if self.bold_headings is None:
-            object.__setattr__(self, "bold_headings", self.type == "google_drive")
         problems = list(self._problems())
         if problems:
             raise ConfigError(problems)
@@ -715,8 +704,6 @@ class KnowledgeSource:
             "include",
             "exclude",
             "exclude_sections",
-            "max_pages",
-            "max_files",
         ):
             if name not in options and getattr(self, name) != defaults[name]:
                 yield f"{where}: {name} does not apply to a {self.type} source"
@@ -736,13 +723,8 @@ class KnowledgeSource:
             if not isinstance(value, tuple) or not all(isinstance(v, str) and v for v in value):
                 yield f"{where}: {name} must be a list of non-empty patterns"
         yield from _pattern_problems(f"{where}: exclude_sections", self.exclude_sections)
-        for name in ("link_to_source", "bold_headings"):
-            if not isinstance(getattr(self, name), bool):
-                yield f"{where}: {name} must be true or false"
-        for name in ("max_pages", "max_files"):
-            problem = _positive_int_problem(f"{where}: {name}", getattr(self, name))
-            if problem:
-                yield problem
+        if not isinstance(self.link_to_source, bool):
+            yield f"{where}: link_to_source must be true or false"
 
     @property
     def folder_id(self) -> str:

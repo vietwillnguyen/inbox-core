@@ -16,7 +16,7 @@ It looks for:
 
 Values listed in ``knowledge.allow`` (an organisation's published address or
 phone number) are let through. A finding names the source, the entry and the
-rule that matched, never the matched value.
+rule that matched, never the matched value or the entry's title.
 """
 
 from __future__ import annotations
@@ -62,16 +62,18 @@ class GateError(ValueError):
 
 @dataclass(frozen=True)
 class Finding:
-    """One entry that tripped one rule. Never carries the matched text."""
+    """One entry that tripped one rule.
+
+    Never carries the matched text, nor the entry's title, which may hold it.
+    """
 
     source_id: str
     entry_id: str
-    title: str
     rule: str
 
     def describe(self) -> str:
         """One line for a log or report: source, entry and rule, no value."""
-        return f"source {self.source_id!r}, entry {self.entry_id} ({self.title!r}): {self.rule}"
+        return f"source {self.source_id!r}, entry {self.entry_id}: {self.rule}"
 
 
 def _allowed(policy: KnowledgePolicy) -> tuple[frozenset[str], frozenset[str]]:
@@ -138,7 +140,7 @@ def check(
     rules = _rules(policy)
     allowed = _allowed(policy)
     return [
-        Finding(origin.get(entry.id, "?"), entry.id, entry.title, rule)
+        Finding(origin.get(entry.id, "?"), entry.id, rule)
         for entry in entries
         for rule in _entry_rules(entry, rules, policy, allowed)
     ]

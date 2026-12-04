@@ -51,6 +51,7 @@ from inbox_core.knowledge.sync import (
 
 __all__ = [
     "DRIVE_API_KEY_VARIABLE",
+    "MAX_DOCUMENTS",
     "MAX_RESPONSE_BYTES",
     "USER_AGENT",
     "Fetcher",
@@ -69,6 +70,9 @@ USER_AGENT = (
 
 DRIVE_API_KEY_VARIABLE = "GOOGLE_DRIVE_API_KEY"
 """The environment variable the command line reads a Drive API key from."""
+
+MAX_DOCUMENTS = 50
+"""The most pages or documents one source reads; more fails the sync rather than truncating it."""
 
 MAX_RESPONSE_BYTES = 25 * 1024 * 1024
 """The largest page or export read; a Google Doc with images exports at several MB."""
@@ -282,10 +286,10 @@ class WebsiteSource:
                 skipped.append(Skipped(self._config.id, path, reason))
             else:
                 pages.append(url)
-        if len(pages) > self._config.max_pages:
+        if len(pages) > MAX_DOCUMENTS:
             raise SourceError(
                 f"source {self._config.id!r}: the sitemap lists {len(pages)} pages, more than "
-                f"max_pages ({self._config.max_pages}); narrow include or raise max_pages"
+                f"the {MAX_DOCUMENTS} a source may read; narrow include or exclude"
             )
         entries = []
         for url in pages:
@@ -354,7 +358,8 @@ class GoogleDriveSource:
             )
             body = response.json()
             for item in body.get("files", []):
-                yield _DriveFile(str(item["id"]), str(item["name"]), str(item["mimeType"]))
+                name = " ".join(str(item["name"]).split())
+                yield _DriveFile(str(item["id"]), name, str(item["mimeType"]))
             token = str(body.get("nextPageToken") or "")
             if not token:
                 return
@@ -393,10 +398,10 @@ class GoogleDriveSource:
                 skipped.append(Skipped(self._config.id, file.name, reason))
             else:
                 chosen.append(file)
-        if len(chosen) > self._config.max_files:
+        if len(chosen) > MAX_DOCUMENTS:
             raise SourceError(
                 f"source {self._config.id!r}: the folder holds {len(chosen)} documents, more "
-                f"than max_files ({self._config.max_files}); narrow include or raise max_files"
+                f"than the {MAX_DOCUMENTS} a source may read; narrow include or exclude"
             )
         entries = []
         for file in chosen:

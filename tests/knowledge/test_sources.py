@@ -90,7 +90,9 @@ class TestWebsite:
         assert reasons["/careers/"] == "excluded"
         assert reasons["/private/notes/"] == "not included"
         assert f"{SITE}/careers/" not in recorded.urls
-        assert "About us | Harbourlight Learning Circle: Bank transfer details" in reasons
+        excluded = [s.what for s in read.skipped if s.reason == "excluded section"]
+        assert excluded
+        assert all(what.startswith(f"{SITE}/about-us/ section ") for what in excluded)
         assert all(e.url is None for e in read.entries)
         assert all("bank" not in e.text.lower() for e in read.entries)
 
@@ -101,11 +103,10 @@ class TestWebsite:
         assert read.read == 1
         assert f"{SITE}/" not in recorded.urls
 
-    def test_too_many_pages_stops_the_sync(self) -> None:
-        with pytest.raises(SourceError, match="more than max_pages"):
-            WebsiteSource(
-                website(max_pages=2), Recorded(site_routes()).client(), sleep=no_sleep
-            ).read()
+    def test_too_many_pages_stops_the_sync(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("inbox_core.knowledge.sources.MAX_DOCUMENTS", 2)
+        with pytest.raises(SourceError, match="more than the 2 a source may read"):
+            WebsiteSource(website(), Recorded(site_routes()).client(), sleep=no_sleep).read()
 
     def test_without_robots_txt_it_falls_back_to_the_default_sitemap(self) -> None:
         routes = site_routes()
@@ -228,9 +229,10 @@ class TestGoogleDrivePublic:
         ).read()
         assert {s.reason for s in read.skipped} == {"not included"}
 
-    def test_too_many_documents_stops_the_sync(self) -> None:
-        with pytest.raises(SourceError, match="more than max_files"):
-            GoogleDriveSource(drive(max_files=1), Recorded(drive_public_routes()).client()).read()
+    def test_too_many_documents_stops_the_sync(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("inbox_core.knowledge.sources.MAX_DOCUMENTS", 1)
+        with pytest.raises(SourceError, match="more than the 1 a source may read"):
+            GoogleDriveSource(drive(), Recorded(drive_public_routes()).client()).read()
 
     def test_a_document_that_cannot_be_exported_fails_the_sync(self) -> None:
         routes = drive_public_routes()
@@ -269,6 +271,23 @@ class TestGoogleDriveWithKey:
         assert len(read.entries) == 4
         assert all(self.KEY not in url for url in recorded.urls)
         assert all(r.headers["X-Goog-Api-Key"] == self.KEY for r in recorded.requests)
+        assert not any(FAQ_ID in url for url in recorded.urls)
+
+    def test_an_excluded_name_matches_despite_case_and_spacing(self) -> None:
+        routes = self.routes()
+        page2 = next(k for k in routes if k.endswith("&pageToken=page-2"))
+        routes[page2] = (
+            200,
+            fixture("drive/api-list-page2.json").replace(
+                b'"Internal FAQ and Onboarding"', b'" internal  FAQ and\\tonboarding "'
+            ),
+        )
+        recorded = Recorded(routes)  # type: ignore[arg-type]
+        source = drive(exclude=("Internal FAQ and Onboarding",))
+        read = GoogleDriveSource(source, recorded.client(), api_key=self.KEY).read()
+        assert ("internal FAQ and onboarding", "excluded") in {
+            (s.what, s.reason) for s in read.skipped
+        }
         assert not any(FAQ_ID in url for url in recorded.urls)
 
     def test_an_api_error_names_no_key(self) -> None:

@@ -86,11 +86,8 @@ class TestTheApprovedShape:
             exclude_sections=("(?i)donat",),
         )
         assert site.links_to_source is True
-        assert site.bold_headings is False
-        assert site.max_pages == 50
         assert docs.folder_id == "1AbCdEfGhIjKlMnOpQrStUvWxYz"
         assert docs.links_to_source is False
-        assert docs.bold_headings is True
         assert answers.path == "knowledge/answers.md"
         assert knowledge.phone_regions == ("VN", "US")
         assert knowledge.allow == ("hello@example.org",)
@@ -168,8 +165,8 @@ class TestValidation:
             ),
             (
                 "[[knowledge.sources]]\nid = 'x'\ntype = 'website'\nurl = 'https://example.org'\n"
-                "max_pages = 0",
-                "knowledge source 'x': max_pages must be a whole number of at least 1",
+                "max_pages = 10",
+                "knowledge.sources[0] (website): unknown key 'max_pages'",
             ),
             (
                 "[[knowledge.sources]]\nid = 'x'\ntype = 'website'\nurl = 'https://example.org'\n"
@@ -215,5 +212,5 @@ def make(**values: Any) -> KnowledgeSource:
 def test_the_type_decides_the_defaults() -> None:
     website = make(id="w", type="website", url="https://example.org", link_to_source=False)
     assert website.links_to_source is False
-    drive = make(id="d", type="google_drive", folder="1AbCdEfGhIjKlMn", bold_headings=False)
-    assert drive.bold_headings is False
+    drive = make(id="d", type="google_drive", folder="1AbCdEfGhIjKlMn")
+    assert drive.links_to_source is False

@@ -68,14 +68,25 @@ def test_a_finding_names_source_entry_and_rule_but_never_the_value() -> None:
         POLICY,
     )
     assert findings == [
-        Finding("public-docs", "site-0123456789", "Notice", "lock or access code"),
-        Finding("public-docs", "site-0123456789", "Notice", "phone number"),
+        Finding("public-docs", "site-0123456789", "lock or access code"),
+        Finding("public-docs", "site-0123456789", "phone number"),
     ]
     described = " ".join(f.describe() for f in findings)
-    assert "public-docs" in described
-    assert "Notice" in described
-    assert "5521" not in described
-    assert "0912" not in described
+    assert described == (
+        "source 'public-docs', entry site-0123456789: lock or access code "
+        "source 'public-docs', entry site-0123456789: phone number"
+    )
+
+
+def test_a_secret_in_the_title_is_never_printed() -> None:
+    findings = check(
+        [entry("Use it at the side entrance after six.", "Gate code 4821")],
+        {"site-0123456789": "public-docs"},
+        POLICY,
+    )
+    assert [f.rule for f in findings] == ["lock or access code"]
+    assert "4821" not in findings[0].describe()
+    assert "Gate code" not in findings[0].describe()
 
 
 def test_allowed_public_values_pass_and_others_still_trip() -> None:

@@ -63,8 +63,6 @@ path = "knowledge/answers.md"    # relative to the configuration file
 | `include`, `exclude` | website, google_drive | Shell-style patterns, against each page's path or each document's name. A document `exclude` names is never downloaded. |
 | `exclude_sections` | website, google_drive | Regular expressions, against every heading above a section and its own. Excluding a heading excludes everything under it. |
 | `link_to_source` | website, google_drive | Whether entries carry the page's or document's link, which a reply may show with `delivery.show_sources`. On for a website, off for Drive. |
-| `bold_headings` | website, google_drive | Treat a line of only bold text as a heading, for documents written that way. On for Drive, off for a website. |
-| `max_pages`, `max_files` | website, google_drive | The most pages or documents read (50); more fails the sync rather than truncating it. |
 
 The configuration is validated when it is loaded, with every problem reported at once, and a problem never quotes a deny pattern or an allowed value.
 
@@ -81,7 +79,10 @@ Pages are fetched as they are served, without running JavaScript, so text a page
 ### Google Drive folders
 
 Only Google Docs are read, and Google converts them to Markdown itself; other files in the folder are listed as left out.
+A line that is only bold text is a heading, since many Docs are written that way.
 Subfolders are not read.
+
+A source reads at most 50 pages or documents; a sitemap or folder with more fails the sync rather than truncating it, so narrow it with `include` or `exclude`.
 
 With the `GOOGLE_DRIVE_API_KEY` environment variable set, the folder is listed and the Docs are exported through the Drive API v3, with the key sent in a header, never in a URL.
 The key needs only the Drive API enabled on a Google Cloud project, works only for files shared with "Anyone with the link", and involves no Google sign-in.
@@ -118,12 +119,14 @@ It looks for:
 - phone numbers, found with `phonenumbers` in the formats of `phone_regions` (`["US"]` unless set) and in international format from anywhere;
 - the client's own `deny` regular expressions, reported as `deny pattern 1`, `deny pattern 2` and so on.
 
-A finding names the source, the entry and the rule, never the value:
+A finding names the source, the entry id and the rule, never the value or the entry's title, which may hold it:
 
 ```text
 gate failed; nothing was written:
-  source 'public-docs', entry public-docs-f53a457b00 ('Important notice to volunteers'): lock or access code
+  source 'public-docs', entry public-docs-f53a457b00: lock or access code
 ```
+
+The same goes for the rest of the report: a section `exclude_sections` left out is named by its page or document and its position, and a synced entry a hand-written answer replaced by its id.
 
 Fix it at the source, exclude the section or document, or, for a value that is public on purpose (the organisation's own address or phone number), list it in `allow`.
 The gate is deliberately strict: an ordinary sentence that trips it is cheaper to exclude than a door code is to recall.

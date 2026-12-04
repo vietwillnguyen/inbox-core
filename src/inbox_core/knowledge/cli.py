@@ -177,10 +177,7 @@ def summary_markdown(outcome: SyncOutcome) -> str:
                 lines += ["", *_entry_lines(pairs)]
     if built.overridden:
         lines += ["", f"### Replaced by hand-written answers ({len(built.overridden)})", ""]
-        lines += [
-            f"- `{entry.id}` {_cell(entry.title)} ({source_id})"
-            for source_id, entry in built.overridden
-        ]
+        lines += [f"- `{entry.id}` ({source_id})" for source_id, entry in built.overridden]
     skipped = [item for _, read in outcome.reads for item in read.skipped]
     if skipped:
         lines += ["", f"### Left out ({len(skipped)})", ""]

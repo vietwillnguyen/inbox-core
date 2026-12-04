@@ -174,12 +174,25 @@ def test_a_secret_blocks_the_sync_and_keeps_the_last_good_file(run: Run) -> None
     errors = run.stderr.getvalue()
     assert "gate failed; nothing was written" in errors
     assert "source 'public-docs'" in errors
-    assert "'Important notice to all volunteers'" in errors
+    assert "Important notice" not in errors
     assert "lock or access code" in errors
     assert "phone number" in errors
     summary = run.summary.read_text(encoding="utf-8")
     assert "**Gate: failed.**" in summary
     for value in ("4-1-7-2", "0912", "345 678"):
+        assert value not in errors
+        assert value not in run.stdout.getvalue()
+        assert value not in summary
+
+
+def test_a_secret_in_a_bold_heading_is_never_printed(run: Run) -> None:
+    run.recorded.routes.update(drive_public_routes("drive/guide-with-secret-heading.md"))
+    assert run() == 1
+    errors = run.stderr.getvalue()
+    assert "source 'public-docs', entry public-docs-" in errors
+    assert "lock or access code" in errors
+    summary = run.summary.read_text(encoding="utf-8")
+    for value in ("4821", "Gate code"):
         assert value not in errors
         assert value not in run.stdout.getvalue()
         assert value not in summary
@@ -194,7 +207,7 @@ def test_a_secret_in_a_hand_written_answer_blocks_too(run: Run) -> None:
     )
     assert run() == 1
     assert not run.out.exists()
-    assert "source 'answers', entry HLC-03 ('Contact'): email address" in run.stderr.getvalue()
+    assert "source 'answers', entry HLC-03: email address" in run.stderr.getvalue()
 
 
 def test_a_failing_source_writes_nothing(run: Run) -> None:
