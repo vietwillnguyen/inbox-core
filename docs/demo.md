@@ -368,6 +368,8 @@ It is not accurate; it classifies the shop's golden set correctly, which the uni
 
 ## Open questions
 
-- **Prices on the real model.** The stand-in classifies the price cases in the golden set correctly; whether Gemini tells a plain price question from a discount or a custom quote as reliably is unmeasured until the triage runner is pointed at it.
+- **Prices on the real model.** Measured on 2026-12-04 with Gemini 3.5 Flash Lite via OpenRouter on the demo golden set.
+  Before the custom-quote triage rule, executive recall was 86.7%, missing `price-custom-build` and `price-custom-ebike-conversion`.
+  After it, two runs had 100% executive recall, and listed-price questions were still answered (auto_answer recall 100%).
 - **The "what it decided" panel and a bot check** from the plan's phase 3 are not built. The panel needs a way to tie the widget's conversation to its audit records without exposing other visitors' decisions; a bot check (such as Turnstile) needs a site key and cannot stop a script calling the widget's API directly.
 - **Notifications outside Chatwoot.** The core's Apprise notifier (`[notifications]`, see [design.md](design.md)) is not turned on in the demo, because the demo has nowhere real to send to; Chatwoot's own notifications cover the owner.
