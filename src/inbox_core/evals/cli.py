@@ -14,7 +14,8 @@ reasons never carry message text or API keys. A rate with nothing to measure
 prints as "n/a" and is null in the JSON, never 100 percent.
 ``triage`` exits 1 when the executive recall gate fails or any case could not
 be classified, ``groundedness`` when correctness is below 90 percent, and
-``calibrate`` when any case could not be classified.
+``calibrate`` when any case could not be classified. Any command exits 2,
+writing no summary, when the provider reports a billing error.
 """
 
 from __future__ import annotations
