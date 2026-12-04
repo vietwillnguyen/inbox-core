@@ -1,0 +1,76 @@
+name: knowledge sync
+
+# Rebuilds a client's knowledge file from the sources in its configuration's
+# [knowledge] section, and opens (or updates) one pull request with the change
+# for a person to review. Nothing goes live until that pull request is merged;
+# the merge is then released and deployed like any other change.
+#
+# Off until configured. Set the repository variables:
+#   KNOWLEDGE_SYNC_CONFIG  the client configuration, such as clients/acme/client.toml
+#   KNOWLEDGE_SYNC_OUT     the knowledge file the service loads, such as clients/acme/knowledge.md
+# and, only if a Drive folder should be read through the Drive API, the secret
+# GOOGLE_DRIVE_API_KEY. Without it the folder's public links are used.
+# Pull requests opened with the default token do not start other workflows;
+# set the secret KNOWLEDGE_SYNC_TOKEN (a fine-grained token with contents and
+# pull-request write access) for CI to run on them. See docs/knowledge-sync.md.
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: knowledge-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: sync and open a review pull request
+    if: vars.KNOWLEDGE_SYNC_CONFIG != '' && vars.KNOWLEDGE_SYNC_OUT != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # Every action is pinned by commit: this job can push and holds secrets.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          python-version: "3.12"
+          # No shared cache in a job that can push: nothing restored can poison it.
+          enable-cache: false
+      - name: Install
+        run: uv sync --locked --no-dev --extra knowledge-sync
+      - name: Sync
+        # A failed source or a tripped secret gate fails the job and writes
+        # nothing, so no pull request is opened and the last merged knowledge
+        # stays live. The job log names a failed source; for a tripped gate the
+        # job summary also lists the source and entry, never what matched.
+        env:
+          GOOGLE_DRIVE_API_KEY: ${{ secrets.GOOGLE_DRIVE_API_KEY }}
+          CONFIG: ${{ vars.KNOWLEDGE_SYNC_CONFIG }}
+          OUT: ${{ vars.KNOWLEDGE_SYNC_OUT }}
+        run: |
+          set -euo pipefail
+          summary="$RUNNER_TEMP/knowledge-summary.md"
+          status=0
+          uv run --no-sync python -m inbox_core.knowledge sync \
+            --config "$CONFIG" --out "$OUT" --summary "$summary" || status=$?
+          if [ -f "$summary" ]; then cat "$summary" >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"
+      - name: Open or update the review pull request
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ secrets.KNOWLEDGE_SYNC_TOKEN || github.token }}
+          branch: knowledge-sync
+          delete-branch: true
+          add-paths: ${{ vars.KNOWLEDGE_SYNC_OUT }}
+          commit-message: "chore(knowledge): sync the knowledge base from its sources"
+          title: "chore(knowledge): sync the knowledge base from its sources"
+          body-path: ${{ runner.temp }}/knowledge-summary.md
