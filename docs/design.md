@@ -152,7 +152,8 @@ At every level, the default included, a reply that states a price no passage it 
 Under the default, the classifier is not asked anything new, its prompt and JSON schema are byte for byte what they were, and a price question is `needs_executive` even if a classifier claims otherwise.
 What does change under the default is the invented-price check: see "Owner decisions" below.
 
-For the other two levels the classifier is asked a fifth question, `asks_listed_price`: is every mention of money only a question about what something usually costs, with no refund, discount, deal, dispute, payment problem, negotiation or custom quote?
+For the other two levels the classifier is asked a fifth question, `asks_listed_price`: is every mention of money only a question about a standard price, one that is the same for every customer, with no refund, discount, deal, dispute, payment problem, negotiation or custom quote?
+A custom quote is work whose price depends on the sender's own item, parts or plans (a build, rebuild, conversion or refinish), even when asked as a plain "how much".
 It is a fact about the message, like the other four; `derive_tier` decides what follows.
 `is_price_question` is true only when the client answers prices, the message mentions money and the classifier said yes; only then does rule 1 not escalate it for money, and rules 2 to 4 apply as for any message (so the category must be auto-answerable, the confidence high enough, and so on).
 An executive category stays executive.
