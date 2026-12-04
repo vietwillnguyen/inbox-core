@@ -76,6 +76,7 @@ load_settings() {
   DEMO_RATE_CONTACTS_BURST=${DEMO_RATE_CONTACTS_BURST:-10}
   DEMO_RESET_DAYS=${DEMO_RESET_DAYS:-1}
   DEMO_RESET_EVERY_SECONDS=${DEMO_RESET_EVERY_SECONDS:-3600}
+  DEMO_GATEWAY_GROUP=$DEMO_MODEL
   case "$DEMO_MODEL" in
     stand-in) ;;
     gemini) [ -n "${GEMINI_API_KEY:-}" ] || die "DEMO_MODEL=gemini needs GEMINI_API_KEY, in ${ENV_FILE} or in this command's environment" ;;
@@ -84,8 +85,10 @@ load_settings() {
       # Any free model, or a paid one named here: a slug without :free costs
       # money, so a paid model is added to this list on purpose, after it has
       # been scored and its price checked against the gateway's (litellm/config.yaml).
+      # A free one goes through the gateway group that does not refuse providers
+      # which collect prompts, so it is for fake data only.
       case "$DEMO_OPENROUTER_MODEL" in
-        openrouter/*:free) ;;
+        openrouter/*:free) DEMO_GATEWAY_GROUP=openrouter-free ;;
         openrouter/google/gemini-3.5-flash-lite) ;;
         *) die "DEMO_OPENROUTER_MODEL must be a free OpenRouter model (openrouter/<slug>:free) or openrouter/google/gemini-3.5-flash-lite" ;;
       esac ;;
@@ -234,7 +237,7 @@ INBOX_CORE_TAB_SECRET=${INBOX_CORE_TAB_SECRET}
 INBOX_CORE_ENCRYPTION_KEYS=${INBOX_CORE_ENCRYPTION_KEYS}
 INBOX_CORE_DATABASE_URL=sqlite:////data/inbox-core.db
 INBOX_CORE_CLASSIFIER=litellm
-INBOX_CORE_MODEL=litellm_proxy/${DEMO_MODEL}
+INBOX_CORE_MODEL=litellm_proxy/${DEMO_GATEWAY_GROUP}
 INBOX_CORE_MODEL_API_BASE=http://litellm:4000
 INBOX_CORE_MODEL_API_KEY=${LITELLM_MASTER_KEY}
 INBOX_CORE_CONFIG=/config/client.toml
@@ -354,6 +357,8 @@ case "${1:-help}" in
     echo "bot:             ${BOT_ORIGIN}"
     echo "published ports: ${DEMO_HTTP_BIND} ${DEMO_HTTPS_BIND}"
     echo "model:           ${DEMO_MODEL}"
+    [ "$DEMO_MODEL" = openrouter ] && echo "openrouter:      ${DEMO_OPENROUTER_MODEL}"
+    echo "gateway group:   ${DEMO_GATEWAY_GROUP}"
     ;;
   smoke)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
