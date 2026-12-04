@@ -154,7 +154,8 @@ To turn it on for a repository that holds a client's configuration:
 4. Optionally, add the secret `KNOWLEDGE_SYNC_TOKEN`, a fine-grained token with contents and pull-request write access on the repository: pull requests opened with the workflow's own token do not start other workflows, so CI does not run on them without it.
 
 Each run updates one pull request on the `knowledge-sync` branch, and opens none when nothing changed.
-A failed run opens nothing, and its job summary says which source or entry failed.
+A failed run opens nothing.
+Its job log names the source that failed; when the gate refused, its job summary also lists each source and entry that tripped it.
 Merging the pull request deploys the new knowledge the same way as any other change: for the demo, a release tag that the server's GitOps agent pulls and smoke-tests ([`docs/aws.md`](aws.md)).
 
 A pull request puts the knowledge diff in git.

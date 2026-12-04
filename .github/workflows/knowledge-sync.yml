@@ -50,8 +50,8 @@ jobs:
       - name: Sync
         # A failed source or a tripped secret gate fails the job and writes
         # nothing, so no pull request is opened and the last merged knowledge
-        # stays live. The job summary says which source and entry, never what
-        # matched.
+        # stays live. The job log names a failed source; for a tripped gate the
+        # job summary also lists the source and entry, never what matched.
         env:
           GOOGLE_DRIVE_API_KEY: ${{ secrets.GOOGLE_DRIVE_API_KEY }}
           CONFIG: ${{ vars.KNOWLEDGE_SYNC_CONFIG }}
