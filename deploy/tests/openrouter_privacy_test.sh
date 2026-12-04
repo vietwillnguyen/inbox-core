@@ -18,8 +18,9 @@ root=$(cd "$demo/../.." && pwd)
 litellm_image=$(sed -n 's/^ *image: \(ghcr.io\/berriai\/litellm:.*\)$/\1/p' "$demo/compose.yaml")
 [ -n "$litellm_image" ] || { echo "FAIL: no LiteLLM image in compose.yaml" >&2; exit 1; }
 net=inboxcore-ortest-net
-# A fresh password each run, as demo.sh makes one, so none sits in the source.
+# A fresh password and master key each run, as demo.sh makes them, so none sits in the source.
 redis_password=$(python3 -c "import secrets; print(secrets.token_hex(16))")
+master_key="sk-$(python3 -c "import secrets; print(secrets.token_hex(16))")"
 containers=(inboxcore-ortest-gateway inboxcore-ortest-openrouter inboxcore-ortest-redis)
 cleanup() {
   docker rm -f "${containers[@]}" >/dev/null 2>&1 || true
@@ -60,7 +61,7 @@ class H(BaseHTTPRequestHandler):
 HTTPServer(("", 8080), H).serve_forever()
 ' >/dev/null
 docker run -d --name inboxcore-ortest-gateway --network "$net" -p 127.0.0.1::4000 \
-  -e LITELLM_MASTER_KEY=sk-test -e REDIS_PASSWORD="$redis_password" \
+  -e LITELLM_MASTER_KEY="$master_key" -e REDIS_PASSWORD="$redis_password" \
   -e DEMO_DAILY_BUDGET_USD=1.00 -e DEMO_GEMINI_MODEL=gemini/gemini-3.5-flash-lite \
   -e DEMO_OPENROUTER_MODEL=openrouter/google/gemini-3.5-flash-lite \
   -e OPENROUTER_API_KEY=dummy -e OPENROUTER_API_BASE=http://openrouter:8080 \
@@ -82,7 +83,7 @@ curl -fsS "$gateway/health/liveliness" >/dev/null || fail "the gateway did not s
 body_for() {
   local group=$1 before
   before=$(docker logs inboxcore-ortest-openrouter 2>&1 | grep -c '^BODY ' || true)
-  curl -fsS "$gateway/v1/chat/completions" -H 'Authorization: Bearer sk-test' \
+  curl -fsS "$gateway/v1/chat/completions" -H "Authorization: Bearer $master_key" \
     -H 'Content-Type: application/json' \
     -d "{\"model\": \"$group\", \"messages\": [{\"role\": \"user\", \"content\": \"hello\"}]}" \
     >/dev/null || fail "$group: the gateway refused the call"
