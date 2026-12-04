@@ -178,8 +178,8 @@ Terraform makes the same three hostnames, for the same reason.
 
 The demo runs on Gemini 3.5 Flash-Lite through OpenRouter (`demo_model = "openrouter"`, the default): an API key from [OpenRouter](https://openrouter.ai/) on an account with credit.
 On OpenRouter, also put a credit limit on the key, as a second line behind `DEMO_DAILY_BUDGET_USD`.
-Visitors' messages go to OpenRouter, so in its [privacy settings](https://openrouter.ai/settings/privacy) turn off logging of prompts and the endpoints that may train on them; the gateway also asks, on every call, for providers that neither store nor train on prompts (`data_collection: deny`).
-OpenRouter's free models are not used, and are for fake data only: they allow about 50 requests a day without credit, and the free model tried missed a must-go-to-a-person case ([demo.md](demo.md#with-a-free-openrouter-model)).
+Visitors' messages go to OpenRouter, so in its [privacy settings](https://openrouter.ai/settings/privacy) turn off logging of prompts and the endpoints that may train on them; the gateway also sends, on every call, OpenRouter's provider preferences `data_collection: deny`, which skips providers that store user data non-transiently and may train on it, and `zdr: true`, which keeps to endpoints with a zero data retention policy.
+OpenRouter's free models are not used, are for fake data only, and may find no endpoint under those preferences: they allow about 50 requests a day without credit, and the free model tried missed a must-go-to-a-person case ([demo.md](demo.md#with-a-free-openrouter-model)).
 
 To call Gemini straight from Google instead, set `demo_model = "gemini"` and name its key in `secret_parameters`:
 

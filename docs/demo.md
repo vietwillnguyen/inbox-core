@@ -263,13 +263,13 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 
 Set `DEMO_MODEL=openrouter` and `OPENROUTER_API_KEY` (or `DEMO_MODEL=gemini` and `GEMINI_API_KEY`, or back to `stand-in`) in `deploy/demo/.env` and run `demo.sh up` again.
 On your own machine, with no `.env`, see [With Gemini through OpenRouter](#with-gemini-through-openrouter).
-That is the whole switch: inbox-core always calls the gateway, and the gateway's model groups (`stand-in`, `openrouter`, `openrouter-free` for a free model, and `gemini`) answer the same calls.
+That is the whole switch: inbox-core always calls the gateway, and the gateway's model groups (`stand-in`, `openrouter` and `gemini`) answer the same calls.
 
 ```mermaid
 flowchart LR
     core["inbox-core<br/>litellm_proxy/DEMO_MODEL"] --> gateway["LiteLLM gateway<br/>daily spend cap"]
     gateway -- "stand-in" --> standin["Stand-in<br/>in the gateway, no key"]
-    gateway -- "openrouter (recommended)<br/>OPENROUTER_API_KEY" --> openrouter["OpenRouter"] --> flash["Gemini 3.5 Flash-Lite"]
+    gateway -- "openrouter (recommended)<br/>OPENROUTER_API_KEY" --> openrouter["OpenRouter<br/>data_collection deny, zdr"] --> flash["Gemini 3.5 Flash-Lite"]
     gateway -- "gemini<br/>GEMINI_API_KEY" --> google["Gemini API, Google"] --> flash
 ```
 
@@ -325,7 +325,7 @@ Run `up` the same way every time: `DEMO_MODEL=openrouter` without the key refuse
 
 The model is `DEMO_OPENROUTER_MODEL`, by default `openrouter/google/gemini-3.5-flash-lite`, paid from the OpenRouter account's credit (0.30 and 2.50 US dollars per million input and output tokens; a visitor message is one or two calls, the triage call and then the answer, so a fraction of a cent).
 The gateway's daily cap, `DEMO_DAILY_BUDGET_USD`, counts it at a higher price than that, so the real spend stays below the cap.
-Every call asks OpenRouter to use only providers that neither store nor train on prompts (the provider preference `data_collection: deny`).
+Every call sends OpenRouter's provider preferences `data_collection: deny`, which skips providers that store user data non-transiently and may train on it, and `zdr: true`, which keeps to endpoints with a zero data retention policy.
 On the account itself, in OpenRouter's [privacy settings](https://openrouter.ai/settings/privacy), also turn off logging of prompts and the endpoints that may train on them; credit on the account does not do that by itself.
 `demo.sh` accepts any free model (`openrouter/<slug>:free`), but of the paid ones only those it lists, so a mistyped or unreviewed slug cannot run up a bill: today the list is Gemini 3.5 Flash-Lite alone.
 To add one, score it as in [Before you start](#before-you-start-prove-the-real-model), add it to the list in `demo.sh`, and check that the prices in `deploy/demo/litellm/config.yaml` are at or above its own.
@@ -354,7 +354,7 @@ To try the real-model path at no cost, name a free model, with the same OpenRout
   DEMO_MODEL=openrouter DEMO_OPENROUTER_MODEL=openrouter/nvidia/nemotron-3.5-super-vl:free ./deploy/demo/demo.sh up)
 ```
 
-Free models are for fake data only: their providers generally keep or train on prompts, so the gateway calls them through its `openrouter-free` group, which does not ask OpenRouter to refuse such providers.
+Free models are for fake data only, and may stop answering: the gateway sends the same `data_collection: deny` and `zdr: true` preferences, and a free model often has no endpoint that meets them (nor, with the account's privacy settings turned off as above, any endpoint at all); OpenRouter then refuses the call and the assistant hands every message to a person.
 They are not what the demo runs on: on 25 of the shop's golden cases (2026-12-03), the default free one before this, Nemotron (`openrouter/nvidia/nemotron-3.5-super-vl:free`), answered the custom-quote case (`price-custom-quote`) itself in three runs out of three, where it must go to a person, while Gemini Flash-Lite sent every must-go-to-a-person case to a person in both of its runs.
 Free models allow about 50 requests a day per key on an OpenRouter account without credits, and each visitor message takes one or two (the triage call, then the answer).
 Once that allowance is spent, OpenRouter answers 429, and the assistant hands every message to a person, with the holding message, until the allowance resets the next day; the gateway's log says `free-models-per-day`.

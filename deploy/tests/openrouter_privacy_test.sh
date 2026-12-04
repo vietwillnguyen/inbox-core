@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# What the demo's gateway asks of OpenRouter: the paid group (openrouter) sends
-# OpenRouter's provider preference data_collection: deny, so the call goes only
-# to providers that neither store nor train on prompts; the free group
-# (openrouter-free, fake data only) does not, since free providers generally
-# collect prompts. OpenRouter's request format is the oracle:
+# What the demo's gateway asks of OpenRouter: the openrouter group sends the
+# provider preferences data_collection: deny (skip providers that store user
+# data non-transiently and may train on it) and zdr: true (only endpoints with
+# a zero data retention policy). OpenRouter's request format is the oracle:
 # https://openrouter.ai/docs/features/provider-routing
 #
 # Runs the bundle's LiteLLM image with the bundle's config against a stand-in
@@ -96,16 +95,13 @@ for k in sys.argv[2:]:
 print(json.dumps(v))' "$@"
 }
 
-paid=$(body_for openrouter)
-[ -n "$paid" ] || fail "openrouter: OpenRouter got no call"
-[ "$(field "$paid" model)" = '"google/gemini-3.5-flash-lite"' ] || fail "openrouter: model in $paid"
-ok "the paid group calls the scored model"
-[ "$(field "$paid" provider data_collection)" = '"deny"' ] || fail "openrouter: sent $paid"
-ok "the paid group refuses providers that collect prompts"
-
-free=$(body_for openrouter-free)
-[ -n "$free" ] || fail "openrouter-free: OpenRouter got no call"
-[ "$(field "$free" provider data_collection)" = 'null' ] || fail "openrouter-free: sent $free"
-ok "the free group does not, so free models still answer"
+sent=$(body_for openrouter)
+[ -n "$sent" ] || fail "openrouter: OpenRouter got no call"
+[ "$(field "$sent" model)" = '"google/gemini-3.5-flash-lite"' ] || fail "openrouter: model in $sent"
+ok "the gateway calls the scored model"
+[ "$(field "$sent" provider data_collection)" = '"deny"' ] || fail "openrouter: sent $sent"
+ok "it skips providers that store data and may train on it"
+[ "$(field "$sent" provider zdr)" = 'true' ] || fail "openrouter: sent $sent"
+ok "it keeps to zero data retention endpoints"
 
 echo "all ${passed} checks passed"

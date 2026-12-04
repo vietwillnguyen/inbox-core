@@ -2,20 +2,18 @@
 # (INBOX_CORE_MODEL=litellm_proxy/<group>), and it is never published outside
 # the compose network.
 #
-# Model groups, chosen by DEMO_MODEL in the bundle's .env:
+# Three model groups, chosen by DEMO_MODEL in the bundle's .env:
 #   stand-in    the default. A deterministic stand-in served by
 #               standin_provider.py: no key, no network, not a model.
 #   openrouter  the recommended real model: Gemini Flash-Lite through
 #               OpenRouter (DEMO_OPENROUTER_MODEL, by default
 #               openrouter/google/gemini-3.5-flash-lite) with OPENROUTER_API_KEY,
-#               paid from the OpenRouter account's credit. demo.sh accepts,
-#               of the paid slugs, only those it lists. Every call asks
-#               OpenRouter to route only to providers that do not collect
-#               (store or train on) prompts.
-#   openrouter-free
-#               what demo.sh calls instead when DEMO_OPENROUTER_MODEL is a free
-#               (:free) slug. Without that request, since free providers
-#               generally collect prompts: for fake data only.
+#               paid from the OpenRouter account's credit. demo.sh accepts any
+#               free (:free) slug and, of the paid ones, only those it lists.
+#               Every call asks OpenRouter to skip providers that store data
+#               non-transiently and may train on it, and to use only endpoints
+#               with a zero data retention policy; a free model may then find
+#               no endpoint. Free models are for fake data only.
 #   gemini      Gemini Flash-Lite straight from Google with GEMINI_API_KEY,
 #               paid from that key's Google billing.
 #
@@ -61,25 +59,18 @@ model_list:
       model: os.environ/DEMO_OPENROUTER_MODEL
       api_key: os.environ/OPENROUTER_API_KEY
       timeout: 20
-      # Only providers that neither store nor train on prompts.
+      # OpenRouter's provider routing: data_collection deny skips providers
+      # that store user data non-transiently and may train on it; zdr keeps to
+      # endpoints with a zero data retention policy.
       extra_body:
         provider:
           data_collection: deny
-      # Keeps a burst small (OpenRouter's limit for free models is the same).
+          zdr: true
+      # OpenRouter's limit for free models is 20 requests a minute; the same
+      # bound keeps a paid model's burst small.
       rpm: 20
-      # At or above Gemini Flash-Lite's OpenRouter price.
-      input_cost_per_token: 0.0000005
-      output_cost_per_token: 0.000004
-      max_budget: os.environ/DEMO_DAILY_BUDGET_USD
-      budget_duration: 1d
-  - model_name: openrouter-free
-    litellm_params:
-      model: os.environ/DEMO_OPENROUTER_MODEL
-      api_key: os.environ/OPENROUTER_API_KEY
-      timeout: 20
-      # OpenRouter's limit for free models: 20 requests a minute.
-      rpm: 20
-      # Counted as the paid model is, so the cap runs the same way.
+      # At or above Gemini Flash-Lite's OpenRouter price; a free model is
+      # counted the same way, so the cap runs as it does on the paid one.
       input_cost_per_token: 0.0000005
       output_cost_per_token: 0.000004
       max_budget: os.environ/DEMO_DAILY_BUDGET_USD

@@ -43,10 +43,10 @@ refuses "Gemini direct without its key" "needs GEMINI_API_KEY" DEMO_MODEL=gemini
 # The slug the model comparison scored (2026-12-03).
 says "OpenRouter's default model, Gemini Flash-Lite" "openrouter: openrouter/google/gemini-3.5-flash-lite" \
   DEMO_MODEL=openrouter OPENROUTER_API_KEY=dummy
-says "a paid OpenRouter model goes through the group that refuses data collection" "gateway group: openrouter" \
-  DEMO_MODEL=openrouter OPENROUTER_API_KEY=dummy DEMO_OPENROUTER_MODEL=openrouter/google/gemini-3.5-flash-lite
-says "any free OpenRouter model, through the free group" "gateway group: openrouter-free" \
-  DEMO_MODEL=openrouter OPENROUTER_API_KEY=dummy DEMO_OPENROUTER_MODEL=openrouter/nvidia/nemotron-3.5-super-vl:free
+accepts "Gemini Flash-Lite named on OpenRouter" DEMO_MODEL=openrouter OPENROUTER_API_KEY=dummy \
+  DEMO_OPENROUTER_MODEL=openrouter/google/gemini-3.5-flash-lite
+accepts "any free OpenRouter model" DEMO_MODEL=openrouter OPENROUTER_API_KEY=dummy \
+  DEMO_OPENROUTER_MODEL=openrouter/nvidia/nemotron-3.5-super-vl:free
 refuses "OpenRouter without its key" "needs OPENROUTER_API_KEY" DEMO_MODEL=openrouter
 refuses "a paid OpenRouter model not on the list" "must be a free OpenRouter model" \
   DEMO_MODEL=openrouter OPENROUTER_API_KEY=dummy DEMO_OPENROUTER_MODEL=openrouter/google/gemini-3.5-pro
