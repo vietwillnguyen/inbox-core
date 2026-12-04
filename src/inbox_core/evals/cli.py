@@ -14,7 +14,8 @@ reasons never carry message text or API keys. A rate with nothing to measure
 prints as "n/a" and is null in the JSON, never 100 percent.
 ``triage`` exits 1 when the executive recall gate fails or any case could not
 be classified, ``groundedness`` when correctness is below 90 percent, and
-``calibrate`` when any case could not be classified.
+``calibrate`` when any case could not be classified. Any command exits 2,
+writing no summary, when the provider reports a billing error.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from inbox_core.config import load_config
 from inbox_core.evals.golden import answerable_cases, load_golden_set
 from inbox_core.evals.judge import LiteLLMJudge
 from inbox_core.evals.metrics import format_table, percentage, summarize_errors
-from inbox_core.evals.ratelimit import RateLimitRetry
+from inbox_core.evals.ratelimit import OutOfCredits, RateLimitRetry
 from inbox_core.evals.runners import (
     classify_once,
     evaluate_groundedness,
@@ -117,6 +118,22 @@ def main(
     stdout: TextIO | None = None,
 ) -> int:
     """Run one evaluation command. ``completion`` replaces ``litellm.completion`` (for tests)."""
+    try:
+        return _main(argv, completion=completion, sleep=sleep, stdout=stdout)
+    except OutOfCredits as exc:
+        # A billing error ends the run: every later case would hit it too.
+        print(f"eval stopped: the provider is {exc}", file=sys.stderr)
+        print("add credits or switch the key or model, then run the eval again", file=sys.stderr)
+        return 2
+
+
+def _main(
+    argv: Sequence[str] | None,
+    *,
+    completion: Callable[..., Any] | None,
+    sleep: Callable[[float], object],
+    stdout: TextIO | None,
+) -> int:
     out = stdout or sys.stdout
     args = _parser().parse_args(argv)
     try:
