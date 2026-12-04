@@ -7,12 +7,20 @@ over it instead.
 
 Scores are BM25 units, not probabilities. A score of zero means no query term
 appears in the entry, and such entries are never returned.
+
+Matching ignores case and accents: "Lớp học", "lop hoc" and "LOP HOC" are the
+same words, so a visitor who types Vietnamese, Spanish or French without
+diacritics still finds the entry.
+
+``python -m inbox_core.knowledge sync`` builds a knowledge file from the
+sources a client configures (:mod:`inbox_core.knowledge.sync`).
 """
 
 from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -27,8 +35,10 @@ __all__ = [
     "KnowledgeEntry",
     "Passage",
     "Retriever",
+    "fold",
     "is_public_url",
     "load_markdown_knowledge",
+    "parse_markdown_knowledge",
 ]
 
 _WORD = re.compile(r"\w+", re.UNICODE)
@@ -195,8 +205,18 @@ class Retriever(Protocol):
         ...
 
 
+_UNDECOMPOSED = str.maketrans({"đ": "d", "Đ": "D"})
+"""Letters Unicode does not decompose into a base letter and a mark."""
+
+
+def fold(text: str) -> str:
+    """``text`` in lower case with its accents removed: "Đà Nẵng" becomes "da nang"."""
+    decomposed = unicodedata.normalize("NFKD", text.translate(_UNDECOMPOSED).lower())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 def _tokens(text: str, stopwords: frozenset[str]) -> list[str]:
-    words = (word for word in _WORD.findall(text.lower()) if word not in stopwords)
+    words = (word for word in _WORD.findall(fold(text)) if word not in stopwords)
     return [word[:-1] if len(word) > 3 and word.endswith("s") else word for word in words]
 
 
@@ -216,13 +236,14 @@ class InMemoryRetriever:
         duplicates = sorted({entry_id for entry_id in ids if ids.count(entry_id) > 1})
         if duplicates:
             raise ValueError(f"duplicate knowledge entry id(s): {', '.join(duplicates)}")
-        self._stopwords = stopwords
+        self._stopwords = frozenset(fold(word) for word in stopwords)
         self._k1 = k1
         self._b = b
         self._docs = [
             Counter(
                 _tokens(
-                    " ".join((entry.title, entry.title, *entry.keywords, entry.text)), stopwords
+                    " ".join((entry.title, entry.title, *entry.keywords, entry.text)),
+                    self._stopwords,
                 )
             )
             for entry in self.entries
@@ -268,13 +289,21 @@ def load_markdown_knowledge(path: str | Path) -> tuple[KnowledgeEntry, ...]:
     or a file with no entries.
     """
     source = Path(path)
+    return parse_markdown_knowledge(source.read_text(encoding="utf-8"), source.name)
+
+
+def parse_markdown_knowledge(text: str, name: str = "knowledge") -> tuple[KnowledgeEntry, ...]:
+    """Entries from Markdown text, read as :func:`load_markdown_knowledge` reads a file.
+
+    ``name`` labels the text in error messages.
+    """
     entries: list[KnowledgeEntry] = []
-    blocks = re.split(r"^## ", source.read_text(encoding="utf-8"), flags=re.MULTILINE)[1:]
+    blocks = re.split(r"^## ", text, flags=re.MULTILINE)[1:]
     for block in blocks:
         head, _, body = block.partition("\n")
         entry_id, _, title = head.strip().partition(" ")
         if not title.strip():
-            raise ValueError(f"{source.name}: entry {entry_id!r} has no title")
+            raise ValueError(f"{name}: entry {entry_id!r} has no title")
         lines = body.strip().splitlines()
         keywords: tuple[str, ...] = ()
         url: str | None = None
@@ -287,15 +316,15 @@ def load_markdown_knowledge(path: str | Path) -> tuple[KnowledgeEntry, ...]:
             else:
                 break
             lines = lines[1:]
-        text = "\n".join(lines).strip()
-        if not text:
-            raise ValueError(f"{source.name}: entry {entry_id!r} is empty")
+        body_text = "\n".join(lines).strip()
+        if not body_text:
+            raise ValueError(f"{name}: entry {entry_id!r} is empty")
         if any(entry.id == entry_id for entry in entries):
-            raise ValueError(f"{source.name}: duplicate entry id {entry_id!r}")
+            raise ValueError(f"{name}: duplicate entry id {entry_id!r}")
         try:
-            entries.append(KnowledgeEntry(entry_id, title.strip(), text, keywords, url))
+            entries.append(KnowledgeEntry(entry_id, title.strip(), body_text, keywords, url))
         except ValueError as exc:
-            raise ValueError(f"{source.name}: {exc}") from None
+            raise ValueError(f"{name}: {exc}") from None
     if not entries:
-        raise ValueError(f"{source.name}: no entries (expected '## <id> <title>' sections)")
+        raise ValueError(f"{name}: no entries (expected '## <id> <title>' sections)")
     return tuple(entries)

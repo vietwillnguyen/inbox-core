@@ -81,7 +81,7 @@ uv add "inbox-core[litellm,sqlalchemy,yaml] @ git+https://github.com/vietwillngu
 ```
 
 The core needs only `cryptography`.
-Extras: `litellm` (the LiteLLM classifier and generator), `jev` (the Jev classifier), `sqlalchemy` (the SQL store), `yaml` (YAML configuration files), `chatwoot` (the Chatwoot connection, the only extra with a web framework), `notify` (Apprise, for notifications).
+Extras: `litellm` (the LiteLLM classifier and generator), `jev` (the Jev classifier), `sqlalchemy` (the SQL store), `yaml` (YAML configuration files), `chatwoot` (the Chatwoot connection, the only extra with a web framework), `notify` (Apprise, for notifications), `knowledge-sync` (building the knowledge file from a website or a Drive folder).
 
 ## A configuration
 
@@ -168,6 +168,17 @@ record = pipeline.process(incoming_message)
 
 A channel provides two things: a parser into `IncomingMessage`, and a `ReplySink` with `send_to_public` and `hold_for_review`.
 A channel with a shared inbox can also pass `handoff_actions` (a note, labels, an assignee and opening the conversation), call `pipeline.person_replied(...)` when a person answers, and review held drafts through `pipeline.drafts`.
+
+## Syncing knowledge from a website or a Drive folder
+
+```sh
+python -m inbox_core.knowledge sync --config client.toml --out knowledge.md --summary summary.md
+```
+
+A client lists its public sources (a website, a link-shared Google Drive folder, a file of hand-written answers) in a `[knowledge]` section of its configuration.
+The sync rebuilds the knowledge file from them, one entry per heading with a stable id, puts the hand-written answers first, and refuses to write anything if an entry looks like it holds a password, a lock code, a key, an email address or a phone number.
+A scheduled workflow opens a pull request with the change, so nothing reaches the knowledge base until a person merges it.
+[`docs/knowledge-sync.md`](docs/knowledge-sync.md) has the options, the gate and the workflow.
 
 ## The Chatwoot connection
 

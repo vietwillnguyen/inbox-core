@@ -1,0 +1,219 @@
+"""The ``[knowledge]`` section of a client configuration."""
+
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from inbox_core.config import (
+    ClientConfig,
+    ConfigError,
+    KnowledgePolicy,
+    KnowledgeSource,
+    load_config,
+)
+
+BASE = """
+[organisation]
+name = "Made-up Org"
+summary = "a made-up organisation"
+
+[triage]
+confidence_threshold = 0.6
+fallback_category = "other"
+languages = { en = "English" }
+
+[[triage.categories]]
+name = "faq"
+auto_answer = true
+description = "a general question"
+
+[[triage.categories]]
+name = "other"
+description = "anything else"
+"""
+
+APPROVED = """
+[knowledge]
+phone_regions = ["VN", "US"]
+allow = ["hello@example.org"]
+
+[[knowledge.sources]]
+id = "site"
+type = "website"
+url = "https://www.example.org"
+include = ["/*"]
+exclude = ["/careers/*"]
+exclude_sections = ["(?i)donat"]
+
+[[knowledge.sources]]
+id = "public-docs"
+type = "google_drive"
+folder = "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz?usp=sharing"
+exclude = ["Internal FAQ and Onboarding"]
+link_to_source = false
+
+[[knowledge.sources]]
+id = "answers"
+type = "markdown"
+path = "knowledge/answers.md"
+"""
+
+
+def parse(extra: str) -> ClientConfig:
+    return ClientConfig.from_mapping(tomllib.loads(BASE + extra), "client.toml")
+
+
+def problems(extra: str) -> str:
+    with pytest.raises(ConfigError) as caught:
+        parse(extra)
+    return str(caught.value)
+
+
+class TestTheApprovedShape:
+    def test_it_loads_with_the_documented_defaults(self) -> None:
+        knowledge = parse(APPROVED).knowledge
+        site, docs, answers = knowledge.sources
+        assert site == KnowledgeSource(
+            id="site",
+            type="website",
+            url="https://www.example.org",
+            include=("/*",),
+            exclude=("/careers/*",),
+            exclude_sections=("(?i)donat",),
+        )
+        assert site.links_to_source is True
+        assert site.bold_headings is False
+        assert site.max_pages == 50
+        assert docs.folder_id == "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        assert docs.links_to_source is False
+        assert docs.bold_headings is True
+        assert answers.path == "knowledge/answers.md"
+        assert knowledge.phone_regions == ("VN", "US")
+        assert knowledge.allow == ("hello@example.org",)
+        assert knowledge.enabled
+
+    def test_a_bare_folder_id_is_accepted(self) -> None:
+        source = KnowledgeSource(id="docs", type="google_drive", folder="1AbCdEfGhIjKlMnOpQrSt")
+        assert source.folder_id == "1AbCdEfGhIjKlMnOpQrSt"
+
+    def test_the_section_is_optional_and_off_by_default(self) -> None:
+        knowledge = parse("").knowledge
+        assert knowledge == KnowledgePolicy()
+        assert not knowledge.enabled
+        assert knowledge.phone_regions == ("US",)
+
+    def test_a_file_loads(self, tmp_path: Path) -> None:
+        path = tmp_path / "client.toml"
+        path.write_text(BASE + APPROVED, encoding="utf-8")
+        assert len(load_config(path).knowledge.sources) == 3
+
+
+class TestValidation:
+    @pytest.mark.parametrize(
+        ("extra", "expected"),
+        [
+            ("[knowledge]\nsources = 'x'", "knowledge.sources must be a list of tables"),
+            ("[knowledge]\nnope = 1", "knowledge: unknown key 'nope'"),
+            (
+                "[[knowledge.sources]]\nid = 'Site!'\ntype = 'website'\nurl = 'https://example.org'",
+                "knowledge source id 'Site!' must start with a lower-case letter",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'rss'",
+                "knowledge source 'x': unknown type 'rss'; expected one of website, "
+                "google_drive, markdown",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'website'",
+                "knowledge source 'x': url must be an absolute https URL",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'website'\nurl = 'http://example.org'",
+                "knowledge source 'x': url must be an absolute https URL",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'google_drive'\nfolder = 'nope'",
+                "knowledge source 'x': folder must be a Google Drive folder link or id",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'markdown'",
+                "knowledge source 'x': path must name a file relative to the configuration",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'markdown'\npath = '/etc/answers.md'",
+                "knowledge source 'x': path must name a file relative to the configuration",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'markdown'\npath = '../answers.md'",
+                "knowledge source 'x': path must name a file relative to the configuration",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'markdown'\npath = 'a.md'\n"
+                "url = 'https://example.org'",
+                "knowledge.sources[0] (markdown): unknown key 'url'",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'website'\nurl = 'https://example.org'\n"
+                "exclude_sections = ['(']",
+                "knowledge source 'x': exclude_sections pattern 1 is not a valid regular",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'website'\nurl = 'https://example.org'\n"
+                "exclude = [1]",
+                "knowledge.sources[0].exclude must be a list of strings",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'website'\nurl = 'https://example.org'\n"
+                "max_pages = 0",
+                "knowledge source 'x': max_pages must be a whole number of at least 1",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'website'\nurl = 'https://example.org'\n"
+                "link_to_source = 'yes'",
+                "knowledge source 'x': link_to_source must be true or false",
+            ),
+            (
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'markdown'\npath = 'a.md'\n"
+                "[[knowledge.sources]]\nid = 'x'\ntype = 'markdown'\npath = 'b.md'",
+                "duplicate knowledge source id 'x'",
+            ),
+            ("[knowledge]\nphone_regions = ['vn']", "knowledge.phone_regions"),
+            ("[knowledge]\ndeny = ['[']", "knowledge.deny pattern 1 is not a valid regular"),
+            ("[knowledge]\nallow = ['']", "knowledge.allow entries must be non-empty strings"),
+        ],
+    )
+    def test_it_reports_the_problem(self, extra: str, expected: str) -> None:
+        assert expected in problems(extra)
+
+    def test_every_problem_is_reported_at_once(self) -> None:
+        found = problems(
+            "[[knowledge.sources]]\nid = 'a'\ntype = 'website'\n"
+            "[[knowledge.sources]]\nid = 'b'\ntype = 'google_drive'\n"
+        )
+        assert "'a': url" in found
+        assert "'b': folder" in found
+
+    def test_a_problem_never_quotes_a_deny_pattern(self) -> None:
+        # A deny pattern may be the very value a client is trying to keep out.
+        assert "do-not-print-me" not in problems("[knowledge]\ndeny = ['do-not-print-me(']")
+
+    def test_options_of_another_type_are_refused_in_python(self) -> None:
+        with pytest.raises(ConfigError, match="folder does not apply to a website source"):
+            KnowledgeSource(
+                id="x", type="website", url="https://example.org", folder="1AbCdEfGhIjKlMn"
+            )
+
+
+def make(**values: Any) -> KnowledgeSource:
+    return KnowledgeSource(**values)
+
+
+def test_the_type_decides_the_defaults() -> None:
+    website = make(id="w", type="website", url="https://example.org", link_to_source=False)
+    assert website.links_to_source is False
+    drive = make(id="d", type="google_drive", folder="1AbCdEfGhIjKlMn", bold_headings=False)
+    assert drive.bold_headings is False

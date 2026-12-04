@@ -26,11 +26,13 @@ from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from inbox_core.delivery import DeliveryMode
+from inbox_core.knowledge import is_public_url
 
 __all__ = [
     "DEFAULT_LINKS_LABEL",
     "DEFAULT_NOTIFY_EVENTS",
     "ESCALATION_TIERS",
+    "KNOWLEDGE_SOURCE_TYPES",
     "MAX_LINKS_LABEL",
     "NOTIFY_EVENTS",
     "PRICE_POLICIES",
@@ -39,6 +41,9 @@ __all__ = [
     "ConfigError",
     "DeliveryPolicy",
     "EscalationTier",
+    "KnowledgePolicy",
+    "KnowledgeSource",
+    "KnowledgeSourceType",
     "NotificationPolicy",
     "NotifyEvent",
     "Organisation",
@@ -581,13 +586,232 @@ class NotificationPolicy:
         return self.enabled and event in self.events
 
 
+KnowledgeSourceType = Literal["website", "google_drive", "markdown"]
+"""Where a knowledge source's text comes from. See :class:`KnowledgeSource`."""
+
+KNOWLEDGE_SOURCE_TYPES: tuple[KnowledgeSourceType, ...] = ("website", "google_drive", "markdown")
+
+_SOURCE_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+_FOLDER_ID = re.compile(r"^[A-Za-z0-9_-]{10,}$")
+_FOLDER_URL = re.compile(r"^https://drive\.google\.com/(?:drive/(?:u/\d+/)?folders/|open\?id=)")
+_REGION = re.compile(r"^[A-Z]{2}$")
+_SOURCE_OPTIONS: Mapping[str, tuple[str, ...]] = {
+    "website": (
+        "url",
+        "include",
+        "exclude",
+        "exclude_sections",
+        "link_to_source",
+        "bold_headings",
+        "max_pages",
+    ),
+    "google_drive": (
+        "folder",
+        "include",
+        "exclude",
+        "exclude_sections",
+        "link_to_source",
+        "bold_headings",
+        "max_files",
+    ),
+    "markdown": ("path",),
+}
+
+
+def _folder_id(folder: str) -> str | None:
+    if _FOLDER_ID.match(folder):
+        return folder
+    if not _FOLDER_URL.match(folder):
+        return None
+    rest = folder.split("/folders/", 1)[1] if "/folders/" in folder else folder.split("id=", 1)[1]
+    found = re.split(r"[/?#&]", rest, maxsplit=1)[0]
+    return found if _FOLDER_ID.match(found) else None
+
+
+def _pattern_problems(where: str, patterns: object) -> list[str]:
+    """Problems with a list of regular expressions. Never quotes a pattern."""
+    if not isinstance(patterns, tuple) or not all(isinstance(p, str) for p in patterns):
+        return [f"{where} must be a list of strings"]
+    problems = []
+    for index, pattern in enumerate(patterns, start=1):
+        try:
+            re.compile(pattern)
+        except re.error:
+            problems.append(f"{where} pattern {index} is not a valid regular expression")
+    return problems
+
+
+@dataclass(frozen=True)
+class KnowledgeSource:
+    """One place a client's knowledge is synced from, in ``[[knowledge.sources]]``.
+
+    ``type`` picks the adapter and which options apply:
+
+    - ``website``: ``url`` is the site (an absolute https URL); its pages are
+      the ones its sitemap lists under that URL, at most ``max_pages``.
+      ``include`` and ``exclude`` are shell-style patterns such as
+      ``"/careers/*"`` matched against each page's path.
+    - ``google_drive``: ``folder`` is a link-shared folder's link or id; its
+      Google Docs are read, at most ``max_files``. ``include`` and ``exclude``
+      are patterns matched against each document's name, ignoring case.
+    - ``markdown``: ``path`` is a hand-written knowledge file, relative to the
+      configuration file, in the ``## <id> <title>`` format. Its entries win
+      over synced ones with the same id or title.
+
+    ``exclude_sections`` are regular expressions matched against every heading
+    above a section as well as its own, so excluding a heading excludes the
+    sections under it. ``link_to_source`` gives each entry the public link of
+    its page or document (on by default for a website, off for Drive).
+    ``bold_headings`` treats a line that is only bold text as a heading, for
+    documents that use bold paragraphs as headings (on by default for Drive).
+    """
+
+    id: str
+    type: KnowledgeSourceType
+    url: str = ""
+    folder: str = ""
+    path: str = ""
+    include: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    exclude_sections: tuple[str, ...] = ()
+    link_to_source: bool | None = None
+    bold_headings: bool | None = None
+    max_pages: int = 50
+    max_files: int = 50
+
+    def __post_init__(self) -> None:
+        for name in ("include", "exclude", "exclude_sections"):
+            value = getattr(self, name)
+            if isinstance(value, list):
+                object.__setattr__(self, name, tuple(value))
+        if self.link_to_source is None:
+            object.__setattr__(self, "link_to_source", self.type == "website")
+        if self.bold_headings is None:
+            object.__setattr__(self, "bold_headings", self.type == "google_drive")
+        problems = list(self._problems())
+        if problems:
+            raise ConfigError(problems)
+
+    def _problems(self) -> Iterable[str]:
+        if not isinstance(self.id, str) or not _SOURCE_ID.match(self.id):
+            yield (
+                f"knowledge source id {self.id!r} must start with a lower-case letter and use "
+                "only lower-case letters, digits and hyphens (at most 32)"
+            )
+            return
+        where = f"knowledge source {self.id!r}"
+        if self.type not in KNOWLEDGE_SOURCE_TYPES:
+            yield (
+                f"{where}: unknown type {self.type!r}; expected one of "
+                f"{', '.join(KNOWLEDGE_SOURCE_TYPES)}"
+            )
+            return
+        options = _SOURCE_OPTIONS[self.type]
+        defaults = {field.name: field.default for field in dataclasses.fields(self)}
+        for name in (
+            "url",
+            "folder",
+            "path",
+            "include",
+            "exclude",
+            "exclude_sections",
+            "max_pages",
+            "max_files",
+        ):
+            if name not in options and getattr(self, name) != defaults[name]:
+                yield f"{where}: {name} does not apply to a {self.type} source"
+        if self.type == "website" and not is_public_url(self.url):
+            yield f"{where}: url must be an absolute https URL with a host"
+        if self.type == "google_drive" and (
+            not isinstance(self.folder, str) or _folder_id(self.folder) is None
+        ):
+            yield f"{where}: folder must be a Google Drive folder link or id"
+        if self.type == "markdown":
+            path: object = self.path
+            parts = Path(path).parts if isinstance(path, str) and path.strip() else ()
+            if not parts or Path(str(path)).is_absolute() or ".." in parts:
+                yield f"{where}: path must name a file relative to the configuration"
+        for name in ("include", "exclude"):
+            value: object = getattr(self, name)
+            if not isinstance(value, tuple) or not all(isinstance(v, str) and v for v in value):
+                yield f"{where}: {name} must be a list of non-empty patterns"
+        yield from _pattern_problems(f"{where}: exclude_sections", self.exclude_sections)
+        for name in ("link_to_source", "bold_headings"):
+            if not isinstance(getattr(self, name), bool):
+                yield f"{where}: {name} must be true or false"
+        for name in ("max_pages", "max_files"):
+            problem = _positive_int_problem(f"{where}: {name}", getattr(self, name))
+            if problem:
+                yield problem
+
+    @property
+    def folder_id(self) -> str:
+        """The Drive folder's id, from its link or as given. Empty for other types."""
+        return _folder_id(self.folder) or "" if self.type == "google_drive" else ""
+
+    @property
+    def links_to_source(self) -> bool:
+        """Whether entries carry the public link of their page or document."""
+        return bool(self.link_to_source)
+
+
+@dataclass(frozen=True)
+class KnowledgePolicy:
+    """Where a client's knowledge base is synced from, and what may never be in it.
+
+    ``sources`` are read in order by ``python -m inbox_core.knowledge sync``,
+    which rebuilds the knowledge file from scratch each time. Before anything
+    is written, a gate refuses the whole sync if any entry looks like it holds
+    a secret or personal data: a password or lock code, an access key, an
+    email address, a phone number (found with ``phonenumbers`` in the formats
+    of ``phone_regions``, and in international format from anywhere), or a
+    match for one of the client's own ``deny`` regular expressions. ``allow``
+    lists values that are public on purpose, such as the organisation's own
+    published email address or phone number, which the gate then lets through.
+    """
+
+    sources: tuple[KnowledgeSource, ...] = ()
+    phone_regions: tuple[str, ...] = ("US",)
+    allow: tuple[str, ...] = ()
+    deny: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        for name in ("sources", "phone_regions", "allow", "deny"):
+            value = getattr(self, name)
+            if isinstance(value, list):
+                object.__setattr__(self, name, tuple(value))
+        problems = []
+        ids = [source.id for source in self.sources]
+        for duplicate in sorted({i for i in ids if ids.count(i) > 1}):
+            problems.append(f"duplicate knowledge source id {duplicate!r}")
+        regions: object = self.phone_regions
+        if not isinstance(regions, tuple) or not all(
+            isinstance(r, str) and _REGION.match(r) for r in regions
+        ):
+            problems.append(
+                "knowledge.phone_regions must be a list of two-letter region codes such as 'US'"
+            )
+        allow: object = self.allow
+        if not isinstance(allow, tuple) or not all(isinstance(a, str) and a.strip() for a in allow):
+            problems.append("knowledge.allow entries must be non-empty strings")
+        problems.extend(_pattern_problems("knowledge.deny", self.deny))
+        if problems:
+            raise ConfigError(problems)
+
+    @property
+    def enabled(self) -> bool:
+        """Whether any source is configured."""
+        return bool(self.sources)
+
+
 @dataclass(frozen=True)
 class ClientConfig:
     """Everything a client configures about the core, as one validated object.
 
     ``templates`` holds fixed replies the client wrote, by template name and
     then by language code, for the :class:`inbox_core.handlers.Template`
-    handler. ``notifications`` is off by default.
+    handler. ``notifications`` is off by default. ``knowledge`` names the
+    sources a knowledge file is synced from; it is empty by default.
     """
 
     organisation: Organisation
@@ -595,6 +819,7 @@ class ClientConfig:
     templates: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     delivery: DeliveryPolicy = field(default_factory=DeliveryPolicy)
     notifications: NotificationPolicy = field(default_factory=NotificationPolicy)
+    knowledge: KnowledgePolicy = field(default_factory=KnowledgePolicy)
 
     def __post_init__(self) -> None:
         frozen = {
@@ -700,7 +925,14 @@ class _Reader:
         return cast("Mapping[str, Any]", data)
 
     def client(self, data: Mapping[str, Any]) -> ClientConfig | None:
-        sections = ("organisation", "triage", "templates", "delivery", "notifications")
+        sections = (
+            "organisation",
+            "triage",
+            "templates",
+            "delivery",
+            "notifications",
+            "knowledge",
+        )
         root = self.table(data, "the configuration", sections)
         if root is None:
             return None
@@ -708,11 +940,18 @@ class _Reader:
         triage = self.triage(root.get("triage"))
         delivery = self.delivery(root.get("delivery", {}))
         notifications = self.notifications(root.get("notifications", {}))
+        knowledge = self.knowledge(root.get("knowledge", {}))
         templates = root.get("templates", {})
         if not isinstance(templates, Mapping):
             self.problems.append("templates must be a table of template tables")
             return None
-        if organisation is None or triage is None or delivery is None or notifications is None:
+        if (
+            organisation is None
+            or triage is None
+            or delivery is None
+            or notifications is None
+            or knowledge is None
+        ):
             return None
         return self._build(
             lambda: ClientConfig(
@@ -721,7 +960,62 @@ class _Reader:
                 templates=templates,
                 delivery=delivery,
                 notifications=notifications,
+                knowledge=knowledge,
             )
+        )
+
+    def strings(self, data: object, where: str) -> tuple[str, ...] | None:
+        if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+            self.problems.append(f"{where} must be a list of strings")
+            return None
+        return tuple(data)
+
+    def knowledge(self, data: object) -> KnowledgePolicy | None:
+        table = self.table(data, "knowledge", ("sources", "phone_regions", "allow", "deny"))
+        if table is None:
+            return None
+        raw_sources = table.get("sources", [])
+        if not isinstance(raw_sources, list):
+            self.problems.append("knowledge.sources must be a list of tables")
+            return None
+        sources = [self.knowledge_source(entry, index) for index, entry in enumerate(raw_sources)]
+        lists = {
+            name: self.strings(table[name], f"knowledge.{name}")
+            for name in ("phone_regions", "allow", "deny")
+            if name in table
+        }
+        if any(source is None for source in sources) or any(v is None for v in lists.values()):
+            return None
+        return self._build(
+            lambda: KnowledgePolicy(
+                sources=tuple(source for source in sources if source is not None),
+                **cast("dict[str, Any]", lists),
+            )
+        )
+
+    def knowledge_source(self, data: object, index: int) -> KnowledgeSource | None:
+        where = f"knowledge.sources[{index}]"
+        kind = data.get("type") if isinstance(data, Mapping) else None
+        if isinstance(kind, str) and kind in _SOURCE_OPTIONS:
+            table = self.table(data, f"{where} ({kind})", ("id", "type", *_SOURCE_OPTIONS[kind]))
+        else:
+            # An unknown type is reported once, by the source itself.
+            every = {option for options in _SOURCE_OPTIONS.values() for option in options}
+            table = self.table(data, where, ("id", "type", *every))
+        if table is None:
+            return None
+        values: dict[str, Any] = dict(table)
+        for name in ("include", "exclude", "exclude_sections"):
+            if name in values:
+                found = self.strings(values[name], f"{where}.{name}")
+                if found is None:
+                    return None
+                values[name] = found
+        values.setdefault("id", "")
+        values.setdefault("type", "")
+        allowed = {f.name for f in dataclasses.fields(KnowledgeSource)}
+        return self._build(
+            lambda: KnowledgeSource(**{k: v for k, v in values.items() if k in allowed})
         )
 
     def notifications(self, data: object) -> NotificationPolicy | None:
