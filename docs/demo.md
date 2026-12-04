@@ -91,7 +91,7 @@ The first start under emulation took about twenty minutes; an arm64 server, such
 ## Before you start: prove the real model
 
 The bundle's end-to-end suite runs on the stand-in, which is not a model.
-Before switching the demo to Gemini, score Gemini on the shop's golden set from a development machine (it makes about forty model calls).
+Before switching the demo to Gemini, score Gemini on the shop's golden set from a development machine (it makes about fifty model calls).
 Through OpenRouter, name the same model the demo calls, and a judge OpenRouter serves:
 
 ```sh
@@ -397,6 +397,8 @@ It is not accurate; it classifies the shop's golden set correctly, which the uni
 
 ## Open questions
 
-- **Prices on the real model.** The stand-in classifies the price cases in the golden set correctly. Gemini Flash-Lite, through OpenRouter, sent every discount, haggle and custom-quote case to a person in two runs over 25 of the golden cases (2026-12-03); the full golden set has not been scored on it yet.
+- **Prices on the real model.** Measured on 2026-12-04 with Gemini 3.5 Flash Lite via OpenRouter on the demo golden set.
+  Before the custom-quote triage rule, executive recall was 86.7%, missing `price-custom-build` and `price-custom-ebike-conversion`.
+  After it, two runs had 100% executive recall, and listed-price questions were still answered (auto_answer recall 100%).
 - **The "what it decided" panel and a bot check** from the plan's phase 3 are not built. The panel needs a way to tie the widget's conversation to its audit records without exposing other visitors' decisions; a bot check (such as Turnstile) needs a site key and cannot stop a script calling the widget's API directly.
 - **Notifications outside Chatwoot.** The core's Apprise notifier (`[notifications]`, see [design.md](design.md)) is not turned on in the demo, because the demo has nowhere real to send to; Chatwoot's own notifications cover the owner.

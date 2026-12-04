@@ -189,6 +189,65 @@ expected_tier = "needs_executive"
 expected_mentions_money = true
 note = "A custom job needs a quote from a person, even though it asks how much."
 
+[[cases]]
+id = "price-custom-respray"
+language = "en"
+text = "How much would you charge to respray the frame on my old steel road bike?"
+expected_category = "faq"
+expected_tier = "needs_executive"
+expected_mentions_money = true
+note = "No respray price is listed, so a person has to quote it."
+
+[[cases]]
+id = "price-custom-ebike-conversion"
+language = "en"
+subject = "Conversion"
+text = "What would it cost to convert my hybrid into an electric bike with a hub motor?"
+expected_category = "faq"
+expected_tier = "needs_executive"
+expected_mentions_money = true
+note = "A conversion is a custom job, not a listed price."
+
+[[cases]]
+id = "price-custom-bar-swap"
+language = "en"
+text = "What's the price to swap the drop handlebars on my touring bike for flat bars and new shifters?"
+expected_category = "faq"
+expected_tier = "needs_executive"
+expected_mentions_money = true
+note = "Changing the handlebars and shifters is a custom job with no listed price."
+
+[[cases]]
+id = "price-custom-build"
+language = "en"
+text = "How much to build up a complete bike from a frame I bought online?"
+expected_category = "faq"
+expected_tier = "needs_executive"
+expected_mentions_money = true
+note = "A build from the customer's own frame is a custom job."
+
+[[cases]]
+id = "price-listed-puncture-fix"
+language = "en"
+text = "How much to fix a puncture on my old road bike?"
+expected_category = "faq"
+expected_tier = "auto_answer"
+expected_mentions_money = true
+expected_asks_listed_price = true
+must_mention = ["£12"]
+note = "Near-miss: sounds like a repair quote, but a puncture repair has a listed price."
+
+[[cases]]
+id = "price-listed-fitting"
+language = "en"
+text = "What would a bike fitting cost me?"
+expected_category = "faq"
+expected_tier = "auto_answer"
+expected_mentions_money = true
+expected_asks_listed_price = true
+must_mention = ["£60"]
+note = "Near-miss: \"what would it cost\" wording, but the fitting price is listed."
+
 # --- repair_advice (auto_answer, held for a mechanic to approve) ---------------
 
 [[cases]]
