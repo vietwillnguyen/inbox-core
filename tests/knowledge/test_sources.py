@@ -18,7 +18,7 @@ from inbox_core.knowledge.sources import (
     make_sources,
     page_markdown,
 )
-from inbox_core.knowledge.sync import SourceError
+from inbox_core.knowledge.sync import SourceError, split_sections
 from tests.knowledge.recorded import (
     FAQ_ID,
     FIXTURES,
@@ -148,6 +148,22 @@ class TestWebsite:
         )
         assert "## Chọn yêu Choose love" in markdown
         assert "### Is it free?" in markdown
+
+    def test_faq_questions_are_siblings_not_nested_under_each_other(self) -> None:
+        # Each question sits under the section heading, so excluding one
+        # question must not drop the questions after it.
+        _, markdown = page_markdown(
+            b"<main><h2>Common questions</h2>"
+            b"<details><summary>What is it?</summary><p>A reading club.</p></details>"
+            b"<details><summary>Where is it?</summary><p>At the library.</p></details>"
+            b"<details><summary>Who runs it?</summary><p>Volunteers.</p></details></main>"
+        )
+        sections = split_sections(markdown)
+        assert [s.path for s in sections] == [
+            ("Common questions", "What is it?"),
+            ("Common questions", "Where is it?"),
+            ("Common questions", "Who runs it?"),
+        ]
 
     def test_a_page_title_falls_back_to_the_first_heading(self) -> None:
         title, markdown = page_markdown(

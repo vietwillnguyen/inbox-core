@@ -190,9 +190,14 @@ def page_markdown(html: str | bytes, converter: MarkItDown | None = None) -> tup
     main: Tag = found if isinstance(found, Tag) else soup
     for tag in main.find_all(_DROPPED_TAGS):
         tag.decompose()
+    # Levels come from the page's own headings, all worked out before any
+    # summary is renamed, so a question never nests under the one before it.
+    levels: list[tuple[Tag, int]] = []
     for summary in main.find_all("summary"):
         previous = summary.find_previous(_HEADING_TAG)
         level = int(previous.name[1]) + 1 if isinstance(previous, Tag) else 3
+        levels.append((summary, level))
+    for summary, level in levels:
         summary.name = f"h{min(level, 6)}"
     for heading in main.find_all(_HEADING_TAG):
         # A heading's words may sit in separate elements with no space
