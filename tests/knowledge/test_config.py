@@ -102,11 +102,36 @@ class TestTheApprovedShape:
         assert knowledge == KnowledgePolicy()
         assert not knowledge.enabled
         assert knowledge.phone_regions == ("US",)
+        assert knowledge.min_score is None
 
     def test_a_file_loads(self, tmp_path: Path) -> None:
         path = tmp_path / "client.toml"
         path.write_text(BASE + APPROVED, encoding="utf-8")
         assert len(load_config(path).knowledge.sources) == 3
+
+
+class TestTheMinimumRetrievalScore:
+    """``knowledge.min_score``: how well a passage must match before an answer may use it."""
+
+    @pytest.mark.parametrize(("written", "read"), [("5", 5.0), ("2.5", 2.5), ("0", 0.0)])
+    def test_it_is_read_as_a_number(self, written: str, read: float) -> None:
+        knowledge = parse(f"[knowledge]\nmin_score = {written}").knowledge
+        assert knowledge.min_score == read
+        assert isinstance(knowledge.min_score, float)
+
+    def test_it_needs_no_sources(self) -> None:
+        knowledge = parse("[knowledge]\nmin_score = 5").knowledge
+        assert not knowledge.enabled
+
+    @pytest.mark.parametrize("written", ["-1", "'5'", "true", "nan", "inf"])
+    def test_anything_but_a_finite_non_negative_number_is_refused(self, written: str) -> None:
+        assert "knowledge.min_score must be a number of at least 0" in problems(
+            f"[knowledge]\nmin_score = {written}"
+        )
+
+    def test_it_is_refused_in_python_too(self) -> None:
+        with pytest.raises(ConfigError, match=r"knowledge\.min_score"):
+            KnowledgePolicy(min_score=-0.5)
 
 
 class TestValidation:

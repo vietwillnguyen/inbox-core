@@ -121,7 +121,7 @@ en = "Thanks for writing. A person from the library will reply here."
 es = "Gracias por escribir. Una persona de la biblioteca responderá aquí."
 ```
 
-Two optional settings, both off by default so nothing changes for a client that does not set them:
+Optional settings, all off by default so nothing changes for a client that does not set them:
 
 ```toml
 [triage]
@@ -133,6 +133,10 @@ urls = ["${INBOX_CORE_NOTIFY_URL}"]   # Apprise URLs; every secret in a ${VARIAB
 events = ["hand_off", "draft_held", "reminder"]
 remind_after_minutes = 60
 quiet_hours = { start = "22:00", end = "07:00" }
+
+[knowledge]
+min_score = 5                      # the retrieval score a passage needs before an answer uses it
+allow = ["hello@example.org"]      # contact details public on purpose, which an answer may give
 ```
 
 A notification carries the event, the category, tier and reason, and a link to the conversation; never what the sender wrote, their name, email address or phone number.
@@ -222,7 +226,8 @@ uv pip install 'inbox-core[litellm]'      # LiteLLM reads GEMINI_API_KEY (or a g
 # May this classifier decide? Exits 1 below 100 percent recall on needs_executive.
 python -m inbox_core.evals triage --config client.toml --golden golden.toml --out triage.json
 
-# Are the answers grounded? Exits 1 below 90 percent.
+# Are the answers grounded? Exits 1 below 90 percent. The minimum retrieval score is
+# --min-score, else the client's knowledge.min_score, else 1.0.
 python -m inbox_core.evals groundedness --config client.toml --golden golden.toml \
     --knowledge knowledge.md --out grounded.json --answers-out answers.json
 

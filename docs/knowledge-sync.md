@@ -31,6 +31,7 @@ Sources live in the client configuration, beside the category table, in a `[know
 [knowledge]
 phone_regions = ["US"]          # the formats phone numbers are looked for in (two-letter regions)
 allow = ["hello@example.org"]   # values public on purpose, such as the published contact address
+min_score = 5                   # optional: the retrieval score a passage needs before an answer uses it
 
 [[knowledge.sources]]
 id = "site"
@@ -65,6 +66,13 @@ path = "knowledge/answers.md"    # relative to the configuration file
 | `link_to_source` | website, google_drive | Whether entries carry the page's or document's link, which a reply may show with `delivery.show_sources`. On for a website, off for Drive. |
 
 The configuration is validated when it is loaded, with every problem reported at once, and a problem never quotes a deny pattern or an allowed value.
+
+Two `[knowledge]` settings are read when answering, not only when syncing:
+
+- `allow` lists values public on purpose; the answer rules, which otherwise forbid any email address or phone number, let a reply give exactly these when the context does.
+- `min_score` (optional, a number of at least 0) is how well a passage must match a question, in the retriever's BM25 units, before an answer may use it; below it the message goes to a person.
+  The service's `default_handlers` and `python -m inbox_core.evals groundedness` read it; unset, they keep 2.0 and 1.0 as before, and an explicit `min_score` argument or `--min-score` flag wins over it.
+  The `calibrate` command's answer sweep shows what each value would have let through.
 
 ### Websites
 

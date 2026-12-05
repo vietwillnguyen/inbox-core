@@ -23,7 +23,7 @@ en = "English"
 name = "faq"
 auto_answer = true
 escalates_to = "needs_admin"
-description = "a general question about the shop: opening hours, where it is, what it repairs, what its services and rentals cost, rental bikes, classes, fitting, accessibility, refurbished and children's bikes"
+description = "a general question about the shop: opening hours, where it is, how to contact it, what it repairs, what its services and rentals cost, rental bikes, classes, fitting, accessibility, refurbished and children's bikes"
 
 [[triage.categories]]
 name = "repair_advice"
@@ -67,6 +67,10 @@ description = "a real person writing about something none of the above covers, i
 name = "automated"
 escalates_to = "skip"
 description = "not written by a person for this shop: newsletters, receipts, delivery failures, out-of-office replies"
+
+[knowledge]
+# The shop's own address, published on purpose: an answer may give it.
+allow = ["hello@quillmoor-cycles.example"]
 
 [delivery]
 mode = "auto"

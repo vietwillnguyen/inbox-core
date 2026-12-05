@@ -167,3 +167,7 @@ URL: https://quillmoor-cycles.example/prices
 A city bike or a hybrid rents for £20 a day or £90 a week.
 An e-bike rents for £35 a day or £150 a week.
 Children's bikes and tag-alongs rent for £10 a day.
+
+## QCW-33 Contacting the shop
+Keywords: contact, email, e-mail, write, message, get in touch, reach, enquiry, question
+To write to the shop, email hello@quillmoor-cycles.example, or ask here in this chat.

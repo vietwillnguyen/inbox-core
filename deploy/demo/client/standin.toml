@@ -89,4 +89,5 @@ patterns = [
     "rental", "\\bhire\\b", "helmet", "\\block\\b", "wheelchair", "accessib", "trikes?", "class",
     "learn", "second hand", "refurbished", "trade-?ins?", "outgrown", "fitting", "voucher",
     "\\bservice\\b", "\\babren\\b", "horario", "how much", "\\bprices?\\b", "\\bcost",
+    "\\bwhat (exactly )?does\\b.*\\bdo\\b", "\\be-?mail\\b", "get in touch", "\\bcontact\\b",
 ]

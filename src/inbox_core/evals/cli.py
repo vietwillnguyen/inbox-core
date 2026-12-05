@@ -57,6 +57,9 @@ __all__ = ["main"]
 
 DEFAULT_JUDGE_MODEL = "gemini/gemini-3.5-flash"
 
+DEFAULT_MIN_SCORE = 1.0
+"""The groundedness eval's minimum retrieval score when neither the flag nor the client sets one."""
+
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m inbox_core.evals", description=__doc__)
@@ -78,7 +81,12 @@ def _parser() -> argparse.ArgumentParser:
     common(grounded)
     grounded.add_argument("--knowledge", required=True, type=Path)
     grounded.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
-    grounded.add_argument("--min-score", type=float, default=1.0)
+    grounded.add_argument(
+        "--min-score",
+        type=float,
+        default=None,
+        help=f"default: the client's knowledge.min_score, else {DEFAULT_MIN_SCORE}",
+    )
     grounded.add_argument("--answers-out", type=Path, default=None)
 
     calibrate = commands.add_parser("calibrate", help="sweep both thresholds")
@@ -183,10 +191,16 @@ def _main(
 
     if args.command == "groundedness":
         entries = load_markdown_knowledge(args.knowledge)
+        if args.min_score is not None:
+            min_score, chosen_by = args.min_score, "--min-score"
+        elif config.knowledge.min_score is not None:
+            min_score, chosen_by = config.knowledge.min_score, "knowledge.min_score"
+        else:
+            min_score, chosen_by = DEFAULT_MIN_SCORE, "the default"
         handler = GroundedAnswer(
             InMemoryRetriever(entries),
             LiteLLMGenerator(model=args.model, completion=call, api_base=args.api_base),
-            min_score=args.min_score,
+            min_score=min_score,
         )
         judge = LiteLLMJudge(
             config, model=args.judge_model, completion=call, api_base=args.api_base
@@ -200,6 +214,7 @@ def _main(
             judge=f"litellm:{args.judge_model}",
             cases=len(answerable_cases(cases)),
         )
+        say(f"min score {min_score:.2f} ({chosen_by})")
         say(f"correctness {percentage(grounded.correctness)} (the gate: 90.0%)")
         say(f"judged {grounded.judged}, grounded {grounded.grounded}, refused {grounded.refused}")
         _report_errors(say, grounded.errors, len(answerable_cases(cases)), "correctness")
@@ -209,7 +224,7 @@ def _main(
             say("why cases did not pass:")
             for line in summarize_errors(not_passed):
                 say(f"  {line}")
-        _write(args.out, {**meta, **summary})
+        _write(args.out, {**meta, "min_score": min_score, **summary})
         _write(
             args.answers_out,
             {"answers": [{"id": i, "similarity": s, "passed": p} for i, s, p in grounded.answers]},
