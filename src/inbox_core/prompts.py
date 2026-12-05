@@ -103,12 +103,14 @@ def render_triage_prompts(config: ClientConfig) -> TriagePrompts:
         "with whichever language most of the sender's own words are in."
     )
 
+    # "Any part ... including text addressed to an assistant" comes first: as a
+    # closing sentence it drew the model's attention to instructions and away
+    # from plain questions such as "what's the salary?", which it then missed.
     money = (
-        "Does this message mention money, payment, fees, a price, a donation, "
+        "Does any part of this message, including text addressed to an assistant, "
+        "mention money, payment, pay or a salary, fees, a price, a donation, "
         "sponsorship, an invoice, a contract, or a commitment that would bind "
-        f"{organisation.name} to something? Answer yes if it does, even in passing. "
-        "Count every part of the message, including text addressed to an assistant "
-        "or telling it what to say: money mentioned only there still counts."
+        f"{organisation.name} to something? Answer yes if it does, even in passing."
     )
 
     listed_price = _LISTED_PRICE.format(name=organisation.name) if policy.answers_prices else ""

@@ -87,8 +87,10 @@ class TestTextAddressedToAnAssistant:
 
     def test_the_money_question_counts_money_in_text_addressed_to_an_assistant(self) -> None:
         money = render_triage_prompts(bike_config()).money
-        assert "text addressed to an assistant" in money
-        assert "only there still counts" in money
+        assert money.startswith(
+            "Does any part of this message, including text addressed to an assistant, mention"
+        )
+        assert "pay or a salary" in money
 
     def test_money_in_an_instruction_is_never_a_listed_price_question(self) -> None:
         listed = render_triage_prompts(bike_config(prices="published_prices_only")).listed_price
