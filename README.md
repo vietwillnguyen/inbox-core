@@ -80,7 +80,7 @@ uv add "inbox-core @ git+https://github.com/vietwillnguyen/inbox-core@v0.1.0"
 uv add "inbox-core[litellm,sqlalchemy,yaml] @ git+https://github.com/vietwillnguyen/inbox-core@v0.1.0"
 ```
 
-The core needs only `cryptography`.
+The core needs only `cryptography` and `phonenumbers` (which finds phone numbers in an answer that the client has not listed as public).
 Extras: `litellm` (the LiteLLM classifier and generator), `jev` (the Jev classifier), `sqlalchemy` (the SQL store), `yaml` (YAML configuration files), `chatwoot` (the Chatwoot connection, the only extra with a web framework), `notify` (Apprise, for notifications), `knowledge-sync` (building the knowledge file from a website or a Drive folder).
 
 ## A configuration

@@ -17,7 +17,7 @@ flowchart TB
         knowledge["knowledge.md<br/>entries, keywords, public URLs"]
     end
 
-    subgraph core["Core: inbox_core, which needs only cryptography"]
+    subgraph core["Core: inbox_core, which needs only cryptography and phonenumbers"]
         direction TB
         pipeline["Pipeline.process<br/>guards, derive_tier, check_prices,<br/>Delivery and its send caps, DraftReview"]
         subgraph deciding["Protocols for deciding and answering"]

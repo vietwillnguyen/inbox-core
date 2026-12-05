@@ -4,7 +4,7 @@
 A scheduled GitHub Actions workflow runs it every night and opens a pull request with the change, so a person reviews every addition, edit and removal before it goes live.
 Nothing in the knowledge base changes until that pull request is merged.
 
-It needs the `knowledge-sync` extra (`httpx`, MarkItDown, `beautifulsoup4`, `phonenumbers`, Protego), which the service itself never loads:
+It needs the `knowledge-sync` extra (`httpx`, MarkItDown, `beautifulsoup4`, Protego), which the service itself never loads; `phonenumbers`, which the gate uses, is a core dependency, because every grounded answer is checked with it too:
 
 ```sh
 uv add "inbox-core[knowledge-sync] @ git+https://github.com/vietwillnguyen/inbox-core@v0.1.0"
