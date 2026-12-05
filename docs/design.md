@@ -228,7 +228,7 @@ A handler that raises is treated as a hand-off.
 Built-ins:
 
 - `GroundedAnswer(retriever, generator, min_score=...)` retrieves passages, keeps those scoring at least `min_score`, and asks the generator to answer from them only.
-  A client sets its own value as `knowledge.min_score`, which the service's `default_handlers` and the groundedness eval read; unset, they keep 2.0 and 1.0, and an operator's explicit `min_score` or `--min-score` wins over the client's.
+  A client can set its own value as `knowledge.min_score` ([`knowledge-sync.md`](knowledge-sync.md) says who reads it and the defaults).
   It returns the ids and titles of the passages it used as `sources`, and hands off when nothing clears the threshold, when the generator returns the refusal sentinel or nothing, and when retrieval or generation fails.
   The reply text is the generator's alone and never names its sources.
 - `Template(texts)` returns fixed text the client wrote, by language, and hands off rather than answer in a language it has no text for.

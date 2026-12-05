@@ -17,7 +17,9 @@ classifiers = [
 ]
 # The core install is deliberately small: no database, cloud SDK or web
 # framework. `cryptography` is here because encrypting stored text is part of
-# what the core guarantees, not an optional add-on.
+# what the core guarantees, not an optional add-on. `phonenumbers` is here
+# because every grounded answer is checked for contact details the client has
+# not listed as public, and that check must not depend on an extra.
 dependencies = ["cryptography>=43", "phonenumbers>=9,<10"]
 
 [project.optional-dependencies]
