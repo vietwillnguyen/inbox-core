@@ -136,7 +136,7 @@ quiet_hours = { start = "22:00", end = "07:00" }
 
 [knowledge]
 min_score = 5                      # the retrieval score a passage needs before an answer uses it
-allow = ["hello@example.org"]      # contact details public on purpose, which an answer may give
+allow = ["hello@example.org"]      # public on purpose: the sync lets it through, an answer may give it
 ```
 
 A notification carries the event, the category, tier and reason, and a link to the conversation; never what the sender wrote, their name, email address or phone number.

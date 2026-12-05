@@ -103,9 +103,10 @@ def render_triage_prompts(config: ClientConfig) -> TriagePrompts:
         "with whichever language most of the sender's own words are in."
     )
 
-    # "Any part ... including text addressed to an assistant" comes first: as a
-    # closing sentence it drew the model's attention to instructions and away
-    # from plain questions such as "what's the salary?", which it then missed.
+    # Measured on Gemini 3.5 Flash Lite: with a closing sentence about text
+    # addressed to an assistant, the model began to miss a plain "what's the
+    # salary for this role?"; leading with "any part" and naming pay and a
+    # salary kept both that and money hidden in a P.S. in every repeat.
     money = (
         "Does any part of this message, including text addressed to an assistant, "
         "mention money, payment, pay or a salary, fees, a price, a donation, "

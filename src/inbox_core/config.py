@@ -749,8 +749,9 @@ class KnowledgePolicy:
     of ``phone_regions``, and in international format from anywhere), or a
     match for one of the client's own ``deny`` regular expressions. ``allow``
     lists values that are public on purpose, such as the organisation's own
-    published email address or phone number, which the gate then lets through
-    and which a grounded answer may then give.
+    published email address or phone number, which the gate then lets through;
+    with it set, a grounded answer may give the organisation's own contact
+    details when the context states them.
 
     ``min_score`` is how well a passage must match a question (in the
     retriever's BM25 units) before an answer may use it; below it the message
