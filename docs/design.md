@@ -269,7 +269,9 @@ Turning the option on or off affects replies written after the change; a draft a
 The groundedness evaluation judges the handler's text against the knowledge entries named in its `sources`, so it does not depend on the text naming them.
 
 `InMemoryRetriever` is BM25 over titles, keywords and text, with no embeddings and no network, for tests, demos and small knowledge bases.
+It ignores case and accents, so "lop hoc" finds "Lớp học" and "cafe" finds "café"; the trade-off is that words differing only in their accents, such as Spanish "si" and "sí", are the same search term.
 `load_markdown_knowledge` reads `## <id> <title>` sections, each optionally starting with a `Keywords:` line, which is how an English entry can be found by a question in another language, and a `URL:` line naming the entry's public page, in either order.
+That file can be written by hand or built by `python -m inbox_core.knowledge sync` from a website, a link-shared Drive folder and hand-written answers, behind a secret gate and a reviewed pull request ([`knowledge-sync.md`](knowledge-sync.md)).
 `ExtractiveGenerator` returns the best passage verbatim; `adapters.litellm.LiteLLMGenerator` asks a model, under instructions rendered from the client config.
 
 ### How future handlers fit without changing the protocol
