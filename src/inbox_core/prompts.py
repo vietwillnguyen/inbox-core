@@ -160,14 +160,15 @@ def render_answer_instructions(config: ClientConfig, language: str) -> str:
     practice such a message never reaches a handler, because triage escalates it.
 
     The organisation's summary is left out on purpose: it is a fact the context
-    does not hold, and with weak context a model answers from it. The values in
-    ``knowledge.allow``, which the client publishes on purpose, are the only
-    contact details a reply may give, and only when the context gives them.
+    does not hold, and with weak context a model answers from it. A client that
+    lists values public on purpose in ``knowledge.allow`` lets a reply give its
+    own contact details, but only from the context: the values themselves are
+    not named here, or a model adds them to replies whose context lacks them.
+    The knowledge sync's gate is what keeps any other address out of the context.
     """
     organisation = config.organisation
     languages = config.triage.languages
     language_name = languages.get(language) or languages[config.triage.default_language]
-    public = config.knowledge.allow
     return (
         f"You are replying to a message sent to {organisation.name}. "
         "Follow every one of these rules.\n"
@@ -184,11 +185,10 @@ def render_answer_instructions(config: ClientConfig, language: str) -> str:
         + "- Never include anyone's name, email address, phone number or any other "
         "personal detail.\n"
         + (
-            "- The one exception is these contact details, which "
-            f"{organisation.name} publishes on purpose: {', '.join(public)}. Give "
-            "them, copied exactly, when the context gives them and they answer the "
-            "question.\n"
-            if public
+            f"- The one exception is {organisation.name}'s own published contact "
+            "details, such as its email address or phone number: give one, copied "
+            "exactly, only when the context states it and it answers the message.\n"
+            if config.knowledge.allow
             else ""
         )
         + "- Never promise when someone will reply or how long anything will take.\n"

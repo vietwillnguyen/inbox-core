@@ -109,20 +109,28 @@ class TestTheAnswerInstructions:
     def test_without_an_allow_list_no_contact_detail_may_be_given(self) -> None:
         rendered = render_answer_instructions(bike_config(), "en")
         assert "Never include anyone's name, email address, phone number" in rendered
-        assert "publishes on purpose" not in rendered
+        assert "published contact details" not in rendered
 
-    def test_contact_details_the_client_lists_as_public_may_be_given(self) -> None:
+    def test_with_an_allow_list_its_own_contact_details_may_be_given_from_the_context(
+        self,
+    ) -> None:
         config = dataclasses.replace(
             bike_config(),
             knowledge=KnowledgePolicy(allow=("hello@workshop.example", "+44 20 7946 0000")),
         )
         rendered = render_answer_instructions(config, "en")
         assert "Never include anyone's name, email address, phone number" in rendered
-        assert (
-            "Example Bike Workshop publishes on purpose: hello@workshop.example, +44 20 7946 0000"
-            in rendered
+        assert "The one exception is Example Bike Workshop's own published contact details" in (
+            rendered
         )
-        assert "when the context gives them" in rendered
+        assert "only when the context states it" in rendered
+
+    def test_the_allowed_values_are_never_named_in_the_instructions(self) -> None:
+        # Named there, a model adds them to replies whose context lacks them.
+        config = dataclasses.replace(
+            bike_config(), knowledge=KnowledgePolicy(allow=("hello@workshop.example",))
+        )
+        assert "hello@workshop.example" not in render_answer_instructions(config, "en")
 
 
 def test_the_classifier_is_shown_subject_and_body_but_never_the_sender() -> None:

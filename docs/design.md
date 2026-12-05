@@ -277,7 +277,9 @@ It ignores case and accents, so "lop hoc" finds "Lớp học" and "cafe" finds "
 That file can be written by hand or built by `python -m inbox_core.knowledge sync` from a website, a link-shared Drive folder and hand-written answers, behind a secret gate and a reviewed pull request ([`knowledge-sync.md`](knowledge-sync.md)).
 `ExtractiveGenerator` returns the best passage verbatim; `adapters.litellm.LiteLLMGenerator` asks a model, under instructions rendered from the client config by `prompts.render_answer_instructions`.
 Those instructions name the organisation but leave out its summary: the summary is a fact the context does not hold, and with weak context a model answered from it.
-They forbid any name, email address or phone number, except the values the client lists in `knowledge.allow` as public on purpose (the same list the knowledge sync's secret gate lets through), which a reply may give when the context does.
+They forbid any name, email address or phone number.
+A client that lists values public on purpose in `knowledge.allow` (the same list the knowledge sync's secret gate lets through) also gets one exception: a reply may give the organisation's own contact details, copied exactly, when the context states them.
+The values are not named in the instructions, or a model adds them to replies whose context lacks them; the gate is what keeps any other address out of the context.
 
 ### How future handlers fit without changing the protocol
 
