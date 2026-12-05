@@ -69,7 +69,8 @@ The configuration is validated when it is loaded, with every problem reported at
 
 Two `[knowledge]` settings are read when answering, not only when syncing:
 
-- `allow` lists values public on purpose; with it set, the answer rules, which otherwise forbid any email address or phone number, let a reply give the organisation's own contact details when the context states them (the gate keeps every other address out of the context).
+- `allow` lists values public on purpose; with it set, the answer rules, which otherwise forbid any email address or phone number, let a reply give the organisation's own contact details when the context states them.
+  Every grounded reply is also checked against it: a reply with an email address or phone number the list does not hold goes to a person, which covers knowledge written by hand that never passed the gate.
 - `min_score` (optional, a number of at least 0) is how well a passage must match a question, in the retriever's BM25 units, before an answer may use it; below it the message goes to a person.
   The service's `default_handlers` and `python -m inbox_core.evals groundedness` read it; unset, they keep 2.0 and 1.0 as before, and an explicit `min_score` argument or `--min-score` flag wins over it.
   The `calibrate` command's answer sweep shows what each value would have let through.

@@ -17,6 +17,10 @@ It looks for:
 Values listed in ``knowledge.allow`` (an organisation's published address or
 phone number) are let through. A finding names the source, the entry and the
 rule that matched, never the matched value or the entry's title.
+
+:func:`unlisted_contacts` applies the same email and phone rules, and the same
+``allow`` list, to a generated reply, because a knowledge file written or
+edited by hand never passes through the gate.
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ import phonenumbers
 from inbox_core.config import KnowledgePolicy
 from inbox_core.knowledge import KnowledgeEntry, fold
 
-__all__ = ["DEFAULT_RULES", "Finding", "GateError", "check"]
+__all__ = ["DEFAULT_RULES", "Finding", "GateError", "check", "unlisted_contacts"]
 
 DEFAULT_RULES: tuple[tuple[str, str], ...] = (
     (
@@ -90,6 +94,9 @@ def _allowed(policy: KnowledgePolicy) -> tuple[frozenset[str], frozenset[str]]:
     return texts, frozenset(phones)
 
 
+_EMAIL = re.compile(dict(DEFAULT_RULES)["email address"])
+
+
 def _rules(policy: KnowledgePolicy) -> list[tuple[str, re.Pattern[str]]]:
     custom = [(f"deny pattern {i}", p) for i, p in enumerate(policy.deny, start=1)]
     return [(name, re.compile(pattern)) for name, pattern in (*DEFAULT_RULES, *custom)]
@@ -144,3 +151,18 @@ def check(
         for entry in entries
         for rule in _entry_rules(entry, rules, policy, allowed)
     ]
+
+
+def unlisted_contacts(text: str, policy: KnowledgePolicy) -> list[str]:
+    """The kinds of contact detail in ``text`` that ``knowledge.allow`` does not list.
+
+    Each is ``"email address"`` or ``"phone number"``; empty when every one is
+    listed, or there is none. Never carries the matched value.
+    """
+    allowed_texts, allowed_phones = _allowed(policy)
+    kinds = []
+    if any(m.group(0).casefold() not in allowed_texts for m in _EMAIL.finditer(text)):
+        kinds.append("email address")
+    if _phone_hits(text, policy.phone_regions, allowed_phones):
+        kinds.append("phone number")
+    return kinds

@@ -279,7 +279,8 @@ That file can be written by hand or built by `python -m inbox_core.knowledge syn
 Those instructions name the organisation but leave out its summary: the summary is a fact the context does not hold, and with weak context a model answered from it.
 They forbid any name, email address or phone number.
 A client that lists values public on purpose in `knowledge.allow` (the same list the knowledge sync's secret gate lets through) also gets one exception: a reply may give the organisation's own contact details, copied exactly, when the context states them.
-The values are not named in the instructions, or a model adds them to replies whose context lacks them; the gate is what keeps any other address out of the context.
+The values are not named in the instructions, or a model adds them to replies whose context lacks them.
+The sync's gate keeps any other address out of a synced context, but a knowledge file written or edited by hand never passes through it, so `GroundedAnswer` also checks every reply with `knowledge.gate.unlisted_contacts`: an email address or phone number that `knowledge.allow` does not list (compared as the gate compares them) hands the message to a person instead.
 
 ### How future handlers fit without changing the protocol
 

@@ -31,6 +31,7 @@ from typing import Literal, Protocol, runtime_checkable
 
 from inbox_core.config import ClientConfig, ConfigError
 from inbox_core.knowledge import Passage, Retriever
+from inbox_core.knowledge.gate import unlisted_contacts
 from inbox_core.messages import IncomingMessage
 from inbox_core.prompts import REFUSAL_SENTINEL, render_answer_instructions
 from inbox_core.triage import TriageDecision
@@ -263,9 +264,11 @@ class GroundedAnswer:
 
     Refuses (hands off) when no passage scores at least ``min_score``, when
     the generator returns the refusal sentinel or nothing, and when retrieval
-    or generation fails. Only passages above the threshold are given to the
-    generator, and those are the sources returned, so ``limit`` should match
-    what the generator actually uses (1 for :class:`ExtractiveGenerator`).
+    or generation fails, and when the answer holds an email address or phone
+    number that ``knowledge.allow`` does not list. Only passages above the
+    threshold are given to the generator, and those are the sources returned,
+    so ``limit`` should match what the generator actually uses (1 for
+    :class:`ExtractiveGenerator`).
     The reply text is the generator's alone; it never names its sources.
     """
 
@@ -327,6 +330,11 @@ class GroundedAnswer:
             )
         if not text or REFUSAL_SENTINEL in text:
             return HandlerResult.hand_off(self.name, "the generator found the context insufficient")
+        unlisted = unlisted_contacts(text, request.config.knowledge)
+        if unlisted:
+            return HandlerResult.hand_off(
+                self.name, f"the answer gives an unlisted {' and '.join(unlisted)}"
+            )
 
         sources = tuple(
             Source(

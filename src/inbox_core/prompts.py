@@ -165,7 +165,7 @@ def render_answer_instructions(config: ClientConfig, language: str) -> str:
     lists values public on purpose in ``knowledge.allow`` lets a reply give its
     own contact details, but only from the context: the values themselves are
     not named here, or a model adds them to replies whose context lacks them.
-    The knowledge sync's gate is what keeps any other address out of the context.
+    A reply with any other address is handed to a person by ``GroundedAnswer``.
     """
     organisation = config.organisation
     languages = config.triage.languages
