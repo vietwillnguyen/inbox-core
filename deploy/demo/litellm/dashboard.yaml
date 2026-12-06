@@ -1,0 +1,11 @@
+# The gateway with its dashboard, for a local demo only: demo.sh starts it
+# with this file instead of config.yaml when DEMO_LITELLM_UI=on, and refuses
+# that setting anywhere but a loopback-only local run (docs/demo.md, "The
+# LiteLLM dashboard").
+#
+# LiteLLM merges each included file over this one in order, replacing every
+# top-level section except lists, so the models, routing and budgets are
+# config.yaml's and only general_settings comes from dashboard-settings.yaml.
+include:
+  - config.yaml
+  - dashboard-settings.yaml

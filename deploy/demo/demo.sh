@@ -13,7 +13,11 @@
 # file other than deploy/demo/.env. DEMO_CLIENT_DIR names another client's
 # directory (its client.toml, and knowledge.md unless DEMO_KNOWLEDGE names the
 # knowledge file) to run instead of the made-up shop in client/; such a client's
-# inbox is open every day all day. See docs/demo.md.
+# inbox is open every day all day. In a local run
+# only, DEMO_LITELLM_UI=on adds the LiteLLM gateway's dashboard at
+# llm.demo.localhost, with metadata about every model call and never its text;
+# it is refused with TLS, the tunnel or any address beyond loopback, so it never
+# runs on a server. See docs/demo.md.
 #
 #   up              write secrets if missing, start everything, seed, wait
 #                   (first waits while DEMO_MAX_STACKS other demo stacks run, default 2)
@@ -139,10 +143,31 @@ load_settings() {
   fi
   DEMO_PUBLIC_HTTPS=off
   [ "$scheme" = https ] && DEMO_PUBLIC_HTTPS=on
+  # The gateway's dashboard: its database, per-request metadata and a route to
+  # it, for a local run only. Anything that serves the demo beyond this
+  # machine (TLS, the tunnel the AWS demo runs with, a public address or name)
+  # refuses it, so the master key's sign-in page is never published.
+  DEMO_LITELLM_UI=${DEMO_LITELLM_UI:-off}
+  DEMO_LITELLM_UI_HOST="" LLM_ORIGIN=""
+  case "$DEMO_LITELLM_UI" in
+    off) ;;
+    on)
+      local local_only="DEMO_LITELLM_UI=on is for a local run on this machine only, never on a server or the AWS demo"
+      [ "$DEMO_TUNNEL" = off ] || die "${local_only}: it cannot be used with DEMO_TUNNEL=on"
+      [ "$DEMO_TLS" = off ] || die "${local_only}: it cannot be used with DEMO_TLS=on"
+      case "$DEMO_HTTP_BIND" in 127.0.0.1:*) ;; *) die "${local_only}: DEMO_HTTP_BIND must be 127.0.0.1:<port>" ;; esac
+      case "$DEMO_HTTPS_BIND" in 127.0.0.1:*) ;; *) die "${local_only}: DEMO_HTTPS_BIND must be 127.0.0.1:<port>" ;; esac
+      case "$DEMO_DOMAIN" in localhost|*.localhost) ;; *) die "${local_only}: DEMO_DOMAIN must be under localhost" ;; esac
+      DEMO_LITELLM_UI_HOST=llm.${DEMO_DOMAIN}
+      LLM_ORIGIN="${scheme}://${DEMO_LITELLM_UI_HOST}${suffix}"
+      ;;
+    *) die "DEMO_LITELLM_UI must be on or off" ;;
+  esac
   PROJECT=${DEMO_PROJECT:-inboxcore-demo}
   case "$PROJECT" in *[!a-z0-9_-]*|'') die "DEMO_PROJECT must be lowercase letters, digits, - and _" ;; esac
   COMPOSE=(docker compose -p "$PROJECT" -f compose.yaml --env-file .local/bundle.env)
   [ "$DEMO_TUNNEL" = on ] && COMPOSE+=(--profile tunnel)
+  [ "$DEMO_LITELLM_UI" = on ] && COMPOSE+=(-f compose.litellm-ui.yaml)
   return 0
 }
 
@@ -170,6 +195,7 @@ BOT_ORIGIN=${BOT_ORIGIN}
 DEMO_PROJECT=${PROJECT}
 DEMO_CLIENT_TOML_PATH=${CLIENT_TOML:+./.local/client/client.toml}
 DEMO_KNOWLEDGE_PATH=${CLIENT_TOML:+./.local/client/knowledge.md}
+DEMO_LITELLM_UI_HOST=${DEMO_LITELLM_UI_HOST}
 ENV
   # Written in every mode, empty without the tunnel, so the file compose reads exists.
   printf 'TUNNEL_TOKEN=%s\n' "${DEMO_TUNNEL_TOKEN:-}" > .local/tunnel.env
@@ -181,7 +207,7 @@ ENV
 complete_local() {
   [ -f .local/bundle.env ] || write_bundle_env
   local name
-  for name in chatwoot litellm service reset tunnel; do
+  for name in chatwoot litellm litellm-ui service reset tunnel; do
     [ -f ".local/${name}.env" ] || (umask 077 && : > ".local/${name}.env")
   done
 }
@@ -262,6 +288,14 @@ ENV
   # command's environment (the settings file, or the caller's) to the gateway.
   export GEMINI_API_KEY=${GEMINI_API_KEY:-}
   export OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+  if [ "$DEMO_LITELLM_UI" = on ]; then
+    # Its own password, added to a secrets file made before the dashboard existed.
+    if ! grep -q '^LITELLM_DB_PASSWORD=' .local/secrets.env; then
+      printf 'LITELLM_DB_PASSWORD=%s\n' "$(hex 16)" >> .local/secrets.env
+      set -a; . .local/secrets.env; set +a
+    fi
+    printf 'DATABASE_URL=postgresql://litellm:%s@postgres:5432/litellm\n' "$LITELLM_DB_PASSWORD" > .local/litellm-ui.env
+  fi
 }
 
 write_service_env() {
@@ -326,6 +360,19 @@ To delete that data and start afresh, run: ./deploy/demo/demo.sh destroy
 To keep it and run a separate copy, set DEMO_PROJECT to another name for every demo.sh command." ;;
     *) die "could not sign in to the database: ${out}" ;;
   esac
+}
+# The dashboard's database: a litellm role and database in the demo's Postgres,
+# apart from Chatwoot's. Safe to run on every up: each is created only when
+# missing, and the role takes the password in .local/secrets.env.
+litellm_database() {
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  "${COMPOSE[@]}" exec -T -e LITELLM_DB_PASSWORD postgres \
+    sh -c 'psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres' <<'SQL' >/dev/null
+\getenv litellm_password LITELLM_DB_PASSWORD
+SELECT 'CREATE ROLE litellm LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'litellm')\gexec
+ALTER ROLE litellm WITH LOGIN PASSWORD :'litellm_password';
+SELECT 'CREATE DATABASE litellm OWNER litellm' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'litellm')\gexec
+SQL
 }
 rails_up() { inside rails 'wget -q -O /dev/null http://127.0.0.1:3000/api'; }
 service_up() {
@@ -510,6 +557,7 @@ case "${1:-help}" in
     write_secrets
     "${COMPOSE[@]}" up -d postgres redis
     check_database
+    if [ "$DEMO_LITELLM_UI" = on ]; then litellm_database; fi
     "${COMPOSE[@]}" build inbox-core
     "${COMPOSE[@]}" run --rm rails bundle exec rails db:chatwoot_prepare
     edge=(proxy)
@@ -526,6 +574,9 @@ case "${1:-help}" in
     echo "Owner dashboard: ${CHAT_ORIGIN} (sign-in in deploy/demo/.local/people.env)"
     echo "Model:           ${DEMO_MODEL}, at most ${DEMO_DAILY_BUDGET_USD} US dollars a day"
     if [ -n "$CLIENT_TOML" ]; then echo "Client:          ${CLIENT_TOML}"; fi
+    if [ -n "$LLM_ORIGIN" ]; then
+      echo "LiteLLM:         ${LLM_ORIGIN} (user admin, password LITELLM_MASTER_KEY in deploy/demo/.local/secrets.env)"
+    fi
     ;;
   seed)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
@@ -550,6 +601,7 @@ case "${1:-help}" in
     echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
     echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
     echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
+    echo "litellm ui:      ${LLM_ORIGIN:-off}"
     ;;
   smoke)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"

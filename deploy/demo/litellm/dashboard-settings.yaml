@@ -1,0 +1,16 @@
+# config.yaml's general_settings with the gateway's database on, for the
+# dashboard (dashboard.yaml). It replaces config.yaml's section whole, so it
+# repeats the master key.
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # The litellm database in the demo's Postgres (demo.sh creates it).
+  database_url: os.environ/DATABASE_URL
+  # One row per request: model, tokens, cost, latency and status, for the
+  # dashboard's spend and logs pages.
+  disable_spend_logs: false
+  # Never the prompt or the reply: those rows carry metadata only, and
+  # litellm_settings.turn_off_message_logging (config.yaml) still keeps the
+  # text out of LiteLLM's logs and callbacks.
+  store_prompts_in_spend_logs: false
+  # Rows older than a day are deleted, as the demo deletes its conversations.
+  maximum_spend_logs_retention_period: 1d
