@@ -127,13 +127,13 @@ ok "the agent deployed demo-v0.0.1 in tunnel mode and the smoke test passed thro
 
 curl() { command curl -s --cacert "$work/edge/cert.pem" --resolve "$1:443:127.0.0.1" "${@:2}"; }
 [ "$(curl demo.localhost -o /dev/null -w '%{http_code}' https://demo.localhost/)" = 200 ] || fail "the page is not served over https"
-curl demo.localhost -D - -o /dev/null https://demo.localhost/ | grep -qi '^strict-transport-security' || fail "no HSTS"
+grep -qi '^strict-transport-security' < <(curl demo.localhost -D - -o /dev/null https://demo.localhost/) || fail "no HSTS"
 [ "$(curl bot.demo.localhost -o /dev/null -w '%{http_code}' https://bot.demo.localhost/healthz)" = 404 ] || fail "the bot's health check is public"
 ok "visitors get the page over https with HSTS, and the bot's internals stay private"
 
 ports=$(docker ps --filter "label=com.docker.compose.project=${project}" --format '{{.Label "com.docker.compose.service"}} {{.Ports}}' | grep -- '->' || true)
 [ "$(echo "$ports" | cut -d' ' -f1 | sort -u)" = proxy ] || fail "something other than the proxy publishes a port: $ports"
-if echo "$ports" | tr -s ' ,' '\n' | grep -- '->' | grep -qv '^127\.0\.0\.1:'; then fail "the proxy is published beyond loopback: $ports"; fi
+if grep -qv '^127\.0\.0\.1:' < <(echo "$ports" | tr -s ' ,' '\n' | grep -- '->'); then fail "the proxy is published beyond loopback: $ports"; fi
 ok "nothing but the proxy publishes a port, and only on loopback"
 
 grep -qx 'TUNNEL_TOKEN=not-a-real-token' "$work/checkout/deploy/demo/.local/tunnel.env" \

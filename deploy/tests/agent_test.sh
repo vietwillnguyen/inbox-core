@@ -42,6 +42,12 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 echo "$(cat "$here/VERSION") $1" >> "$TEST_CALLS"
 [ -f "$DEMO_ENV_FILE" ] || exit 9
+# The client up was given: its two files, or "shop".
+if [ "$1" = up ]; then
+  ( set -a; . "$DEMO_ENV_FILE"
+    if [ -n "${DEMO_CLIENT_DIR:-}" ]; then cat "$DEMO_CLIENT_DIR/client.toml" "$DEMO_KNOWLEDGE"; else echo shop; fi
+  ) > "$TEST_CLIENT_SEEN"
+fi
 case "$1" in
   up) [ ! -f "$here/UP_FAILS" ] ;;
   smoke) [ ! -f "$here/SMOKE_FAILS" ] && [ ! -f "$TEST_BREAK_ALL" ] ;;
@@ -83,6 +89,7 @@ SECRETS
 chmod +x "$work/secrets.sh"
 
 export TEST_CALLS=$work/calls TEST_BREAK_ALL=$work/break-all TEST_SECRETS_FAIL=$work/secrets-fail
+export TEST_CLIENT_SEEN=$work/client-seen
 
 # configure NAME [INITIAL_TAG]: a host with its own state directory.
 configure() {
@@ -133,6 +140,11 @@ expect_eq "$(stat -c %a "$work/etc/demo.env")" 600 "settings file mode"
 grep -qx "DEMO_DOMAIN=demo.example.com" "$work/etc/demo.env" || fail "settings missing from demo.env"
 grep -qx "GEMINI_API_KEY='test-key'" "$work/etc/demo.env" || fail "secret missing from demo.env"
 ok "the bundle's settings file holds the settings and the secrets, mode 600"
+
+grep -q DEMO_CLIENT_DIR "$work/etc/demo.env" && fail "a host without a client named one"
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" shop "the client up was given"
+expect_eq "$(field client)" "" "status client without a client"
+ok "with no client configured the bundle runs its own shop"
 
 run_agent run
 expect_eq "$status" 0 "second run exit status"
@@ -248,6 +260,108 @@ expect_eq "$status" 1 "first deploy failure exit status"
 expect_eq "$(field outcome)" failed "status of a failed first deploy"
 [ -s "$STATE/current" ] && fail "a failed first deploy set a current tag"
 ok "a failed first deploy has nothing to return to and says so"
+
+# --- a client pinned to a commit ------------------------------------------------
+git init --quiet --bare "$work/client.git"
+git clone --quiet "$work/client.git" "$work/client-dev" 2>/dev/null
+mkdir -p "$work/client-dev/inbox"
+# client_commit MESSAGE: commits the client's working copy to main, prints its id.
+client_commit() {
+  (cd "$work/client-dev" && git add -A && git commit --quiet -m "$1" && git push --quiet origin HEAD:main 2>/dev/null && git rev-parse HEAD)
+}
+echo 'name = "v1"' > "$work/client-dev/inbox/client.toml"
+echo '## v1 answers' > "$work/client-dev/inbox/answers.md"
+c1=$(client_commit v1)
+echo 'name = "v2"' > "$work/client-dev/inbox/client.toml"
+echo '## v2 answers' > "$work/client-dev/inbox/answers.md"
+c2=$(client_commit v2)
+rm "$work/client-dev/inbox/answers.md"
+c3=$(client_commit "no knowledge file")
+echo '## v4 answers' > "$work/client-dev/inbox/answers.md"
+rm "$work/client-dev/inbox/client.toml"
+ln -s ../../etc/demo.settings "$work/client-dev/inbox/client.toml"
+c4=$(client_commit "client.toml is a symlink")
+
+# set_conf KEY VALUE: sets one line of the current host's deploy.conf.
+set_conf() {
+  sed -i "/^$1=/d" "$INBOX_CORE_DEPLOY_CONF"
+  echo "$1=$2" >> "$INBOX_CORE_DEPLOY_CONF"
+}
+client_url=file://$work/client.git
+
+configure client demo-v0.13.0
+set_conf CLIENT_REPOSITORY "$client_url"
+set_conf CLIENT_COMMIT "$c1"
+set_conf CLIENT_DIRECTORY inbox
+set_conf CLIENT_KNOWLEDGE answers.md
+run_agent run
+expect_eq "$status" 0 "client deploy exit status"
+expect_eq "$calls" "demo-v0.13.0 up,demo-v0.13.0 smoke" "client deploy calls"
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v1"
+## v1 answers' "the client up was given"
+grep -qx "DEMO_CLIENT_DIR=$STATE/client" "$work/etc/demo.env" || fail "demo.env does not name the client"
+grep -qx "DEMO_KNOWLEDGE=$STATE/client/knowledge.md" "$work/etc/demo.env" || fail "demo.env does not name the knowledge file"
+expect_eq "$(field client)" "$client_url@$c1:inbox" "status client"
+ok "the client's files come from the pinned commit, not the newest on its branch"
+
+mv "$work/client.git" "$work/client.git.away"
+run_agent redeploy
+expect_eq "$status" 0 "redeploy without the client remote"
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v1"
+## v1 answers' "the client after a redeploy without its remote"
+ok "a commit already fetched deploys again without its remote"
+
+set_conf CLIENT_COMMIT "$c2"
+release demo-v0.14.0
+cp "$work/etc/demo.env" "$work/demo.env.before"
+run_agent run
+expect_eq "$status" 1 "unreachable client exit status"
+expect_eq "$calls" "" "a deploy without its client calls demo.sh"
+expect_eq "$(field outcome)" failed "status when the client cannot be fetched"
+[[ "$(field detail)" == *"nothing was changed"* ]] || fail "client failure detail: $(field detail)"
+expect_eq "$(cat "$STATE/current")" demo-v0.13.0 "current when the client cannot be fetched"
+expect_eq "$(head_tag)" demo-v0.13.0 "checkout when the client cannot be fetched"
+cmp -s "$work/etc/demo.env" "$work/demo.env.before" || fail "a failed client fetch changed demo.env"
+expect_eq "$(cat "$STATE/client/client.toml")" 'name = "v1"' "the client files after a failed fetch"
+grep -qx demo-v0.14.0 "$STATE/failed" && fail "a client failure marked the tag failed"
+mv "$work/client.git.away" "$work/client.git"
+run_agent run
+expect_eq "$calls" "demo-v0.14.0 up,demo-v0.14.0 smoke" "retry once the client remote is back"
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v2"
+## v2 answers' "the client after the retry"
+ok "no client, no deploy: the release, its settings and its client are left alone, and the tag is retried"
+
+# refused_client COMMIT WHY: a commit whose client is refused, with nothing changed.
+refused_client() {
+  set_conf CLIENT_COMMIT "$1"
+  run_agent redeploy
+  expect_eq "$status" 1 "$2: exit status"
+  expect_eq "$calls" "" "$2: demo.sh calls"
+  expect_eq "$(field outcome)" failed "$2: status"
+  expect_eq "$(cat "$STATE/client/client.toml")" 'name = "v2"' "$2: the client files"
+  [ -z "$(find "$STATE" -maxdepth 1 -name 'client.??????')" ] || fail "$2: a staging directory was left"
+}
+refused_client "$c3" "a commit without the knowledge file"
+refused_client "$c4" "a symlinked client.toml"
+refused_client 0123456789abcdef0123456789abcdef01234567 "a commit the remote does not have"
+ok "a commit without the files, with a symlink for one, or not in the remote is refused, changing nothing"
+
+# misconfigured KEY VALUE WHY: the agent refuses to start with KEY=VALUE.
+misconfigured() {
+  cp "$INBOX_CORE_DEPLOY_CONF" "$work/deploy.conf.good"
+  set_conf "$1" "$2"
+  run_agent run
+  expect_eq "$status" 2 "$3: exit status"
+  [[ "$out" == *"$1"* ]] || fail "$3: the message does not name $1: $out"
+  cp "$work/deploy.conf.good" "$INBOX_CORE_DEPLOY_CONF"
+}
+misconfigured CLIENT_COMMIT main "a branch for a commit"
+misconfigured CLIENT_COMMIT "${c1:0:12}" "a short commit id"
+misconfigured CLIENT_DIRECTORY ../inbox "a directory outside the repository"
+misconfigured CLIENT_DIRECTORY /inbox "an absolute directory"
+misconfigured CLIENT_KNOWLEDGE ../answers.md "a knowledge file outside the directory"
+misconfigured CLIENT_DIRECTORY "" "a repository and commit without a directory"
+ok "a client named by branch, by short id, or by a path outside the repository is refused"
 
 # --- the Parameter Store step, with a stand-in aws command ---------------------
 mkdir -p "$work/bin"

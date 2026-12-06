@@ -13,8 +13,15 @@
 # as the gate. If either fails, the tag is recorded as failed (never retried by
 # run) and the previous tag is checked out and brought back up.
 #
-# It needs nothing inbound and no cloud credentials: it reads a public git
-# remote, and the secrets come from a command the host's installer configures
+# With CLIENT_REPOSITORY, CLIENT_COMMIT and CLIENT_DIRECTORY set, the bundle
+# runs that client instead of the bundled shop (demo.sh's DEMO_CLIENT_DIR):
+# before anything else, a deploy takes the client's client.toml and knowledge
+# file from exactly that commit, never a branch. If they cannot be had, the
+# deploy stops there, as for the secrets: the running release and its settings
+# are left alone, and the tag is tried again on the next run.
+#
+# It needs nothing inbound and no cloud credentials: it reads public git
+# remotes, and the secrets come from a command the host's installer configures
 # (on AWS, one that reads Parameter Store) or from a file. Nothing here knows
 # which cloud, if any, it runs on.
 #
@@ -40,13 +47,37 @@ SECRETS_COMMAND=${SECRETS_COMMAND:-}
 SECRETS_FILE=${SECRETS_FILE:-}
 SMOKE_ATTEMPTS=${SMOKE_ATTEMPTS:-3}
 SMOKE_RETRY_SECONDS=${SMOKE_RETRY_SECONDS:-30}
+CLIENT_REPOSITORY=${CLIENT_REPOSITORY:-}
+CLIENT_COMMIT=${CLIENT_COMMIT:-}
+CLIENT_DIRECTORY=${CLIENT_DIRECTORY:-}
+CLIENT_KNOWLEDGE=${CLIENT_KNOWLEDGE:-knowledge.md}
+CLIENT_FETCH_TIMEOUT=${CLIENT_FETCH_TIMEOUT:-300}
 
 log() { printf '%s inbox-core-deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 die() { log "error: $*"; exit 1; }
+misconfigured() { echo "inbox-core-deploy: $* in $CONF" >&2; exit 2; }
+
+# A path inside the client's repository: relative, no . or .. part, plain names.
+plain_path() {
+  case "/$1/" in */./*|*/../*|*//*) return 1 ;; esac
+  [[ "$1" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]
+}
+
+if [ -n "$CLIENT_REPOSITORY$CLIENT_COMMIT$CLIENT_DIRECTORY" ]; then
+  [ -n "$CLIENT_REPOSITORY" ] && [ -n "$CLIENT_COMMIT" ] && [ -n "$CLIENT_DIRECTORY" ] \
+    || misconfigured "set CLIENT_REPOSITORY, CLIENT_COMMIT and CLIENT_DIRECTORY together, or none of them"
+  [[ "$CLIENT_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
+    || misconfigured "CLIENT_COMMIT must be a full commit id (40 lowercase hex digits), not a branch or tag"
+  plain_path "$CLIENT_DIRECTORY" || misconfigured "CLIENT_DIRECTORY must be a relative path of plain names"
+  plain_path "$CLIENT_KNOWLEDGE" || misconfigured "CLIENT_KNOWLEDGE must be a relative path of plain names"
+fi
 
 mkdir -p "$STATE_DIR"
 CURRENT_FILE=$STATE_DIR/current
 FAILED_FILE=$STATE_DIR/failed
+# The client's commits, fetched once and kept, and the two files the bundle reads.
+CLIENT_GIT=$STATE_DIR/client.git
+CLIENT_OUT=$STATE_DIR/client
 touch "$FAILED_FILE"
 
 current_tag() { if [ -s "$CURRENT_FILE" ]; then cat "$CURRENT_FILE"; fi; }
@@ -64,6 +95,7 @@ outcome=${outcome}
 tag=${tag}
 previous=${previous}
 current=$(current_tag)
+client=$(client_label)
 detail=${detail}
 STATUS
   mv "$STATE_DIR/status.new" "$STATE_DIR/status"
@@ -71,6 +103,53 @@ STATUS
 }
 
 git_c() { git -C "$CHECKOUT_DIR" "$@"; }
+client_git() { git -C "$CLIENT_GIT" "$@"; }
+client_label() {
+  if [ -n "$CLIENT_REPOSITORY" ]; then printf '%s@%s:%s' "$CLIENT_REPOSITORY" "$CLIENT_COMMIT" "$CLIENT_DIRECTORY"; fi
+}
+
+# client_file NAME DEST: the regular file NAME in the client's directory at the
+# pinned commit, written to DEST. Never a symlink, which could point anywhere
+# on the host once written out.
+client_file() {
+  local path=${CLIENT_DIRECTORY}/$1 entry mode type object
+  entry=$(client_git ls-tree "$CLIENT_COMMIT" -- "$path") || return 1
+  read -r mode type object _ <<< "$entry"
+  if [ "${type:-}" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
+    log "the client at ${CLIENT_COMMIT} has no file ${path}"
+    return 1
+  fi
+  client_git cat-file blob "$object" > "$2"
+}
+
+# The client's client.toml and knowledge file from exactly CLIENT_COMMIT, into
+# $CLIENT_OUT. The commit is fetched by its id, so no branch is followed, and
+# git checks every object it receives against its id: the files are that
+# commit's or nothing. A commit already fetched needs no network. The directory
+# is swapped in whole, only once both files are there.
+prepare_client() {
+  local staging
+  if [ ! -d "$CLIENT_GIT" ]; then
+    git init --quiet --bare "$CLIENT_GIT" || return 1
+  fi
+  if ! client_git cat-file -e "${CLIENT_COMMIT}^{commit}" 2>/dev/null; then
+    log "fetching the client at ${CLIENT_COMMIT} from ${CLIENT_REPOSITORY}"
+    if ! GIT_TERMINAL_PROMPT=0 timeout "$CLIENT_FETCH_TIMEOUT" \
+      git -C "$CLIENT_GIT" fetch --quiet --depth 1 --no-tags "$CLIENT_REPOSITORY" "$CLIENT_COMMIT"; then
+      log "could not fetch ${CLIENT_COMMIT} from ${CLIENT_REPOSITORY}"
+      return 1
+    fi
+    client_git cat-file -e "${CLIENT_COMMIT}^{commit}" 2>/dev/null \
+      || { log "${CLIENT_REPOSITORY} did not send commit ${CLIENT_COMMIT}"; return 1; }
+  fi
+  staging=$(mktemp -d "${CLIENT_OUT}.XXXXXX") || return 1
+  if ! client_file client.toml "$staging/client.toml" || ! client_file "$CLIENT_KNOWLEDGE" "$staging/knowledge.md"; then
+    rm -rf "$staging"
+    return 1
+  fi
+  rm -rf "$CLIENT_OUT"
+  mv "$staging" "$CLIENT_OUT"
+}
 
 fetch_tags() {
   git_c fetch --quiet --force --prune --prune-tags --tags "$REMOTE"
@@ -104,6 +183,10 @@ next_tag() {
 settings_and_secrets() {
   cat "$SETTINGS_FILE"
   echo
+  if [ -n "$CLIENT_REPOSITORY" ]; then
+    echo "DEMO_CLIENT_DIR=${CLIENT_OUT}"
+    echo "DEMO_KNOWLEDGE=${CLIENT_OUT}/knowledge.md"
+  fi
   if [ -n "$SECRETS_COMMAND" ]; then
     # Split on purpose: the command may carry its own arguments.
     # shellcheck disable=SC2086
@@ -154,6 +237,10 @@ deploy() {
   local tag=$1 previous
   previous=$(current_tag)
   git_c rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null || die "no tag ${tag} in ${CHECKOUT_DIR}"
+  if [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; then
+    record failed "$tag" "$previous" "the client at ${CLIENT_COMMIT} could not be fetched, or lacks its files; nothing was changed"
+    return 1
+  fi
   if ! write_env; then
     record failed "$tag" "$previous" "the secrets could not be fetched; nothing was changed"
     return 1
@@ -212,7 +299,7 @@ main() {
       ;;
     pause) touch "$STATE_DIR/paused"; log "paused: new tags are not deployed until resume" ;;
     resume) rm -f "$STATE_DIR/paused"; log "resumed" ;;
-    *) sed -n '2,24p' "$0"; return 2 ;;
+    *) sed -n '2,31p' "$0"; return 2 ;;
   esac
 }
 

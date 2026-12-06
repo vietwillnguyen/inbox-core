@@ -136,6 +136,10 @@ run "defaults" {
     condition     = length(yamldecode(aws_instance.demo.user_data).write_files) == 3
     error_message = "the settings, the parameter names and the secrets step are written"
   }
+  assert {
+    condition     = !strcontains(aws_instance.demo.user_data, "--client-")
+    error_message = "without demo_client the host runs the bundled shop"
+  }
 
   # --- the cost guard ------------------------------------------------------------
   assert {
@@ -384,4 +388,111 @@ run "the_stand_in_needs_no_model_key" {
     condition     = strcontains(aws_instance.demo.user_data, "DEMO_MODEL=stand-in")
     error_message = "the stand-in runs with the tunnel token alone"
   }
+}
+
+run "a_client_pinned_to_a_commit" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
+      directory  = "inbox"
+      knowledge  = "answers.md"
+    }
+  }
+
+  assert {
+    condition = jsonencode(slice(yamldecode(aws_instance.demo.user_data).runcmd[5], 15, 23)) == jsonencode([
+      "--client-repository", "https://github.com/vietwillnguyen/vietnam-hearts.git",
+      "--client-commit", "0123456789abcdef0123456789abcdef01234567",
+      "--client-directory", "inbox",
+      "--client-knowledge", "answers.md",
+    ])
+    error_message = "the host is told the client's repository, commit, directory and knowledge file"
+  }
+}
+
+run "a_client_knowledge_file_defaults_to_knowledge_md" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "https://example.com/client.git"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
+      directory  = "clients/acme"
+    }
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "- --client-knowledge\n    - \"knowledge.md\"\n")
+    error_message = "the knowledge file is knowledge.md unless named"
+  }
+}
+
+run "a_client_is_named_by_commit_not_branch" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
+      commit     = "main"
+      directory  = "inbox"
+    }
+  }
+
+  expect_failures = [var.demo_client]
+}
+
+run "a_client_is_fetched_over_https" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "git@github.com:vietwillnguyen/vietnam-hearts.git"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
+      directory  = "inbox"
+    }
+  }
+
+  expect_failures = [var.demo_client]
+}
+
+run "a_client_directory_stays_in_its_repository" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
+      directory  = "inbox/../.."
+    }
+  }
+
+  expect_failures = [var.demo_client]
+}
+
+run "a_client_knowledge_file_stays_in_its_directory" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
+      directory  = "inbox"
+      knowledge  = "../secrets.md"
+    }
+  }
+
+  expect_failures = [var.demo_client]
+}
+
+run "a_client_is_not_named_through_extra_settings" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { DEMO_CLIENT_DIR = "/opt/client" }
+  }
+
+  expect_failures = [var.demo_extra_settings]
 }

@@ -26,3 +26,12 @@ cloudflare_zone_id    = "0123456789abcdef0123456789abcdef"
 # demo_model          = "openrouter"   # or "gemini", with GEMINI_API_KEY in secret_parameters
 # demo_daily_budget_usd = "1.00"
 # tag_pattern         = "demo-v*"
+
+# Another client instead of the made-up shop, taken from exactly one commit
+# (docs/aws.md, "Another client instead of the shop"). Setting it replaces the instance.
+# demo_client = {
+#   repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
+#   commit     = "<the full 40-character commit id>"
+#   directory  = "inbox"
+#   knowledge  = "answers.md"
+# }

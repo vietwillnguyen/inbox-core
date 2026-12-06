@@ -25,6 +25,30 @@ mkdir -p "$root/etc/inbox-core"
 echo "DEMO_DOMAIN=demo.example.com" > "$root/etc/inbox-core/demo.settings"
 if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
   --auto-reboot sometime 2>/dev/null; then fail "accepted a bad --auto-reboot"; fi
+if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
+  --client-repository https://example.com/client.git --client-directory inbox 2>/dev/null; then fail "accepted a client without a commit"; fi
+if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
+  --client-repository https://example.com/client.git --client-commit main --client-directory inbox 2>/dev/null; then
+  fail "accepted a branch for --client-commit"
+fi
+if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
+  --client-repository "https://example.com/c.git' x" --client-commit "$(printf '%040d' 0)" --client-directory inbox 2>/dev/null; then
+  fail "accepted a quote in --client-repository"
+fi
+if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
+  --client-repository https://example.com/c.git --client-commit "$(printf '%040d' 0)" --client-directory ../inbox 2>/dev/null; then
+  fail "accepted a --client-directory outside the repository"
+fi
+if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
+  --client-repository https://example.com/c.git --client-commit "$(printf '%040d' 0)" --client-directory inbox \
+  --client-knowledge /etc/passwd 2>/dev/null; then
+  fail "accepted an absolute --client-knowledge"
+fi
+if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
+  --client-repository https://example.com/c.git --client-commit "$(printf '%064d' 0)" --client-directory inbox 2>/dev/null; then
+  fail "accepted a 64-digit --client-commit"
+fi
+[ -e "$root/etc/inbox-core/deploy.conf" ] && fail "a refused run wrote deploy.conf"
 ok "bad options are refused before anything is installed"
 
 # A remote to clone: any repository will do.
@@ -36,7 +60,9 @@ git -C "$root/remote" -c user.email=t@example.com -c user.name=t commit --quiet 
 
 "$src/deploy/gitops/bootstrap.sh" --root "$root" --repo "$root/remote" --checkout /opt/inbox-core \
   --settings /etc/inbox-core/demo.settings --secrets-command "/usr/local/libexec/inbox-core/fetch-secrets --quiet" \
-  --initial-tag demo-v0.1.0 --interval 10min --auto-reboot 03:15
+  --initial-tag demo-v0.1.0 --interval 10min --auto-reboot 03:15 \
+  --client-repository https://example.com/client.git --client-commit 0123456789abcdef0123456789abcdef01234567 \
+  --client-directory inbox --client-knowledge answers.md
 
 docker --version >/dev/null || fail "docker is not installed"
 docker compose version >/dev/null || fail "the compose plugin is not installed"
@@ -64,9 +90,13 @@ conf=$root/etc/inbox-core/deploy.conf
   [ "$INITIAL_TAG" = demo-v0.1.0 ] || fail "INITIAL_TAG=$INITIAL_TAG"
   [ "$SETTINGS_FILE" = /etc/inbox-core/demo.settings ] || fail "SETTINGS_FILE=$SETTINGS_FILE"
   [ "$SECRETS_COMMAND" = "/usr/local/libexec/inbox-core/fetch-secrets --quiet" ] || fail "SECRETS_COMMAND=$SECRETS_COMMAND"
+  [ "$CLIENT_REPOSITORY" = https://example.com/client.git ] || fail "CLIENT_REPOSITORY=$CLIENT_REPOSITORY"
+  [ "$CLIENT_COMMIT" = 0123456789abcdef0123456789abcdef01234567 ] || fail "CLIENT_COMMIT=$CLIENT_COMMIT"
+  [ "$CLIENT_DIRECTORY" = inbox ] || fail "CLIENT_DIRECTORY=$CLIENT_DIRECTORY"
+  [ "$CLIENT_KNOWLEDGE" = answers.md ] || fail "CLIENT_KNOWLEDGE=$CLIENT_KNOWLEDGE"
 )
 git -C "$root/opt/inbox-core" rev-parse --git-dir >/dev/null || fail "the repository was not cloned"
-ok "deploy.conf carries the options, quoted, and the repository is cloned"
+ok "deploy.conf carries the options and the client, quoted, and the repository is cloned"
 
 grep -q 'Automatic-Reboot "true"' "$root/etc/apt/apt.conf.d/52inbox-core-unattended" || fail "automatic reboot not on"
 grep -q 'Automatic-Reboot-Time "03:15"' "$root/etc/apt/apt.conf.d/52inbox-core-unattended" || fail "reboot time not set"
@@ -82,6 +112,8 @@ echo '{"log-driver": "local"}' > "$root/etc/docker/daemon.json"
   --settings /etc/inbox-core/demo.settings --auto-reboot off >/dev/null
 grep -q '"local"' "$root/etc/docker/daemon.json" || fail "an existing daemon.json was replaced"
 grep -q 'Automatic-Reboot "false"' "$root/etc/apt/apt.conf.d/52inbox-core-unattended" || fail "--auto-reboot off ignored"
-ok "running it again keeps the host's own Docker settings and honours --auto-reboot off"
+# shellcheck source=/dev/null
+( . "$root/etc/inbox-core/deploy.conf"; [ -z "$CLIENT_REPOSITORY$CLIENT_COMMIT$CLIENT_DIRECTORY" ] ) || fail "a client without --client-*"
+ok "running it again keeps the host's own Docker settings, honours --auto-reboot off and, without --client-*, names no client"
 
 echo "all ${passed} bootstrap checks passed"
