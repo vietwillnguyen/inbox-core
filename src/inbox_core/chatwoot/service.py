@@ -26,6 +26,15 @@ content.
 in. Every action is checked against the session, the action token, the
 request's origin, the conversation's inbox as Chatwoot reports it, and the
 draft's own state; each refusal is counted by reason.
+
+**Reply windows.** Messenger, Instagram and WhatsApp refuse a reply sent more
+than 24 hours after the visitor's last message. Chatwoot knows when that
+message arrived and reports whether a reply may still go out (``can_reply``).
+A draft is sent with the bot's token, which Chatwoot never tags for Meta's
+longer Human Agent window, so when Chatwoot says no the tab refuses the send
+up front and tells the reviewer to reply in Chatwoot if the visitor writes
+again, instead of sending a message Meta would refuse after the send had
+already been recorded. The website widget has no window.
 """
 
 from __future__ import annotations
@@ -47,7 +56,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from inbox_core.chatwoot._service_api.routes import build_router
-from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, MessageFacts
+from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, ConversationFacts, MessageFacts
 from inbox_core.chatwoot.settings import ChatwootSettings
 from inbox_core.chatwoot.tab_auth import (
     AttemptLimiter,
@@ -85,6 +94,12 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-store",
 }
 ASSET_TYPES = {"tab.js": "text/javascript; charset=utf-8", "tab.css": "text/css; charset=utf-8"}
+WINDOWED_CHANNELS = {
+    "Channel::FacebookPage": "Messenger",
+    "Channel::Instagram": "Instagram",
+    "Channel::Whatsapp": "WhatsApp",
+}
+"""Channel types whose reply window is 24 hours, by the name a reviewer knows them by."""
 
 Submit = Callable[[Callable[[], None]], None]
 
@@ -265,9 +280,11 @@ class ChatwootService:
         latest = conversation.latest
         if latest is None or message_id > latest.id:
             raise _Refused(0, "", "message not found in Chatwoot")
+        attachments = event.attachments
         if latest.id == message_id:
             self._check_facts(event, latest)
             text = latest.content
+            attachments = latest.attachments
         if SEEN_LABEL not in conversation.labels:
             # Marks the conversation as one this service has seen, which is
             # what keeps Chatwoot's service-down rule (opened with no labels)
@@ -292,6 +309,7 @@ class ChatwootService:
                 sender_address=f"chatwoot-conversation:{conversation_id}",
                 text=text,
                 received_at=datetime.fromtimestamp(self._clock(), tz=UTC),
+                attachments=attachments,
             )
         )
 
@@ -302,7 +320,9 @@ class ChatwootService:
         if event.kind == "visitor_message":
             if facts.message_type != "incoming" or facts.sender_type != "Contact":
                 raise _Refused(0, "", "re-fetched message is not from the visitor")
-        elif facts.message_type != "outgoing" or facts.sender_type != "User":
+        elif facts.message_type != "outgoing" or not (
+            facts.sender_type == "User" or (facts.sender_type == "" and facts.external_echo)
+        ):
             raise _Refused(0, "", "re-fetched message is not from a person")
 
     def _fall_back(self, conversation_id: int, failure: str, *, holding_delivered: bool) -> None:
@@ -397,7 +417,7 @@ class ChatwootService:
         except TabAuthError as exc:
             raise _Refused(401, "sign in again", exc.reason) from None
 
-    def _may_see(self, session: SessionClaims, conversation_id: int) -> None:
+    def _may_see(self, session: SessionClaims, conversation_id: int) -> ConversationFacts:
         """Chatwoot, asked with the bot's token, says which inbox this conversation is in."""
         try:
             conversation = self._api.get_conversation(conversation_id)
@@ -409,6 +429,26 @@ class ChatwootService:
             raise _Refused(403, "not your conversation", "another account")
         if conversation.inbox_id not in session.inbox_ids:
             raise _Refused(403, "not your conversation", "inbox not allowed")
+        return conversation
+
+    @staticmethod
+    def _reply_window_open(conversation: ConversationFacts) -> None:
+        """Refuse a send Chatwoot says the channel would no longer accept."""
+        if conversation.can_reply:
+            return
+        name = WINDOWED_CHANNELS.get(conversation.channel)
+        limit = (
+            f"{name} only accepts a reply within 24 hours of the visitor's last message"
+            if name
+            else "This channel only accepts a reply for a limited time after the "
+            "visitor's last message"
+        )
+        raise _Refused(
+            409,
+            f"{limit}, and that time has passed. Nothing was sent. "
+            "If the visitor writes again, reply in Chatwoot.",
+            "outside the reply window",
+        )
 
     def _draft_in(self, conversation_id: int, draft_id: int) -> HeldDraft:
         try:
@@ -525,8 +565,9 @@ class ChatwootService:
             return self._refuse(refused)
 
     def _send(self, session: SessionClaims, conversation_id: int, draft_id: int, text: str) -> Any:
-        self._may_see(session, conversation_id)
+        conversation = self._may_see(session, conversation_id)
         self._draft_in(conversation_id, draft_id)
+        self._reply_window_open(conversation)
         try:
             result = self._pipeline.drafts.send(draft_id, reviewer=session.reviewer, text=text)
         except DraftNotPendingError:

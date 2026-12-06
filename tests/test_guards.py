@@ -44,6 +44,21 @@ class TestEmptyMessage:
     def test_passes_a_real_message(self) -> None:
         assert EmptyMessageGuard().check(message("hello")) is None
 
+    @pytest.mark.parametrize("text", ["", "  "])
+    def test_hands_an_attachment_with_no_text_to_a_person(self, text: str) -> None:
+        # A photo, voice note or sticker on its own: someone sent something,
+        # the model cannot read it, so a person must.
+        verdict = EmptyMessageGuard().check(message(text, attachments=1))
+        assert verdict == GuardVerdict("hand_off", "attachment with no text")
+
+    def test_an_attachment_with_text_passes(self) -> None:
+        assert EmptyMessageGuard().check(message("Is this tyre worn?", attachments=2)) is None
+
+
+def test_an_attachment_count_cannot_be_negative() -> None:
+    with pytest.raises(ValueError, match="attachments"):
+        message("hello", attachments=-1)
+
 
 class TestOversize:
     def test_hands_an_oversize_message_to_a_person_rather_than_dropping_it(self) -> None:

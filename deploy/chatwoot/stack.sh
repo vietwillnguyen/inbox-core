@@ -8,6 +8,7 @@
 # here touches any other container, volume or network.
 #
 #   up                 write local secrets if missing, start everything, seed, wait
+#   seed               run the seed again (after connecting a Messenger inbox)
 #   mode off|draft|auto   restart the service in that delivery mode
 #   sources on|off     restart the service with delivery.show_sources on or off
 #   stop-service       stop only the inbox-core service (to see Chatwoot's fallback)
@@ -138,6 +139,10 @@ To keep it and run a separate copy, set STACK_PROJECT and the three ports for ev
 
 seed() {
   set -a; . .local/people.env; . .local/secrets.env; set +a
+  # Messenger's settings (docs/messenger.md), from this command's environment
+  # when set, passed by name so their values stay off the command line.
+  export FB_APP_ID=${FB_APP_ID:-} FB_APP_SECRET=${FB_APP_SECRET:-}
+  export FB_VERIFY_TOKEN=${FB_VERIFY_TOKEN:-} FACEBOOK_API_VERSION=${FACEBOOK_API_VERSION:-}
   local fallback="Thanks for writing to the Brambleford Tool Library. Our assistant is unavailable right now; a volunteer will read your message and reply here."
   "${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e CHATWOOT_AGENT_EMAIL -e CHATWOOT_AGENT_PASSWORD \
@@ -145,6 +150,7 @@ seed() {
     -e DASHBOARD_APP_URL="${SERVICE_ORIGIN}/tab" \
     -e WIDGET_ORIGIN="${WIDGET_ORIGIN}" -e FALLBACK_TEXT="${fallback}" \
     -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" \
+    -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
     rails bundle exec rails runner - < seed.rb | grep -E '^CHATWOOT_[A-Z_]+=' > .local/tokens.env.new
   mv .local/tokens.env.new .local/tokens.env
   write_service_env
@@ -221,6 +227,7 @@ case "${1:-help}" in
     "${COMPOSE[@]}" up -d --build --force-recreate inbox-core
     wait_for "${SERVICE_ORIGIN}/healthz" "inbox-core with sources $2" 60
     ;;
+  seed) require_up; seed ;;
   stop-service) "${COMPOSE[@]}" stop inbox-core ;;
   start-service)
     "${COMPOSE[@]}" start inbox-core
@@ -244,5 +251,5 @@ case "${1:-help}" in
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,20p' "$0" ;;
+  *) sed -n '2,20p' "$(basename "$0")" ;;
 esac

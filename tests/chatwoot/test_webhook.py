@@ -13,7 +13,7 @@ from inbox_core.chatwoot.webhook import (
     classify_event,
     signature_for,
 )
-from tests.chatwoot.conftest import message_payload
+from tests.chatwoot.conftest import echo_payload, message_payload
 
 # Computed inside chatwoot/chatwoot:v4.19.1-ce with Chatwoot's own expression
 # from lib/webhooks/trigger.rb:
@@ -106,6 +106,24 @@ class TestClassify:
             message_payload(10, 201, "hi", message_type="outgoing", sender_type="user")
         )
         assert event.kind == "agent_reply"
+
+    def test_a_reply_typed_outside_chatwoot_is_an_agent_reply(self) -> None:
+        # Meta Business Suite or the Facebook app: Chatwoot records the echo as
+        # outgoing with no sender and content_attributes.external_echo
+        # (app/builders/messages/facebook/message_builder.rb).
+        payload = echo_payload(10, 202)
+        assert classify_event(payload).kind == "agent_reply"
+
+    def test_an_outgoing_message_with_no_sender_and_no_echo_flag_is_still_ignored(self) -> None:
+        payload = echo_payload(10, 202)
+        payload["content_attributes"] = {}
+        event = classify_event(payload)
+        assert (event.kind, event.why_ignored) == ("ignored", "outgoing message not from a person")
+
+    def test_a_private_echo_is_ignored(self) -> None:
+        payload = echo_payload(10, 202)
+        payload["private"] = True
+        assert classify_event(payload).why_ignored == "private note"
 
     @pytest.mark.parametrize(
         ("payload", "why"),

@@ -1,0 +1,90 @@
+# DRAFT: Vietnam Hearts privacy policy (Messenger)
+
+**This is a draft for Vietnam Hearts to review. It is not published, and it is not legal advice.**
+
+Meta requires a privacy policy, with a way to ask for deletion, before a Messenger app can go Live ([messenger.md](messenger.md#before-you-start)).
+Below the line is a template written from what this setup actually stores: Chatwoot, the inbox-core assistant, and the AI model provider.
+Before publishing it:
+
+- Fill in every `[BRACKETED]` value.
+- Check each statement against how Vietnam Hearts actually runs it, especially the retention period: it is only true if the retention job runs on that schedule (`python -m inbox_core.chatwoot retention --days N`, which the demo bundle runs every hour; see [chatwoot.md](chatwoot.md#retention)).
+  Without it, Chatwoot keeps conversations until someone deletes them.
+- Name the AI provider the deployment really uses, and check its own terms.
+- Have someone who knows the law where Vietnam Hearts operates read it.
+- Publish it at a public HTTPS address that will stay up (any host; it does not need to be on Vietnam Hearts' own domain), and give Meta that address and the address of the deletion section.
+  Remove this note and the heading above.
+
+---
+
+# Privacy policy
+
+Last updated: [DATE]
+
+This policy explains what happens to your information when you send a message to the **Vietnam Hearts** Facebook Page on Messenger.
+Vietnam Hearts ("we", "us") is [ONE-LINE DESCRIPTION, e.g. "a volunteer organisation in ..."], and you can reach us at [CONTACT EMAIL] or by messaging our Page.
+
+## What we collect
+
+When you message our Page, Meta passes us:
+
+- **Your messages**, and any photos, voice notes, stickers or files you send.
+- **Your public Facebook name and profile picture.**
+- **An ID that Meta creates for you for our Page only** (a "Page-scoped ID"), which lets us reply to you.
+  It is not your Facebook profile ID.
+
+We do not ask for, and do not collect, your phone number, email address, location or anything else from your Facebook account.
+
+## How we use it
+
+We use your messages only to answer your questions about Vietnam Hearts and its activities.
+
+- **An automated assistant answers common questions.**
+  Our assistant (built with the open-source inbox-core software) reads your message, decides whether it is a common question it can answer from information we have written, and if so replies with that information.
+  Anything it is not sure about, anything sensitive, and any photo or file without text goes to a person on our team instead, and you get a message saying a person will reply.
+- **To read your message, the assistant sends its text to an AI model provider**, [PROVIDER, e.g. "Google's Gemini model, reached through OpenRouter"].
+  [PROVIDER] processes the text to produce the answer and, under the settings we use, does not keep it or use it to train its models: [LINK TO PROVIDER'S PRIVACY OR DATA RETENTION TERMS].
+  Photos and files are never sent to the AI provider.
+- **People on our team** read conversations the assistant hands to them, and may check the assistant's answers.
+- We do not sell your information, use it for advertising, or share it with anyone other than the services named in this policy.
+
+## Where it is stored
+
+- **Our message system.**
+  Your messages, attachments, name, profile picture and Page-scoped ID are stored in our own installation of Chatwoot, open-source customer messaging software, on a server we run at [HOSTING PROVIDER AND REGION, e.g. "Amazon Web Services in Sydney, Australia"].
+- **The assistant's records.**
+  The assistant keeps an encrypted copy of your message text while it may be needed for our team to review a reply, and a record of what it decided (for example "answered" or "passed to a person") and when.
+  That record holds no message text and no name: it identifies the conversation only by a number and a one-way code.
+- **Meta.**
+  Messenger itself keeps its own copy of the conversation, under [Meta's Privacy Policy](https://www.facebook.com/privacy/policy/).
+  Deleting our copy does not delete Meta's.
+- **Logs.**
+  Our system logs record when messages arrive and what was done with them, not what they say.
+
+## How long we keep it
+
+- Conversations, with their messages, attachments and your name and picture, are deleted from our message system **[N] days** after the last message in them.
+  Your contact details are deleted with your last conversation.
+- The assistant's encrypted copy of your messages is deleted after **[N] days**.
+  Its record of decisions, which holds no message text and no name, is kept to count how well the assistant works.
+- A reply the assistant drafted for our team to check is discarded if nobody has sent it within [N] days.
+
+## How to ask us to delete your data
+
+You can ask us at any time to delete everything we hold about you.
+
+1. Send a message to the Vietnam Hearts Page saying **"Please delete my data"**, or email **[CONTACT EMAIL]** with the name on your Facebook account.
+2. Within **[NUMBER] days** we delete your conversations, attachments, name, picture and Page-scoped ID from our message system, and tell you when it is done (on Messenger, or by email if you wrote to us there).
+3. The assistant's encrypted copy of your messages is deleted automatically within [N] days of your last message.
+
+We cannot delete the copy Meta keeps in Messenger.
+You can delete the conversation from your own Messenger, and manage what Meta holds about you in your Facebook settings.
+
+You can also ask us what we hold about you, or to correct it, the same way.
+
+## Changes
+
+If we change this policy we will update the date at the top.
+
+## Contact
+
+Vietnam Hearts, [POSTAL ADDRESS OR COUNTRY], [CONTACT EMAIL].

@@ -79,13 +79,21 @@ class ChatwootError(RuntimeError):
 
 @dataclass(frozen=True)
 class MessageFacts:
-    """One message as Chatwoot's API reports it. ``content`` is hidden from ``repr``."""
+    """One message as Chatwoot's API reports it. ``content`` is hidden from ``repr``.
+
+    ``attachments`` counts its files. ``external_echo`` marks a reply typed
+    outside Chatwoot, in Meta Business Suite or the Facebook app, which
+    Chatwoot records as outgoing with no sender
+    (``app/builders/messages/facebook/message_builder.rb``).
+    """
 
     id: int
     message_type: str
     private: bool
     sender_type: str
     content: str = field(repr=False)
+    attachments: int = 0
+    external_echo: bool = False
 
 
 @dataclass(frozen=True)
@@ -97,6 +105,12 @@ class ConversationFacts:
     is one an agent bot's token may make (``BOT_ACCESSIBLE_ENDPOINTS`` in
     ``app/controllers/concerns/access_token_auth_helper.rb``), unlike listing
     messages.
+
+    ``channel`` is the inbox's channel type, such as ``Channel::WebWidget`` or
+    ``Channel::FacebookPage``. ``can_reply`` is Chatwoot's own answer to
+    whether a reply may still be sent: false once a channel's reply window
+    (24 hours after the visitor's last message, on Messenger) has closed
+    (``app/services/conversations/message_window_service.rb``).
     """
 
     id: int
@@ -106,6 +120,8 @@ class ConversationFacts:
     labels: tuple[str, ...]
     contact_id: int | None
     latest: MessageFacts | None = None
+    channel: str = ""
+    can_reply: bool = True
 
 
 @dataclass(frozen=True)
@@ -147,12 +163,20 @@ def _message_facts(message: Message) -> MessageFacts | None:
     if found is None:
         return None
     kind = message.message_type
+    # Chatwoot's spec names a single "attachment"; its API sends a list named
+    # "attachments" (Message#push_event_data), which the model keeps as an
+    # extra property.
+    files = message.additional_properties.get("attachments")
+    extra = message.content_attributes
+    echo = False if isinstance(extra, Unset) else extra.additional_properties.get("external_echo")
     return MessageFacts(
         id=found,
         message_type=MESSAGE_TYPES.get(kind, "") if isinstance(kind, int) else "",
         private=message.private is True,
         sender_type=_str(message.sender_type),
         content=_str(message.content),
+        attachments=len(files) if isinstance(files, list) else 0,
+        external_echo=echo is True,
     )
 
 
@@ -307,10 +331,12 @@ class ChatwootApi:
         if inbox is None or found is None:
             raise ChatwootError("get conversation", int(response.status_code))
         contact = None
+        channel = ""
         meta = parsed.meta
         if not isinstance(meta, Unset):
             sender = getattr(meta, "sender", UNSET)
             contact = _int(getattr(sender, "id", None))
+            channel = _str(meta.channel)
         labels = () if isinstance(parsed.labels, Unset) else tuple(parsed.labels)
         latest = parsed.last_non_activity_message
         return ConversationFacts(
@@ -321,6 +347,10 @@ class ChatwootApi:
             labels=labels,
             contact_id=contact,
             latest=_message_facts(latest) if isinstance(latest, Message) else None,
+            channel=channel,
+            # Only an explicit false closes the window: an older Chatwoot that
+            # does not report it keeps today's behaviour.
+            can_reply=parsed.can_reply is not False,
         )
 
     def profile(self, user_token: str) -> AgentProfile:

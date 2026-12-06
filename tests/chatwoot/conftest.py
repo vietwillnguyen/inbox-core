@@ -109,11 +109,12 @@ def message_payload(
     sender_type: str | None = None,
     event: str = "message_created",
     account: int = ACCOUNT,
+    attachments: int = 0,
 ) -> dict[str, Any]:
     sender: dict[str, Any] = {"id": 50, "name": "Visitor"}
     if sender_type is not None:
         sender["type"] = sender_type
-    return {
+    payload: dict[str, Any] = {
         "event": event,
         "id": message_id,
         "content": text,
@@ -123,6 +124,25 @@ def message_payload(
         "conversation": {"id": conversation_id, "inbox_id": 1, "status": "pending"},
         "sender": sender,
     }
+    if attachments:
+        # Chatwoot's Message#webhook_data adds the list only when there are some.
+        payload["attachments"] = [
+            {"id": n, "message_id": message_id, "file_type": "image"} for n in range(attachments)
+        ]
+    return payload
+
+
+def echo_payload(conversation_id: int, message_id: int, text: str = "x") -> dict[str, Any]:
+    """A reply staff typed in Meta Business Suite or the Facebook app, as Chatwoot sends it.
+
+    ``Messages::Facebook::MessageBuilder`` records the echo as outgoing with no
+    sender and ``content_attributes.external_echo``; ``Message#webhook_data``
+    then has ``"sender": null``.
+    """
+    payload = message_payload(conversation_id, message_id, text, message_type="outgoing")
+    payload["sender"] = None
+    payload["content_attributes"] = {"external_echo": True, "in_reply_to_external_id": None}
+    return payload
 
 
 def showing_sources(tmp_path: Path) -> Path:
@@ -139,10 +159,11 @@ def showing_sources(tmp_path: Path) -> Path:
 def build_stack(
     tmp_path: Path, *, mode: str = "auto", env: dict[str, str] | None = None, **changes: Any
 ) -> Stack:
-    chatwoot = FakeChatwoot()
     audit = InMemoryAuditSink()
     slept: list[float] = []
     clock = Clock()
+    # One clock for both sides, so moving it ages Chatwoot's messages too.
+    chatwoot = FakeChatwoot(clock=clock)
 
     def submit(work: Callable[[], None]) -> None:
         work()

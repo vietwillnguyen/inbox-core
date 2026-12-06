@@ -22,6 +22,17 @@
 #                           named are closed. With BUSINESS_TIMEZONE (an IANA
 #                           name) and OUT_OF_OFFICE_TEXT, Chatwoot sends that
 #                           text once a day to a visitor who writes out of hours.
+#
+# Facebook Messenger (docs/messenger.md); off unless FB_APP_ID is set:
+#   FB_APP_ID, FB_APP_SECRET, FB_VERIFY_TOKEN, FACEBOOK_API_VERSION
+#                           the Meta app's ID and secret, the webhook verify
+#                           token you chose, and the Graph API version (such as
+#                           v24.0). Chatwoot v4.19.1 reads these from its
+#                           installation config, not the environment, once the
+#                           database is prepared (lib/global_config_service.rb),
+#                           so the seed writes them there on every run. It also
+#                           attaches the bot to every Messenger inbox, which the
+#                           owner connects in the dashboard first.
 admin_email = ENV.fetch('CHATWOOT_ADMIN_EMAIL')
 admin_password = ENV.fetch('CHATWOOT_ADMIN_PASSWORD')
 test_fixtures = ENV.fetch('TEST_FIXTURES', 'true') == 'true'
@@ -42,6 +53,7 @@ handoff_assignee_email = ENV.fetch('HANDOFF_ASSIGNEE_EMAIL', '')
 business_hours = ENV.fetch('BUSINESS_HOURS', '')
 business_timezone = ENV.fetch('BUSINESS_TIMEZONE', 'UTC')
 out_of_office_text = ENV.fetch('OUT_OF_OFFICE_TEXT', '')
+fb_app_id = ENV.fetch('FB_APP_ID', '')
 
 Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
 
@@ -107,6 +119,40 @@ bot.update!(name: bot_name, outgoing_url: bot_url,
             description: 'inbox-core: guard, triage, handle, deliver, hand off')
 abi = AgentBotInbox.find_or_initialize_by(inbox: inbox)
 abi.update!(account: account, agent_bot: bot, status: :active)
+
+# Facebook Messenger. GlobalConfigService.load returns a prepared database's
+# empty row before it ever looks at the environment, so the settings go into
+# InstallationConfig, as Super Admin > Settings > Facebook would write them.
+# The Human Agent window stays off: it needs Meta's approval, and inbox-core
+# sends approved drafts with the bot's token, which Chatwoot never tags for it,
+# so the draft tab's 24-hour check relies on Chatwoot's window being 24 hours.
+unless fb_app_id.empty?
+  messenger = {
+    'FB_APP_ID' => fb_app_id,
+    'FB_APP_SECRET' => ENV.fetch('FB_APP_SECRET', ''),
+    'FB_VERIFY_TOKEN' => ENV.fetch('FB_VERIFY_TOKEN', ''),
+    'FACEBOOK_API_VERSION' => ENV.fetch('FACEBOOK_API_VERSION', ''),
+    'ENABLE_MESSENGER_CHANNEL_HUMAN_AGENT' => false
+  }
+  raise 'FB_APP_ID must be the Meta app ID, digits only' unless fb_app_id.match?(/\A\d+\z/)
+  raise 'FB_APP_SECRET and FB_VERIFY_TOKEN must be set' if messenger.values_at('FB_APP_SECRET', 'FB_VERIFY_TOKEN').any?(&:empty?)
+  raise 'FACEBOOK_API_VERSION must look like v24.0' unless messenger['FACEBOOK_API_VERSION'].match?(/\Av\d+\.\d+\z/)
+
+  messenger.each do |name, value|
+    config = InstallationConfig.find_or_initialize_by(name: name)
+    config.value = value
+    config.locked = false
+    config.save!
+  end
+  GlobalConfig.clear_cache
+end
+
+# Every Messenger inbox the owner has connected is answered by the bot too.
+# Chatwoot creates one through Facebook Login in the dashboard, so this takes
+# effect on the first seed run after that.
+account.inboxes.where(channel_type: 'Channel::FacebookPage').find_each do |page_inbox|
+  AgentBotInbox.find_or_initialize_by(inbox: page_inbox).update!(account: account, agent_bot: bot, status: :active)
+end
 
 (%w[inbox-core handoff draft-pending classifier-unavailable inbox-core-unavailable inbox-core-assigns] +
   category_labels).each do |title|
@@ -213,6 +259,7 @@ puts "CHATWOOT_ACCOUNT_ID=#{account.id}"
 puts "CHATWOOT_INBOX_ID=#{inbox.id}"
 puts "CHATWOOT_OTHER_INBOX_ID=#{other.id}" if test_fixtures
 puts "CHATWOOT_WEBSITE_TOKEN=#{inbox.channel.website_token}"
+puts "CHATWOOT_MESSENGER_INBOX_IDS=#{account.inboxes.where(channel_type: 'Channel::FacebookPage').pluck(:id).join(',')}"
 puts "CHATWOOT_BOT_TOKEN=#{bot.access_token.token}"
 puts "CHATWOOT_BOT_SECRET=#{bot.secret}"
 puts "CHATWOOT_ADMIN_TOKEN=#{admin.access_token.token}"
