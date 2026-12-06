@@ -49,6 +49,11 @@ class TestAccountNumbers:
             "Card 4111.1111.1111.1111 works too.",
             "Transfer to 9988.7766.5544.33.",
             "Send to 9988,7766,5544.",
+            "Transfer to 0099.001.234.567.",
+            "Card 4111,111,111,111,111 works.",
+            "Transfer to 9988.776.655.443.",
+            # Written against letters, as in a transfer note.
+            "Transfer to STK9988776655443.",
         ],
     )
     def test_any_other_number_is_unstated(self, reply: str) -> None:
@@ -72,6 +77,12 @@ class TestAccountNumbers:
     )
     def test_short_numbers_amounts_and_dates_are_not_account_numbers(self, reply: str) -> None:
         assert check_payment_details(reply, [""]).details == ()
+
+    @pytest.mark.parametrize(
+        "reply", ["Transfer to 1234567890.", "Transfer to 1234 567 890.", "Note STK1234567890."]
+    )
+    def test_a_number_cited_as_an_amount_is_grouped_is_stated(self, reply: str) -> None:
+        assert unstated(reply, "Account: 1.234.567.890") == ()
 
     def test_an_exempt_span_is_skipped(self) -> None:
         reply = "Call us on 020 7946 0958."
@@ -131,6 +142,7 @@ class TestHandlesLinksAndCodes:
     @pytest.mark.parametrize(
         "reply",
         [
+            "Scan 00020101021238570010A00000072701270006970436011300710001234560208QRIBFTTA5303704",
             "Pay with upi://pay?pa=larkspur@examplebank",
             "Pay with momo:0123456789",
             "Transfer to IBAN GB33BUKB20201555555555.",
@@ -138,12 +150,19 @@ class TestHandlesLinksAndCodes:
             "Send bitcoin to 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2.",
         ],
     )
-    def test_payment_uris_ibans_and_wallet_addresses_are_codes(self, reply: str) -> None:
+    def test_qr_payloads_uris_ibans_and_wallets_are_codes(self, reply: str) -> None:
         assert unstated(reply) == ("payment code",)
 
-    def test_a_long_run_that_is_not_account_shaped_is_not_a_code(self) -> None:
-        found = check_payment_details("Your reference is order20261206larkspur0042.", [""])
-        assert found.details == ()
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "Your reference is orderLARKSPURpantryABCDEFGH42.",
+            # IBAN-shaped, but its check digits do not hold.
+            "Our order ref is AB12CDEFGHIJKLMN.",
+        ],
+    )
+    def test_a_long_run_that_is_not_account_shaped_is_not_a_code(self, reply: str) -> None:
+        assert check_payment_details(reply, [""]).details == ()
 
     def test_the_kinds_are_reported_never_the_values(self) -> None:
         found = check_payment_details(

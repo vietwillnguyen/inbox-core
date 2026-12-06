@@ -211,11 +211,11 @@ The golden set takes `expected_asks_published_money`, which needs `expected_ment
 
 After the handler writes the reply and before the price check, the pipeline runs `inbox_core.payments.check_payment_details` on the reply against the passages it cites, for every reply of every client:
 
-- An **account number** is a number of at least six digits, possibly in groups separated by single spaces or hyphens, or by `.` or `,` when the groups are not an amount's (`4111.1111.1111.1111`); a date written in digits is not one, and an amount such as `2,000,000` or `123456.78` is `check_prices`'s.
+- An **account number** is a number of at least six digits, possibly in groups separated by single spaces or hyphens, or by `.` or `,` when the groups are not an amount's (`4111.1111.1111.1111`, `0071.001.234.567`), even when written against letters; a date written in digits is not one, and an amount such as `2,000,000` or `123456.78` is `check_prices`'s.
   It is stated when a cited passage writes the same digits in the same order as one number, in any grouping.
 - A **payment handle** (a `$cashtag`) is stated when a cited passage writes it, case aside, as a whole word.
 - A **payment link** (a web address on a payment service's domain, or one whose address holds `pay`, `donat`, `checkout`, `qr`, `transfer`, `wallet` or `fund`) is stated when a cited passage links to the same address, case, scheme, `www.` and a trailing `/` aside.
-- A **payment code** (a payment URI such as `bitcoin:` or `upi:`, an IBAN written without spaces, or a crypto wallet address) is stated when a cited passage writes it exactly.
+- A **payment code** (a payment URI such as `bitcoin:` or `upi:`, an EMVCo QR payload such as VietQR's, an IBAN written without spaces whose check digits hold, or a crypto wallet address) is stated when a cited passage writes it exactly.
 
 Anything unstated is handed off as `needs_executive` with the reason `the reply gives payment details that no knowledge entry it cites states`, and the reply is never delivered or held.
 A phone number the client lists in `knowledge.allow` is not an account number (`listed_phone_spans`).
