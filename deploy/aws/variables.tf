@@ -134,7 +134,7 @@ variable "auto_reboot_time" {
 variable "demo_domain" {
   description = "The visitor page's host name."
   type        = string
-  default     = "demo.vnlabs.dev"
+  default     = "inbox-core.vnlabs.dev"
 
   validation {
     condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.demo_domain))
@@ -145,7 +145,7 @@ variable "demo_domain" {
 variable "demo_chat_host" {
   description = "Chatwoot's host name. One level below the zone, so Cloudflare's free certificate covers it."
   type        = string
-  default     = "demo-chat.vnlabs.dev"
+  default     = "inbox-core-chat.vnlabs.dev"
 
   validation {
     condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.demo_chat_host))
@@ -156,7 +156,7 @@ variable "demo_chat_host" {
 variable "demo_bot_host" {
   description = "The draft tab's host name. One level below the zone, so Cloudflare's free certificate covers it."
   type        = string
-  default     = "demo-bot.vnlabs.dev"
+  default     = "inbox-core-bot.vnlabs.dev"
 
   validation {
     condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.demo_bot_host))
