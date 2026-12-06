@@ -151,6 +151,8 @@ jobs:
         run: ./deploy/tests/proxy_tunnel_test.sh
       - name: demo.sh's model guard
         run: ./deploy/tests/demo_model_test.sh
+      - name: demo.sh with another client's configuration
+        run: ./deploy/tests/demo_client_test.sh
       - name: What the gateway asks of OpenRouter
         run: ./deploy/tests/openrouter_privacy_test.sh
       - name: demo.sh and stack.sh against a database volume from an earlier bring-up

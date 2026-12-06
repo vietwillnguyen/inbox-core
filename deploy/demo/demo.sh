@@ -10,7 +10,9 @@
 # Let's Encrypt, and the model named by DEMO_MODEL. With DEMO_TUNNEL=on in that
 # .env it publishes no port at all: a Cloudflare Tunnel connects out to the
 # proxy and Cloudflare serves the certificates. DEMO_ENV_FILE names a settings
-# file other than deploy/demo/.env. See docs/demo.md.
+# file other than deploy/demo/.env. DEMO_CLIENT_DIR names another client's
+# directory (its client.toml, and knowledge.md unless DEMO_KNOWLEDGE names the
+# knowledge file) to run instead of the made-up shop in client/. See docs/demo.md.
 #
 #   up              write secrets if missing, start everything, seed, wait
 #   settings        the mode and public origins this configuration gives
@@ -26,12 +28,15 @@
 # (DEMO_PROJECT in the settings names another, for a second copy on one machine);
 # nothing here touches any other container, volume or network.
 set -euo pipefail
+# DEMO_CLIENT_DIR and DEMO_KNOWLEDGE may be relative to where demo.sh is run from.
+CALLER_DIR=$PWD
 cd "$(dirname "$0")"
 ENV_FILE=${DEMO_ENV_FILE:-.env}
 
 rand() { python3 -c "import secrets,sys; print(secrets.token_urlsafe(int(sys.argv[1])))" "$1"; }
 hex() { python3 -c "import secrets,sys; print(secrets.token_hex(int(sys.argv[1])))" "$1"; }
 die() { echo "demo.sh: $*" >&2; exit 1; }
+absolute() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$CALLER_DIR" "$1" ;; esac; }
 
 # --- settings: the owner's .env on a server, local defaults otherwise -------
 load_settings() {
@@ -91,6 +96,23 @@ load_settings() {
       esac ;;
     *) die "DEMO_MODEL must be stand-in, gemini or openrouter" ;;
   esac
+  # Another client's configuration and knowledge, instead of the bundled shop's.
+  # Each file is mounted on its own, read-only, so nothing else in its
+  # directory reaches the service. The stand-in's rules stay the shop's.
+  CLIENT_TOML="" CLIENT_KNOWLEDGE=""
+  if [ -n "${DEMO_CLIENT_DIR:-}" ]; then
+    local dir
+    dir=$(absolute "${DEMO_CLIENT_DIR%/}")
+    CLIENT_TOML="${dir}/client.toml"
+    CLIENT_KNOWLEDGE=$(absolute "${DEMO_KNOWLEDGE:-${dir}/knowledge.md}")
+    local path
+    for path in "$CLIENT_TOML" "$CLIENT_KNOWLEDGE"; do
+      # Written to compose's env file unquoted, so nothing it would read as syntax.
+      case "$path" in *[!A-Za-z0-9._/@+,:=~-]*) die "DEMO_CLIENT_DIR and DEMO_KNOWLEDGE must be paths of letters, digits and ._/@+,:=~- only, not ${path}" ;; esac
+    done
+  elif [ -n "${DEMO_KNOWLEDGE:-}" ]; then
+    die "DEMO_KNOWLEDGE needs DEMO_CLIENT_DIR: the bundled shop uses its own knowledge.md"
+  fi
   case "$DEMO_TLS" in on|off) ;; *) die "DEMO_TLS must be on or off" ;; esac
   case "$DEMO_TUNNEL" in on|off) ;; *) die "DEMO_TUNNEL must be on or off" ;; esac
   # The chat and bot hosts default to subdomains of the page's host. Name them
@@ -148,6 +170,8 @@ PAGE_ORIGIN=${PAGE_ORIGIN}
 CHAT_ORIGIN=${CHAT_ORIGIN}
 BOT_ORIGIN=${BOT_ORIGIN}
 DEMO_PROJECT=${PROJECT}
+DEMO_CLIENT_TOML_PATH=${CLIENT_TOML}
+DEMO_KNOWLEDGE_PATH=${CLIENT_KNOWLEDGE}
 ENV
   # Written in every mode, empty without the tunnel, so the file compose reads exists.
   printf 'TUNNEL_TOKEN=%s\n' "${DEMO_TUNNEL_TOKEN:-}" > .local/tunnel.env
@@ -162,6 +186,16 @@ complete_local() {
   for name in chatwoot litellm service reset tunnel; do
     [ -f ".local/${name}.env" ] || (umask 077 && : > ".local/${name}.env")
   done
+}
+
+# Before anything is written or started: the other client's files are there,
+# and its configuration has what the seed and the page show.
+check_client() {
+  [ -n "$CLIENT_TOML" ] || return 0
+  [ -d "$(dirname "$CLIENT_TOML")" ] || die "DEMO_CLIENT_DIR: no directory at $(dirname "$CLIENT_TOML")"
+  [ -f "$CLIENT_TOML" ] || die "DEMO_CLIENT_DIR: no client.toml in $(dirname "$CLIENT_TOML")"
+  local out
+  out=$(python3 client_info.py check "$CLIENT_TOML" "$CLIENT_KNOWLEDGE" 2>&1) || die "DEMO_CLIENT_DIR: ${out}"
 }
 
 write_secrets() {
@@ -292,28 +326,49 @@ gateway_up() {
 
 seed() {
   set -a; . .local/people.env; . .local/secrets.env; set +a
-  local fallback="Thanks for writing to Quillmoor Cycle Works. Our assistant is unavailable right now; a person from the shop will read your message. (This is a demo of a made-up shop.)"
-  # Out of hours, Chatwoot itself tells the visitor when a person will be back.
-  local closed="The Quillmoor Cycle Works team is away right now: we are open Tuesday to Friday from 8am to 6pm and on Saturdays from 9am to 4pm (UK time). The assistant can still answer questions about the shop, and a person will pick up anything else when we open. (This is a demo of a made-up shop.)"
+  local ORG_NAME BOT_NAME WIDGET_TAGLINE CATEGORY_LABELS FALLBACK_TEXT BUSINESS_TIMEZONE
+  local BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT=""
+  if [ -n "$CLIENT_TOML" ]; then
+    # The other client's names, categories and holding message; no business
+    # hours, so no out-of-office message.
+    local values
+    values=$(python3 client_info.py seed-env "$CLIENT_TOML") || die "DEMO_CLIENT_DIR: could not read ${CLIENT_TOML}"
+    eval "$values"
+  else
+    ORG_NAME="Quillmoor Cycle Works"
+    BOT_NAME="Quillmoor assistant"
+    WIDGET_TAGLINE="A demo of a made-up bike shop. Conversations are deleted within a day."
+    CATEGORY_LABELS="faq repair_advice booking repair_status refund complaint safety press other"
+    FALLBACK_TEXT="Thanks for writing to Quillmoor Cycle Works. Our assistant is unavailable right now; a person from the shop will read your message. (This is a demo of a made-up shop.)"
+    BUSINESS_HOURS="tue-fri 08:00-18:00, sat 09:00-16:00"
+    BUSINESS_TIMEZONE="Europe/London"
+    # Out of hours, Chatwoot itself tells the visitor when a person will be back.
+    OUT_OF_OFFICE_TEXT="The Quillmoor Cycle Works team is away right now: we are open Tuesday to Friday from 8am to 6pm and on Saturdays from 9am to 4pm (UK time). The assistant can still answer questions about the shop, and a person will pick up anything else when we open. (This is a demo of a made-up shop.)"
+  fi
   "${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e TEST_FIXTURES=false \
-    -e ORG_NAME="Quillmoor Cycle Works" -e BOT_NAME="Quillmoor assistant" \
-    -e WIDGET_TAGLINE="A demo of a made-up bike shop. Conversations are deleted within a day." \
-    -e CATEGORY_LABELS="faq repair_advice booking repair_status refund complaint safety press other" \
+    -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" \
+    -e WIDGET_TAGLINE="${WIDGET_TAGLINE}" \
+    -e CATEGORY_LABELS="${CATEGORY_LABELS}" \
     -e WIDGET_ATTACHMENTS=false -e WIDGET_ALLOWED_DOMAINS="${PAGE_HOST}" \
     -e BOT_OUTGOING_URL="http://inbox-core:8000/chatwoot/webhook/${INBOX_CORE_WEBHOOK_PATH_TOKEN}" \
     -e DASHBOARD_APP_URL="${BOT_ORIGIN}/tab" \
-    -e WIDGET_ORIGIN="${PAGE_ORIGIN}" -e FALLBACK_TEXT="${fallback}" \
+    -e WIDGET_ORIGIN="${PAGE_ORIGIN}" -e FALLBACK_TEXT="${FALLBACK_TEXT}" \
     -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" \
-    -e BUSINESS_HOURS="tue-fri 08:00-18:00, sat 09:00-16:00" -e BUSINESS_TIMEZONE="Europe/London" \
-    -e OUT_OF_OFFICE_TEXT="${closed}" \
+    -e BUSINESS_HOURS="${BUSINESS_HOURS}" -e BUSINESS_TIMEZONE="${BUSINESS_TIMEZONE}" \
+    -e OUT_OF_OFFICE_TEXT="${OUT_OF_OFFICE_TEXT}" \
     rails bundle exec rails runner - < ../chatwoot/seed.rb | grep -E '^CHATWOOT_[A-Z_]+=' > .local/tokens.env.new
   mv .local/tokens.env.new .local/tokens.env
   chmod 600 .local/tokens.env
   set -a; . .local/tokens.env; set +a
   # Not a secret, and the page server runs as another user: readable by all.
-  sed -e "s|{{CHATWOOT_ORIGIN}}|${CHAT_ORIGIN}|" -e "s|{{WEBSITE_TOKEN}}|${CHATWOOT_WEBSITE_TOKEN}|" \
-    page/index.html.tmpl > .local/page/index.html
+  if [ -n "$CLIENT_TOML" ]; then
+    python3 client_info.py page "$CLIENT_TOML" page/client.html.tmpl "$CHAT_ORIGIN" "$CHATWOOT_WEBSITE_TOKEN" \
+      > .local/page/index.html
+  else
+    sed -e "s|{{CHATWOOT_ORIGIN}}|${CHAT_ORIGIN}|" -e "s|{{WEBSITE_TOKEN}}|${CHATWOOT_WEBSITE_TOKEN}|" \
+      page/index.html.tmpl > .local/page/index.html
+  fi
   chmod 755 .local/page
   chmod 644 .local/page/index.html
   echo "seeded account ${CHATWOOT_ACCOUNT_ID}, inbox ${CHATWOOT_INBOX_ID}"
@@ -324,6 +379,10 @@ case "${1:-help}" in status|memory|reset|logs|down|destroy) complete_local ;; es
 
 case "${1:-help}" in
   up)
+    check_client
+    if [ -n "$CLIENT_TOML" ] && [ "$DEMO_MODEL" = stand-in ]; then
+      echo "demo.sh: the stand-in model's rules are the bundled shop's, so with another client it hands every message to a person; set DEMO_MODEL to openrouter or gemini" >&2
+    fi
     write_bundle_env
     write_secrets
     "${COMPOSE[@]}" up -d postgres redis
@@ -343,8 +402,10 @@ case "${1:-help}" in
     echo "Visitor page:    ${PAGE_ORIGIN}"
     echo "Owner dashboard: ${CHAT_ORIGIN} (sign-in in deploy/demo/.local/people.env)"
     echo "Model:           ${DEMO_MODEL}, at most ${DEMO_DAILY_BUDGET_USD} US dollars a day"
+    if [ -n "$CLIENT_TOML" ]; then echo "Client:          ${CLIENT_TOML}"; fi
     ;;
   settings)
+    check_client
     mode=local
     [ "$DEMO_TLS" = on ] && mode=letsencrypt
     [ "$DEMO_TUNNEL" = on ] && mode=tunnel
@@ -355,13 +416,18 @@ case "${1:-help}" in
     echo "published ports: ${DEMO_HTTP_BIND} ${DEMO_HTTPS_BIND}"
     echo "model:           ${DEMO_MODEL}"
     if [ "$DEMO_MODEL" = openrouter ]; then echo "openrouter:      ${DEMO_OPENROUTER_MODEL}"; fi
+    echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
+    echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
     ;;
   smoke)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
     set -a; . .local/tokens.env; set +a
+    # The client the bundle was brought up with, whatever this command was given.
+    smoke_client=()
+    if grep -qE '^DEMO_CLIENT_TOML_PATH=.' .local/bundle.env; then smoke_client=(--other-client); fi
     python3 smoke.py --page "$PAGE_ORIGIN" --chat "$CHAT_ORIGIN" --bot "$BOT_ORIGIN" \
       --website-token "$CHATWOOT_WEBSITE_TOKEN" \
-      --compose-project "$PROJECT" --compose-env-file .local/bundle.env
+      --compose-project "$PROJECT" --compose-env-file .local/bundle.env "${smoke_client[@]}"
     ;;
   status) "${COMPOSE[@]}" ps ;;
   memory)
@@ -393,5 +459,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,27p' "$(basename "$0")" ;;
+  *) sed -n '2,29p' "$(basename "$0")" ;;
 esac

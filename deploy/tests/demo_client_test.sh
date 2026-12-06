@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# demo.sh's DEMO_CLIENT_DIR and DEMO_KNOWLEDGE: which other clients it starts
+# with and which it refuses, and where it finds their files. Runs `demo.sh
+# settings`, which reads the settings and starts nothing: no Docker, no network.
+#
+#   ./deploy/tests/demo_client_test.sh
+set -euo pipefail
+
+demo=$(cd "$(dirname "$0")/../demo" && pwd)/demo.sh
+passed=0
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { passed=$((passed + 1)); echo "ok   $*"; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/other" "$work/no-knowledge" "$work/no-config" "$work/bad-toml" "$work/no-name" "$work/elsewhere"
+cat > "$work/other/client.toml" <<'TOML'
+[organisation]
+name = "Made-up Club"
+summary = "a made-up club"
+
+[[triage.categories]]
+name = "faq"
+auto_answer = true
+TOML
+printf '## Opening hours\nAlways.\n' > "$work/other/knowledge.md"
+cp "$work/other/client.toml" "$work/no-knowledge/client.toml"
+cp "$work/other/knowledge.md" "$work/no-config/knowledge.md"
+printf '[organisation\n' > "$work/bad-toml/client.toml"
+cp "$work/other/knowledge.md" "$work/bad-toml/knowledge.md"
+printf '[organisation]\nsummary = "nameless"\n[[triage.categories]]\nname = "faq"\n' > "$work/no-name/client.toml"
+cp "$work/other/knowledge.md" "$work/no-name/knowledge.md"
+cp "$work/other/knowledge.md" "$work/elsewhere/built.md"
+: > "$work/elsewhere/empty.md"
+
+# A clean environment with no settings file, run from $work so relative paths
+# are resolved from there, as from the directory a person runs demo.sh in.
+run() { (cd "$work" && env -i PATH="$PATH" HOME="$HOME" DEMO_ENV_FILE=/nonexistent/demo.env "$@" "$demo" settings 2>&1); }
+
+says() {
+  local what=$1 expected=$2; shift 2
+  local out
+  out=$(run "$@") || fail "$what: refused: $out"
+  grep -qxE "${expected%%:*}: +${expected#*: }" <<<"$out" || fail "$what: said: $out"
+  ok "$what"
+}
+refuses() {
+  local what=$1 expected=$2; shift 2
+  local out
+  if out=$(run "$@"); then fail "$what: started: $out"; fi
+  [[ "$out" == *"$expected"* ]] || fail "$what: said: $out"
+  ok "$what"
+}
+
+says "the bundled shop by default" "client: the bundled shop, deploy/demo/client/client.toml"
+says "a relative client directory, from where demo.sh is run" "client: $work/other/client.toml" \
+  DEMO_CLIENT_DIR=other
+says "its knowledge.md by default" "knowledge: $work/other/knowledge.md" DEMO_CLIENT_DIR=other/
+says "an absolute client directory" "client: $work/other/client.toml" DEMO_CLIENT_DIR="$work/other"
+says "a knowledge file elsewhere" "knowledge: $work/elsewhere/built.md" \
+  DEMO_CLIENT_DIR=no-knowledge DEMO_KNOWLEDGE=elsewhere/built.md
+refuses "a client directory that is not there" "no directory at $work/missing" DEMO_CLIENT_DIR=missing
+refuses "a client directory without client.toml" "no client.toml in $work/no-config" \
+  DEMO_CLIENT_DIR=no-config
+refuses "a client directory without knowledge.md" "no knowledge file at $work/no-knowledge/knowledge.md" \
+  DEMO_CLIENT_DIR=no-knowledge
+refuses "an empty knowledge file" "is empty" DEMO_CLIENT_DIR=other DEMO_KNOWLEDGE=elsewhere/empty.md
+refuses "a client.toml that is not TOML" "is not valid TOML" DEMO_CLIENT_DIR=bad-toml
+refuses "a client.toml without the organisation's name" "has no [organisation] name" \
+  DEMO_CLIENT_DIR=no-name
+refuses "DEMO_KNOWLEDGE without DEMO_CLIENT_DIR" "DEMO_KNOWLEDGE needs DEMO_CLIENT_DIR" \
+  DEMO_KNOWLEDGE=elsewhere/built.md
+refuses "a path compose's env file would misread" "must be paths of letters" \
+  DEMO_CLIENT_DIR="other dir"
+
+echo "all ${passed} checks passed"
