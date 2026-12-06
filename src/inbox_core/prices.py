@@ -15,7 +15,11 @@ What counts as a price in a reply:
   figure, such as "pounds" in "forty-five pounds". A model can write a price
   in words; the marker is how that is caught.
 - In a reply to a price question only, a **bare number**: digits with no
-  marker, such as "45" in "a basic service is 45".
+  marker, such as "45" in "a basic service is 45". A bare number of six
+  digits or more is left to :func:`inbox_core.payments.check_payment_details`,
+  which the pipeline runs first and which compares such a number in any
+  grouping, so an account a cited passage writes as ``0071 0012 34567`` may
+  be given as ``0071001234567``.
 
 What "stated in a cited passage" means, exactly:
 
@@ -39,6 +43,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+
+from inbox_core.payments import MIN_ACCOUNT_DIGITS
 
 __all__ = ["PriceCheck", "check_prices", "price_mentions"]
 
@@ -136,7 +142,11 @@ def check_prices(reply: str, passages: Iterable[str], *, price_question: bool) -
         if not re.search(rf"(?<!\w){re.escape(marker)}(?!\w)", cited_text, re.IGNORECASE):
             unstated.append(marker)
     if price_question:
-        unstated.extend(n for n in _NUMBER.findall(rest) if n not in cited_numbers)
+        unstated.extend(
+            n
+            for n in _NUMBER.findall(rest)
+            if n not in cited_numbers and len(re.sub(r"\D", "", n)) < MIN_ACCOUNT_DIGITS
+        )
     return PriceCheck(
         prices=tuple(dict.fromkeys([*figures, *lone])),
         unstated=tuple(dict.fromkeys(unstated)),

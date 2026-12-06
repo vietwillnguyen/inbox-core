@@ -324,6 +324,15 @@ class TestAnswers:
         record, _, _ = run("A week of groceries for one family takes 25.")
         assert record.reason == UNSTATED_PRICE
 
+    @pytest.mark.parametrize("written", ["0071001234567", "0071-001234567", "0071 001234567"])
+    def test_the_cited_account_regrouped_is_sent(self, written: str) -> None:
+        # The cited page writes 0071 0012 34567; the same digits in another
+        # grouping are the same account (docs/design.md, "Prices").
+        record, sink, _ = run(f"You can give by bank transfer to account {written}.")
+        assert record.decision == "answered"
+        assert "payment:stated" in record.tags
+        assert written in sink.sent[0].text
+
     def test_the_cited_amount_is_sent(self) -> None:
         record, sink, _ = run(
             "£15 buys a week of groceries for one family.",
