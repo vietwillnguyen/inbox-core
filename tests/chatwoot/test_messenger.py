@@ -194,10 +194,7 @@ class TestTheReplyWindow:
         finally:
             stack.parts.store.close()
 
-    @pytest.mark.parametrize(
-        ("channel", "name"),
-        [("Channel::Instagram", "Instagram"), ("Channel::Whatsapp", "WhatsApp")],
-    )
+    @pytest.mark.parametrize(("channel", "name"), [("Channel::Instagram", "Instagram")])
     def test_other_channels_with_a_window_are_named(
         self, tmp_path: Path, channel: str, name: str
     ) -> None:

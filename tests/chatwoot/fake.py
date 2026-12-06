@@ -23,7 +23,7 @@ DAY = 24 * 3600
 # feature off: how long after the visitor's last message an inbox of each
 # channel type may be answered. A type not listed (the website widget) has no
 # window.
-WINDOWS = {"Channel::FacebookPage": DAY, "Channel::Instagram": DAY, "Channel::Whatsapp": DAY}
+WINDOWS = {"Channel::FacebookPage": DAY, "Channel::Instagram": DAY}
 BOT_TOKEN = "bot-token-0123456789abcdef"
 ADMIN_TOKEN = "admin-token-0123456789abcdef"
 AGENT_TOKEN = "agent-token-0123456789abcdef"

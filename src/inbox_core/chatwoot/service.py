@@ -27,7 +27,7 @@ in. Every action is checked against the session, the action token, the
 request's origin, the conversation's inbox as Chatwoot reports it, and the
 draft's own state; each refusal is counted by reason.
 
-**Reply windows.** Messenger, Instagram and WhatsApp refuse a reply sent more
+**Reply windows.** Messenger and Instagram refuse a reply sent more
 than 24 hours after the visitor's last message. Chatwoot knows when that
 message arrived and reports whether a reply may still go out (``can_reply``).
 A draft is sent with the bot's token, which Chatwoot never tags for Meta's
@@ -97,7 +97,6 @@ ASSET_TYPES = {"tab.js": "text/javascript; charset=utf-8", "tab.css": "text/css;
 WINDOWED_CHANNELS = {
     "Channel::FacebookPage": "Messenger",
     "Channel::Instagram": "Instagram",
-    "Channel::Whatsapp": "WhatsApp",
 }
 """Channel types whose reply window is 24 hours, by the name a reviewer knows them by."""
 

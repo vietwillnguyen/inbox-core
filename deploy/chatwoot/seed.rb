@@ -17,6 +17,9 @@
 #                           and push where those are set up). It is the
 #                           alternative to the service's INBOX_CORE_ASSIGNEE_ID;
 #                           when both are set, the service's assignee wins.
+#                           The seed makes this person a member of the website
+#                           inbox and every Messenger inbox, since Chatwoot only
+#                           assigns a member of the conversation's inbox.
 #   BUSINESS_HOURS          the inbox's working hours, such as
 #                           "tue-fri 08:00-18:00, sat 09:00-16:00"; days not
 #                           named are closed. With BUSINESS_TIMEZONE (an IANA
@@ -150,7 +153,8 @@ end
 # Every Messenger inbox the owner has connected is answered by the bot too.
 # Chatwoot creates one through Facebook Login in the dashboard, so this takes
 # effect on the first seed run after that.
-account.inboxes.where(channel_type: 'Channel::FacebookPage').find_each do |page_inbox|
+page_inboxes = account.inboxes.where(channel_type: 'Channel::FacebookPage').to_a
+page_inboxes.each do |page_inbox|
   AgentBotInbox.find_or_initialize_by(inbox: page_inbox).update!(account: account, agent_bot: bot, status: :active)
 end
 
@@ -200,7 +204,7 @@ if handoff_assignee_email.empty?
   handoff_rule.destroy if handoff_rule.persisted?
 else
   on_call = User.find_by!(email: handoff_assignee_email)
-  InboxMember.find_or_create_by!(user: on_call, inbox: inbox)
+  ([inbox] + page_inboxes).each { |member_of| InboxMember.find_or_create_by!(user: on_call, inbox: member_of) }
   handoff_rule.update!(
     description: 'Assign a hand-off or a held draft nobody has to the person on call, so Chatwoot notifies them',
     event_name: 'conversation_opened',
@@ -259,7 +263,7 @@ puts "CHATWOOT_ACCOUNT_ID=#{account.id}"
 puts "CHATWOOT_INBOX_ID=#{inbox.id}"
 puts "CHATWOOT_OTHER_INBOX_ID=#{other.id}" if test_fixtures
 puts "CHATWOOT_WEBSITE_TOKEN=#{inbox.channel.website_token}"
-puts "CHATWOOT_MESSENGER_INBOX_IDS=#{account.inboxes.where(channel_type: 'Channel::FacebookPage').pluck(:id).join(',')}"
+puts "CHATWOOT_MESSENGER_INBOX_IDS=#{page_inboxes.map(&:id).join(',')}"
 puts "CHATWOOT_BOT_TOKEN=#{bot.access_token.token}"
 puts "CHATWOOT_BOT_SECRET=#{bot.secret}"
 puts "CHATWOOT_ADMIN_TOKEN=#{admin.access_token.token}"

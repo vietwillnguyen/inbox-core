@@ -142,6 +142,7 @@ Chatwoot v4.19.1 accepts any verify token at this step (its check only asks whet
 3. Pick the Page, name the inbox (for example "Vietnam Hearts Messenger") and add yourself as the inbox's agent.
 4. Attach the bot: run the seed again (`./deploy/demo/demo.sh seed`, `./deploy/chatwoot/stack.sh seed`, or on AWS `sudo inbox-core-deploy redeploy`).
    It attaches the bot to every Messenger inbox and prints their ids as `CHATWOOT_MESSENGER_INBOX_IDS`.
+   With `HANDOFF_ASSIGNEE_EMAIL` set, it also makes that person a member of every Messenger inbox, since Chatwoot's hand-off rule only assigns a member of the conversation's inbox.
    By hand instead: the inbox's settings > **Bot Configuration** > choose the bot.
 
 **Check:** from your own Facebook account (which has a role on the app), message the Page a question the knowledge base answers.
@@ -244,7 +245,7 @@ Everything the website chat does, plus three things that only come up on Meta ch
   A photo that comes with text is answered from the text.
 - **The 24-hour window** for approved drafts, above.
 
-The bot reads which kind of inbox a conversation is in from Chatwoot, so the same code serves any Page, and other channels Chatwoot gives a reply window (Instagram, WhatsApp) get the same refusal with their own name.
+The bot reads which kind of inbox a conversation is in from Chatwoot, so the same code serves any Page, and Instagram, which Chatwoot also gives a reply window, gets the same refusal with its own name.
 
 ## Limits to know
 

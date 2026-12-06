@@ -116,6 +116,10 @@ puts({{ inbox: inbox.id }}.to_json)
             f"puts AgentBotInbox.where(inbox_id: {inbox}).map {{ |a| a.agent_bot.name }}.to_json"
         )
         assert attached == ["Library assistant"]
+        members = ruby_json(
+            f"puts InboxMember.where(inbox_id: {inbox}).map {{ |m| m.user.email }}.to_json"
+        )
+        assert members == ["admin@brambleford.example"]
     finally:
         rails(NO_META + f"Inbox.find({inbox}).destroy!")
 

@@ -177,7 +177,7 @@ Instead:
 4. The send goes through the core's `DraftReview.send`, which reaches the public only through the delivery module.
    The store records the outcome (`sent_as_written`, `sent_edited`, `discarded`, `expired`) and the reviewer as `chatwoot-user:<id>`, a staff note in the conversation says who sent or discarded it, and once no draft is left waiting the `draft-pending` label is taken off.
 
-On a channel with a reply window (Messenger, Instagram and WhatsApp: 24 hours after the visitor's last message), Send first asks Chatwoot whether a reply may still go out (the conversation's `can_reply`, which Chatwoot works out from when the visitor's last message arrived).
+On a channel with a reply window (Messenger and Instagram: 24 hours after the visitor's last message), Send first asks Chatwoot whether a reply may still go out (the conversation's `can_reply`, which Chatwoot works out from when the visitor's last message arrived).
 When it may not, the tab refuses with 409 and says so, naming the channel, that nothing was sent, and to reply in Chatwoot if the visitor writes again; the draft stays pending so it can be discarded, and the refusal is counted as `outside the reply window`.
 Without this, the send would be recorded as done while Meta refused the message later, out of sight.
 The website widget has no window, so nothing changes there.
