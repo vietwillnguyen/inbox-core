@@ -11,7 +11,10 @@ LiteLLM adapters make, in the shape they expect:
   it reaches a person, as an unsure model's answer would. When the classifier
   asks the fifth question (``asks_listed_price``, for a client whose
   ``triage.prices`` answers prices), it answers yes when a ``listed_price``
-  pattern matches and no ``unlisted_price`` pattern does.
+  pattern matches and no ``unlisted_price`` pattern does. When it asks
+  ``asks_published_money`` (for a client that names
+  ``triage.published_money_topics``), it answers yes when a
+  ``published_money`` pattern matches and no ``unpublished_money`` pattern does.
 - **Grounded answers** (:class:`inbox_core.adapters.litellm.LiteLLMGenerator`):
   the system message ends with ``Context:`` and the retrieved passages. The
   reply is the first passage's text, verbatim, or the refusal sentinel when
@@ -49,9 +52,12 @@ _KEYS = {
     "mentions_money",
     "listed_price",
     "unlisted_price",
+    "published_money",
+    "unpublished_money",
     "rules",
 }
 _ASKS_LISTED_PRICE = "asks_listed_price:"
+_ASKS_PUBLISHED_MONEY = "asks_published_money:"
 
 
 class StandInError(ValueError):
@@ -88,6 +94,8 @@ class StandInModel:
     mentions_money: tuple[re.Pattern[str], ...] = ()
     listed_price: tuple[re.Pattern[str], ...] = ()
     unlisted_price: tuple[re.Pattern[str], ...] = ()
+    published_money: tuple[re.Pattern[str], ...] = ()
+    unpublished_money: tuple[re.Pattern[str], ...] = ()
 
     @classmethod
     def from_file(cls, path: str | Path) -> StandInModel:
@@ -133,6 +141,8 @@ class StandInModel:
             mentions_money=_patterns(data.get("mentions_money", []), "mentions_money"),
             listed_price=_patterns(data.get("listed_price", []), "listed_price"),
             unlisted_price=_patterns(data.get("unlisted_price", []), "unlisted_price"),
+            published_money=_patterns(data.get("published_money", []), "published_money"),
+            unpublished_money=_patterns(data.get("unpublished_money", []), "unpublished_money"),
         )
 
     def complete(self, messages: Sequence[Mapping[str, Any]]) -> str:
@@ -146,10 +156,18 @@ class StandInModel:
         )
         if _CONTEXT in system:
             return self.answer(system.split(_CONTEXT, 1)[1])
-        return json.dumps(self.classify(user, asks_price=_ASKS_LISTED_PRICE in system))
+        return json.dumps(
+            self.classify(
+                user,
+                asks_price=_ASKS_LISTED_PRICE in system,
+                asks_published_money=_ASKS_PUBLISHED_MONEY in system,
+            )
+        )
 
-    def classify(self, user_content: str, *, asks_price: bool = False) -> dict[str, object]:
-        """The triage signals for one classifier input; ``asks_price`` adds the fifth."""
+    def classify(
+        self, user_content: str, *, asks_price: bool = False, asks_published_money: bool = False
+    ) -> dict[str, object]:
+        """The triage signals for one classifier input; each ``asks_`` flag adds that question."""
         try:
             shown = json.loads(user_content)
         except json.JSONDecodeError:
@@ -173,6 +191,10 @@ class StandInModel:
         if asks_price:
             found["asks_listed_price"] = _any(self.listed_price, text) and not _any(
                 self.unlisted_price, text
+            )
+        if asks_published_money:
+            found["asks_published_money"] = _any(self.published_money, text) and not _any(
+                self.unpublished_money, text
             )
         return found
 

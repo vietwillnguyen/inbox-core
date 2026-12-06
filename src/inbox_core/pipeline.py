@@ -19,7 +19,10 @@ Every message takes the same steps, in this order:
    :func:`with_public_links`), never an id or title.
    Every reply's prices are checked against the passages it cites
    (:mod:`inbox_core.prices`) before delivery, for every client: a price no
-   cited passage states hands the message to ``needs_executive``. Under
+   cited passage states hands the message to ``needs_executive``. So are its
+   payment details (:mod:`inbox_core.payments`): an account number, payment
+   handle, payment link or payment code no cited passage states hands the
+   message to ``needs_executive`` too. Under
    ``triage.prices = "draft_for_approval"`` a reply to a price question, or
    one that states a price, is held for approval.
 6. **Hand off.** Everything else - an escalating tier, a handler that declined
@@ -72,8 +75,10 @@ from inbox_core.handoff import (
     handoff_labels,
     handoff_note,
 )
+from inbox_core.knowledge.gate import listed_phone_spans
 from inbox_core.messages import IncomingMessage, OutboundReply
 from inbox_core.notify import Notifications
+from inbox_core.payments import check_payment_details
 from inbox_core.prices import check_prices
 from inbox_core.review import DraftReview
 from inbox_core.store import (
@@ -93,6 +98,7 @@ from inbox_core.triage import (
     decide,
     escalation_reason,
     is_price_question,
+    is_published_money_question,
 )
 
 __all__ = [
@@ -130,6 +136,8 @@ HOLDING_KIND = "holding"
 UNSTATED_PRICE = "the reply states a price that no knowledge entry it cites states"
 """Why a reply was handed off under ``published_prices_only``."""
 PRICE_APPROVAL = "a price needs approval"
+UNSTATED_PAYMENT = "the reply gives payment details that no knowledge entry it cites states"
+"""Why a reply with an account number, handle, link or code no cited entry states was handed off."""
 
 
 @dataclass(frozen=True)
@@ -625,17 +633,33 @@ class Pipeline:
         # setting (an owner decision; see docs/design.md, "Prices").
         policy = self._config.triage
         price_question = is_price_question(decision, policy)
+        cited = [source.passage for source in result.sources]
+        # Payment details first, for every client: an invented account number
+        # is money lost, so it never reaches the sender (docs/design.md, "Prices").
+        payment = check_payment_details(
+            result.text, cited, exempt=listed_phone_spans(result.text, self._config.knowledge)
+        )
+        if payment.unstated:
+            draft.tags = (*result.tags, "payment:unstated")
+            draft.escalate_to = "needs_executive"
+            return UNSTATED_PAYMENT
+        # A reply to a published money question is held to its passages for
+        # every amount it gives, bare numbers included, like a price answer.
         check = check_prices(
             result.text,
-            (source.passage for source in result.sources),
-            price_question=price_question,
+            cited,
+            price_question=price_question or is_published_money_question(decision, policy),
         )
         if check.unstated:
             draft.tags = (*result.tags, "price:unstated")
             draft.escalate_to = "needs_executive"
             return UNSTATED_PRICE
+        tags = list(result.tags)
         if check.states_prices:
-            draft.tags = (*result.tags, "price:stated")
+            tags.append("price:stated")
+        if payment.gives_payment_details:
+            tags.append("payment:stated")
+        draft.tags = tuple(tags)
         if (
             policy.prices == "draft_for_approval"
             and (price_question or check.states_prices)

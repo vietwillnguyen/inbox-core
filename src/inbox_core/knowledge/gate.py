@@ -34,7 +34,14 @@ import phonenumbers
 from inbox_core.config import KnowledgePolicy
 from inbox_core.knowledge import KnowledgeEntry, fold
 
-__all__ = ["DEFAULT_RULES", "Finding", "GateError", "check", "unlisted_contacts"]
+__all__ = [
+    "DEFAULT_RULES",
+    "Finding",
+    "GateError",
+    "check",
+    "listed_phone_spans",
+    "unlisted_contacts",
+]
 
 DEFAULT_RULES: tuple[tuple[str, str], ...] = (
     (
@@ -166,3 +173,21 @@ def unlisted_contacts(text: str, policy: KnowledgePolicy) -> list[str]:
     if _phone_hits(text, policy.phone_regions, allowed_phones):
         kinds.append("phone number")
     return kinds
+
+
+def listed_phone_spans(text: str, policy: KnowledgePolicy) -> list[tuple[int, int]]:
+    """Where ``text`` gives a phone number that ``knowledge.allow`` lists, as spans.
+
+    The pipeline's payment-details check (:mod:`inbox_core.payments`) skips a
+    number inside one: a published phone number is not an account number.
+    """
+    _, allowed_phones = _allowed(policy)
+    if not allowed_phones:
+        return []
+    spans: set[tuple[int, int]] = set()
+    for region in tuple(policy.phone_regions) or (None,):
+        for match in phonenumbers.PhoneNumberMatcher(text, region, phonenumbers.Leniency.VALID):
+            e164 = phonenumbers.format_number(match.number, phonenumbers.PhoneNumberFormat.E164)
+            if e164 in allowed_phones:
+                spans.add((match.start, match.end))
+    return sorted(spans)

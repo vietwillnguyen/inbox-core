@@ -1,0 +1,42 @@
+# The Larkspur Community Pantry is made up. Larkspur is not a real town, the
+# bank and its account number are invented, and nothing here describes a real
+# organisation. A test fixture for triage.published_money_topics.
+
+[organisation]
+name = "Larkspur Community Pantry"
+summary = "a made-up, volunteer-run food pantry in the fictional town of Larkspur"
+
+[triage]
+confidence_threshold = 0.6
+fallback_category = "other"
+# No price list: a plain price question still goes to a person.
+prices = "always_hand_off"
+# How to give money is published for everyone, so it may be answered; anything
+# about one person's own money is not one of these, and goes to a person.
+published_money_topics = [
+  "how to give money to the pantry, from inside or outside Larkspur",
+  "what a donation pays for",
+  "where donations go",
+]
+
+[triage.languages]
+en = "English"
+
+[[triage.categories]]
+name = "faq"
+auto_answer = true
+description = "a general question about the pantry: opening hours, where it is, who it helps"
+
+[[triage.categories]]
+name = "donation_info"
+auto_answer = true
+description = "a general question about giving food, goods or money: what is needed, where and how to give, what a donation pays for, where donations go"
+
+[[triage.categories]]
+name = "donation_specific"
+escalates_to = "needs_executive"
+description = "anything about one person's own donation: a receipt or tax letter, whether a payment arrived, a refund, a pledge, or a sponsorship offer"
+
+[[triage.categories]]
+name = "other"
+description = "a real person writing about something none of the above covers"

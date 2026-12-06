@@ -33,12 +33,14 @@ Q_LANGUAGE = "language"
 Q_ASKS_FOR_HUMAN = "asks_for_human"
 Q_MONEY = "mentions_money_or_commitment"
 Q_LISTED_PRICE = "asks_listed_price"
+Q_PUBLISHED_MONEY = "asks_published_money"
 
 
 def build_questions(config: ClientConfig) -> dict[str, Any]:
     """The questions as plain dictionaries, rendered from the client config.
 
-    Four, and a fifth (``asks_listed_price``) for a client that answers prices.
+    Four, a fifth (``asks_listed_price``) for a client that answers prices, and
+    ``asks_published_money`` for a client that names published money topics.
     """
     prompts = render_triage_prompts(config)
     policy = config.triage
@@ -58,6 +60,8 @@ def build_questions(config: ClientConfig) -> dict[str, Any]:
     }
     if policy.answers_prices:
         questions[Q_LISTED_PRICE] = {"type": "noul", "instructions": prompts.listed_price}
+    if policy.answers_published_money:
+        questions[Q_PUBLISHED_MONEY] = {"type": "noul", "instructions": prompts.published_money}
     return questions
 
 
@@ -110,6 +114,8 @@ class JevClassifier:
             }
             if Q_LISTED_PRICE in self._questions:
                 payload[Q_LISTED_PRICE] = float(nouls[Q_LISTED_PRICE].noul) >= NOUL_TRUE_AT
+            if Q_PUBLISHED_MONEY in self._questions:
+                payload[Q_PUBLISHED_MONEY] = float(nouls[Q_PUBLISHED_MONEY].noul) >= NOUL_TRUE_AT
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise TriageUnavailable(
                 f"Jev returned an unreadable answer set for {message_id}: {type(exc).__name__}"

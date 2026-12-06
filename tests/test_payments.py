@@ -1,0 +1,143 @@
+"""The payment-details check: account numbers, handles, links and codes only as passages state them.
+
+Made-up numbers, handles and addresses only.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from inbox_core.payments import check_payment_details
+
+PASSAGE = (
+    "How to give money\n"
+    "From inside Larkspur, transfer to Example Mutual Bank, account number 0071 0012 34567.\n"
+    "From outside Larkspur, give by card through https://larkspur-pantry.example/donate.\n"
+    "Follow us at @larkspurpantry. Sort code 12-34-56.\n"
+    "Bitcoin: bc1qexample0larkspur0pantry0address0000"
+)
+
+
+def unstated(reply: str, *passages: str) -> tuple[str, ...]:
+    return check_payment_details(reply, passages or (PASSAGE,)).unstated
+
+
+class TestAccountNumbers:
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "Transfer to account number 0071 0012 34567.",
+            "Transfer to account number 0071001234567.",
+            "Transfer to 0071-0012-34567, please.",
+            "The sort code is 12-34-56.",
+        ],
+    )
+    def test_the_cited_number_in_any_grouping_is_stated(self, reply: str) -> None:
+        assert unstated(reply) == ()
+        assert check_payment_details(reply, [PASSAGE]).details == ("account number",)
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "Transfer to account 9988 7766 5544 33.",
+            "Transfer to account 0071 0012 34568.",
+            # A part of the cited number is not the cited number.
+            "Transfer to account 0012 34567.",
+            "Card 4111 1111 1111 1111 works too.",
+            "Use sort code 65-43-21.",
+        ],
+    )
+    def test_any_other_number_is_unstated(self, reply: str) -> None:
+        assert unstated(reply) == ("account number",)
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "We open at 9am, 6 days a week.",
+            "Since 2019 we have helped 400 families.",
+            "A week of groceries is £15.",
+            "We need 2,000,000 grains of rice.",
+            "It costs 1.250.000đ.",
+            "The next drive is on 2026-12-06.",
+            "The next drive is on 06-12-2026.",
+            "Call 12345 if lost.",
+        ],
+    )
+    def test_short_numbers_amounts_and_dates_are_not_account_numbers(self, reply: str) -> None:
+        assert check_payment_details(reply, [""]).details == ()
+
+    def test_an_exempt_span_is_skipped(self) -> None:
+        reply = "Call us on 020 7946 0958."
+        start = reply.index("020")
+        assert unstated(reply, "") == ("account number",)
+        found = check_payment_details(reply, [""], exempt=[(start, start + 13)])
+        assert found.unstated == ()
+
+
+class TestHandlesLinksAndCodes:
+    def test_a_cited_handle_is_stated_case_aside(self) -> None:
+        assert unstated("Follow @LarkspurPantry for news.") == ()
+
+    @pytest.mark.parametrize("reply", ["Send it to $larkspurfund.", "Pay @larkspur-relief now."])
+    def test_any_other_handle_is_unstated(self, reply: str) -> None:
+        assert unstated(reply) == ("payment handle",)
+
+    def test_an_email_address_is_not_a_handle(self) -> None:
+        assert check_payment_details("Write to give@larkspur-pantry.example.", [""]).details == ()
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "Give at https://larkspur-pantry.example/donate",
+            "Give at larkspur-pantry.example/donate/.",
+            "Give at HTTPS://www.Larkspur-Pantry.example/donate",
+        ],
+    )
+    def test_a_cited_link_is_stated(self, reply: str) -> None:
+        assert unstated(reply) == ()
+        assert check_payment_details(reply, [PASSAGE]).details == ("payment link",)
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "Give at paypal.me/larkspur-relief.",
+            "Give at https://larkspur-pantry.example/donate-now",
+            "Give at https://larkspur-relief.example/pay",
+            "Use https://buy.stripe.com/test_abc123.",
+        ],
+    )
+    def test_any_other_payment_link_is_unstated(self, reply: str) -> None:
+        assert unstated(reply) == ("payment link",)
+
+    def test_a_link_that_is_not_about_payment_is_not_checked(self) -> None:
+        found = check_payment_details("See https://larkspur-pantry.example/hours.", [""])
+        assert found.details == ()
+
+    def test_a_cited_code_is_stated_and_any_other_is_not(self) -> None:
+        assert unstated("Send bitcoin to bc1qexample0larkspur0pantry0address0000.") == ()
+        assert unstated("Send bitcoin to bc1qexample0larkspur0pantry0address0001.") == (
+            "payment code",
+        )
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            "Scan 00020101021238570010A00000072701270006970436011300710001234560208QRIBFTTA5303704",
+            "Pay with upi://pay?pa=larkspur@examplebank",
+            "Pay with momo:0123456789",
+        ],
+    )
+    def test_qr_payloads_and_payment_uris_are_codes(self, reply: str) -> None:
+        assert unstated(reply) == ("payment code",)
+
+    def test_the_kinds_are_reported_never_the_values(self) -> None:
+        found = check_payment_details(
+            "Account 9988 7766 5544 33, or paypal.me/larkspur-relief, or $larkspurfund.", [""]
+        )
+        assert set(found.unstated) == {"account number", "payment link", "payment handle"}
+        assert all("9988" not in kind and "paypal" not in kind for kind in found.unstated)
+
+
+def test_a_reply_without_payment_details_passes() -> None:
+    found = check_payment_details("We are open on Wednesdays from 4pm to 7pm.", [""])
+    assert (found.details, found.unstated, found.gives_payment_details) == ((), (), False)
