@@ -412,7 +412,6 @@ DEMO_PROJECT=inboxcore-demo2 ./deploy/demo/demo.sh up    # or: a separate copy; 
 ```
 
 A second copy running at the same time also needs its own port: set `DEMO_HTTP_BIND` and `DEMO_HTTPS_BIND` (defaults `127.0.0.1:3930` and `127.0.0.1:3931`).
-Each project builds its own service image, `inboxcore/inbox-core:<project>` (`inboxcore/inbox-core:demo` for `inboxcore-demo`), so bringing up one copy never changes the image another project's containers are recreated from.
 When you are done, `./deploy/demo/demo.sh destroy` and delete `deploy/demo/.local/`.
 
 ### The end-to-end suite

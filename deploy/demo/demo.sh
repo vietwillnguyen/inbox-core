@@ -164,7 +164,6 @@ PAGE_ORIGIN=${PAGE_ORIGIN}
 CHAT_ORIGIN=${CHAT_ORIGIN}
 BOT_ORIGIN=${BOT_ORIGIN}
 DEMO_PROJECT=${PROJECT}
-DEMO_IMAGE_TAG=$([ "$PROJECT" = inboxcore-demo ] && echo demo || echo "$PROJECT")
 DEMO_CLIENT_TOML_PATH=${CLIENT_TOML:+./.local/client/client.toml}
 DEMO_KNOWLEDGE_PATH=${CLIENT_TOML:+./.local/client/knowledge.md}
 ENV

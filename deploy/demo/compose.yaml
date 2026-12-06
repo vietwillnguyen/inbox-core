@@ -131,9 +131,7 @@ services:
       dockerfile: deploy/chatwoot/Dockerfile
       args:
         EXTRAS: "--extra chatwoot --extra litellm --extra notify"
-    # Tagged per project (demo for inboxcore-demo), so building one copy never
-    # changes the image another project's containers are recreated from.
-    image: inboxcore/inbox-core:${DEMO_IMAGE_TAG:-demo}
+    image: inboxcore/inbox-core:demo
     env_file: .local/service.env
     volumes:
       - service_data:/data
@@ -156,7 +154,7 @@ services:
   # once an hour (python -m inbox_core.chatwoot retention). It holds the
   # administrator's token; the service never does.
   reset:
-    image: inboxcore/inbox-core:${DEMO_IMAGE_TAG:-demo}
+    image: inboxcore/inbox-core:demo
     pull_policy: never
     env_file: [.local/service.env, .local/reset.env]
     entrypoint: ["/bin/sh", "-c"]
