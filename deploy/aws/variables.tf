@@ -134,7 +134,7 @@ variable "auto_reboot_time" {
 variable "demo_domain" {
   description = "The visitor page's host name."
   type        = string
-  default     = "demo.vnlabs.dev"
+  default     = "inbox-core.vnlabs.dev"
 
   validation {
     condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.demo_domain))
@@ -145,7 +145,7 @@ variable "demo_domain" {
 variable "demo_chat_host" {
   description = "Chatwoot's host name. One level below the zone, so Cloudflare's free certificate covers it."
   type        = string
-  default     = "demo-chat.vnlabs.dev"
+  default     = "inbox-core-chat.vnlabs.dev"
 
   validation {
     condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.demo_chat_host))
@@ -156,7 +156,7 @@ variable "demo_chat_host" {
 variable "demo_bot_host" {
   description = "The draft tab's host name. One level below the zone, so Cloudflare's free certificate covers it."
   type        = string
-  default     = "demo-bot.vnlabs.dev"
+  default     = "inbox-core-bot.vnlabs.dev"
 
   validation {
     condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.demo_bot_host))
@@ -299,7 +299,7 @@ variable "cloudflare_zone_id" {
 }
 
 variable "cloudflare_api_token" {
-  description = "Cloudflare API token (manage_cloudflare only). Leave it unset and export CLOUDFLARE_API_TOKEN at apply time instead, so the token is never in a file."
+  description = "Cloudflare API token (manage_cloudflare only). Leave it unset and export CLOUDFLARE_API_TOKEN at apply time instead, so the token is never in terraform.tfvars or a repository."
   type        = string
   default     = null
   sensitive   = true

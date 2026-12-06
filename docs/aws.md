@@ -37,7 +37,7 @@ flowchart TB
     end
 
     subgraph cloudflare["Cloudflare, zone vnlabs.dev"]
-        dns["DNS: demo, demo-chat, demo-bot<br/>proxied CNAMEs to the tunnel"]
+        dns["DNS: inbox-core, inbox-core-chat, inbox-core-bot<br/>proxied CNAMEs to the tunnel"]
         tunnel["Tunnel inbox-core-demo<br/>https with Cloudflare's certificate"]
     end
 
@@ -146,8 +146,22 @@ The dashboard is the alternative.
 1. Create an API token: *My Profile, API Tokens, Create Token, Create Custom Token*, with two permissions, *Account, Cloudflare Tunnel, Edit* and *Zone, DNS, Edit*, and under *Zone Resources* only *Specific zone*, `vnlabs.dev`.
    Every `plan`, `apply` and `destroy` of `deploy/aws` needs it.
 2. Copy the account ID and the zone ID from the zone's overview page into `cloudflare_account_id` and `cloudflare_zone_id` in `terraform.tfvars` (they are not secret).
-3. Never write the token into a file, `terraform.tfvars` included.
-   Type it at a prompt in the shell you run Terraform from, just before `plan` or `apply`:
+3. Keep the token in one file outside every repository, `~/.config/inbox-core/infra.env`, readable only by you.
+   Never put it in `terraform.tfvars` or anywhere in a repository.
+
+```sh
+install -d -m 700 ~/.config/inbox-core
+touch ~/.config/inbox-core/infra.env && chmod 600 ~/.config/inbox-core/infra.env
+"${EDITOR:-vi}" ~/.config/inbox-core/infra.env             # add the line CLOUDFLARE_API_TOKEN=<the token>
+```
+
+   Load it only in the shell you run Terraform from, just before `plan` or `apply`:
+
+```sh
+set -a; . ~/.config/inbox-core/infra.env; set +a
+```
+
+   Alternatively, keep no file and type the token at a prompt in that shell instead:
 
 ```sh
 read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN    # paste, then Enter; nothing is echoed
@@ -166,12 +180,12 @@ In return, the only secret you put into Parameter Store by hand is the model's k
 
 | Hostname | Service |
 |---|---|
-| `demo.vnlabs.dev` | `HTTP` `proxy:80` |
-| `demo-chat.vnlabs.dev` | `HTTP` `proxy:80` |
-| `demo-bot.vnlabs.dev` | `HTTP` `proxy:80` |
+| `inbox-core.vnlabs.dev` | `HTTP` `proxy:80` |
+| `inbox-core-chat.vnlabs.dev` | `HTTP` `proxy:80` |
+| `inbox-core-bot.vnlabs.dev` | `HTTP` `proxy:80` |
 
 Cloudflare adds the DNS records itself.
-The chat and bot names are one level below the zone on purpose: Cloudflare's free certificate covers `*.vnlabs.dev` but not `*.demo.vnlabs.dev`.
+The chat and bot names are one level below the zone on purpose: Cloudflare's free certificate covers `*.vnlabs.dev` but not `*.inbox-core.vnlabs.dev`.
 Terraform makes the same three hostnames, for the same reason.
 
 ### 5. The model's key
@@ -273,7 +287,7 @@ The bucket has `prevent_destroy` set, so a stray `destroy` cannot remove it.
 cd deploy/aws
 cp terraform.tfvars.example terraform.tfvars    # set initial_tag, budget_email and the two Cloudflare IDs; review the rest
 export AWS_PROFILE=vnlabs
-read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN    # the Cloudflare token, never in a file
+set -a; . ~/.config/inbox-core/infra.env; set +a    # the Cloudflare token (or the prompt in step 4)
 terraform init -backend-config=backend.hcl
 terraform plan
 terraform apply
@@ -296,11 +310,11 @@ sudo inbox-core-deploy status                                             # outc
 ```
 
 Session Manager needs a minute or two after boot before the instance shows up.
-When the status says `deployed`, open `https://demo.vnlabs.dev`.
+When the status says `deployed`, open `https://inbox-core.vnlabs.dev`.
 The smoke test goes out through Cloudflare and back through the tunnel, so it checks what a visitor gets.
 If it keeps failing with 403 from Cloudflare, a bot rule is refusing it: turn off *Bot Fight Mode* (*Security, Bots*) for the zone, or add a rule that skips it for the instance's address.
 
-Your dashboard sign-in is on the instance: `sudo cat /opt/inbox-core/deploy/demo/.local/people.env`; change the password after signing in at `https://demo-chat.vnlabs.dev`.
+Your dashboard sign-in is on the instance: `sudo cat /opt/inbox-core/deploy/demo/.local/people.env`; change the password after signing in at `https://inbox-core-chat.vnlabs.dev`.
 
 ## Releases
 
@@ -387,16 +401,16 @@ There is no SSH key and no port 22.
 
 The same agent runs a staging copy on any Ubuntu or Debian machine, such as a mini PC at home, with no AWS at all.
 
-1. Make a second tunnel (for example `staging-demo.vnlabs.dev`, `staging-chat.vnlabs.dev`, `staging-bot.vnlabs.dev`) in the dashboard, as in [step 4](#4-the-cloudflare-tunnel) (the Terraform here makes only the demo's tunnel).
+1. Make a second tunnel (for example `inbox-core-staging.vnlabs.dev`, `inbox-core-staging-chat.vnlabs.dev`, `inbox-core-staging-bot.vnlabs.dev`) in the dashboard, as in [step 4](#4-the-cloudflare-tunnel) (the Terraform here makes only the demo's tunnel).
 2. As root, clone the repository to `/opt/inbox-core`, and write the settings and the secrets:
 
 ```sh
 sudo git clone https://github.com/vietwillnguyen/inbox-core.git /opt/inbox-core
 sudo install -d -m 700 /etc/inbox-core
 sudo tee /etc/inbox-core/demo.settings >/dev/null <<'EOF'
-DEMO_DOMAIN=staging-demo.vnlabs.dev
-DEMO_CHAT_HOST=staging-chat.vnlabs.dev
-DEMO_BOT_HOST=staging-bot.vnlabs.dev
+DEMO_DOMAIN=inbox-core-staging.vnlabs.dev
+DEMO_CHAT_HOST=inbox-core-staging-chat.vnlabs.dev
+DEMO_BOT_HOST=inbox-core-staging-bot.vnlabs.dev
 DEMO_TUNNEL=on
 DEMO_MODEL=openrouter
 DEMO_DAILY_BUDGET_USD=0.50
@@ -419,7 +433,7 @@ To remove everything (signed in as in [step 2](#2-sign-in-with-aws-login)):
 
 ```sh
 cd deploy/aws
-read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
+set -a; . ~/.config/inbox-core/infra.env; set +a
 terraform destroy          # the instance, network, role, budget, the tunnel, its records and the tunnel-token parameter
 unset CLOUDFLARE_API_TOKEN
 aws ssm delete-parameters --region ap-southeast-2 --names /inbox-core/demo/openrouter-api-key

@@ -123,7 +123,7 @@ run "defaults" {
   }
   assert {
     condition = alltrue([for needle in [
-      "DEMO_DOMAIN=demo.vnlabs.dev", "DEMO_CHAT_HOST=demo-chat.vnlabs.dev", "DEMO_TUNNEL=on", "refs/tags/demo-v0.1.0",
+      "DEMO_DOMAIN=inbox-core.vnlabs.dev", "DEMO_CHAT_HOST=inbox-core-chat.vnlabs.dev", "DEMO_TUNNEL=on", "refs/tags/demo-v0.1.0",
       "DEMO_MODEL=openrouter", "OPENROUTER_API_KEY=/inbox-core/demo/openrouter-api-key", "AWS_REGION=ap-southeast-2", "--secrets-command",
     ] : strcontains(aws_instance.demo.user_data, needle)])
     error_message = "the user data pins the initial tag, writes the settings and names the parameters"
@@ -217,9 +217,9 @@ run "cloudflare_managed" {
   }
   assert {
     condition = jsonencode([for rule in cloudflare_zero_trust_tunnel_cloudflared_config.demo[0].config.ingress : "${coalesce(rule.hostname, "*")}=${rule.service}"]) == jsonencode([
-      "demo.vnlabs.dev=http://proxy:80",
-      "demo-chat.vnlabs.dev=http://proxy:80",
-      "demo-bot.vnlabs.dev=http://proxy:80",
+      "inbox-core.vnlabs.dev=http://proxy:80",
+      "inbox-core-chat.vnlabs.dev=http://proxy:80",
+      "inbox-core-bot.vnlabs.dev=http://proxy:80",
       "*=http_status:404",
     ])
     error_message = "every host goes to the proxy, everything else is 404"
