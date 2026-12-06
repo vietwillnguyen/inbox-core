@@ -45,13 +45,18 @@ class TestAccountNumbers:
             "Transfer to account 0012 34567.",
             "Card 4111 1111 1111 1111 works too.",
             "Use sort code 65-43-21.",
-            # Grouped with "." or "," but not as an amount is grouped.
+            # Grouped with "." or ",", whatever the shape.
             "Card 4111.1111.1111.1111 works too.",
             "Transfer to 9988.7766.5544.33.",
             "Send to 9988,7766,5544.",
             "Transfer to 0099.001.234.567.",
             "Card 4111,111,111,111,111 works.",
             "Transfer to 9988.776.655.443.",
+            "Transfer to account 123.456.789 at Vietcombank.",
+            # A large figure the sources do not state.
+            "We need 2,000,000 grains of rice.",
+            "It costs 1.250.000đ.",
+            "We raised 123456.78 last year.",
             # Written against letters, as in a transfer note.
             "Transfer to STK9988776655443.",
         ],
@@ -65,17 +70,13 @@ class TestAccountNumbers:
             "We open at 9am, 6 days a week.",
             "Since 2019 we have helped 400 families.",
             "A week of groceries is £15.",
-            "We need 2,000,000 grains of rice.",
-            "It costs 1.250.000đ.",
-            "We raised 1.250.000 last year.",
-            "We raised 123456.78 last year.",
             "The next drive is on 2026-12-06.",
             "The next drive is on 06-12-2026.",
             "The next drive is on 06.12.2026.",
             "Call 12345 if lost.",
         ],
     )
-    def test_short_numbers_amounts_and_dates_are_not_account_numbers(self, reply: str) -> None:
+    def test_short_numbers_and_dates_are_not_account_numbers(self, reply: str) -> None:
         assert check_payment_details(reply, [""]).details == ()
 
     @pytest.mark.parametrize(
@@ -83,6 +84,10 @@ class TestAccountNumbers:
     )
     def test_a_number_cited_as_an_amount_is_grouped_is_stated(self, reply: str) -> None:
         assert unstated(reply, "Account: 1.234.567.890") == ()
+
+    @pytest.mark.parametrize("reply", ["We raised 1.250.000 last year.", "We raised 1,250,000."])
+    def test_a_large_figure_the_cited_passage_states_is_stated(self, reply: str) -> None:
+        assert unstated(reply, "Last year we raised 1.250.000 for the pantry.") == ()
 
     def test_an_exempt_span_is_skipped(self) -> None:
         reply = "Call us on 020 7946 0958."

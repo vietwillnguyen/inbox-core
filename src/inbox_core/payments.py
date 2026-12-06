@@ -8,15 +8,13 @@ cites, in code, after the reply is written and before it is delivered.
 
 What counts as a payment detail in a reply:
 
-- An **account number**: a number of at least six digits, which may be written
+- An **account number**: a number of at least six digits, whatever its shape:
   in groups separated by single spaces or hyphens (``0071 0012 34567``,
-  ``12-34-56``, ``4111 1111 1111 1111``), or by ``.`` or ``,`` when the groups
-  are not an amount's (``4111.1111.1111.1111``, ``0071.001.234.567``), and
-  also when written against letters (``STK0071001234567``). An amount
-  (``2,000,000``, ``1.250.000``, ``123456.78``: no leading zero, and with
-  thousands groups a first group of one to three digits and every later group
-  three digits long, but for a last one or two) is :mod:`inbox_core.prices`'s.
-  A date written as digits (``2026-12-06``, ``06.12.2026``) is not one.
+  ``12-34-56``, ``4111 1111 1111 1111``) or by ``.`` or ``,``
+  (``4111.1111.1111.1111``, ``123.456.789``), and also when written against
+  letters (``STK0071001234567``). An amount is one too (``2,000,000``,
+  ``1.250.000đ``): a reply states no large figure its sources do not. A date
+  written as digits (``2026-12-06``, ``06.12.2026``) is not one.
 - A **payment handle**: a ``$cashtag``.
 - A **payment link**: a web address on a payment service's domain
   (``paypal.me``, ``wise.com``, ``momo.vn`` and others), or one whose address
@@ -160,15 +158,6 @@ def _digits(raw: str) -> str:
     return re.sub(r"\D", "", raw)
 
 
-def _is_amount(grouped: str) -> bool:
-    first, *groups = re.split(r"[.,]", grouped)
-    if len(groups[-1]) <= 2:
-        groups = groups[:-1]
-    if first.startswith("0") and first != "0":
-        return False
-    return not groups or (len(first) <= 3 and all(len(group) == 3 for group in groups))
-
-
 def _is_code(code: str) -> bool:
     if not re.search(r"\d", code):
         return False
@@ -180,7 +169,7 @@ def _is_code(code: str) -> bool:
 
 def _numbers(text: str) -> Iterable[re.Match[str]]:
     yield from _NUMBER.finditer(text)
-    yield from (m for m in _GROUPED.finditer(text) if not _is_amount(m.group(0)))
+    yield from _GROUPED.finditer(text)
 
 
 def _blank(text: str, spans: Iterable[tuple[int, int]]) -> str:
@@ -228,8 +217,7 @@ def _details(text: str, *, exempt: Sequence[tuple[int, int]] = ()) -> list[_Foun
 def _stated(cited: str) -> tuple[set[str], set[str], str]:
     """What the cited text states: its links, its numbers' digits, and the text itself."""
     links = {_url_key(m.group(0)) for m in _URL.finditer(cited)}
-    numbers = {_digits(m.group(0)) for m in _NUMBER.finditer(cited)}
-    numbers |= {_digits(m.group(0)) for m in _GROUPED.finditer(cited)}
+    numbers = {_digits(m.group(0)) for m in _numbers(cited)}
     return links, numbers, cited
 
 

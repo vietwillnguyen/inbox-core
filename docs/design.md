@@ -211,7 +211,7 @@ The golden set takes `expected_asks_published_money`, which needs `expected_ment
 
 After the handler writes the reply and before the price check, the pipeline runs `inbox_core.payments.check_payment_details` on the reply against the passages it cites, for every reply of every client:
 
-- An **account number** is a number of at least six digits, possibly in groups separated by single spaces or hyphens, or by `.` or `,` when the groups are not an amount's (`4111.1111.1111.1111`, `0071.001.234.567`), even when written against letters; a date written in digits is not one, and an amount such as `2,000,000` or `123456.78` is `check_prices`'s.
+- An **account number** is a number of at least six digits, whatever its shape: in groups separated by single spaces, hyphens, `.` or `,` (`4111.1111.1111.1111`, `123.456.789`), even when written against letters, and an amount such as `2,000,000` too, so a reply states no large figure its sources do not; a date written in digits is not one.
   It is stated when a cited passage writes the same digits in the same order as one number, in any grouping.
 - A **payment handle** (a `$cashtag`) is stated when a cited passage writes it, case aside, as a whole word.
 - A **payment link** (a web address on a payment service's domain, or one whose address holds `pay`, `donat`, `checkout`, `qr`, `transfer`, `wallet` or `fund`) is stated when a cited passage links to the same address, case, scheme, `www.` and a trailing `/` aside.
