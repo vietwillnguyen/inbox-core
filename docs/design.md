@@ -78,6 +78,7 @@ The rule used to split them is one question: does anything in the core read the 
 | `sender_key` | send caps and the flood guard | core |
 | `sender_address` | addressing the reply (never logged, stored only encrypted) | core |
 | `text`, `subject` | the classifier, the handler, the privacy sweep | core (`subject` defaults to empty for channels without one) |
+| `attachments` | the empty-message guard (only how many files came, never a file) | core, defaults to 0 |
 | `received_at` | ordering and windows | core, timezone-aware when present |
 | `rfc_message_id`, `references` | email threading only | `channels.email.EmailDetails` |
 | `headers`, `label_ids` | email guards (auto-replies, newsletters) only | `channels.email.EmailDetails` |
@@ -208,7 +209,7 @@ A verdict either drops the message (`drop`) or sends it to a person without clas
 
 The core ships three channel-neutral guards:
 
-- `EmptyMessageGuard` drops a message with no text and no subject.
+- `EmptyMessageGuard` drops a message with no text, no subject and no attachments, and hands one that is only attachments (a photo, voice note or sticker) to a person, since the model cannot read it.
 - `OversizeGuard` hands a very long message to a person; it is not dropped, because a long message may be the important one.
 - `SenderFloodGuard` drops messages from one sender beyond a limit within a sliding window, counted by `sender_key` and forgotten when the window passes.
 

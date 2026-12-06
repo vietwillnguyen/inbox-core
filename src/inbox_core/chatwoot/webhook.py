@@ -29,8 +29,9 @@ a leaked secret cannot make the service act on a message that does not exist.
   "a person replied" and the bot stays silent there.
 
 Everything else is ``ignored``: the bot's own messages (sender ``agent_bot``),
-private notes, activity and template messages, ``message_updated``, status
-changes and ``webwidget_triggered``. The webhook body's types are only a first
+private notes, activity and template messages, other outgoing messages with no
+sender (automations), ``message_updated``, status changes and
+``webwidget_triggered``. The webhook body's types are only a first
 sort; the re-fetched message decides.
 """
 
