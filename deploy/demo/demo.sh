@@ -331,10 +331,10 @@ gateway_up() {
   inside inbox-core "/app/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://litellm:4000/health/liveliness', timeout=3)\""
 }
 
-seed() {
-  set -a; . .local/people.env; . .local/secrets.env; set +a
-  local ORG_NAME BOT_NAME WIDGET_TAGLINE CATEGORY_LABELS FALLBACK_TEXT BUSINESS_TIMEZONE
-  local BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT=""
+# The names Chatwoot shows for the client: the other client's, from its
+# configuration, or the bundled shop's.
+client_values() {
+  BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT=""
   if [ -n "$CLIENT_TOML" ]; then
     # The other client's names, categories and holding message; no business
     # hours, so no out-of-office message.
@@ -352,17 +352,39 @@ seed() {
     # Out of hours, Chatwoot itself tells the visitor when a person will be back.
     OUT_OF_OFFICE_TEXT="The Quillmoor Cycle Works team is away right now: we are open Tuesday to Friday from 8am to 6pm and on Saturdays from 9am to 4pm (UK time). The assistant can still answer questions about the shop, and a person will pick up anything else when we open. (This is a demo of a made-up shop.)"
   fi
-  # The seed makes one Chatwoot account per organisation name, and each
-  # account numbers its conversations from 1, while the service keeps what it
-  # knows about a conversation by that number: a second client in the same
-  # project would inherit the first one's conversations.
-  local names name
-  names=$(inside postgres 'psql -U postgres -d chatwoot_production -tAc "select name from accounts"') \
-    || die "could not read the ${PROJECT} project's Chatwoot accounts"
+}
+
+# The seed makes one Chatwoot account per organisation name, and each account
+# numbers its conversations from 1, while the service keeps what it knows about
+# a conversation by that number: a second client in the same project would
+# inherit the first one's conversations. Takes the project's account names.
+same_client() {
+  local name
   while IFS= read -r name; do
     [ -z "$name" ] || [ "$name" = "$ORG_NAME" ] || die "the ${PROJECT} project was brought up for ${name}, not ${ORG_NAME}.
 Set DEMO_PROJECT to another name for every demo.sh command, or delete this project's data with: ./deploy/demo/demo.sh destroy"
-  done <<< "$names"
+  done <<< "$1"
+}
+ACCOUNT_NAMES='psql -U postgres -d chatwoot_production -tAc "select name from accounts"'
+
+# Before up rewrites .local/ and recreates the containers: a project still
+# running for another client keeps running as it was. A stopped one is
+# checked by seed, once its database is up.
+running_same_client() {
+  local id names
+  id=$(docker ps -q --filter "label=com.docker.compose.project=${PROJECT}" \
+    --filter "label=com.docker.compose.service=postgres")
+  [ -n "$id" ] || return 0
+  # No Chatwoot database yet: no account to keep.
+  names=$(docker exec "$id" sh -c "$ACCOUNT_NAMES" 2>/dev/null) || return 0
+  same_client "$names"
+}
+
+seed() {
+  set -a; . .local/people.env; . .local/secrets.env; set +a
+  local names
+  names=$(inside postgres "$ACCOUNT_NAMES") || die "could not read the ${PROJECT} project's Chatwoot accounts"
+  same_client "$names"
   "${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e TEST_FIXTURES=false \
     -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" \
@@ -401,6 +423,8 @@ case "${1:-help}" in
     if [ -n "$CLIENT_TOML" ] && [ "$DEMO_MODEL" = stand-in ]; then
       echo "demo.sh: the stand-in model's rules are the bundled shop's, so with another client it hands every message to a person; set DEMO_MODEL to openrouter or gemini" >&2
     fi
+    client_values
+    running_same_client
     write_bundle_env
     copy_client
     write_secrets
