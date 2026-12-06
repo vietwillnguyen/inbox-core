@@ -120,4 +120,52 @@ goes_on "the same client again in its running project" FAKE_ACCOUNTS="Made-up Cl
 goes_on "a project with no Chatwoot account yet" FAKE_ACCOUNTS="" DEMO_CLIENT_DIR=other
 goes_on "a project that is not running"
 
+# `up` in a stopped project (after `demo.sh down`) that .local/bundle.env says
+# was last brought up for another client: refused just as early, from that
+# record, since no postgres is running to ask. The record is the one an earlier
+# up wrote: the project's name and, for another client, its copied client.toml.
+recorded() {
+  local project=$1 client=$2
+  mkdir -p "$copy/.local"
+  if [ -n "$client" ]; then
+    mkdir -p "$copy/.local/client" && cp "$work/$client/client.toml" "$copy/.local/client/client.toml"
+    printf 'DEMO_PROJECT=%s\nDEMO_CLIENT_TOML_PATH=./.local/client/client.toml\n' "$project" > "$copy/.local/bundle.env"
+  else
+    printf 'DEMO_PROJECT=%s\nDEMO_CLIENT_TOML_PATH=\n' "$project" > "$copy/.local/bundle.env"
+  fi
+}
+up_recorded() {
+  local project=$1 client=$2; shift 2
+  rm -rf "$copy/.local"; recorded "$project" "$client"; : > "$work/calls"
+  (cd "$work" && env -i PATH="$work/bin:$PATH" HOME="$HOME" DEMO_ENV_FILE=/nonexistent/demo.env \
+    FAKE_CALLS="$work/calls" "$@" "$copy/demo.sh" up 2>&1)
+}
+stopped_switch_refused() {
+  local what=$1 client=$2 recorded_name=$3 wanted=$4; shift 4
+  local out before
+  rm -rf "$copy/.local"; recorded inboxcore-demo "$client"
+  before=$(cd "$copy" && find .local -type f -exec sha256sum {} + | sort)
+  if out=$(up_recorded inboxcore-demo "$client" "$@"); then fail "$what: started: $out"; fi
+  [[ "$out" == *"project was brought up for ${recorded_name}, not ${wanted}."* ]] || fail "$what: said: $out"
+  [[ "$out" == *"DEMO_PROJECT to another name"* && "$out" == *"demo.sh destroy"* ]] || fail "$what: no way out: $out"
+  [ "$(cd "$copy" && find .local -type f -exec sha256sum {} + | sort)" = "$before" ] || fail "$what: rewrote .local"
+  [ ! -s "$work/calls" ] || fail "$what: went on: $(cat "$work/calls")"
+  ok "$what"
+}
+stopped_goes_on() {
+  local what=$1 project=$2 client=$3; shift 3
+  local out
+  out=$(up_recorded "$project" "$client" "$@") || true
+  [[ "$out" != *"brought up for"* ]] || fail "$what: refused: $out"
+  grep -q '^docker compose' "$work/calls" || fail "$what: did not start: $out"
+  ok "$what"
+}
+stopped_switch_refused "the shop in a stopped project last up for another client" other \
+  "Made-up Club" "Quillmoor Cycle Works"
+stopped_switch_refused "another client in a stopped project last up for the shop" "" \
+  "Quillmoor Cycle Works" "Made-up Club" DEMO_CLIENT_DIR=other
+stopped_goes_on "the same client again in its stopped project" inboxcore-demo other DEMO_CLIENT_DIR=other
+stopped_goes_on "the shop again in its stopped project" inboxcore-demo ""
+stopped_goes_on "the shop in another project than the recorded one" other-project other
+
 echo "all ${passed} checks passed"

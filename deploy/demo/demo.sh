@@ -331,6 +331,8 @@ gateway_up() {
   inside inbox-core "/app/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://litellm:4000/health/liveliness', timeout=3)\""
 }
 
+SHOP_NAME="Quillmoor Cycle Works"
+
 # The names Chatwoot shows for the client: the other client's, from its
 # configuration, or the bundled shop's.
 client_values() {
@@ -342,7 +344,7 @@ client_values() {
     values=$(python3 client_info.py seed-env "$CLIENT_TOML") || die "DEMO_CLIENT_DIR: could not read ${CLIENT_TOML}"
     eval "$values"
   else
-    ORG_NAME="Quillmoor Cycle Works"
+    ORG_NAME=$SHOP_NAME
     BOT_NAME="Quillmoor assistant"
     WIDGET_TAGLINE="A demo of a made-up bike shop. Conversations are deleted within a day."
     CATEGORY_LABELS="faq repair_advice booking repair_status refund complaint safety press other"
@@ -366,6 +368,21 @@ Set DEMO_PROJECT to another name for every demo.sh command, or delete this proje
   done <<< "$1"
 }
 ACCOUNT_NAMES='psql -U postgres -d chatwoot_production -tAc "select name from accounts"'
+
+# Before up rewrites .local/ or starts anything: the client the last up of
+# this project recorded in .local/bundle.env (and its copied client.toml), so
+# a stopped project is refused as early as a running one.
+recorded_same_client() {
+  [ -f .local/bundle.env ] || return 0
+  [ "$(sed -n 's/^DEMO_PROJECT=//p' .local/bundle.env)" = "$PROJECT" ] || return 0
+  local name=$SHOP_NAME
+  if grep -qE '^DEMO_CLIENT_TOML_PATH=.' .local/bundle.env; then
+    # No readable copy: seed still checks the accounts once the database is up.
+    name=$(eval "$(python3 client_info.py seed-env .local/client/client.toml 2>/dev/null)" \
+      && printf '%s' "$ORG_NAME") || return 0
+  fi
+  same_client "$name"
+}
 
 # Before up rewrites .local/ and recreates the containers: a project still
 # running for another client keeps running as it was. A stopped one is
@@ -424,6 +441,7 @@ case "${1:-help}" in
       echo "demo.sh: the stand-in model's rules are the bundled shop's, so with another client it hands every message to a person; set DEMO_MODEL to openrouter or gemini" >&2
     fi
     client_values
+    recorded_same_client
     running_same_client
     write_bundle_env
     copy_client
