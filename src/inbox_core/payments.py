@@ -14,7 +14,9 @@ What counts as a payment detail in a reply:
   (``4111.1111.1111.1111``, ``123.456.789``), and also when written against
   letters (``STK0071001234567``). An amount is one too (``2,000,000``,
   ``1.250.000đ``): a reply states no large figure its sources do not. A date
-  written as digits (``2026-12-06``, ``06.12.2026``) is not one.
+  written as digits (``2026-12-06``, ``06.12.2026``) is not one, and two
+  numbers joined by a single hyphen (``2019-2026``, ``100-200``) are a range,
+  each side read as a number of its own.
 - A **payment handle**: a ``$cashtag``.
 - A **payment link**: a web address on a payment service's domain
   (``paypal.me``, ``wise.com``, ``momo.vn`` and others), or one whose address
@@ -39,9 +41,11 @@ What "stated in a cited passage" means, exactly:
   case, ``https://``, ``www.`` and a trailing ``/`` aside.
 
 Anything else is unstated, the fail-closed reading: a person checks it.
-Monetary amounts are :func:`inbox_core.prices.check_prices`'s; the pipeline runs
-both. A phone number the client lists as public in ``knowledge.allow`` is not
-an account number: the pipeline passes its place in the reply as ``exempt``.
+Smaller amounts are :func:`inbox_core.prices.check_prices`'s; the pipeline runs
+this check first, so a figure of six digits or more that no cited passage
+states is handed off here as a payment detail. A phone number the client lists
+as public in ``knowledge.allow`` is not an account number: the pipeline passes
+its place in the reply as ``exempt``.
 """
 
 from __future__ import annotations
@@ -113,6 +117,7 @@ _CODE = re.compile(
 _CASHTAG = re.compile(r"(?<![\w$])\$[A-Za-z][A-Za-z0-9_]{0,29}(?!\w)")
 _NUMBER = re.compile(r"(?<![\d.,])\d+(?:[ -]\d+)*(?!\d|[.,]\d)")
 _GROUPED = re.compile(r"(?<![\d.,])\d+(?:[.,]\d+)+(?!\d|[.,]\d)")
+_RANGE = re.compile(r"(\d+)-(\d+)")
 _DATE = re.compile(r"\d{4}([-.])\d{1,2}\1\d{1,2}|\d{1,2}([-.])\d{1,2}\2\d{4}")
 _TRAILING = ".,;:!?)'\""
 
@@ -167,9 +172,15 @@ def _is_code(code: str) -> bool:
     return int("".join(str(int(char, 36)) for char in moved)) % 97 == 1
 
 
-def _numbers(text: str) -> Iterable[re.Match[str]]:
-    yield from _NUMBER.finditer(text)
-    yield from _GROUPED.finditer(text)
+def _numbers(text: str) -> Iterable[tuple[tuple[int, int], str]]:
+    for match in _NUMBER.finditer(text):
+        sides = _RANGE.fullmatch(match.group(0))
+        if sides is None:
+            yield match.span(), match.group(0)
+        else:
+            start = match.start()
+            yield from (((start + sides.start(i), start + sides.end(i)), sides[i]) for i in (1, 2))
+    yield from ((m.span(), m.group(0)) for m in _GROUPED.finditer(text))
 
 
 def _blank(text: str, spans: Iterable[tuple[int, int]]) -> str:
@@ -204,11 +215,11 @@ def _details(text: str, *, exempt: Sequence[tuple[int, int]] = ()) -> list[_Foun
     found.extend(_Found("payment handle", m.group(0).casefold()) for m in cashtags)
     rest = _blank(rest, (m.span() for m in cashtags))
 
-    for match in _numbers(rest):
-        digits = _digits(match.group(0))
-        if len(digits) < MIN_ACCOUNT_DIGITS or _DATE.fullmatch(match.group(0)):
+    for span, number in _numbers(rest):
+        digits = _digits(number)
+        if len(digits) < MIN_ACCOUNT_DIGITS or _DATE.fullmatch(number):
             continue
-        if _overlaps(match.span(), exempt):
+        if _overlaps(span, exempt):
             continue
         found.append(_Found("account number", digits))
     return found
@@ -217,7 +228,7 @@ def _details(text: str, *, exempt: Sequence[tuple[int, int]] = ()) -> list[_Foun
 def _stated(cited: str) -> tuple[set[str], set[str], str]:
     """What the cited text states: its links, its numbers' digits, and the text itself."""
     links = {_url_key(m.group(0)) for m in _URL.finditer(cited)}
-    numbers = {_digits(m.group(0)) for m in _numbers(cited)}
+    numbers = {_digits(number) for _, number in _numbers(cited)}
     return links, numbers, cited
 
 

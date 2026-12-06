@@ -74,6 +74,9 @@ class TestAccountNumbers:
             "The next drive is on 06-12-2026.",
             "The next drive is on 06.12.2026.",
             "Call 12345 if lost.",
+            # A range is two numbers, not one.
+            "We have helped from 2019-2026.",
+            "We feed 100-200 families a week.",
         ],
     )
     def test_short_numbers_and_dates_are_not_account_numbers(self, reply: str) -> None:
