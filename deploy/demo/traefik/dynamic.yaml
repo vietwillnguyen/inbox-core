@@ -14,8 +14,11 @@
 # because every request arrives from the cloudflared container.
 #
 # inbox-core's webhook is not routed here at all: Chatwoot reaches it on the
-# compose network. Neither is the LiteLLM gateway. Anything not listed below,
-# on any host, is answered 404 by the page server.
+# compose network. Neither is the LiteLLM gateway, except in a local run with
+# DEMO_LITELLM_UI=on, which names DEMO_LITELLM_UI_HOST (llm.DEMO_DOMAIN) for its
+# dashboard; demo.sh refuses that setting with TLS or the tunnel, and this file
+# routes it only on plain HTTP. Anything not listed below, on any host, is
+# answered 404 by the page server.
 #
 # A rate-limited request is answered 429 by Traefik, between the visitor and
 # Chatwoot. Nothing here sits between Chatwoot and inbox-core, which must never
@@ -26,6 +29,7 @@
 {{ $tls := eq (env "DEMO_TLS") "on" }}
 {{ $https := eq (env "DEMO_PUBLIC_HTTPS") "on" }}
 {{ $ipHeader := env "DEMO_CLIENT_IP_HEADER" }}
+{{ $llm := "" }}{{ if not $tls }}{{ $llm = env "DEMO_LITELLM_UI_HOST" }}{{ end }}
 {{ $entry := "web" }}{{ if $tls }}{{ $entry = "websecure" }}{{ end }}
 
 http:
@@ -100,6 +104,17 @@ http:
       tls: {certResolver: le}
       {{- end }}
 
+    {{- if $llm }}
+
+    # The gateway's dashboard and the API it calls, signed in with the master
+    # key. Local runs only (DEMO_LITELLM_UI=on).
+    litellm-ui:
+      rule: "Host(`{{ $llm }}`)"
+      entryPoints: ["web"]
+      service: litellm
+      middlewares: ["headers", "general"]
+    {{- end }}
+
     {{- if $tls }}
 
     # Plain HTTP only redirects (Traefik answers the certificate challenge itself).
@@ -172,3 +187,8 @@ http:
     inbox-core:
       loadBalancer:
         servers: [{url: "http://inbox-core:8000"}]
+    {{- if $llm }}
+    litellm:
+      loadBalancer:
+        servers: [{url: "http://litellm:4000"}]
+    {{- end }}

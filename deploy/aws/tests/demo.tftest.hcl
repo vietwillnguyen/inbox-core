@@ -292,6 +292,16 @@ run "cloudflare_managed_needs_ids" {
   expect_failures = [cloudflare_zero_trust_tunnel_cloudflared.demo]
 }
 
+run "the_litellm_dashboard_is_refused" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { DEMO_LITELLM_UI = "on" }
+  }
+
+  expect_failures = [var.demo_extra_settings]
+}
+
 run "budget_email_is_checked" {
   command = plan
 

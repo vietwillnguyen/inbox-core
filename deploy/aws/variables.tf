@@ -207,7 +207,7 @@ variable "demo_admin_email" {
 }
 
 variable "demo_extra_settings" {
-  description = "Further bundle settings from deploy/demo/.env.example (rate limits, reset period), as NAME = value. Never secrets."
+  description = "Further bundle settings from deploy/demo/.env.example (rate limits, reset period), as NAME = value. Never secrets, and never DEMO_LITELLM_UI: the LiteLLM dashboard is for a local run only."
   type        = map(string)
   default     = {}
 
@@ -216,6 +216,13 @@ variable "demo_extra_settings" {
       can(regex("^DEMO_[A-Z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/@-]*$", v)) && !contains(["DEMO_TUNNEL_TOKEN", "DEMO_ENV_FILE"], k)
     ])
     error_message = "demo_extra_settings keys must be DEMO_* names (not DEMO_TUNNEL_TOKEN) and values plain words."
+  }
+
+  # demo.sh refuses it behind the tunnel as well; this stops it before an
+  # instance is replaced with a settings file that cannot start.
+  validation {
+    condition     = !contains(keys(var.demo_extra_settings), "DEMO_LITELLM_UI")
+    error_message = "demo_extra_settings must not set DEMO_LITELLM_UI: the LiteLLM dashboard runs only in a local demo (docs/demo.md), never on AWS."
   }
 }
 

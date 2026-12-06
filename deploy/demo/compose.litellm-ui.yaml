@@ -1,0 +1,17 @@
+# The LiteLLM dashboard, layered over compose.yaml by demo.sh when
+# DEMO_LITELLM_UI=on, for a local demo only (docs/demo.md, "The LiteLLM
+# dashboard"). The gateway gets its own database in the demo's Postgres and
+# keeps one metadata row per request; the proxy routes DEMO_LITELLM_UI_HOST to
+# it on the demo's loopback port. Without the setting none of this applies.
+services:
+  litellm:
+    command: ["--config", "/etc/litellm/dashboard.yaml", "--port", "4000", "--num_workers", "1"]
+    env_file: [.local/litellm.env, .local/litellm-ui.env]
+    volumes:
+      - ./litellm/dashboard.yaml:/etc/litellm/dashboard.yaml:ro
+      - ./litellm/dashboard-settings.yaml:/etc/litellm/dashboard-settings.yaml:ro
+    depends_on: [redis, postgres]
+
+  proxy:
+    environment:
+      DEMO_LITELLM_UI_HOST: ${DEMO_LITELLM_UI_HOST}

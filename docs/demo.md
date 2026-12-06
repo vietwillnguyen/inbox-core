@@ -23,7 +23,7 @@ To run it on AWS with no inbound port at all, behind a Cloudflare Tunnel, and de
 | `rails`, `sidekiq` | `chatwoot/chatwoot:v4.19.1-ce` | Chatwoot Community Edition: the widget's API and the owner's dashboard |
 | `postgres`, `redis` | `pgvector/pgvector:pg16`, `redis:7-alpine` | Chatwoot's database and queue; Redis also keeps the model spend counter |
 | `inbox-core` | built from this repository | The Chatwoot connection ([chatwoot.md](chatwoot.md)) with the shop's configuration, reaching the model through the gateway |
-| `litellm` | `ghcr.io/berriai/litellm:v1.103.2` | The model gateway, with the daily spend cap. Never published |
+| `litellm` | `ghcr.io/berriai/litellm:v1.103.2` | The model gateway, with the daily spend cap. Never published, except its dashboard in a local run ([The LiteLLM dashboard](#the-litellm-dashboard)) |
 | `page` | `busybox:1.37` | The visitor's page with the widget, and the 404 for everything else |
 | `reset` | the inbox-core image | Deletes conversations and contacts older than a day, every hour |
 
@@ -257,7 +257,7 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 - IP lookup is off, so no address or location is stored on the contact; widget uploads are off in the widget and refused at the proxy; the transcript email and the satisfaction survey are off.
 - The core's store keeps each message encrypted until the reset erases it, then a skeleton of ids and decisions.
 - The reset deletes every conversation untouched for a day, and then every contact left without one, every hour.
-- Logs: Chatwoot runs at `warn`, which leaves visitor text out of its logs; inbox-core and the gateway log ids, decisions and counts only (the gateway with `turn_off_message_logging`); the proxy keeps no access log.
+- Logs: Chatwoot runs at `warn`, which leaves visitor text out of its logs; inbox-core and the gateway log ids, decisions and counts only (the gateway with `turn_off_message_logging`, and no per-request rows unless a local run turns on [the LiteLLM dashboard](#the-litellm-dashboard)); the proxy keeps no access log.
   Chatwoot's Rack::Attack does log a refused request's address and user agent at `warn`.
   Every log is rotated at 10 MB, three files per container.
 - The end-to-end suite sends unique phrases through every path and searches every container's log for them.
@@ -404,6 +404,49 @@ The shop's own checks, its opening-hours answer and its `QCW-` source ids, are l
 Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed into the shop's Chatwoot account.
 `up` refuses a project already brought up for another organisation, and says how to start afresh.
 The settings in `deploy/demo/.local/` belong to this copy of the repository, whatever the project, so run one bundle at a time from one copy: `down` or `destroy` the other first.
+
+### The LiteLLM dashboard
+
+To see how the gateway ties the demo together (its model groups and routing, the daily budgets, its keys, and every model call's spend, latency and errors), run a local bundle with `DEMO_LITELLM_UI=on`, on every `demo.sh` command:
+
+```sh
+DEMO_LITELLM_UI=on ./deploy/demo/demo.sh up
+```
+
+| What | Where |
+|---|---|
+| LiteLLM's dashboard | http://llm.demo.localhost:3930/ui |
+| Sign-in | user `admin`, password `LITELLM_MASTER_KEY` in `deploy/demo/.local/secrets.env` |
+
+The master key is the gateway's administrator key: anyone with it can call the models and spend the day's budget.
+Copy it from the file into the sign-in form; do not paste it into chats, tickets or screenshots.
+
+What changes with it on:
+
+- The gateway gets its own `litellm` database and role in the demo's Postgres, next to Chatwoot's, created on `up` when missing; its password is `LITELLM_DB_PASSWORD` in `deploy/demo/.local/secrets.env`.
+- The gateway starts from `deploy/demo/litellm/dashboard.yaml`, which is `config.yaml` with `dashboard-settings.yaml`'s `general_settings`: the same models, routing and budgets, plus the database and one spend-log row per model call.
+- The proxy routes `llm.DEMO_DOMAIN` to the gateway, on the same loopback port as the rest of the local bundle.
+
+What you see:
+
+- **Models**: the three groups from `config.yaml` (`stand-in`, `gemini`, `openrouter`), what each routes to, its prices, its requests-per-minute bound and its daily budget (`DEMO_DAILY_BUDGET_USD`, `budget_duration: 1d`).
+- **Logs**: one row per model call, with the model group, the deployment, input and output tokens, the cost at `config.yaml`'s prices, the latency and the status; a refused or failed call shows its error.
+- **Usage**: spend by day, model and key.
+- **Virtual keys**: none; inbox-core calls the gateway with the master key, so its calls are counted under it.
+
+The privacy trade-off: the rows are metadata only.
+`store_prompts_in_spend_logs` is `false`, so no prompt or reply is stored, and `turn_off_message_logging` still keeps the text out of the gateway's logs and callbacks; the dashboard's request and response panes are empty.
+What a row does keep is when a call was made, its size, cost and outcome, which a reader can line up with a conversation's timestamps in Chatwoot.
+A request's detail pane says "Request/Response Data Not Available" and points to **Admin Settings → Logging Settings**, but turning prompt storage on there is refused: `dashboard-settings.yaml` sets `store_prompts_in_spend_logs`, and LiteLLM will not change a setting its config file sets, from the dashboard or its API.
+Only editing that file turns it on.
+The red "Environment-credential login is enabled" banner is expected: the dashboard's only sign-in is the master key, and it is reachable on this machine's loopback only.
+Rows older than a day are deleted (`maximum_spend_logs_retention_period: 1d`), as the reset deletes conversations, and `destroy` deletes the database with the rest of the volume.
+
+It is for a local run only, and never runs on a server or the AWS demo:
+`demo.sh` refuses `DEMO_LITELLM_UI=on` with `DEMO_TUNNEL=on` (which the AWS demo always runs with), with `DEMO_TLS=on`, with a port published beyond `127.0.0.1`, or with a `DEMO_DOMAIN` outside `localhost`, and `deploy/aws` refuses it in `demo_extra_settings`.
+The proxy routes the dashboard's host on plain HTTP only.
+Without the setting the bundle runs exactly as before: no gateway database, no spend rows, no route.
+`up` without it takes the dashboard down again and leaves the `litellm` database in place, unused, until `destroy`.
 
 ### Starting again
 
