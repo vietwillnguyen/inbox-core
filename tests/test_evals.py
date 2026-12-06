@@ -582,6 +582,34 @@ def test_the_litellm_judge_leaves_out_a_rejected_temperature() -> None:
     assert "temperature" not in calls[0]
 
 
+def test_the_judge_is_told_the_mandated_follow_up_is_not_a_claim() -> None:
+    from inbox_core.evals.judge import LiteLLMJudge
+    from inbox_core.prompts import PARTIAL_ANSWER_FOLLOW_UP, render_answer_instructions
+
+    assert PARTIAL_ANSWER_FOLLOW_UP in render_answer_instructions(CONFIG, "en")
+    calls: list[dict[str, Any]] = []
+
+    def completion(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        content = '{"mentions": {"opens": true}, "grounded": true, "violations": []}'
+        return {"choices": [{"message": {"content": content}}]}
+
+    judge = LiteLLMJudge(
+        CONFIG, model="gemini/judge", completion=completion, supports_temperature=lambda _: True
+    )
+    verdict = judge(
+        question="When do you open, and can I bring my dog?",
+        answer="We open at 9am. A member of the team will follow up on the rest.",
+        context="The shop opens at 9am.",
+        must_mention=("opens",),
+        must_not_answer=(),
+    )
+    assert verdict.passes
+    prompt = calls[0]["messages"][0]["content"]
+    assert f"say {PARTIAL_ANSWER_FOLLOW_UP} when" in prompt
+    assert "never makes a reply ungrounded" in prompt
+
+
 def test_a_judged_answer_without_a_score() -> None:
     metrics = GroundednessMetrics()
     metrics.record("a", True)
