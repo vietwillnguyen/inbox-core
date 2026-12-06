@@ -1,6 +1,6 @@
-"""The payment-details check: account numbers, handles, links and codes only as passages state them.
+"""The payment-details check: account numbers, cashtags, links and codes as cited text states them.
 
-Made-up numbers, handles and addresses only.
+Made-up numbers, cashtags and addresses only.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ PASSAGE = (
     "How to give money\n"
     "From inside Larkspur, transfer to Example Mutual Bank, account number 0071 0012 34567.\n"
     "From outside Larkspur, give by card through https://larkspur-pantry.example/donate.\n"
-    "Follow us at @larkspurpantry. Sort code 12-34-56.\n"
+    "Give at $larkspurpantry. Sort code 12-34-56.\n"
     "Bitcoin: bc1qexample0larkspur0pantry0address0000"
 )
 
@@ -45,6 +45,10 @@ class TestAccountNumbers:
             "Transfer to account 0012 34567.",
             "Card 4111 1111 1111 1111 works too.",
             "Use sort code 65-43-21.",
+            # Grouped with "." or "," but not as an amount is grouped.
+            "Card 4111.1111.1111.1111 works too.",
+            "Transfer to 9988.7766.5544.33.",
+            "Send to 9988,7766,5544.",
         ],
     )
     def test_any_other_number_is_unstated(self, reply: str) -> None:
@@ -58,8 +62,11 @@ class TestAccountNumbers:
             "A week of groceries is £15.",
             "We need 2,000,000 grains of rice.",
             "It costs 1.250.000đ.",
+            "We raised 1.250.000 last year.",
+            "We raised 123456.78 last year.",
             "The next drive is on 2026-12-06.",
             "The next drive is on 06-12-2026.",
+            "The next drive is on 06.12.2026.",
             "Call 12345 if lost.",
         ],
     )
@@ -75,15 +82,17 @@ class TestAccountNumbers:
 
 
 class TestHandlesLinksAndCodes:
-    def test_a_cited_handle_is_stated_case_aside(self) -> None:
-        assert unstated("Follow @LarkspurPantry for news.") == ()
+    def test_a_cited_cashtag_is_stated_case_aside(self) -> None:
+        assert unstated("Send it to $LarkspurPantry.") == ()
 
-    @pytest.mark.parametrize("reply", ["Send it to $larkspurfund.", "Pay @larkspur-relief now."])
-    def test_any_other_handle_is_unstated(self, reply: str) -> None:
-        assert unstated(reply) == ("payment handle",)
+    def test_any_other_cashtag_is_unstated(self) -> None:
+        assert unstated("Send it to $larkspurfund.") == ("payment handle",)
 
-    def test_an_email_address_is_not_a_handle(self) -> None:
-        assert check_payment_details("Write to give@larkspur-pantry.example.", [""]).details == ()
+    @pytest.mark.parametrize(
+        "reply", ["Follow @larkspur-relief for news.", "Write to give@larkspur-pantry.example."]
+    )
+    def test_a_social_handle_or_email_address_is_not_a_payment_detail(self, reply: str) -> None:
+        assert check_payment_details(reply, [""]).details == ()
 
     @pytest.mark.parametrize(
         "reply",
@@ -122,13 +131,19 @@ class TestHandlesLinksAndCodes:
     @pytest.mark.parametrize(
         "reply",
         [
-            "Scan 00020101021238570010A00000072701270006970436011300710001234560208QRIBFTTA5303704",
             "Pay with upi://pay?pa=larkspur@examplebank",
             "Pay with momo:0123456789",
+            "Transfer to IBAN GB33BUKB20201555555555.",
+            "Send ether to 0x52908400098527886E0F7030069857D2E4169EE7.",
+            "Send bitcoin to 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2.",
         ],
     )
-    def test_qr_payloads_and_payment_uris_are_codes(self, reply: str) -> None:
+    def test_payment_uris_ibans_and_wallet_addresses_are_codes(self, reply: str) -> None:
         assert unstated(reply) == ("payment code",)
+
+    def test_a_long_run_that_is_not_account_shaped_is_not_a_code(self) -> None:
+        found = check_payment_details("Your reference is order20261206larkspur0042.", [""])
+        assert found.details == ()
 
     def test_the_kinds_are_reported_never_the_values(self) -> None:
         found = check_payment_details(

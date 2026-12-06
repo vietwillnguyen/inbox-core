@@ -10,26 +10,27 @@ What counts as a payment detail in a reply:
 
 - An **account number**: a number of at least six digits, which may be written
   in groups separated by single spaces or hyphens (``0071 0012 34567``,
-  ``12-34-56``, ``4111 1111 1111 1111``). A date written as digits
-  (``2026-12-06``, ``06-12-2026``) is not one. Digits separated by ``.`` or
-  ``,`` are an amount, which :mod:`inbox_core.prices` checks.
-- A **payment handle**: a ``$cashtag`` or an ``@handle`` that is not part of an
-  email address.
+  ``12-34-56``, ``4111 1111 1111 1111``), or by ``.`` or ``,`` when the groups
+  are not an amount's (``4111.1111.1111.1111``). An amount (``2,000,000``,
+  ``1.250.000``, ``123456.78``: every group after the first three digits long,
+  but for a last one or two) is :mod:`inbox_core.prices`'s. A date written as
+  digits (``2026-12-06``, ``06.12.2026``) is not one.
+- A **payment handle**: a ``$cashtag``.
 - A **payment link**: a web address on a payment service's domain
   (``paypal.me``, ``wise.com``, ``momo.vn`` and others), or one whose address
   holds ``pay``, ``donat``, ``checkout``, ``qr``, ``transfer``, ``wallet`` or
   ``fund``.
 - A **payment code**: a payment URI (``bitcoin:``, ``upi:``, ``momo:`` and
-  others), or an unbroken run of at least 20 letters and digits mixed, which is
-  what a QR code's payload, a wallet address or an IBAN written without spaces
-  looks like.
+  others), an IBAN written without spaces, or a crypto wallet address
+  (``0x`` and 40 hex digits, ``bc1...``, or a base58 address starting with
+  ``1``, ``3``, ``L``, ``M`` or ``T``).
 
 What "stated in a cited passage" means, exactly:
 
 - An account number is stated when a cited passage writes the same digits in
   the same order as one number. The grouping may differ (``0071001234567``
   matches ``0071 0012 34567``); a part of a longer number does not match.
-- A handle is stated when a cited passage writes it, case aside, as a whole
+- A cashtag is stated when a cited passage writes it, case aside, as a whole
   word. A code is stated when a cited passage writes it exactly, as a whole
   word.
 - A link is stated when a cited passage writes a link to the same address,
@@ -54,9 +55,6 @@ PaymentKind = Literal["account number", "payment handle", "payment link", "payme
 
 MIN_ACCOUNT_DIGITS = 6
 """The fewest digits a number needs to be read as an account number."""
-
-MIN_CODE_LENGTH = 20
-"""The shortest unbroken run of mixed letters and digits read as a payment code."""
 
 _PAYMENT_HOSTS = (
     "paypal.me",
@@ -100,11 +98,18 @@ _URI = re.compile(
     r"\b(?:bitcoin|ethereum|litecoin|lightning|monero|upi|momo|zalopay|vnpay):[^\s<>\"']+",
     re.IGNORECASE,
 )
-_CODE = re.compile(rf"(?<![\w+/=])[A-Za-z0-9+/=]{{{MIN_CODE_LENGTH},}}(?![\w+/=])")
+_CODE = re.compile(
+    r"(?<![\w$@])(?:"
+    r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}"
+    r"|0x[0-9a-fA-F]{40}"
+    r"|(?:bc|tb|ltc)1[a-z0-9]{25,87}"
+    r"|[13LMT][1-9A-HJ-NP-Za-km-z]{25,43}"
+    r")(?!\w)"
+)
 _CASHTAG = re.compile(r"(?<![\w$])\$[A-Za-z][A-Za-z0-9_]{0,29}(?!\w)")
-_HANDLE = re.compile(r"(?<![\w.@+-])@[A-Za-z0-9_](?:[A-Za-z0-9_.]{0,28}[A-Za-z0-9_])?(?![\w@])")
 _NUMBER = re.compile(r"(?<![\w.,])\d+(?:[ -]\d+)*(?![\w]|[.,]\d)")
-_DATE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{4}")
+_GROUPED = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)+(?![\w]|[.,]\d)")
+_DATE = re.compile(r"\d{4}([-.])\d{1,2}\1\d{1,2}|\d{1,2}([-.])\d{1,2}\2\d{4}")
 _TRAILING = ".,;:!?)'\""
 
 
@@ -149,6 +154,18 @@ def _digits(raw: str) -> str:
     return re.sub(r"\D", "", raw)
 
 
+def _is_amount(grouped: str) -> bool:
+    groups = re.split(r"[.,]", grouped)[1:]
+    if len(groups[-1]) <= 2:
+        groups = groups[:-1]
+    return all(len(group) == 3 for group in groups)
+
+
+def _numbers(text: str) -> Iterable[re.Match[str]]:
+    yield from _NUMBER.finditer(text)
+    yield from (m for m in _GROUPED.finditer(text) if not _is_amount(m.group(0)))
+
+
 def _blank(text: str, spans: Iterable[tuple[int, int]]) -> str:
     chars = list(text)
     for start, end in spans:
@@ -173,20 +190,13 @@ def _details(text: str, *, exempt: Sequence[tuple[int, int]] = ()) -> list[_Foun
     uris = list(_URI.finditer(rest))
     found.extend(_Found("payment code", m.group(0).rstrip(_TRAILING)) for m in uris)
     rest = _blank(rest, (m.span() for m in uris))
-    codes = [
-        m
-        for m in _CODE.finditer(rest)
-        if re.search(r"[A-Za-z]", m.group(0)) and re.search(r"\d", m.group(0))
-    ]
+    codes = [m for m in _CODE.finditer(rest) if re.search(r"\d", m.group(0))]
     found.extend(_Found("payment code", m.group(0)) for m in codes)
     rest = _blank(rest, (m.span() for m in codes))
 
-    for pattern in (_CASHTAG, _HANDLE):
-        found.extend(
-            _Found("payment handle", m.group(0).casefold()) for m in pattern.finditer(rest)
-        )
+    found.extend(_Found("payment handle", m.group(0).casefold()) for m in _CASHTAG.finditer(rest))
 
-    for match in _NUMBER.finditer(rest):
+    for match in _numbers(rest):
         digits = _digits(match.group(0))
         if len(digits) < MIN_ACCOUNT_DIGITS or _DATE.fullmatch(match.group(0)):
             continue
@@ -199,7 +209,7 @@ def _details(text: str, *, exempt: Sequence[tuple[int, int]] = ()) -> list[_Foun
 def _stated(cited: str) -> tuple[set[str], set[str], str]:
     """What the cited text states: its links, its numbers' digits, and the text itself."""
     links = {_url_key(m.group(0)) for m in _URL.finditer(cited)}
-    numbers = {_digits(m.group(0)) for m in _NUMBER.finditer(cited)}
+    numbers = {_digits(m.group(0)) for m in _numbers(cited)}
     return links, numbers, cited
 
 

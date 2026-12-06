@@ -391,10 +391,8 @@ DEMO_PROJECT=my-client ./deploy/demo/demo.sh smoke
 `up` copies the two files into `deploy/demo/.local/client/` and the service reads those copies, each mounted read-only on its own, so nothing else in that directory reaches it; after rebuilding the knowledge file, run `up` again.
 The copies are readable by the service's own user, which a synced knowledge file (written readable by its owner alone) is not, inside a directory only you can open.
 The seed takes Chatwoot's names from the configuration (the inbox and the widget's title are the organisation's name, the bot is "<name> assistant", a label for each category) and its English holding message as the text Chatwoot sends when the service is down.
-The inbox is open every day all day, in the configuration's `delivery.timezone`, and the widget says "Typically replies in a few minutes" (Chatwoot's `in_a_few_minutes` reply time).
+The inbox is open every day all day, in the configuration's `delivery.timezone`, so the widget shows its reply time; `demo.sh settings` prints the hours it will use.
 Without that, Chatwoot's widget would say "We will be back as soon as possible" whenever nobody is signed in to the dashboard outside the inbox's hours (Chatwoot's default rows are Monday to Friday, 9am to 5pm, UTC), which is not true of an assistant that answers at any hour.
-To give the client's own hours, set `DEMO_BUSINESS_HOURS` in the seed's format, such as `mon-fri 08:00-17:00, sat all-day` (days not named are closed), and `DEMO_OUT_OF_OFFICE_TEXT` for the message Chatwoot sends once a day to a visitor who writes out of them; `demo.sh settings` prints the hours it will use.
-Outside given hours, with nobody signed in, the widget says when a person will be back.
 The visitor's page shows the organisation's name and summary.
 The configuration's own delivery mode applies: in `draft` mode every reply, an answer or the holding message of a hand-off, is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing until you do.
 

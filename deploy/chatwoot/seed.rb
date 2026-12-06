@@ -28,9 +28,6 @@
 #                           once a day to a visitor who writes out of hours.
 #                           In hours, the widget shows the reply time; out of
 #                           them with nobody online, when a person will be back.
-#   REPLY_TIME              what the widget says about reply times in hours:
-#                           in_a_few_minutes (Chatwoot's default),
-#                           in_a_few_hours or in_a_day. Left as it is if unset.
 #
 # Facebook Messenger (docs/messenger.md); off unless FB_APP_ID is set:
 #   FB_APP_ID, FB_APP_SECRET, FB_VERIFY_TOKEN, FACEBOOK_API_VERSION
@@ -62,7 +59,6 @@ handoff_assignee_email = ENV.fetch('HANDOFF_ASSIGNEE_EMAIL', '')
 business_hours = ENV.fetch('BUSINESS_HOURS', '')
 business_timezone = ENV.fetch('BUSINESS_TIMEZONE', 'UTC')
 out_of_office_text = ENV.fetch('OUT_OF_OFFICE_TEXT', '')
-reply_time = ENV.fetch('REPLY_TIME', '')
 fb_app_id = ENV.fetch('FB_APP_ID', '')
 
 Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
@@ -104,11 +100,6 @@ inbox.update!(name: org_name)
 inbox.channel.update!(welcome_title: org_name, welcome_tagline: tagline, continuity_via_email: false,
                       attachments: attachments, allowed_domains: allowed_domains)
 inbox.update!(csat_survey_enabled: false)
-unless reply_time.empty?
-  raise "REPLY_TIME must be one of #{Channel::WebWidget.reply_times.keys.join(', ')}" unless Channel::WebWidget.reply_times.key?(reply_time)
-
-  inbox.channel.update!(reply_time: reply_time)
-end
 people.each { |user| InboxMember.find_or_create_by!(user: user, inbox: inbox) }
 # The email-collect prompt posts two template messages with a new conversation,
 # and the bot receives those too. When this service is down, each failed
