@@ -73,4 +73,51 @@ refuses "DEMO_KNOWLEDGE without DEMO_CLIENT_DIR" "DEMO_KNOWLEDGE needs DEMO_CLIE
 mkdir -p "$work/with space" && cp "$work/other/"* "$work/with space/"
 says "a path with a space in it" "client: $work/with space/client.toml" DEMO_CLIENT_DIR="with space"
 
+# `up` in a project that is running for another client: refused before it
+# writes .local/ or touches a container. A copy of deploy/demo runs against a
+# stand-in docker that answers only the two questions the check asks (is the
+# project's postgres running, and which Chatwoot accounts it holds) and
+# records anything else it is asked, which would mean up went on.
+copy="$work/copy/demo"
+mkdir -p "$copy" "$work/bin"
+cp -R "$(dirname "$demo")/." "$copy" && rm -rf "$copy/.local"
+cat > "$work/bin/docker" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  ps) [ -z "${FAKE_ACCOUNTS+x}" ] || echo fake-postgres ;;
+  exec) printf '%s\n' "$FAKE_ACCOUNTS" ;;
+  *) echo "docker $*" >> "$FAKE_CALLS"; exit 1 ;;
+esac
+SH
+chmod +x "$work/bin/docker"
+up() {
+  rm -rf "$copy/.local"; : > "$work/calls"
+  (cd "$work" && env -i PATH="$work/bin:$PATH" HOME="$HOME" DEMO_ENV_FILE=/nonexistent/demo.env \
+    FAKE_CALLS="$work/calls" "$@" "$copy/demo.sh" up 2>&1)
+}
+switch_refused() {
+  local what=$1 running=$2 wanted=$3; shift 3
+  local out
+  if out=$(up FAKE_ACCOUNTS="$running" "$@"); then fail "$what: started: $out"; fi
+  [[ "$out" == *"project was brought up for ${running}, not ${wanted}."* ]] || fail "$what: said: $out"
+  [[ "$out" == *"DEMO_PROJECT to another name"* && "$out" == *"demo.sh destroy"* ]] || fail "$what: no way out: $out"
+  [ ! -e "$copy/.local" ] || fail "$what: wrote $(ls "$copy/.local")"
+  [ ! -s "$work/calls" ] || fail "$what: went on: $(cat "$work/calls")"
+  ok "$what"
+}
+goes_on() {
+  local what=$1; shift
+  local out
+  out=$(up "$@") || true
+  [[ "$out" != *"brought up for"* ]] || fail "$what: refused: $out"
+  grep -q '^docker compose' "$work/calls" || fail "$what: did not start: $out"
+  ok "$what"
+}
+switch_refused "the shop in a project running for another client" "Made-up Club" "Quillmoor Cycle Works"
+switch_refused "another client in a project running for the shop" "Quillmoor Cycle Works" "Made-up Club" \
+  DEMO_CLIENT_DIR=other
+goes_on "the same client again in its running project" FAKE_ACCOUNTS="Made-up Club" DEMO_CLIENT_DIR=other
+goes_on "a project with no Chatwoot account yet" FAKE_ACCOUNTS="" DEMO_CLIENT_DIR=other
+goes_on "a project that is not running"
+
 echo "all ${passed} checks passed"
