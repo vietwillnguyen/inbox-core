@@ -30,7 +30,7 @@ The visitor page uses `localhost` and the dashboard `127.0.0.1` on purpose: brow
 
 The local stack's seed sets the hand-off rule (to the administrator) as well as `INBOX_CORE_ASSIGNEE_ID` (the volunteer), to check that the two do not both notify, and no business hours; the demo bundle sets the rule and business hours, and no `INBOX_CORE_ASSIGNEE_ID`.
 
-Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
+Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, `stack.sh seed` runs the seed again (after connecting a Messenger inbox), `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
 
 The local stack uses the worked example's deterministic keyword stand-in (`INBOX_CORE_CLASSIFIER=example-keywords`), which is not a model, and the example's configuration with its daily cap of 40 automatic sends raised to 1000, so the end-to-end suite can run many times in a day.
 When a cap is reached the core holds the reply, and in Chatwoot that shows as a `draft-pending` conversation for a person, not as silence.
@@ -81,8 +81,10 @@ Do not put a proxy in front of it that can answer 500 or 429 on its behalf.
 ## What the bot does with an event
 
 - An incoming, non-private message from a contact goes through `Pipeline.process`.
+  One with attachments and no text (a photo, voice note or sticker) is handed to a person with the holding message rather than dropped as empty; the core reads only how many attachments there were, never a file.
 - An outgoing, non-private message from a user (a person in the dashboard) is "a person replied": `Pipeline.person_replied`, after which the bot stays silent in that conversation until resumed.
-- Everything else is ignored and counted: the bot's own messages, private notes, activity and template messages, `message_updated`, status changes and `webwidget_triggered`.
+  So is a reply staff typed outside Chatwoot, in Meta Business Suite or the Facebook app, which Chatwoot records from Meta's echo as an outgoing message with no sender and `content_attributes.external_echo` ([messenger.md](messenger.md#what-inbox-core-does-on-messenger)).
+- Everything else is ignored and counted: the bot's own messages, private notes, activity and template messages, other outgoing messages with no sender (automations), `message_updated`, status changes and `webwidget_triggered`.
 
 Every conversation the service processes gets the label `inbox-core`.
 An answer the bot sends is the answer alone: the visitor never sees a source id or title.
@@ -174,6 +176,12 @@ Instead:
    The draft moves from held to sent (or discarded) exactly once, by an atomic compare-and-set in the store.
 4. The send goes through the core's `DraftReview.send`, which reaches the public only through the delivery module.
    The store records the outcome (`sent_as_written`, `sent_edited`, `discarded`, `expired`) and the reviewer as `chatwoot-user:<id>`, a staff note in the conversation says who sent or discarded it, and once no draft is left waiting the `draft-pending` label is taken off.
+
+On a channel with a reply window (Messenger and Instagram: 24 hours after the visitor's last message), Send first asks Chatwoot whether a reply may still go out (the conversation's `can_reply`, which Chatwoot works out from when the visitor's last message arrived).
+When it may not, the tab refuses with 409 and says so, naming the channel, that nothing was sent, and to reply in Chatwoot if the visitor writes again; the draft stays pending so it can be discarded, and the refusal is counted as `outside the reply window`.
+Without this, the send would be recorded as done while Meta refused the message later, out of sight.
+The website widget has no window, so nothing changes there.
+See [messenger.md](messenger.md#the-24-hour-rule) for why this relies on Chatwoot's Human Agent setting staying off.
 
 What remains: anyone holding an agent's Chatwoot access token can sign in as that agent (as they can to Chatwoot's API); a session is valid until it expires even if the agent is removed from the inbox meanwhile (the inbox list is fixed at sign-in, so keep the session short); and the reply is posted with the bot's token, so it shows in the widget as from the bot, with the note recording the agent.
 

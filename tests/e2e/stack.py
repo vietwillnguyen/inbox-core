@@ -8,6 +8,7 @@ people's tokens, read from the stack's gitignored ``.local`` files.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 import uuid
@@ -42,13 +43,15 @@ CHATWOOT = f"http://127.0.0.1:{_layout().get('CHATWOOT_PORT', '3910')}"
 SERVICE = f"http://127.0.0.1:{_layout().get('SERVICE_PORT', '3912')}"
 
 
-def stack(*args: str, timeout: float = 300) -> str:
+def stack(*args: str, timeout: float = 300, env: dict[str, str] | None = None) -> str:
+    """Run ``stack.sh`` against the project and ports it brought up, plus ``env``."""
     done = subprocess.run(  # noqa: S603 - our own script
         [str(DEPLOY / "stack.sh"), *args],
         capture_output=True,
         text=True,
         timeout=timeout,
         check=True,
+        env={**os.environ, **_layout(), **(env or {})},
     )
     return done.stdout
 

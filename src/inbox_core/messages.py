@@ -10,7 +10,8 @@ make the audit record a guess about what was actually classified.
 What is core and what is channel-specific is decided by one question: does
 anything in the core read it? The core reads the ids (dedupe and grouping), the
 sender key (caps and flood guards), the text and subject (the classifier and the
-privacy sweep) and the reply address (delivery). Email's RFC 5322 ids, its
+privacy sweep), the number of attachments (the empty-message guard) and the
+reply address (delivery). Email's RFC 5322 ids, its
 ``References`` chain, its headers and Gmail's label ids are read only by email
 code, so they live in :mod:`inbox_core.channels.email` as an extension.
 """
@@ -61,6 +62,10 @@ class IncomingMessage:
     is stored only encrypted. ``sender_key`` is its durable, non-identifying
     form (see :func:`make_sender_key`), which caps and guards count by.
 
+    ``attachments`` counts the files that came with the message (a photo, a
+    voice note, a sticker). The core never reads a file, only whether there
+    was one: a message that is only an attachment goes to a person.
+
     ``text``, ``subject`` and ``sender_address`` are hidden from ``repr`` so
     that logging or raising with a message object cannot leak what it says.
     """
@@ -74,6 +79,7 @@ class IncomingMessage:
     subject: str = field(default="", repr=False)
     received_at: datetime | None = None
     extension: ChannelExtension | None = None
+    attachments: int = 0
 
     def __post_init__(self) -> None:
         _require(
@@ -84,6 +90,8 @@ class IncomingMessage:
                 "sender_key": self.sender_key,
             }
         )
+        if self.attachments < 0:
+            raise ValueError("attachments must not be negative")
         if self.received_at is not None and self.received_at.tzinfo is None:
             raise ValueError("received_at must be timezone-aware")
 

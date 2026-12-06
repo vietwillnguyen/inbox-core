@@ -50,6 +50,7 @@ def message(
     channel: str = "web",
     subject: str = "",
     address: str = ADDRESS,
+    attachments: int = 0,
 ) -> IncomingMessage:
     return IncomingMessage(
         channel=channel,
@@ -59,4 +60,5 @@ def message(
         sender_address=address,
         text=text,
         subject=subject,
+        attachments=attachments,
     )

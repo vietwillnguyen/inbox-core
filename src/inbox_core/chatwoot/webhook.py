@@ -21,12 +21,17 @@ a leaked secret cannot make the service act on a message that does not exist.
 - ``visitor_message``: ``message_created``, ``incoming``, not private. The core
   processes it.
 - ``agent_reply``: ``message_created``, ``outgoing``, not private, sent by a
-  ``user`` (a person, not the bot itself). The core treats it as "a person
-  replied" and the bot stays silent there.
+  ``user`` (a person, not the bot itself), or with no sender and
+  ``content_attributes.external_echo`` set: a reply staff typed outside
+  Chatwoot, in Meta Business Suite or the Facebook app, which Chatwoot
+  records from Meta's echo (it skips echoes of what it sent itself,
+  ``lib/integrations/facebook/message_creator.rb``). The core treats it as
+  "a person replied" and the bot stays silent there.
 
 Everything else is ``ignored``: the bot's own messages (sender ``agent_bot``),
-private notes, activity and template messages, ``message_updated``, status
-changes and ``webwidget_triggered``. The webhook body's types are only a first
+private notes, activity and template messages, other outgoing messages with no
+sender (automations), ``message_updated``, status changes and
+``webwidget_triggered``. The webhook body's types are only a first
 sort; the re-fetched message decides.
 """
 
@@ -128,7 +133,10 @@ def check_webhook(
 
 @dataclass(frozen=True)
 class WebhookEvent:
-    """The ids of a verified event, and what kind it is. Holds no content."""
+    """The ids of a verified event, what kind it is, and how many files came with it.
+
+    Holds no content.
+    """
 
     kind: EventKind
     event: str
@@ -136,6 +144,7 @@ class WebhookEvent:
     conversation_id: int | None
     message_id: int | None
     why_ignored: str = ""
+    attachments: int = 0
 
 
 def _int(value: object) -> int | None:
@@ -161,9 +170,11 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
     conversation_id = _int(conversation.get("id"))
     account_id = _int(_mapping(payload.get("account")).get("id"))
     message_id = _int(payload.get("id")) if event == "message_created" else None
+    files = payload.get("attachments")
+    attachments = len(files) if isinstance(files, list) else 0
 
     def made(kind: EventKind, why: str = "") -> WebhookEvent:
-        return WebhookEvent(kind, event, account_id, conversation_id, message_id, why)
+        return WebhookEvent(kind, event, account_id, conversation_id, message_id, why, attachments)
 
     if event != "message_created":
         return made("ignored", "not a new message")
@@ -172,10 +183,14 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
     if payload.get("private") is True:
         return made("ignored", "private note")
     message_type = payload.get("message_type")
-    sender_type = str(_mapping(payload.get("sender")).get("type", ""))
+    sender = payload.get("sender")
+    sender_type = str(_mapping(sender).get("type", ""))
+    echo = _mapping(payload.get("content_attributes")).get("external_echo") is True
     if message_type == "incoming":
         return made("visitor_message")
     if message_type == "outgoing" and sender_type == "user":
+        return made("agent_reply")
+    if message_type == "outgoing" and sender is None and echo:
         return made("agent_reply")
     if message_type == "outgoing" and sender_type == "agent_bot":
         return made("ignored", "the bot's own message")

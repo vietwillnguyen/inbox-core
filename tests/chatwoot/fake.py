@@ -10,12 +10,20 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
 ACCOUNT = 1
+DAY = 24 * 3600
+# Conversations::MessageWindowService at v4.19.1, with Meta's Human Agent
+# feature off: how long after the visitor's last message an inbox of each
+# channel type may be answered. A type not listed (the website widget) has no
+# window.
+WINDOWS = {"Channel::FacebookPage": DAY, "Channel::Instagram": DAY}
 BOT_TOKEN = "bot-token-0123456789abcdef"
 ADMIN_TOKEN = "admin-token-0123456789abcdef"
 AGENT_TOKEN = "agent-token-0123456789abcdef"
@@ -48,6 +56,7 @@ class FakeChatwoot:
     delete_lag: int = 0
     deleting: dict[int, int] = field(default_factory=dict)
     next_id: int = 100
+    clock: Callable[[], float] = time.time
 
     def __post_init__(self) -> None:
         self.users.setdefault(
@@ -60,12 +69,19 @@ class FakeChatwoot:
     # ---- arranging -------------------------------------------------------
 
     def conversation(
-        self, conversation_id: int, *, inbox: int = 1, contact: int = 50, account: int = ACCOUNT
+        self,
+        conversation_id: int,
+        *,
+        inbox: int = 1,
+        contact: int = 50,
+        account: int = ACCOUNT,
+        channel: str = "Channel::WebWidget",
     ) -> None:
         self.conversations[conversation_id] = {
             "id": conversation_id,
             "account_id": account,
             "inbox_id": inbox,
+            "channel": channel,
             "status": "pending",
             "labels": [],
             "contact": contact,
@@ -82,18 +98,29 @@ class FakeChatwoot:
         *,
         message_type: int = 0,
         private: bool = False,
-        sender_type: str = "Contact",
+        sender_type: str | None = "Contact",
+        attachments: int = 0,
+        echo: bool = False,
+        created_at: int | None = None,
     ) -> None:
-        self.messages[message_id] = {
+        """Add a message. ``echo`` is a reply typed outside Chatwoot (no sender)."""
+        found: dict[str, Any] = {
             "id": message_id,
             "conversation_id": conversation_id,
             "content": content,
             "message_type": message_type,
             "private": private,
-            "sender_type": sender_type,
-            "sender_id": 50,
-            "created_at": 1_700_000_000,
+            "sender_type": None if echo else sender_type,
+            "sender_id": None if echo else 50,
+            "content_attributes": {"external_echo": True} if echo else {},
+            "created_at": int(self.clock()) if created_at is None else created_at,
         }
+        if attachments:
+            found["attachments"] = [
+                {"id": n, "message_id": message_id, "file_type": "image"}
+                for n in range(attachments)
+            ]
+        self.messages[message_id] = found
 
     def public_messages(self, conversation_id: int) -> list[str]:
         return [
@@ -172,6 +199,14 @@ class FakeChatwoot:
                 return httpx.Response(200, json={})
         return httpx.Response(404, json={"error": "not found"})
 
+    def _can_reply(self, conversation: dict[str, Any], mine: list[dict[str, Any]]) -> bool:
+        channel = conversation["channel"]
+        window = WINDOWS.get(channel)
+        if window is None:
+            return True
+        incoming = [m["created_at"] for m in mine if m["message_type"] == 0]
+        return bool(incoming) and self.clock() < incoming[-1] + window
+
     def _show(self, conversation: dict[str, Any]) -> dict[str, Any]:
         mine = [
             m
@@ -187,7 +222,11 @@ class FakeChatwoot:
             "labels": list(conversation["labels"]),
             "last_activity_at": conversation["last_activity_at"],
             "created_at": conversation["created_at"],
-            "meta": {"sender": {"id": conversation["contact"], "name": "Visitor"}},
+            "can_reply": self._can_reply(conversation, mine),
+            "meta": {
+                "sender": {"id": conversation["contact"], "name": "Visitor"},
+                "channel": conversation["channel"],
+            },
         }
 
     def _list(self, request: httpx.Request) -> httpx.Response:

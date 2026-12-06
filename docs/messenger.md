@@ -1,0 +1,261 @@
+# Facebook Messenger
+
+This is how to put inbox-core on a Facebook Page's Messenger, written for the Vietnam Hearts Page.
+Chatwoot (v4.19.1, the version the stack pins) does the talking to Meta: it receives the Page's messages, sends the replies, and hands each message to the inbox-core bot exactly as it does for the website chat.
+inbox-core needs no Meta credentials of its own.
+Instagram is not covered yet.
+
+The steps are in order, and each says what to check before going on:
+
+1. [Before you start](#before-you-start)
+2. [Create the Meta app](#1-create-the-meta-app)
+3. [Give Chatwoot the app's settings](#2-give-chatwoot-the-apps-settings)
+4. [Point Meta's webhook at Chatwoot](#3-point-metas-webhook-at-chatwoot)
+5. [Connect the Page in Chatwoot](#4-connect-the-page-in-chatwoot)
+6. [Publish the app without Advanced Access](#5-publish-the-app-without-advanced-access)
+7. [The one-hour live test](#6-the-one-hour-live-test)
+8. [Hand-offs and adding people](#hand-offs-and-adding-people)
+
+Meta changes its dashboard often.
+Where a label below does not match what you see, look for the nearest equivalent; the settings themselves (app ID, secret, webhook URL, verify token, permissions) do not change.
+
+## Before you start
+
+- **The right Chatwoot.**
+  Connect the Page to the Chatwoot whose inbox-core runs Vietnam Hearts' own client configuration and knowledge.
+  The public demo bundle answers as a made-up bike shop and deletes conversations after a day, so a real Page connected there would get the bike shop's answers.
+- **A public HTTPS address for Chatwoot** (the chat host, such as `chat.example.org`), with a certificate from a real authority.
+  Meta refuses self-signed certificates.
+  The demo bundle's Cloudflare Tunnel or Let's Encrypt setup both qualify.
+  If the zone has Cloudflare's Bot Fight Mode or a WAF rule that challenges POSTs, Meta's webhook calls may be blocked; the webhook "Test" in step 3 shows it.
+- **A published privacy policy** for Vietnam Hearts, with a section on how to ask for deletion.
+  Meta will not publish the app without one.
+  [privacy-policy-draft.md](privacy-policy-draft.md) is a draft grounded in what this setup stores; review it, fill in the blanks and publish it at any public HTTPS address that will stay up.
+- **A 1024 x 1024 app icon** (Vietnam Hearts' logo is fine).
+- **The Page's Meta Business Suite automated replies turned off** (instant reply, away message, frequently asked questions).
+  Meta reports what the Page sends as an "echo", and inbox-core treats an echo it did not send as a person replying, which silences the bot in that conversation (see [What inbox-core does on Messenger](#what-inbox-core-does-on-messenger)).
+  An automated reply would therefore silence the bot in every new conversation.
+
+## 1. Create the Meta app
+
+1. Sign in to [developers.facebook.com](https://developers.facebook.com/) with the Facebook account that administers the Vietnam Hearts Page, and register as a developer if asked.
+2. **My Apps > Create App.**
+   Give it a name visitors will not see, such as "Vietnam Hearts inbox", and a contact email you read.
+3. **Use case:** choose **"Engage with customers on Messenger from Meta"**.
+4. **Business portfolio:** you may skip connecting one for now.
+   Business Verification is only needed if the live test in step 6 fails.
+5. Finish creating the app.
+   Its mode starts as **Development**.
+6. In **App settings > Basic**, fill in:
+   - **App domains:** the chat host, such as `chat.example.org`.
+   - **Privacy Policy URL:** the published privacy policy.
+   - **User data deletion:** choose "Data deletion instructions URL" and give the address of the policy's deletion section (for example the policy URL ending in `#how-to-ask-us-to-delete-your-data`).
+   - **App icon:** the 1024 x 1024 icon.
+   - **Category:** the nearest one, such as "Business and pages".
+   - **App purpose:** **"Yourself or your own business"**.
+   Save.
+7. Note three values for step 2, and keep the secret out of chats, email and files in a repository:
+   - the **App ID** and the **App Secret** (App settings > Basic; "Show" reveals the secret);
+   - the **Graph API version** the app uses, such as `v24.0` (shown at the top of the Graph API Explorer, or under App settings > Advanced, "Upgrade API version").
+8. Make up a **verify token**: any long random string, for example from `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   You give it to both Meta and Chatwoot.
+
+## 2. Give Chatwoot the app's settings
+
+Chatwoot v4.19.1 ignores the `FB_*` environment variables once its database exists: it reads its own installation config, which `db:chatwoot_prepare` fills with empty values.
+So the seed (`deploy/chatwoot/seed.rb`) writes them there, on every run, from four variables:
+
+| Variable | Value |
+|---|---|
+| `FB_APP_ID` | the App ID (digits only) |
+| `FB_APP_SECRET` | the App Secret |
+| `FB_VERIFY_TOKEN` | the verify token you made up |
+| `FACEBOOK_API_VERSION` | the Graph API version, such as `v24.0` |
+
+The seed checks them and stops with a message if one is missing or malformed.
+It also keeps Chatwoot's Human Agent setting off (see [The 24-hour rule](#the-24-hour-rule)), and attaches the bot to every Messenger inbox, which matters after step 4.
+With `FB_APP_ID` unset the seed leaves whatever Facebook settings Chatwoot already has.
+
+Where the values come from depends on how the stack runs.
+They are secrets: they go where the other secrets already go, never into a file in the repository.
+
+**On the AWS deployment** ([aws.md](aws.md)), through Parameter Store.
+Create one SecureString parameter per value, typing each at a prompt:
+
+```sh
+for name in fb-app-id fb-app-secret fb-verify-token facebook-api-version; do
+  read -rsp "${name}: " value && echo
+  aws ssm put-parameter --region ap-southeast-2 --name "/inbox-core/demo/${name}" \
+    --type SecureString --value "$value" --overwrite
+done
+unset value
+```
+
+Then name them in `terraform.tfvars`, beside the ones already there, and run `terraform apply`:
+
+```hcl
+secret_parameters = {
+  OPENROUTER_API_KEY   = "openrouter-api-key"
+  DEMO_TUNNEL_TOKEN    = "cloudflare-tunnel-token"
+  FB_APP_ID            = "fb-app-id"
+  FB_APP_SECRET        = "fb-app-secret"
+  FB_VERIFY_TOKEN      = "fb-verify-token"
+  FACEBOOK_API_VERSION = "facebook-api-version"
+}
+```
+
+Changing `secret_parameters` replaces the instance, which loses its Chatwoot data ([aws.md](aws.md#settings-and-secrets)).
+So do this before step 4, not after, or the Page will have to be connected again.
+Later changes to a value need only the parameter and `sudo inbox-core-deploy redeploy` on the instance.
+
+**With `demo.sh` on a server of your own**, add the four lines to the settings file (`deploy/demo/.env`, which is gitignored, or the file `DEMO_ENV_FILE` names) and run `./deploy/demo/demo.sh up` (or `./deploy/demo/demo.sh seed` if it is already up).
+
+**With `stack.sh`**, export the four variables in the shell and run `./deploy/chatwoot/stack.sh seed`.
+
+**Check:** in Chatwoot's Super Admin console (`https://<chat host>/super_admin`, Settings > Facebook), the App ID and API version show the new values.
+The demo bundle refuses `/super_admin` from the internet; there, this check is step 3's webhook verification instead.
+
+## 3. Point Meta's webhook at Chatwoot
+
+In the app dashboard: **Use cases > "Engage with customers on Messenger from Meta" > Customize > Messenger API Settings**.
+
+1. **Configure webhooks:**
+   - **Callback URL:** `https://<chat host>/bot`
+   - **Verify token:** the verify token from step 1.
+   Click **Verify and save**.
+   Meta calls the URL at once; Chatwoot answers, and the dashboard accepts it.
+2. **Webhook fields:** subscribe to `messages`, `message_echoes`, `messaging_postbacks`, `message_deliveries` and `message_reads`.
+   `message_echoes` is the one that lets staff replies from Meta Business Suite reach Chatwoot.
+3. Leave **"Generate access tokens"** alone: Chatwoot gets the Page's token itself in step 4.
+
+**Check:** the "Test" button beside the `messages` field returns success.
+If it fails, a firewall rule (Cloudflare, see [Before you start](#before-you-start)) is the usual cause.
+
+Chatwoot v4.19.1 accepts any verify token at this step (its check only asks whether one is configured), so a wrong token does not stop step 3; Meta's signature on every message, checked with the App Secret, is what protects the webhook.
+
+## 4. Connect the Page in Chatwoot
+
+1. Sign in to Chatwoot as an administrator.
+2. **Settings > Inboxes > Add Inbox > Messenger > Continue with Facebook.**
+   Facebook asks you to sign in and to grant the app access to your Pages: choose the **Vietnam Hearts** Page and allow every permission it asks for (`pages_messaging`, `pages_manage_metadata`, `pages_show_list`, `pages_read_engagement`, `business_management`).
+   If Facebook reports that the domain is not allowed, add the chat host under the app's **Facebook Login > Settings**, in "Allowed Domains for the JavaScript SDK" and "Valid OAuth Redirect URIs", and try again.
+3. Pick the Page, name the inbox (for example "Vietnam Hearts Messenger") and add yourself as the inbox's agent.
+4. Attach the bot: run the seed again (`./deploy/demo/demo.sh seed`, `./deploy/chatwoot/stack.sh seed`, or on AWS `sudo inbox-core-deploy redeploy`).
+   It attaches the bot to every Messenger inbox and prints their ids as `CHATWOOT_MESSENGER_INBOX_IDS`.
+   With `HANDOFF_ASSIGNEE_EMAIL` set, it also makes that person a member of every Messenger inbox, since Chatwoot's hand-off rule only assigns a member of the conversation's inbox.
+   By hand instead: the inbox's settings > **Bot Configuration** > choose the bot.
+
+**Check:** from your own Facebook account (which has a role on the app), message the Page a question the knowledge base answers.
+The question appears in Chatwoot's Messenger inbox and the bot's answer reaches you in Messenger within a minute.
+Your account has a role, so this works in Development mode; it does not yet tell you whether the public can reach the bot.
+
+## 5. Publish the app without Advanced Access
+
+1. In the app dashboard, switch **App Mode** from Development to **Live** (the toggle at the top, or **Publish**).
+   Meta checks that the privacy policy URL, the data deletion URL, the icon and the category are filled in.
+2. Do **not** request Advanced Access for any permission, and do not start App Review.
+   Leave every permission at Standard Access.
+
+Meta's own pages disagree about what happens next.
+Its Messenger Platform overview says App Review is "not required if you only send and receive messages for your own Facebook Page".
+Its webhooks page says messages from people with no role on the app need Advanced Access, which needs App Review and Business Verification.
+Only a real message settles it, which is step 6.
+
+## 6. The one-hour live test
+
+You need a Facebook account with **no role on the app** (not an admin, developer or tester) and **no role on the Page**: a friend's, or a family member's.
+
+Before the test, set the deployment's delivery mode to `auto` if it is in `draft`, so answers go out at once; put it back afterwards if you want drafts.
+
+One Messenger thread is one Chatwoot conversation until someone resolves it; the next message after that starts a new one.
+From that account, in Messenger:
+
+1. **A question the knowledge base answers.**
+   Expected: the answer arrives within a minute, and the conversation shows in Chatwoot's Messenger inbox with the visitor's name.
+2. **A photo with no text.**
+   Expected: the client configuration's holding message, and in Chatwoot the conversation is open, labelled `handoff`, and assigned to whoever hand-offs go to (you).
+3. **You reply from Chatwoot** to that conversation, then **resolve** it.
+   Expected: the visitor gets your reply in Messenger.
+4. **The visitor asks another question.**
+   Expected: a new conversation in Chatwoot, answered by the bot.
+5. **You reply in Meta Business Suite** (or the Facebook app's Page inbox) in that thread, then the visitor asks one more question.
+   Expected: your reply shows in Chatwoot's conversation as sent from outside Chatwoot, and the bot does not answer the last question: it is left for you.
+   Resolve the conversation when you are done.
+
+Write down for each step what happened and when.
+
+**What the outcome means:**
+
+- **It works** (step 1's message reaches Chatwoot and the answer reaches the visitor): real visitors can use Messenger now, under Standard Access.
+  Replies must still go out within 24 hours of the visitor's last message (below).
+  Keep the app Live; nothing else from Meta is needed.
+- **It fails** (messages from your own account still arrive, as in the check after "Connect the Page", but the no-role account's messages never appear in Chatwoot, and Meta's webhook "Test" still succeeds): Meta delivers only messages from people with a role on the app, so the public needs **Advanced Access**.
+  That route is:
+  1. **Business Verification** of Vietnam Hearts in Meta Business Suite (Settings > Business info > Business verification).
+     It needs registration documents in the organisation's legal name (a certificate of incorporation or registration, a business licence, a government-issued tax document, or a business bank statement) and a working HTTPS website; Meta takes up to 14 business days.
+     An organisation that is not registered anywhere cannot complete it, as far as Meta's documents say.
+  2. **App Review** for `pages_messaging`, `pages_manage_metadata`, `pages_show_list` and `business_management`, each with a screen recording of the permission in use and test instructions; Meta answers within about a week per round, and a first rejection is common.
+  Plan for 2 to 6 weeks in all.
+- **Nothing arrives, not even from your own account:** the setup is wrong, not the access level.
+  Check step 3's webhook test, that the app is subscribed to the Page (Chatwoot does this when the inbox is created in step 4), and Chatwoot's logs.
+
+## The 24-hour rule
+
+Meta accepts a Page's reply only within 24 hours of the person's last message.
+After that, the reply fails.
+Meta's "Human Agent" feature stretches this to 7 days for replies a person writes, but it needs App Review and Business Verification, so this setup keeps it off.
+
+What that means here:
+
+- The bot's answers and holding messages go out seconds after the visitor writes, well inside the window.
+- A reply typed in Chatwoot works within 24 hours; after that, Chatwoot turns its reply box off for the conversation.
+- **A held draft approved in the inbox-core tab after 24 hours is refused before anything is sent**, with the message: "Messenger only accepts a reply within 24 hours of the visitor's last message, and that time has passed. Nothing was sent. If the visitor writes again, reply in Chatwoot."
+  The draft stays in the tab, so it can be discarded.
+  The tab asks Chatwoot, which knows when the visitor's last message arrived, whether a reply may still go out; the website chat has no window and is unchanged.
+- So in draft mode, review Messenger drafts the same day, and hand-offs within a day.
+- The holding message promises that a person will reply; on Messenger that promise holds for 24 hours, so word it with that in mind (or give another way to reach Vietnam Hearts).
+
+If Human Agent is ever approved and switched on in Chatwoot, the tab's check would let through drafts that Meta then refuses, because drafts are sent with the bot's token, which Chatwoot never tags for Human Agent; that would need a change to inbox-core first.
+The seed switches it off again on every run with Messenger settings.
+
+## Hand-offs and adding people
+
+Hand-offs work as on the website chat ([chatwoot.md](chatwoot.md#telling-a-person)): the conversation is opened, labelled and assigned, and Chatwoot notifies the assignee in the dashboard (and by email or push where those are set up).
+For now that assignee is you.
+
+To let someone else answer hand-offs, give them their own Chatwoot login; nothing in inbox-core changes:
+
+1. **Settings > Agents > Add Agent**, with their name and email, role **Agent**.
+   Chatwoot emails them an invitation to set a password (or, without email set up, set it in Super Admin).
+2. **Settings > Inboxes > the Messenger inbox > Collaborators:** add them.
+3. They answer in Chatwoot's reply box, which sends as the Page.
+   They can also approve drafts in the inbox-core tab, signing in there with their own Chatwoot access token (avatar > Profile settings > Access token).
+4. To have hand-offs assigned to someone other than you, change the deployment's `HANDOFF_ASSIGNEE_EMAIL` (or `INBOX_CORE_ASSIGNEE_ID`) to them; see [chatwoot.md](chatwoot.md#telling-a-person).
+
+When someone leaves, remove them from the account in **Settings > Agents**.
+
+## What inbox-core does on Messenger
+
+Everything the website chat does, plus three things that only come up on Meta channels, each tested over a stand-in Chatwoot in `tests/chatwoot/test_messenger.py` and against a real Chatwoot v4.19.1 in `tests/e2e/test_5_messenger.py` (with no call to Meta):
+
+- **Staff replies from outside Chatwoot.**
+  A reply typed in Meta Business Suite or the Facebook app reaches Chatwoot as an outgoing message with no sender, marked as an echo; Chatwoot skips echoes of what it sent itself.
+  inbox-core treats it like a reply typed in Chatwoot: the bot stays silent in that conversation until someone resumes it.
+- **Photos, voice notes and stickers with no text** go to a person with the holding message, instead of being dropped as empty.
+  A photo that comes with text is answered from the text.
+- **The 24-hour window** for approved drafts, above.
+
+The bot reads which kind of inbox a conversation is in from Chatwoot, so the same code serves any Page, and Instagram, which Chatwoot also gives a reply window, gets the same refusal with its own name.
+
+## Limits to know
+
+- **Meta keeps its own copy.**
+  Deleting a conversation in Chatwoot, by hand or by the retention job, does not delete it from Messenger; the visitor and the Page still see it there.
+- **Downtime.**
+  If Chatwoot does not answer Meta's webhook for about an hour, Meta may unsubscribe the app, and messages stop until the webhook is saved again (step 3).
+- **Long answers.**
+  Messenger takes at most 2,000 characters per message; inbox-core does not split longer answers, so keep knowledge entries short.
+- **Saying it is a bot.**
+  On Messenger the bot's answers appear as the Page itself.
+  Meta asks for automated chat to say so where the law requires it, and recommends it everywhere; put it in the client configuration's wording if it applies.
+- **Chatwoot's echo handling** and settings loading are what this relies on; re-check both when the pinned Chatwoot version changes.

@@ -3,8 +3,8 @@
 A guard returns a :class:`GuardVerdict` or None. A verdict either drops the
 message (``drop``: nothing to answer and nobody to tell, such as an empty
 message or a flood) or sends it straight to a person without classifying it
-(``hand_off``: something a model should not be trusted with, such as an
-oversize message).
+(``hand_off``: something a model should not be trusted with or cannot read,
+such as an oversize message or a photo with no text).
 
 The guards here are channel-neutral. A channel adds its own by implementing
 :class:`Guard` and passing it to the pipeline after the defaults, typically
@@ -92,14 +92,22 @@ class Guard(Protocol):
 
 
 class EmptyMessageGuard:
-    """Drops a message with no text and no subject."""
+    """Drops a message with nothing in it; hands one that is only attachments to a person.
+
+    A photo, voice note or sticker with no words is someone writing in, often
+    the start of a question ("is this worn?"). The model cannot read it, so it
+    is not classified, and dropping it would leave the sender with no reply at
+    all: a person gets it, and the sender gets the holding message.
+    """
 
     name = "empty_message"
 
     def check(self, message: IncomingMessage) -> GuardVerdict | None:
-        """``drop`` when there is nothing to read."""
+        """``drop`` when there is nothing at all, ``hand_off`` when there are only attachments."""
         if message.text.strip() or message.subject.strip():
             return None
+        if message.attachments:
+            return GuardVerdict("hand_off", "attachment with no text")
         return GuardVerdict("drop", "empty message")
 
 

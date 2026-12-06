@@ -227,6 +227,8 @@ Here Terraform only knows the parameter's name, to scope the instance role; the 
 It is never in git, in the user data or in the state.
 The tunnel token is the one exception: Terraform reads it from Cloudflare, so it is in the state, and writes it to Parameter Store as a write-only value.
 
+Facebook Messenger's four settings go the same way, as parameters named in `secret_parameters`; [messenger.md](messenger.md#2-give-chatwoot-the-apps-settings) has the commands.
+
 ### 7. The first release tag
 
 The instance starts at `initial_tag`, which must exist and contain `deploy/gitops/`.

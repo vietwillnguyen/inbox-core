@@ -15,6 +15,7 @@
 # knowledge file) to run instead of the made-up shop in client/. See docs/demo.md.
 #
 #   up              write secrets if missing, start everything, seed, wait
+#   seed            run the seed again (after connecting a Messenger inbox)
 #   settings        the mode and public origins this configuration gives
 #   smoke           check every public route, one answered question and its audit record
 #   status          what is running
@@ -402,6 +403,11 @@ seed() {
   local names
   names=$(inside postgres "$ACCOUNT_NAMES") || die "could not read the ${PROJECT} project's Chatwoot accounts"
   same_client "$names"
+  # Messenger's settings (docs/messenger.md), when the settings file or the
+  # caller's environment has them, go to the seed by name only: compose reads
+  # the values from this environment, so they never appear on a command line.
+  export FB_APP_ID=${FB_APP_ID:-} FB_APP_SECRET=${FB_APP_SECRET:-}
+  export FB_VERIFY_TOKEN=${FB_VERIFY_TOKEN:-} FACEBOOK_API_VERSION=${FACEBOOK_API_VERSION:-}
   "${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e TEST_FIXTURES=false \
     -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" \
@@ -414,6 +420,7 @@ seed() {
     -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" \
     -e BUSINESS_HOURS="${BUSINESS_HOURS}" -e BUSINESS_TIMEZONE="${BUSINESS_TIMEZONE}" \
     -e OUT_OF_OFFICE_TEXT="${OUT_OF_OFFICE_TEXT}" \
+    -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
     rails bundle exec rails runner - < ../chatwoot/seed.rb | grep -E '^CHATWOOT_[A-Z_]+=' > .local/tokens.env.new
   mv .local/tokens.env.new .local/tokens.env
   chmod 600 .local/tokens.env
@@ -464,6 +471,13 @@ case "${1:-help}" in
     echo "Owner dashboard: ${CHAT_ORIGIN} (sign-in in deploy/demo/.local/people.env)"
     echo "Model:           ${DEMO_MODEL}, at most ${DEMO_DAILY_BUDGET_USD} US dollars a day"
     if [ -n "$CLIENT_TOML" ]; then echo "Client:          ${CLIENT_TOML}"; fi
+    ;;
+  seed)
+    [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
+    check_client
+    client_values
+    write_bundle_env
+    seed
     ;;
   settings)
     check_client
@@ -520,5 +534,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,29p' "$(basename "$0")" ;;
+  *) sed -n '2,30p' "$(basename "$0")" ;;
 esac
