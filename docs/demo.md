@@ -437,6 +437,9 @@ What you see:
 The privacy trade-off: the rows are metadata only.
 `store_prompts_in_spend_logs` is `false`, so no prompt or reply is stored, and `turn_off_message_logging` still keeps the text out of the gateway's logs and callbacks; the dashboard's request and response panes are empty.
 What a row does keep is when a call was made, its size, cost and outcome, which a reader can line up with a conversation's timestamps in Chatwoot.
+A request's detail pane says "Request/Response Data Not Available" and points to **Admin Settings → Logging Settings**, but turning prompt storage on there is refused: `dashboard-settings.yaml` sets `store_prompts_in_spend_logs`, and LiteLLM will not change a setting its config file sets, from the dashboard or its API.
+Only editing that file turns it on.
+The red "Environment-credential login is enabled" banner is expected: the dashboard's only sign-in is the master key, and it is reachable on this machine's loopback only.
 Rows older than a day are deleted (`maximum_spend_logs_retention_period: 1d`), as the reset deletes conversations, and `destroy` deletes the database with the rest of the volume.
 
 It is for a local run only, and never runs on a server or the AWS demo:

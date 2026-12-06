@@ -10,7 +10,9 @@ general_settings:
   disable_spend_logs: false
   # Never the prompt or the reply: those rows carry metadata only, and
   # litellm_settings.turn_off_message_logging (config.yaml) still keeps the
-  # text out of LiteLLM's logs and callbacks.
+  # text out of LiteLLM's logs and callbacks. Set here, not left to the
+  # default, because LiteLLM refuses to change a setting its config file sets:
+  # the dashboard's Logging Settings cannot turn prompt storage on.
   store_prompts_in_spend_logs: false
   # Rows older than a day are deleted, as the demo deletes its conversations.
   maximum_spend_logs_retention_period: 1d
