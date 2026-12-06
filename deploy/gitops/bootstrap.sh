@@ -91,11 +91,14 @@ case "$swap_size" in 0|[1-9]*[GM]) ;; *) die "--swap-size must look like 2G, 512
 if [ -n "$client_repository$client_commit$client_directory$client_knowledge" ]; then
   [ -n "$client_repository" ] && [ -n "$client_commit" ] && [ -n "$client_directory" ] \
     || die "--client-repository, --client-commit and --client-directory go together"
-  [[ "$client_commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
+  [[ "$client_commit" =~ ^[0-9a-f]{40}$ ]] \
     || die "--client-commit must be a full commit id, not a branch or tag"
   # deploy.conf quotes the values: no quote, space or control character in them.
-  for value in "$client_repository" "$client_directory" "$client_knowledge"; do
-    [[ "$value" =~ ^[A-Za-z0-9._~:/@%+-]*$ ]] || die "the --client-* values must be plain URLs and paths"
+  [[ "$client_repository" =~ ^[A-Za-z0-9._~:/@%+-]*$ ]] || die "--client-repository must be a plain URL"
+  for value in "$client_directory" "${client_knowledge:-knowledge.md}"; do
+    case "/$value/" in */./*|*/../*|*//*) die "the --client-* paths must be relative paths of plain names" ;; esac
+    [[ "$value" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] \
+      || die "the --client-* paths must be relative paths of plain names"
   done
 fi
 if [ -z "$root" ] || [ "$packages" = yes ]; then

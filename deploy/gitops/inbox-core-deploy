@@ -66,8 +66,8 @@ plain_path() {
 if [ -n "$CLIENT_REPOSITORY$CLIENT_COMMIT$CLIENT_DIRECTORY" ]; then
   [ -n "$CLIENT_REPOSITORY" ] && [ -n "$CLIENT_COMMIT" ] && [ -n "$CLIENT_DIRECTORY" ] \
     || misconfigured "set CLIENT_REPOSITORY, CLIENT_COMMIT and CLIENT_DIRECTORY together, or none of them"
-  [[ "$CLIENT_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
-    || misconfigured "CLIENT_COMMIT must be a full commit id (40 or 64 lowercase hex digits), not a branch or tag"
+  [[ "$CLIENT_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
+    || misconfigured "CLIENT_COMMIT must be a full commit id (40 lowercase hex digits), not a branch or tag"
   plain_path "$CLIENT_DIRECTORY" || misconfigured "CLIENT_DIRECTORY must be a relative path of plain names"
   plain_path "$CLIENT_KNOWLEDGE" || misconfigured "CLIENT_KNOWLEDGE must be a relative path of plain names"
 fi

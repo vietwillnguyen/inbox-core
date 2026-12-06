@@ -145,8 +145,8 @@ variable "demo_client" {
   }
 
   validation {
-    condition     = var.demo_client == null || can(regex("^([0-9a-f]{40}|[0-9a-f]{64})$", var.demo_client.commit))
-    error_message = "demo_client.commit must be a full commit id (40 or 64 lowercase hex digits), not a branch or tag."
+    condition     = var.demo_client == null || can(regex("^[0-9a-f]{40}$", var.demo_client.commit))
+    error_message = "demo_client.commit must be a full commit id (40 lowercase hex digits), not a branch or tag."
   }
 
   validation {

@@ -419,7 +419,7 @@ run "a_client_knowledge_file_defaults_to_knowledge_md" {
   variables {
     demo_client = {
       repository = "https://example.com/client.git"
-      commit     = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
       directory  = "clients/acme"
     }
   }

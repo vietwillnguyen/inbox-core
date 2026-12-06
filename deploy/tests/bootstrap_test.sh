@@ -35,6 +35,19 @@ if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /et
   --client-repository "https://example.com/c.git' x" --client-commit "$(printf '%040d' 0)" --client-directory inbox 2>/dev/null; then
   fail "accepted a quote in --client-repository"
 fi
+if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
+  --client-repository https://example.com/c.git --client-commit "$(printf '%040d' 0)" --client-directory ../inbox 2>/dev/null; then
+  fail "accepted a --client-directory outside the repository"
+fi
+if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
+  --client-repository https://example.com/c.git --client-commit "$(printf '%040d' 0)" --client-directory inbox \
+  --client-knowledge /etc/passwd 2>/dev/null; then
+  fail "accepted an absolute --client-knowledge"
+fi
+if "$src/deploy/gitops/bootstrap.sh" --root "$root" --no-packages --settings /etc/inbox-core/demo.settings \
+  --client-repository https://example.com/c.git --client-commit "$(printf '%064d' 0)" --client-directory inbox 2>/dev/null; then
+  fail "accepted a 64-digit --client-commit"
+fi
 [ -e "$root/etc/inbox-core/deploy.conf" ] && fail "a refused run wrote deploy.conf"
 ok "bad options are refused before anything is installed"
 
