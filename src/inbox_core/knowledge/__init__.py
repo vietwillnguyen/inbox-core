@@ -29,13 +29,16 @@ from typing import Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
 __all__ = [
+    "ABOUT_WORDS",
     "DEFAULT_STOPWORDS",
+    "FILLER_WORDS",
     "MAX_URL_LENGTH",
     "InMemoryRetriever",
     "KnowledgeEntry",
     "Passage",
     "Retriever",
     "fold",
+    "is_about_organisation",
     "is_public_url",
     "load_markdown_knowledge",
     "parse_markdown_knowledge",
@@ -218,6 +221,109 @@ def fold(text: str) -> str:
 def _tokens(text: str, stopwords: frozenset[str]) -> list[str]:
     words = (word for word in _WORD.findall(fold(text)) if word not in stopwords)
     return [word[:-1] if len(word) > 3 and word.endswith("s") else word for word in words]
+
+
+ABOUT_WORDS = frozenset(
+    (
+        # English
+        "who",
+        "about",
+        "tell",
+        "more",
+        "know",
+        "explain",
+        "describe",
+        "info",
+        "information",
+        "organisation",
+        "organization",
+        # Spanish
+        "quien",
+        "quienes",
+        "sobre",
+        "acerca",
+        "hace",
+        "hacen",
+        # Vietnamese, without accents
+        "la",
+        "gi",
+        "ai",
+        "ve",
+        "lam",
+        "gioi",
+        "thieu",
+        "cho",
+        "toi",
+        "biet",
+        "ban",
+        "minh",
+        "to",
+        "chuc",
+    )
+)
+"""Words that, beside the organisation's name, still only ask what the organisation is.
+
+"What is <name>?", "Tell me about <name>", "Who are you?", "¿Quién es <name>?"
+and "<name> là gì?" are all made of these, stop words and the name.
+"""
+
+FILLER_WORDS = frozenset(
+    (
+        # English
+        "hi",
+        "hello",
+        "hey",
+        "please",
+        "thanks",
+        "thank",
+        "exactly",
+        "actually",
+        "just",
+        "really",
+        # Spanish
+        "hola",
+        "buenas",
+        "buenos",
+        "dias",
+        "gracias",
+        "exactamente",
+        # Vietnamese, without accents
+        "xin",
+        "chao",
+        "oi",
+        "vay",
+        "nhe",
+        "nha",
+        "cam",
+        "on",
+    )
+)
+"""Greetings and politeness, which may surround such a question but are not one alone."""
+
+
+def is_about_organisation(
+    query: str, name: str, *, stopwords: frozenset[str] = DEFAULT_STOPWORDS
+) -> bool:
+    """Whether ``query`` only asks what the organisation called ``name`` is.
+
+    True when every word of ``query``, once stop words are left out, is a
+    word of ``name``, one of :data:`ABOUT_WORDS` or one of
+    :data:`FILLER_WORDS`, and at least one is of the first two kinds. A
+    question with a subject of its own ("Where is <name>?", "Does <name> fix
+    tyres?") is False, and so is a greeting alone ("Hello?").
+
+    A knowledge base names its organisation in nearly every entry, so the
+    name's words carry almost no weight in a word-matching search, and a
+    question made of nothing else matches every entry weakly and none well.
+    """
+    folded_stopwords = frozenset(fold(word) for word in stopwords)
+    words = set(_tokens(query, folded_stopwords))
+    asking = set(_tokens(name, folded_stopwords)) | _ABOUT
+    return bool(words & asking) and words <= asking | _FILLER
+
+
+_ABOUT = frozenset(_tokens(" ".join(ABOUT_WORDS), frozenset()))
+_FILLER = frozenset(_tokens(" ".join(FILLER_WORDS), frozenset()))
 
 
 class InMemoryRetriever:

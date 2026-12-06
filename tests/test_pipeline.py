@@ -368,6 +368,29 @@ class TestHandingOff:
         assert conversation is not None
         assert conversation.status == "paused_handoff"
 
+    @pytest.mark.parametrize("language", ["en", "es"])
+    def test_draft_mode_still_sends_the_holding_message_at_once(self, language: str) -> None:
+        # The holding message is the client's fixed text, not the model's, so
+        # the visitor is told a person will reply even while answers are drafts,
+        # in a language not signed off for answers too.
+        h = harness(
+            mode="draft",
+            classifier=FakeClassifier(default=signals("refund", language=language)),
+            client=config("draft", holding={"en": HOLDING, "es": "Una persona responderá."}),
+        )
+        record = h.pipeline.process(message("I want my money back for the tune-up"))
+        assert (record.decision, record.delivery, record.held_because) == ("handed_off", "sent", "")
+        assert [r.kind for r in h.sink.sent] == ["holding"]
+        assert h.sink.held == []
+        assert h.pipeline.drafts.pending(1) == ()
+
+    def test_draft_mode_answers_stay_drafts_when_a_later_message_is_handed_off(self) -> None:
+        h = harness(mode="draft", client=config("draft", max_bot_replies_per_conversation=1))
+        assert h.pipeline.process(message(QUESTION, message_id="m1")).decision == "answer_held"
+        h.pipeline.process(message(QUESTION, message_id="m2"))
+        assert [r.kind for r in h.sink.held] == ["grounded_answer"]
+        assert [r.text for r in h.sink.sent] == [HOLDING]
+
     def test_off_mode_hands_off_an_answerable_message_and_delivers_nothing(self) -> None:
         h = harness(mode="off")
         record = h.pipeline.process(message(QUESTION))

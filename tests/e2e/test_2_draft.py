@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from inbox_core.chatwoot.tab_auth import TabSigner
-from tests.e2e.stack import CHATWOOT, SERVICE, Agent, Visitor, quiet_for, tab, until
+from tests.e2e.stack import CHATWOOT, SERVICE, Agent, Visitor, audit_for, quiet_for, tab, until
 
 MODE = "draft"
 pytestmark = pytest.mark.usefixtures("mode")
@@ -75,6 +75,23 @@ def test_a_draft_is_held_and_nothing_reaches_the_visitor(
     found = admin.conversation(person.conversation_id or 0)
     assert found["status"] == "open"
     assert "draft-pending" in found["labels"]
+
+
+def test_a_hand_off_tells_the_visitor_at_once_in_draft_mode(
+    visitor: Callable[[], Visitor], admin: Agent
+) -> None:
+    # The holding message is the client's fixed text: draft mode holds answers, not it.
+    person = visitor()
+    person.say("The drill I borrowed stopped working and burned my hand")
+    (holding,) = until(person.replies, timeout=30)
+    assert "A volunteer will read your message" in holding
+    (record,) = until(lambda: audit_for(person.conversation_id or 0))
+    assert (record["decision"], record["delivery"], record["mode"]) == (
+        "handed_off",
+        "sent",
+        "draft",
+    )
+    assert admin.conversation(person.conversation_id or 0)["status"] == "open"
 
 
 def test_a_draft_sent_as_written_reaches_the_widget(

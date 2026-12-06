@@ -272,6 +272,21 @@ class ChatwootApi:
             ),
         )
 
+    def resolve_conversation(self, conversation_id: int) -> None:
+        """Set the conversation to ``resolved``: nobody needs to reply.
+
+        A visitor writing again sets it back to ``pending``, the bot's queue.
+        """
+        self._check(
+            "resolve",
+            lambda: toggle_status_of_a_conversation.sync_detailed(
+                self.account_id,
+                conversation_id,
+                client=self._client,
+                body=ToggleStatusOfAConversationBody(status="resolved"),
+            ),
+        )
+
     def assign(self, conversation_id: int, user_id: int) -> None:
         """Assign the conversation to an agent."""
         self._check(

@@ -30,7 +30,7 @@ from types import MappingProxyType
 from typing import Literal, Protocol, runtime_checkable
 
 from inbox_core.config import ClientConfig, ConfigError
-from inbox_core.knowledge import Passage, Retriever
+from inbox_core.knowledge import Passage, Retriever, is_about_organisation
 from inbox_core.knowledge.gate import unlisted_contacts
 from inbox_core.messages import IncomingMessage
 from inbox_core.prompts import REFUSAL_SENTINEL, render_answer_instructions
@@ -262,6 +262,11 @@ class ExtractiveGenerator:
 class GroundedAnswer:
     """Answers from the client's knowledge, and says which entries it used.
 
+    A message that only asks what the organisation is ("What is <name>?",
+    see :func:`inbox_core.knowledge.is_about_organisation`) is searched for
+    with the organisation's name and summary from the client's configuration
+    instead of its own words, which every entry shares.
+
     Refuses (hands off) when no passage scores at least ``min_score``, when
     the generator returns the refusal sentinel or nothing, and when retrieval
     or generation fails, and when the answer holds an email address or phone
@@ -295,6 +300,12 @@ class GroundedAnswer:
         """A grounded reply with its sources, or a hand-off saying why not."""
         message = request.message
         query = f"{message.subject}\n{message.text}".strip()
+        organisation = request.config.organisation
+        if is_about_organisation(query, organisation.name):
+            # Asked only what the organisation is: its name is in every entry
+            # and matches none well, so search with what the client says the
+            # organisation is. The generator still gets the visitor's question.
+            query = f"{organisation.name}\n{organisation.summary}"
         try:
             found: Sequence[Passage] = self._retriever.search(query, limit=self._limit)
         except Exception as exc:

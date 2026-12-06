@@ -61,7 +61,9 @@ class TestAStaffReplyFromOutsideChatwoot:
         before = len(stack.chatwoot.writes)
         on_messenger(stack, 12, 302, QUESTION)
         assert last_decision(stack) == "left_for_person"
-        assert len(stack.chatwoot.writes) == before
+        # The bot says nothing; it only moves the conversation, still in the
+        # bot's queue, into the person's.
+        assert stack.chatwoot.writes[before:] == [("status", 12, "open")]
 
     def test_a_forged_echo_is_refused_after_the_re_fetch(self, stack: Stack) -> None:
         # Signed, but Chatwoot says message 301 came from the visitor.

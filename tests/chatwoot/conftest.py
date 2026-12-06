@@ -132,6 +132,23 @@ def message_payload(
     return payload
 
 
+def resolved_payload(conversation_id: int, *, account: int = ACCOUNT) -> dict[str, Any]:
+    """``conversation_resolved``, as ``AgentBotListener`` sends it.
+
+    The body is ``Conversation#webhook_data``: the conversation itself, whose
+    ``id`` is the display id, with the account beside it.
+    """
+    return {
+        "event": "conversation_resolved",
+        "id": conversation_id,
+        "inbox_id": 1,
+        "status": "resolved",
+        "account": {"id": account, "name": "Example"},
+        "messages": [],
+        "meta": {"sender": {"id": 50, "name": "Visitor"}},
+    }
+
+
 def echo_payload(conversation_id: int, message_id: int, text: str = "x") -> dict[str, Any]:
     """A reply staff typed in Meta Business Suite or the Facebook app, as Chatwoot sends it.
 

@@ -84,7 +84,11 @@ Do not put a proxy in front of it that can answer 500 or 429 on its behalf.
   One with attachments and no text (a photo, voice note or sticker) is handed to a person with the holding message rather than dropped as empty; the core reads only how many attachments there were, never a file.
 - An outgoing, non-private message from a user (a person in the dashboard) is "a person replied": `Pipeline.person_replied`, after which the bot stays silent in that conversation until resumed.
   So is a reply staff typed outside Chatwoot, in Meta Business Suite or the Facebook app, which Chatwoot records from Meta's echo as an outgoing message with no sender and `content_attributes.external_echo` ([messenger.md](messenger.md#what-inbox-core-does-on-messenger)).
-- Everything else is ignored and counted: the bot's own messages, private notes, activity and template messages, other outgoing messages with no sender (automations), `message_updated`, status changes and `webwidget_triggered`.
+- A resolved conversation (`conversation_resolved`: an agent, an automation, or the visitor pressing "End conversation" in the widget) is finished: once Chatwoot confirms it is still resolved, the bot takes the visitor's next message there again, as Chatwoot itself expects when it puts that message in the bot's queue (`pending`).
+- Everything else is ignored and counted: the bot's own messages, private notes, activity and template messages, other outgoing messages with no sender (automations), `message_updated`, other status changes and `webwidget_triggered`.
+
+The widget shows the visitor "Agent is typing" while a conversation is `pending` and the visitor wrote last.
+So when the bot will not reply to a message in a `pending` conversation, it moves the conversation out of the bot's queue: a message left for a person (who replied or was handed it) opens the conversation in agents' queues, and an automated or dropped message, which needs no reply, resolves it.
 
 Every conversation the service processes gets the label `inbox-core`.
 An answer the bot sends is the answer alone: the visitor never sees a source id or title.
@@ -187,7 +191,7 @@ What remains: anyone holding an agent's Chatwoot access token can sign in as tha
 
 ## When the service is down
 
-If the service cannot finish a message (the store, a model or Chatwoot's API failing), it retries with back-off, then sends the client's holding text through the core's delivery rules (once per conversation per process) and opens the conversation with a note and the label `inbox-core-unavailable`.
+If the service cannot finish a message (the store, a model or Chatwoot's API failing), it retries with back-off, then sends the client's holding text through the core's delivery rules, which send it in `draft` mode too (once per conversation per process, or again after the conversation is resolved) and opens the conversation with a note and the label `inbox-core-unavailable`.
 
 If the whole service is down, Chatwoot opens the conversation itself ("marked open by system due to an error with the agent bot") and tells the visitor nothing.
 The seed adds an automation rule for that: on `conversation_opened`, if the conversation has no labels, send a holding message and add `inbox-core-unavailable`.

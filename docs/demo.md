@@ -392,10 +392,11 @@ DEMO_PROJECT=my-client ./deploy/demo/demo.sh smoke
 The copies are readable by the service's own user, which a synced knowledge file (written readable by its owner alone) is not, inside a directory only you can open.
 The seed takes Chatwoot's names from the configuration (the inbox and the widget's title are the organisation's name, the bot is "<name> assistant", a label for each category) and its English holding message as the text Chatwoot sends when the service is down; it sets no business hours, so there is no out-of-office message.
 The visitor's page shows the organisation's name and summary.
-The configuration's own delivery mode applies: in `draft` mode every reply, an answer or the holding message of a hand-off, is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing until you do.
+The configuration's own delivery mode applies: in `draft` mode every answer is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing of it until you do.
+The holding message of a hand-off is the configuration's own fixed text, so it is sent to the visitor at once in `draft` mode too.
 
 `smoke` follows the client the bundle was brought up with.
-For another client it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode nothing is sent, not even the holding message, until you send it.
+For another client it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode an answer is not sent until you send it, while the holding message is.
 The shop's own checks, its opening-hours answer and its `QCW-` source ids, are left out.
 
 Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed into the shop's Chatwoot account.

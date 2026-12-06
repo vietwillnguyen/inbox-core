@@ -111,6 +111,18 @@ class TestChooseRoute:
             "the handler asked for approval",
         )
 
+    @pytest.mark.parametrize("mode", [DeliveryMode.DRAFT, DeliveryMode.AUTO])
+    def test_the_clients_fixed_text_is_sent_in_any_language(self, mode: DeliveryMode) -> None:
+        # A holding message is the client's own words, not the model's: neither
+        # draft mode nor the language sign-off holds it.
+        assert choose_route(mode, "es", self.AUTO, fixed_text=True) == (Route.SEND, "")
+
+    def test_off_routes_fixed_text_nowhere_too(self) -> None:
+        assert choose_route(DeliveryMode.OFF, "en", self.AUTO, fixed_text=True) == (
+            Route.NONE,
+            "delivery is off",
+        )
+
     def test_the_approval_reason_can_be_named(self) -> None:
         assert choose_route(
             DeliveryMode.AUTO,
@@ -158,6 +170,20 @@ class TestDelivery:
         assert sink.sent == []
         assert caps.recorded == []
 
+    def test_draft_sends_the_clients_fixed_text_within_the_caps(self) -> None:
+        caps = FixedCaps()
+        delivery, sink = self.build(DeliveryMode.DRAFT, caps)
+        result = delivery.deliver(reply("es"), sender_key="k", fixed_text=True)
+        assert result == DeliveryResult(Route.SEND, "sent", "out-1", "")
+        assert sink.held == []
+        assert caps.recorded == [("k", "t-1")]
+
+    def test_a_reached_cap_holds_fixed_text_too(self) -> None:
+        delivery, sink = self.build(DeliveryMode.DRAFT, FixedCaps(allowed=False))
+        result = delivery.deliver(reply(), sender_key="k", fixed_text=True)
+        assert (result.action, result.held_because) == ("held", "daily cap reached")
+        assert sink.sent == []
+
     def test_a_failed_send_is_not_recorded_as_sent(self) -> None:
         class Failing(RecordingSink):
             def send_to_public(self, reply: OutboundReply) -> str | None:
@@ -184,22 +210,29 @@ class TestTheOnlyPathToThePublic:
     """Exactly one code path in the package can send to the public."""
 
     def test_every_combination_sends_only_when_every_gate_allows(self) -> None:
-        for mode, language, approval, allowed in itertools.product(
-            DeliveryMode, ("en", "es", "other"), (False, True), (False, True)
+        for mode, language, approval, allowed, fixed in itertools.product(
+            DeliveryMode, ("en", "es", "other"), (False, True), (False, True), (False, True)
         ):
             sink = RecordingSink()
             delivery = Delivery(
                 sink, mode=mode, auto_languages=frozenset({"en"}), caps=FixedCaps(allowed)
             )
-            delivery.deliver(reply(language), sender_key="k", requires_approval=approval)
-            should_send = (
-                mode is DeliveryMode.AUTO and language == "en" and not approval and allowed
+            delivery.deliver(
+                reply(language), sender_key="k", requires_approval=approval, fixed_text=fixed
             )
-            assert bool(sink.sent) is should_send, (mode, language, approval, allowed)
+            case = (mode, language, approval, allowed, fixed)
+            if fixed:
+                # The client's own fixed text: only off and the caps stop it.
+                should_send = mode is not DeliveryMode.OFF and allowed
+            else:
+                should_send = (
+                    mode is DeliveryMode.AUTO and language == "en" and not approval and allowed
+                )
+            assert bool(sink.sent) is should_send, case
             if mode is DeliveryMode.OFF:
                 assert sink.held == [], "off must not even draft"
-            if mode is DeliveryMode.DRAFT:
-                assert sink.sent == [], "draft must never send"
+            if mode is DeliveryMode.DRAFT and not fixed:
+                assert sink.sent == [], "draft must never send what the model wrote"
 
     def test_the_sink_protocol_has_exactly_one_send_shaped_method(self) -> None:
         names = {name for name, _ in inspect.getmembers(ReplySink) if not name.startswith("_")}

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from inbox_core.crypto import FieldCipher
-from inbox_core.delivery import DeliveryMode, ReleaseRefusedError
+from inbox_core.delivery import CapDecision, DeliveryMode, ReleaseRefusedError
 from inbox_core.review import (
     DraftContentUnavailableError,
     DraftNotFoundError,
@@ -88,11 +88,20 @@ class TestPending:
     def test_a_held_holding_message_is_reviewable_too(
         self, store_kind: str, tmp_path: Path
     ) -> None:
+        # A holding message is sent even in draft mode; a send cap still holds it.
+        class Full:
+            def allows(self, sender_key: str, thread_key: str) -> CapDecision:
+                return CapDecision.refuse("daily", "30 of 30 sent today")
+
+            def record_send(self, sender_key: str, thread_key: str) -> None:
+                raise AssertionError("nothing was sent")
+
         clock = Clock()
         h = harness(
             mode="draft",
             store=make_store(store_kind, tmp_path, clock),
             classifier=FakeClassifier(default=signals("refund")),
+            caps=Full(),
         )
         assert h.pipeline.process(message("money back")).decision == "handed_off"
         (draft,) = h.pipeline.drafts.pending(1)
