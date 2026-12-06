@@ -567,6 +567,8 @@ A golden set is a TOML or YAML list of cases validated against the client's conf
 Every `auto_answer` case needs `must_mention` facts, or the judge has nothing to check.
 
 The runners take their model-backed parts as arguments, so they are tested in CI with fakes; `python -m inbox_core.evals` builds the real LiteLLM ones on demand, and its tests inject a fake completion so the whole command runs offline.
+The runners also take an optional per-case callback; the command uses it for `--records`, a JSON Lines file with each case's text, prediction or answer, retrieved entries, the judge's reason, latency and tokens.
+The summaries stay numbers and ids only, and the records, which hold message text and answers, are written only when asked for.
 
 ## The Chatwoot connection
 

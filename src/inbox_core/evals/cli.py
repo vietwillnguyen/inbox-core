@@ -9,8 +9,11 @@ These spend real API calls (LiteLLM reads provider keys such as
     python -m inbox_core.evals calibrate --config client.toml --golden golden.toml \\
         --answers answers.json
 
-Files written hold numbers, category names, case ids and error reasons; the
-reasons never carry message text or API keys. A rate with nothing to measure
+Summaries written hold numbers, category names, case ids and error reasons; the
+reasons never carry message text or API keys. ``triage`` and ``groundedness``
+also take ``--records cases.jsonl``: one JSON line per case, with its text, the
+prediction or answer, and the judge's reason (see
+:mod:`inbox_core.evals.records`). A rate with nothing to measure
 prints as "n/a" and is null in the JSON, never 100 percent.
 ``triage`` exits 1 when the executive recall gate fails or any case could not
 be classified, ``groundedness`` when correctness is below 90 percent, and
@@ -36,11 +39,20 @@ from inbox_core.adapters.litellm import (
     load_completion,
 )
 from inbox_core.config import load_config
-from inbox_core.evals.golden import answerable_cases, load_golden_set
+from inbox_core.evals.golden import GoldenCase, answerable_cases, load_golden_set
 from inbox_core.evals.judge import LiteLLMJudge
 from inbox_core.evals.metrics import format_table, percentage, summarize_errors
 from inbox_core.evals.ratelimit import OutOfCredits, RateLimitRetry
+from inbox_core.evals.records import (
+    RecordingRetriever,
+    UsageMeter,
+    groundedness_record,
+    run_header,
+    triage_record,
+    write_records,
+)
 from inbox_core.evals.runners import (
+    GroundednessCase,
     classify_once,
     evaluate_groundedness,
     evaluate_triage,
@@ -51,7 +63,7 @@ from inbox_core.evals.runners import (
 )
 from inbox_core.handlers import GroundedAnswer
 from inbox_core.knowledge import InMemoryRetriever, load_markdown_knowledge
-from inbox_core.triage import RetryingClassifier
+from inbox_core.triage import RetryingClassifier, TriageSignals
 
 __all__ = ["main"]
 
@@ -73,12 +85,22 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--out", type=Path, default=None, help="write a JSON summary here")
         command.add_argument("--require-every-language", action="store_true")
 
+    def records(command: argparse.ArgumentParser) -> None:
+        command.add_argument(
+            "--records",
+            type=Path,
+            default=None,
+            help="write one JSON line per case here (holds case text and answers)",
+        )
+
     triage = commands.add_parser("triage", help="may this classifier decide?")
     common(triage)
+    records(triage)
     triage.add_argument("--attempts", type=int, default=3)
 
     grounded = commands.add_parser("groundedness", help="are the answers grounded?")
     common(grounded)
+    records(grounded)
     grounded.add_argument("--knowledge", required=True, type=Path)
     grounded.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
     grounded.add_argument(
@@ -149,8 +171,10 @@ def _main(
     except ImportError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    # Inside the retry, so a retried call's tokens are counted too.
+    meter = UsageMeter(raw)
     # A free-tier key runs out within one eval: wait out a 429 rather than score it.
-    call = RateLimitRetry(raw, sleep=sleep)
+    call = RateLimitRetry(meter, sleep=sleep)
     config = load_config(args.config)
     cases = load_golden_set(args.golden, config, require_every_language=args.require_every_language)
     meta = {
@@ -168,7 +192,14 @@ def _main(
             attempts=args.attempts,
             sleep=sleep,
         )
-        metrics = evaluate_triage(classifier, cases, config.triage)
+        triage_records: list[dict[str, object]] = []
+        header = run_header("triage", {**meta, "cases": len(cases)})
+
+        def keep_triage(case: GoldenCase, signals: TriageSignals | None, error: str | None) -> None:
+            triage_records.append(triage_record(case, signals, error, config.triage, meter.take()))
+
+        meter.take()
+        metrics = evaluate_triage(classifier, cases, config.triage, keep_triage)
         summary = triage_summary(
             metrics,
             classifier=classifier.name,
@@ -187,6 +218,8 @@ def _main(
         say(f"errors            {len(metrics.errors)}")
         _report_errors(say, metrics.errors, len(cases))
         _write(args.out, {**meta, **summary})
+        if args.records is not None:
+            write_records(args.records, header, triage_records)
         return 0 if metrics.passes_executive_gate() else 1
 
     if args.command == "groundedness":
@@ -197,16 +230,37 @@ def _main(
             min_score, chosen_by = config.knowledge.min_score, "knowledge.min_score"
         else:
             min_score, chosen_by = DEFAULT_MIN_SCORE, "the default"
+        retriever = RecordingRetriever(InMemoryRetriever(entries))
         handler = GroundedAnswer(
-            InMemoryRetriever(entries),
+            retriever,
             LiteLLMGenerator(model=args.model, completion=call, api_base=args.api_base),
             min_score=min_score,
         )
         judge = LiteLLMJudge(
             config, model=args.judge_model, completion=call, api_base=args.api_base
         )
+        answer_records: list[dict[str, object]] = []
+        header = run_header(
+            "groundedness",
+            {
+                **meta,
+                "judge_model": args.judge_model,
+                "min_score": min_score,
+                "knowledge": args.knowledge.name,
+                "knowledge_entries": len(entries),
+                "cases": len(answerable_cases(cases)),
+            },
+        )
+
+        def keep_answer(outcome: GroundednessCase) -> None:
+            answer_records.append(
+                groundedness_record(outcome, retriever.last, min_score, meter.take())
+            )
+            retriever.last = ()
+
+        meter.take()
         grounded = evaluate_groundedness(
-            handler, judge, cases, config, {entry.id: entry for entry in entries}
+            handler, judge, cases, config, {entry.id: entry for entry in entries}, keep_answer
         )
         summary = groundedness_summary(
             grounded,
@@ -229,6 +283,8 @@ def _main(
             args.answers_out,
             {"answers": [{"id": i, "similarity": s, "passed": p} for i, s, p in grounded.answers]},
         )
+        if args.records is not None:
+            write_records(args.records, header, answer_records)
         return 0 if grounded.passes_gate() else 1
 
     plain = LiteLLMClassifier(config, model=args.model, completion=call, api_base=args.api_base)
