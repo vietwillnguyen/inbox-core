@@ -84,6 +84,9 @@ def page(data: dict[str, Any], template: str, chat_origin: str, website_token: s
     """The visitor's page, with the organisation's name and summary escaped."""
     organisation = data["organisation"]
     summary = str(organisation.get("summary", "")).strip()
+    # The configuration's summary completes "<name> is ...": shown as a sentence.
+    if summary and summary[-1] not in ".!?":
+        summary += "."
     values = {
         "ORG_NAME": str(organisation["name"]).strip(),
         "SUMMARY": summary[:1].upper() + summary[1:],

@@ -99,7 +99,7 @@ def test_the_page_escapes_the_clients_text_and_keeps_the_banner_smoke_looks_for(
         client_info.load(client / "client.toml"), template, "http://chat.x:1", "tok{{ORG_NAME}}"
     )
     assert "<h1>Rosa&#x27;s &lt;Club&gt; &amp; Co</h1>" in page
-    assert "<p>A made-up club that meets on Tuesdays</p>" in page
+    assert "<p>A made-up club that meets on Tuesdays.</p>" in page
     assert 'var BASE_URL = "http://chat.x:1";' in page
     # Filled in one pass: a value that looks like a placeholder stays as it is.
     assert 'websiteToken: "tok{{ORG_NAME}}"' in page

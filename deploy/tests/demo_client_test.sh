@@ -70,7 +70,7 @@ refuses "a client.toml without the organisation's name" "has no [organisation] n
   DEMO_CLIENT_DIR=no-name
 refuses "DEMO_KNOWLEDGE without DEMO_CLIENT_DIR" "DEMO_KNOWLEDGE needs DEMO_CLIENT_DIR" \
   DEMO_KNOWLEDGE=elsewhere/built.md
-refuses "a path compose's env file would misread" "must be paths of letters" \
-  DEMO_CLIENT_DIR="other dir"
+mkdir -p "$work/with space" && cp "$work/other/"* "$work/with space/"
+says "a path with a space in it" "client: $work/with space/client.toml" DEMO_CLIENT_DIR="with space"
 
 echo "all ${passed} checks passed"

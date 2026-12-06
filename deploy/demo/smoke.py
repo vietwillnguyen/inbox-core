@@ -11,9 +11,9 @@ Exit code 0 means every check passed. It prints no message text but its own.
 
 With --other-client (demo.sh passes it when the bundle runs another client's
 configuration, DEMO_CLIENT_DIR) the shop's own question and source ids mean
-nothing, so it asks a general question and checks what the service's audit
-record says it did with it: an answer or the holding message reached the
-visitor, or a draft is held for a person and nothing did.
+nothing, so it asks a general question and checks that the visitor got a reply
+exactly when the service's audit record says one was sent (an answer or the
+holding message); one held for a person, as in draft mode, reaches nobody yet.
 """
 
 from __future__ import annotations
@@ -32,8 +32,6 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 QUESTION = "What are your opening hours?"
 OTHER_QUESTION = "What does your organisation do?"
-# What reaches the visitor for each decision; a held draft reaches nobody yet.
-VISITOR_GETS_A_REPLY = {"answered": True, "handed_off": True, "answer_held": False}
 
 
 _getaddrinfo = socket.getaddrinfo
@@ -190,13 +188,16 @@ def other_client_checks(args: argparse.Namespace) -> list[bool]:
     record = records[-1]
     decision = str(record.get("decision", ""))
     sources = [str(source) for source in record.get("sources") or []]
-    print(f"     decided: {decision}, category {record.get('category')}, sources {len(sources)}")
+    delivery = str(record.get("delivery", ""))
+    print(
+        f"     decided: {decision}, category {record.get('category')}, "
+        f"delivery {delivery or 'none'}, sources {len(sources)}"
+    )
     replies = visitor.replies()
-    expected = VISITOR_GETS_A_REPLY.get(decision)
     results.append(
         check(
-            "the visitor got what the decision says (a reply, or none while a draft is held)",
-            expected is not None and bool(replies) == expected,
+            "the visitor got a reply exactly when one was sent (none while held for a person)",
+            bool(replies) == (delivery == "sent"),
         )
     )
     results.append(

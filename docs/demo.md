@@ -387,13 +387,14 @@ DEMO_PROJECT=my-client ./deploy/demo/demo.sh smoke
 ```
 
 `up` checks first that both files are there and that `client.toml` names the organisation and its categories, and stops with the reason if not; the service checks the rest of the configuration as it starts.
-Each file is mounted into the service read-only on its own, so nothing else in that directory reaches it.
+`up` copies the two files into `deploy/demo/.local/client/` and the service reads those copies, each mounted read-only on its own, so nothing else in that directory reaches it; after rebuilding the knowledge file, run `up` again.
+The copies are readable by the service's own user, which a synced knowledge file (written readable by its owner alone) is not, inside a directory only you can open.
 The seed takes Chatwoot's names from the configuration (the inbox and the widget's title are the organisation's name, the bot is "<name> assistant", a label for each category) and its English holding message as the text Chatwoot sends when the service is down; it sets no business hours, so there is no out-of-office message.
 The visitor's page shows the organisation's name and summary.
-The configuration's own delivery mode applies: in `draft` mode an answer is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing until you do.
+The configuration's own delivery mode applies: in `draft` mode every reply, an answer or the holding message of a hand-off, is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing until you do.
 
 `smoke` follows the client the bundle was brought up with.
-For another client it asks "What does your organisation do?", prints what the service's audit record says it decided (the decision, the category and how many sources), and checks that the visitor got what that decision means: an answer or the holding message, or nothing while a draft is held.
+For another client it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode nothing is sent, not even the holding message, until you send it.
 The shop's own checks, its opening-hours answer and its `QCW-` source ids, are left out.
 
 Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed into the shop's Chatwoot account.
@@ -411,6 +412,7 @@ DEMO_PROJECT=inboxcore-demo2 ./deploy/demo/demo.sh up    # or: a separate copy; 
 ```
 
 A second copy running at the same time also needs its own port: set `DEMO_HTTP_BIND` and `DEMO_HTTPS_BIND` (defaults `127.0.0.1:3930` and `127.0.0.1:3931`).
+Each project builds its own service image, `inboxcore/inbox-core:<project>` (`inboxcore/inbox-core:demo` for `inboxcore-demo`), so bringing up one copy never changes the image another project's containers are recreated from.
 When you are done, `./deploy/demo/demo.sh destroy` and delete `deploy/demo/.local/`.
 
 ### The end-to-end suite

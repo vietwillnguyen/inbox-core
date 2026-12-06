@@ -97,19 +97,13 @@ load_settings() {
     *) die "DEMO_MODEL must be stand-in, gemini or openrouter" ;;
   esac
   # Another client's configuration and knowledge, instead of the bundled shop's.
-  # Each file is mounted on its own, read-only, so nothing else in its
-  # directory reaches the service. The stand-in's rules stay the shop's.
+  # The stand-in's rules stay the shop's.
   CLIENT_TOML="" CLIENT_KNOWLEDGE=""
   if [ -n "${DEMO_CLIENT_DIR:-}" ]; then
     local dir
     dir=$(absolute "${DEMO_CLIENT_DIR%/}")
     CLIENT_TOML="${dir}/client.toml"
     CLIENT_KNOWLEDGE=$(absolute "${DEMO_KNOWLEDGE:-${dir}/knowledge.md}")
-    local path
-    for path in "$CLIENT_TOML" "$CLIENT_KNOWLEDGE"; do
-      # Written to compose's env file unquoted, so nothing it would read as syntax.
-      case "$path" in *[!A-Za-z0-9._/@+,:=~-]*) die "DEMO_CLIENT_DIR and DEMO_KNOWLEDGE must be paths of letters, digits and ._/@+,:=~- only, not ${path}" ;; esac
-    done
   elif [ -n "${DEMO_KNOWLEDGE:-}" ]; then
     die "DEMO_KNOWLEDGE needs DEMO_CLIENT_DIR: the bundled shop uses its own knowledge.md"
   fi
@@ -170,8 +164,9 @@ PAGE_ORIGIN=${PAGE_ORIGIN}
 CHAT_ORIGIN=${CHAT_ORIGIN}
 BOT_ORIGIN=${BOT_ORIGIN}
 DEMO_PROJECT=${PROJECT}
-DEMO_CLIENT_TOML_PATH=${CLIENT_TOML}
-DEMO_KNOWLEDGE_PATH=${CLIENT_KNOWLEDGE}
+DEMO_IMAGE_TAG=$([ "$PROJECT" = inboxcore-demo ] && echo demo || echo "$PROJECT")
+DEMO_CLIENT_TOML_PATH=${CLIENT_TOML:+./.local/client/client.toml}
+DEMO_KNOWLEDGE_PATH=${CLIENT_TOML:+./.local/client/knowledge.md}
 ENV
   # Written in every mode, empty without the tunnel, so the file compose reads exists.
   printf 'TUNNEL_TOKEN=%s\n' "${DEMO_TUNNEL_TOKEN:-}" > .local/tunnel.env
@@ -196,6 +191,19 @@ check_client() {
   [ -f "$CLIENT_TOML" ] || die "DEMO_CLIENT_DIR: no client.toml in $(dirname "$CLIENT_TOML")"
   local out
   out=$(python3 client_info.py check "$CLIENT_TOML" "$CLIENT_KNOWLEDGE" 2>&1) || die "DEMO_CLIENT_DIR: ${out}"
+}
+
+# The service reads copies taken now, so a knowledge file rebuilt later takes
+# effect at the next up. Its user (uid 10001) is not the files' owner, and the
+# knowledge sync writes its file readable by the owner alone: the copies are
+# readable by all, in a directory only this user can open. Each is mounted on
+# its own, read-only, so nothing else in the client's directory reaches it.
+copy_client() {
+  rm -rf .local/client
+  [ -n "$CLIENT_TOML" ] || return 0
+  (umask 077 && mkdir -p .local/client)
+  install -m 644 "$CLIENT_TOML" .local/client/client.toml
+  install -m 644 "$CLIENT_KNOWLEDGE" .local/client/knowledge.md
 }
 
 write_secrets() {
@@ -384,6 +392,7 @@ case "${1:-help}" in
       echo "demo.sh: the stand-in model's rules are the bundled shop's, so with another client it hands every message to a person; set DEMO_MODEL to openrouter or gemini" >&2
     fi
     write_bundle_env
+    copy_client
     write_secrets
     "${COMPOSE[@]}" up -d postgres redis
     check_database
