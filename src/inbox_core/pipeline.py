@@ -923,6 +923,11 @@ class Pipeline:
             logger.error("audit sink failed for %s: %s", message_id, type(exc).__name__)
         return record
 
+    def is_paused(self, channel: str, thread_key: str) -> bool:
+        """Whether a person owns this conversation, after a hand-off or a reply."""
+        found = self._store.find_conversation(channel, thread_key)
+        return found is not None and found.status != "bot"
+
     def resume(self, channel: str, thread_key: str) -> bool:
         """Give a conversation back to the bot. A person's decision; False if it is unknown.
 

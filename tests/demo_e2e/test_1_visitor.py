@@ -124,6 +124,25 @@ def test_a_visitor_who_ends_the_chat_and_writes_again_is_answered(
     assert decisions == ["handed_off", "left_for_person", "answered"]
 
 
+def test_a_visitor_who_ends_the_chat_and_writes_at_once_is_answered(
+    visitor: Callable[[], Visitor], owner: Owner
+) -> None:
+    # The resolution and the new message are separate webhooks handled on
+    # their own threads; whichever comes first, the visitor is answered.
+    person = visitor()
+    person.say("Can I book my bike in for a service next Thursday morning?")
+    (holding,) = until(person.replies)
+    assert HOLDING in holding
+    until(lambda: owner.conversation(person.conversation_id or 0)["status"] == "open" or None)
+    person.end_conversation()
+    person.say("What are your opening hours?")
+    answer = until(lambda: person.replies()[1:] or None)[-1]
+    assert "Tuesday to Friday from 8am to 6pm" in answer
+    decisions = [r["decision"] for r in audit_for(person.conversation_id or 0)]
+    assert decisions == ["handed_off", "answered"]
+    assert not typing_indicator_shown(owner, person)
+
+
 def test_a_message_left_for_a_person_does_not_leave_the_visitor_watching_dots(
     visitor: Callable[[], Visitor], owner: Owner
 ) -> None:

@@ -228,6 +228,60 @@ class TestAResolvedConversation:
         self.visitor_writes_again(stack, 12, 302)
         assert last_decision(stack) == "answered"
 
+    def test_a_message_handled_before_the_resolution_is_answered(self, stack: Stack) -> None:
+        # Chatwoot sends both webhooks; each is handled on its own thread, so
+        # the visitor's message may be processed before the resolution.
+        stack.visitor_says(12, 300, DAMAGE)
+        assert last_decision(stack) == "handed_off"
+        stack.chatwoot.conversations[12]["status"] = "resolved"
+        self.visitor_writes_again(stack, 12, 301)
+        assert last_decision(stack) == "answered"
+        (_holding, answer) = stack.chatwoot.public_messages(12)
+        assert answer.startswith("The library is open on Wednesdays")
+        stack.webhook(resolved_payload(12))
+        assert metrics(stack)["processed"] == {"handed_off": 1, "answered": 1, "resumed": 1}
+        stack.visitor_says(12, 302, QUESTION)
+        assert last_decision(stack) == "answered"
+
+    def test_a_message_handled_before_the_resolution_of_a_persons_reply_is_answered(
+        self, stack: Stack
+    ) -> None:
+        stack.visitor_says(12, 300, QUESTION)
+        stack.chatwoot.message(301, 12, "Sorry to hear that", message_type=1, sender_type="User")
+        stack.webhook(message_payload(12, 301, "x", message_type="outgoing", sender_type="user"))
+        assert last_decision(stack) == "person_replied"
+        self.visitor_writes_again(stack, 12, 302)
+        assert last_decision(stack) == "answered"
+
+    def test_a_person_marking_it_pending_gives_it_back_to_the_bot(self, stack: Stack) -> None:
+        stack.visitor_says(12, 300, DAMAGE)
+        stack.chatwoot.conversations[12]["status"] = "pending"
+        stack.visitor_says(12, 301, QUESTION)
+        assert last_decision(stack) == "answered"
+
+    def test_pending_read_before_the_pause_does_not_resume(self, stack: Stack) -> None:
+        # The first read raced the hand-off of an earlier message: it saw
+        # pending, the hand-off then opened the conversation and paused it.
+        # The read made after the store says paused is the one believed.
+        stack.visitor_says(12, 300, DAMAGE)
+        api = stack.parts.api
+        real = api.get_conversation
+        reads = 0
+
+        def racing(conversation_id: int) -> object:
+            nonlocal reads
+            reads += 1
+            facts = real(conversation_id)
+            stack.chatwoot.conversations[12]["status"] = "open"
+            return facts
+
+        stack.chatwoot.conversations[12]["status"] = "pending"
+        api.get_conversation = racing  # type: ignore[method-assign,assignment]
+        stack.visitor_says(12, 301, QUESTION)
+        assert reads == 2
+        assert last_decision(stack) == "left_for_person"
+        assert len(stack.chatwoot.public_messages(12)) == 1, "only the holding message"
+
     def test_a_conversation_reopened_before_the_event_is_handled_stays_with_the_person(
         self, stack: Stack
     ) -> None:
@@ -280,15 +334,27 @@ class TestNoVisitorIsLeftWaiting:
     visitor a typing indicator (``ConversationWrap.vue``, ``showStatusIndicator``).
     When the bot will not reply, it must not stay ``pending``."""
 
-    def test_a_message_left_for_a_person_in_the_bots_queue_is_opened(self, stack: Stack) -> None:
+    def test_a_persons_reply_in_the_bots_queue_opens_it(self, stack: Stack) -> None:
         # Answered, so still pending; then a person replied without opening it.
         stack.visitor_says(12, 300, QUESTION)
         stack.chatwoot.message(301, 12, "Hello from a person", message_type=1, sender_type="User")
         stack.webhook(message_payload(12, 301, "x", message_type="outgoing", sender_type="user"))
-        assert stack.chatwoot.conversations[12]["status"] == "pending"
+        assert last_decision(stack) == "person_replied"
+        assert statuses(stack, 12) == ["open"]
         stack.visitor_says(12, 302, QUESTION)
         assert last_decision(stack) == "left_for_person"
-        assert stack.chatwoot.conversations[12]["status"] == "open"
+        assert len(stack.chatwoot.public_messages(12)) == 1, "the bot still says nothing"
+
+    def test_a_message_left_for_a_person_in_the_bots_queue_is_opened(self, stack: Stack) -> None:
+        # Paused by a reply whose opening failed, so the conversation is still pending.
+        stack.visitor_says(12, 300, QUESTION)
+        stack.chatwoot.failures["/toggle_status"] = 1
+        stack.chatwoot.message(301, 12, "Hello from a person", message_type=1, sender_type="User")
+        stack.webhook(message_payload(12, 301, "x", message_type="outgoing", sender_type="user"))
+        assert last_decision(stack) == "person_replied"
+        stack.chatwoot.conversations[12]["status"] = "open"
+        stack.visitor_says(12, 302, QUESTION)
+        assert last_decision(stack) == "left_for_person"
         assert len(stack.chatwoot.public_messages(12)) == 1, "the bot still says nothing"
 
     def test_an_open_conversation_left_for_a_person_is_not_touched(self, stack: Stack) -> None:
@@ -298,16 +364,28 @@ class TestNoVisitorIsLeftWaiting:
         assert last_decision(stack) == "left_for_person"
         assert len(stack.chatwoot.writes) == before
 
-    def test_an_automated_message_is_resolved_not_left_pending(self, stack: Stack) -> None:
+    def test_an_automated_message_is_snoozed_never_resolved(self, stack: Stack) -> None:
+        # Resolving would show the visitor a finished conversation and may
+        # send a satisfaction survey; snoozing does neither.
         stack.visitor_says(14, 1, "Automatic reply: I am out of the office")
         assert last_decision(stack) == "skipped"
-        assert statuses(stack, 14) == ["resolved"]
+        assert statuses(stack, 14) == ["snoozed"]
         assert stack.chatwoot.public_messages(14) == []
 
-    def test_a_dropped_message_is_resolved_not_left_pending(self, stack: Stack) -> None:
+    def test_a_dropped_message_is_snoozed_never_resolved(self, stack: Stack) -> None:
         stack.visitor_says(14, 1, "   ")
         assert last_decision(stack) == "dropped"
-        assert statuses(stack, 14) == ["resolved"]
+        assert statuses(stack, 14) == ["snoozed"]
+
+    def test_a_skipped_message_mid_conversation_keeps_it_the_bots(self, stack: Stack) -> None:
+        stack.visitor_says(14, 1, QUESTION)
+        stack.visitor_says(14, 2, "Automatic reply: I am out of the office")
+        assert statuses(stack, 14) == ["snoozed"]
+        # Chatwoot opens a snoozed conversation when the visitor writes again.
+        stack.chatwoot.conversations[14]["status"] = "open"
+        stack.visitor_says(14, 3, QUESTION)
+        assert last_decision(stack) == "answered"
+        assert "resolved" not in statuses(stack, 14)
 
     def test_failing_to_change_the_status_changes_nothing_else(self, stack: Stack) -> None:
         stack.chatwoot.failures["/toggle_status"] = 1

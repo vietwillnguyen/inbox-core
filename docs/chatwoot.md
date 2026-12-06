@@ -83,12 +83,16 @@ Do not put a proxy in front of it that can answer 500 or 429 on its behalf.
 - An incoming, non-private message from a contact goes through `Pipeline.process`.
   One with attachments and no text (a photo, voice note or sticker) is handed to a person with the holding message rather than dropped as empty; the core reads only how many attachments there were, never a file.
 - An outgoing, non-private message from a user (a person in the dashboard) is "a person replied": `Pipeline.person_replied`, after which the bot stays silent in that conversation until resumed.
+  A reply in a `pending` conversation opens it first, since a person now owns it.
   So is a reply staff typed outside Chatwoot, in Meta Business Suite or the Facebook app, which Chatwoot records from Meta's echo as an outgoing message with no sender and `content_attributes.external_echo` ([messenger.md](messenger.md#what-inbox-core-does-on-messenger)).
-- A resolved conversation (`conversation_resolved`: an agent, an automation, or the visitor pressing "End conversation" in the widget) is finished: once Chatwoot confirms it is still resolved, the bot takes the visitor's next message there again, as Chatwoot itself expects when it puts that message in the bot's queue (`pending`).
+- A resolved conversation (`conversation_resolved`: an agent, an automation, or the visitor pressing "End conversation" in the widget) is finished: the bot takes the visitor's next message there again, as Chatwoot itself expects when it puts that message in the bot's queue (`pending`).
+  Chatwoot sends the resolution and the next message as separate webhooks, and either may be handled first, so the service resumes the conversation from whichever comes first: the resolution, while Chatwoot still says `resolved` or `pending`, or a visitor message in a paused conversation that Chatwoot has put back in `pending`.
+  A person marking a paused conversation pending gives it back to the bot the same way.
 - Everything else is ignored and counted: the bot's own messages, private notes, activity and template messages, other outgoing messages with no sender (automations), `message_updated`, other status changes and `webwidget_triggered`.
 
 The widget shows the visitor "Agent is typing" while a conversation is `pending` and the visitor wrote last.
-So when the bot will not reply to a message in a `pending` conversation, it moves the conversation out of the bot's queue: a message left for a person (who replied or was handed it) opens the conversation in agents' queues, and an automated or dropped message, which needs no reply, resolves it.
+So when the bot will not reply to a message in a `pending` conversation, it moves the conversation out of the bot's queue: a message left for a person (who replied or was handed it) opens the conversation in agents' queues, and an automated or dropped message, which needs no reply, snoozes it until the visitor writes again.
+It is never resolved: the widget would show the visitor a finished conversation, and an inbox with a satisfaction survey would send one.
 
 Every conversation the service processes gets the label `inbox-core`.
 An answer the bot sends is the answer alone: the visitor never sees a source id or title.

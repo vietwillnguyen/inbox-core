@@ -15,16 +15,24 @@ included, at ``warn`` (``app/jobs/agent_bots/webhook_job.rb``).
 
 **Never left waiting.** Chatwoot's widget shows the visitor a typing
 indicator while a conversation is ``pending`` (the bot's queue) and the last
-message is the visitor's. A visitor message the bot will not reply to (left
-for a person, skipped or dropped) therefore takes the conversation out of
-``pending``: opened for a person, or resolved when no reply is needed.
+message is the visitor's. A visitor message the bot will not reply to
+therefore takes the conversation out of ``pending``: opened when it is left for
+a person, snoozed until the visitor writes again when it is skipped or dropped
+and needs no reply. Snoozing, unlike resolving, ends nothing the visitor can
+see and sends no satisfaction survey. A person's reply in a ``pending``
+conversation opens it too, before the conversation is paused for them.
 
-**Resolved means finished.** On ``conversation_resolved`` (an agent, an
-automation, or the visitor ending the chat), the service re-reads the
-conversation and, if Chatwoot still says resolved, gives it back to the bot
-(``Pipeline.resume``), so the visitor's next message is answered rather than
-left for a person who has closed it. Chatwoot itself puts that next message
-in the bot's queue.
+**Back in the bot's queue means the bot's again.** Every pause is recorded
+after the conversation left ``pending``: a hand-off opens it before pausing,
+and so does a person's reply. A paused conversation that Chatwoot has put back
+in ``pending`` was therefore given back to the bot: a visitor wrote after it
+was resolved (an agent, an automation, or the visitor ending the chat; Chatwoot
+moves that message to the bot's queue), or a person marked it pending. The
+service resumes it (``Pipeline.resume``) before processing the message, so the
+visitor is answered whichever webhook Chatwoot delivers first. On
+``conversation_resolved`` it re-reads the conversation and resumes it too while
+Chatwoot says ``resolved`` or ``pending``; a conversation reopened since stays
+with whoever has it.
 
 **When the core cannot finish.** A ``busy`` or ``incomplete`` message is
 retried a few times. If it still did not deliver a holding message (because
@@ -114,7 +122,7 @@ WINDOWED_CHANNELS = {
 }
 """Channel types whose reply window is 24 hours, by the name a reviewer knows them by."""
 
-SETTLED_STATUS = {"left_for_person": "open", "skipped": "resolved", "dropped": "resolved"}
+SETTLED_STATUS = {"left_for_person": "open", "skipped": "snoozed", "dropped": "snoozed"}
 """Where a ``pending`` conversation goes when the bot will not reply to the visitor."""
 
 Submit = Callable[[Callable[[], None]], None]
@@ -316,9 +324,13 @@ class ChatwootService:
         sender_key = make_sender_key(f"chatwoot-contact:{conversation.account_id}:{contact}")
         thread_key = str(conversation_id)
         if event.kind == "agent_reply":
+            # Opened first, so a paused conversation is never still pending.
+            self._not_left_waiting(conversation, "person_replied")
             return self._pipeline.person_replied(
                 CHANNEL, thread_key, sender_key, message_id=str(message_id)
             )
+        if conversation.status == "pending":
+            self._back_in_the_bots_queue(conversation_id)
         record = self._pipeline.process(
             IncomingMessage(
                 channel=CHANNEL,
@@ -340,28 +352,44 @@ class ChatwootService:
         A ``pending`` conversation whose last message is the visitor's shows
         the visitor a typing indicator in the widget (``ConversationWrap.vue``,
         ``showStatusIndicator``) until its status changes, and stays out of
-        agents' open queues. A message left for a person opens it; a skipped
-        or dropped one, which needs no reply, resolves it, so the visitor's
-        next message comes back to the bot.
+        agents' open queues. A message left for a person, or a person's reply,
+        opens it. A skipped or dropped message, which needs no reply, snoozes
+        it until the visitor writes again: never resolved, which would show
+        the visitor a finished conversation and may send a survey.
         """
-        status = SETTLED_STATUS.get(decision)
+        status = "open" if decision == "person_replied" else SETTLED_STATUS.get(decision)
         if status is None or conversation.status != "pending":
             return
         try:
             if status == "open":
                 self._api.open_conversation(conversation.id)
             else:
-                self._api.resolve_conversation(conversation.id)
+                self._api.snooze_conversation(conversation.id)
         except ChatwootError as exc:
             logger.warning(
                 "could not set conversation %s %s: %s", conversation.id, status, exc.status
             )
 
+    def _back_in_the_bots_queue(self, conversation_id: int) -> None:
+        """Resume a paused conversation Chatwoot has put back in ``pending``.
+
+        The store is read first and Chatwoot after it: a pause is recorded
+        only after the conversation left ``pending``, so a ``pending`` read
+        made after the pause was seen is a later decision, not the moment
+        before a hand-off opened it.
+        """
+        if not self._pipeline.is_paused(CHANNEL, str(conversation_id)):
+            return
+        if self._api.get_conversation(conversation_id).status != "pending":
+            return
+        self._resume(conversation_id, "back in the bot's queue")
+
     def _resolved(self, event: WebhookEvent) -> None:
         """A resolved conversation is finished: give it back to the bot.
 
-        Chatwoot's own copy decides: a conversation reopened since stays with
-        whoever has it. The service-down fallback may run again there.
+        Chatwoot's own copy decides. ``pending`` counts as resolved: the
+        visitor's next message may already have put it back in the bot's
+        queue. A conversation reopened since stays with whoever has it.
         """
         conversation_id = event.conversation_id or 0
         try:
@@ -376,20 +404,25 @@ class ChatwootService:
             self._count("rejected", "another account")
             logger.warning("resolution of %s refused: another account", conversation_id)
             return
-        if conversation.status != "resolved":
+        if conversation.status not in ("resolved", "pending"):
             self._count("ignored", "no longer resolved")
             return
-        with self._lock:
-            self._fell_back.discard(conversation_id)
         try:
-            resumed = self._pipeline.resume(CHANNEL, str(conversation_id))
+            resumed = self._resume(conversation_id, "resolved")
         except Exception as exc:
             self._count("processed", "resume failed")
             logger.error("resuming conversation %s failed: %s", conversation_id, type(exc).__name__)
             return
         self._count("processed", "resumed" if resumed else "not resumed")
+
+    def _resume(self, conversation_id: int, why: str) -> bool:
+        """Give the conversation back to the bot; the service-down fallback may run again."""
+        with self._lock:
+            self._fell_back.discard(conversation_id)
+        resumed = self._pipeline.resume(CHANNEL, str(conversation_id))
         if resumed:
-            logger.info("conversation %s resolved: the assistant answers it again", conversation_id)
+            logger.info("conversation %s %s: the assistant answers it again", conversation_id, why)
+        return resumed
 
     @staticmethod
     def _check_facts(event: WebhookEvent, facts: MessageFacts) -> None:

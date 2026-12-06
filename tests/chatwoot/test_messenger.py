@@ -56,14 +56,15 @@ class TestAStaffReplyFromOutsideChatwoot:
     def test_silences_the_bot_like_a_reply_typed_in_chatwoot(self, stack: Stack) -> None:
         on_messenger(stack, 12, 300, QUESTION)
         assert last_decision(stack) == "answered"
+        before = len(stack.chatwoot.writes)
         staff_reply_from_the_page(stack, 12, 301)
         assert last_decision(stack) == "person_replied"
+        # The reply moves the conversation, still in the bot's queue, into the person's.
+        assert stack.chatwoot.writes[before:] == [("status", 12, "open")]
         before = len(stack.chatwoot.writes)
         on_messenger(stack, 12, 302, QUESTION)
         assert last_decision(stack) == "left_for_person"
-        # The bot says nothing; it only moves the conversation, still in the
-        # bot's queue, into the person's.
-        assert stack.chatwoot.writes[before:] == [("status", 12, "open")]
+        assert stack.chatwoot.writes[before:] == [], "the bot says nothing"
 
     def test_a_forged_echo_is_refused_after_the_re_fetch(self, stack: Stack) -> None:
         # Signed, but Chatwoot says message 301 came from the visitor.

@@ -67,12 +67,12 @@ def test_open_assign_and_label() -> None:
     ]
 
 
-def test_resolve() -> None:
+def test_snooze() -> None:
     fake = FakeChatwoot()
     fake.conversation(4)
-    api(fake).resolve_conversation(4)
-    assert fake.writes == [("status", 4, "resolved")]
-    assert fake.conversations[4]["status"] == "resolved"
+    api(fake).snooze_conversation(4)
+    assert fake.writes == [("status", 4, "snoozed")]
+    assert fake.conversations[4]["status"] == "snoozed"
 
 
 def test_remove_labels_keeps_the_rest_and_skips_a_no_op() -> None:

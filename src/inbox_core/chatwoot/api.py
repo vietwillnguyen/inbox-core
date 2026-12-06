@@ -272,18 +272,20 @@ class ChatwootApi:
             ),
         )
 
-    def resolve_conversation(self, conversation_id: int) -> None:
-        """Set the conversation to ``resolved``: nobody needs to reply.
+    def snooze_conversation(self, conversation_id: int) -> None:
+        """Snooze the conversation until the visitor writes again: nobody needs to reply.
 
-        A visitor writing again sets it back to ``pending``, the bot's queue.
+        Unlike resolving, snoozing ends nothing the visitor can see and sends
+        no satisfaction survey. A visitor writing again opens it
+        (``Message#reopen_conversation``).
         """
         self._check(
-            "resolve",
+            "snooze",
             lambda: toggle_status_of_a_conversation.sync_detailed(
                 self.account_id,
                 conversation_id,
                 client=self._client,
-                body=ToggleStatusOfAConversationBody(status="resolved"),
+                body=ToggleStatusOfAConversationBody(status="snoozed"),
             ),
         )
 
