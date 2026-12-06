@@ -8,6 +8,12 @@ for the grounded answer, checks that the answer names no knowledge source to
 the visitor and that the service's audit record (read from its container log)
 keeps the sources, then checks that what must not be public is not.
 Exit code 0 means every check passed. It prints no message text but its own.
+
+With --other-client (demo.sh passes it when the bundle runs another client's
+configuration, DEMO_CLIENT_DIR) the shop's own question and source ids mean
+nothing, so it asks a general question and checks that the visitor got a reply
+exactly when the service's audit record says one was sent (an answer or the
+holding message); one held for a person, as in draft mode, reaches nobody yet.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 QUESTION = "What are your opening hours?"
+OTHER_QUESTION = "What does your organisation do?"
 
 
 _getaddrinfo = socket.getaddrinfo
@@ -69,36 +76,62 @@ def check(name: str, ok: bool) -> bool:
     return ok
 
 
+class Visitor:
+    """A new visitor on the widget, through its own API."""
+
+    def __init__(self, chat: str, website_token: str) -> None:
+        self.chat = chat
+        self.query = f"?website_token={website_token}"
+        self.auth: dict[str, str] = {}
+
+    def ask(self, question: str) -> int | None:
+        """Start a conversation with ``question``: its id, or None if refused."""
+        status, config = fetch("POST", f"{self.chat}/api/v1/widget/config{self.query}")
+        if status != 200:
+            return None
+        self.auth = {"X-Auth-Token": config["website_channel_config"]["auth_token"]}
+        stamp = time.strftime("%a %b %d %Y")
+        status, created = fetch(
+            "POST",
+            f"{self.chat}/api/v1/widget/conversations{self.query}",
+            {
+                "contact": {"name": "Smoke test"},
+                "message": {"content": question, "timestamp": stamp},
+            },
+            self.auth,
+        )
+        if status != 200:
+            return None
+        return created.get("id") if isinstance(created, dict) else None
+
+    def replies(self) -> list[str]:
+        """Every reply the visitor has been sent so far."""
+        if not self.auth:
+            return []
+        _, found = fetch(
+            "GET", f"{self.chat}/api/v1/widget/messages{self.query}", headers=self.auth
+        )
+        messages = found if isinstance(found, list) else (found or {}).get("payload", [])
+        return [str(m.get("content") or "") for m in messages if m.get("message_type") == 1]
+
+
 def ask(chat: str, website_token: str, timeout: float) -> tuple[int | None, str]:
     """Ask the question as a new visitor: the conversation id and first reply, or ''."""
-    query = f"?website_token={website_token}"
-    status, config = fetch("POST", f"{chat}/api/v1/widget/config{query}")
-    if status != 200:
+    visitor = Visitor(chat, website_token)
+    conversation_id = visitor.ask(QUESTION)
+    if conversation_id is None:
         return None, ""
-    auth = {"X-Auth-Token": config["website_channel_config"]["auth_token"]}
-    stamp = time.strftime("%a %b %d %Y")
-    status, created = fetch(
-        "POST",
-        f"{chat}/api/v1/widget/conversations{query}",
-        {"contact": {"name": "Smoke test"}, "message": {"content": QUESTION, "timestamp": stamp}},
-        auth,
-    )
-    if status != 200:
-        return None, ""
-    conversation_id = created.get("id") if isinstance(created, dict) else None
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        status, found = fetch("GET", f"{chat}/api/v1/widget/messages{query}", headers=auth)
-        messages = found if isinstance(found, list) else (found or {}).get("payload", [])
-        replies = [m.get("content") or "" for m in messages if m.get("message_type") == 1]
+        replies = visitor.replies()
         if replies:
-            return conversation_id, str(replies[0])
+            return conversation_id, replies[0]
         time.sleep(1)
     return conversation_id, ""
 
 
-def audit_sources(project: str, env_file: str, conversation_id: int | None) -> list[str]:
-    """The sources in the service's audit records for one conversation, from its log."""
+def audit_records(project: str, env_file: str, conversation_id: int | None) -> list[dict[str, Any]]:
+    """The service's audit records for one conversation, from its log."""
     if conversation_id is None:
         return []
     logs = subprocess.run(  # noqa: S603 - fixed arguments
@@ -121,13 +154,63 @@ def audit_sources(project: str, env_file: str, conversation_id: int | None) -> l
         timeout=60,
         check=False,
     ).stdout
-    sources: list[str] = []
+    records: list[dict[str, Any]] = []
     for line in logs.splitlines():
         if " inbox_core.audit " in line and "{" in line:
             record = json.loads(line[line.index("{") :])
             if record.get("thread_key") == str(conversation_id):
-                sources.extend(record.get("sources") or [])
-    return sources
+                records.append(record)
+    return records
+
+
+def audit_sources(project: str, env_file: str, conversation_id: int | None) -> list[str]:
+    """The sources in the service's audit records for one conversation, from its log."""
+    records = audit_records(project, env_file, conversation_id)
+    return [source for record in records for source in record.get("sources") or []]
+
+
+def other_client_checks(args: argparse.Namespace) -> list[bool]:
+    """Ask a general question and check the visitor got what the service decided."""
+    visitor = Visitor(args.chat, args.website_token)
+    conversation_id = visitor.ask(OTHER_QUESTION)
+    results = [check("a visitor's question is taken", conversation_id is not None)]
+    # The audit record is written once the reply, if any, has been delivered.
+    deadline = time.monotonic() + args.timeout
+    records: list[dict[str, Any]] = []
+    while conversation_id is not None and time.monotonic() < deadline:
+        records = audit_records(args.compose_project, args.compose_env_file, conversation_id)
+        if records:
+            break
+        time.sleep(2)
+    results.append(check("the service decided what to do with it", bool(records)))
+    if not records:
+        return results
+    record = records[-1]
+    decision = str(record.get("decision", ""))
+    sources = [str(source) for source in record.get("sources") or []]
+    delivery = str(record.get("delivery", ""))
+    print(
+        f"     decided: {decision}, category {record.get('category')}, "
+        f"delivery {delivery or 'none'}, sources {len(sources)}"
+    )
+    replies = visitor.replies()
+    results.append(
+        check(
+            "the visitor got a reply exactly when one was sent (none while held for a person)",
+            bool(replies) == (delivery == "sent"),
+        )
+    )
+    results.append(
+        check(
+            "no reply names a source to the visitor",
+            not any("Source" in reply or any(s in reply for s in sources) for reply in replies),
+        )
+    )
+    if decision in ("answered", "answer_held"):
+        results.append(check("the audit record keeps the answer's sources", bool(sources)))
+    else:
+        print("skip the audit record keeps the answer's sources: the question was not answered")
+    return results
 
 
 def main() -> int:
@@ -140,6 +223,11 @@ def main() -> int:
     parser.add_argument("--compose-project", required=True)
     parser.add_argument("--compose-env-file", required=True)
     parser.add_argument("--timeout", type=float, default=60)
+    parser.add_argument(
+        "--other-client",
+        action="store_true",
+        help="the bundle runs another client's configuration, not the bundled shop's",
+    )
     args = parser.parse_args()
 
     results = []
@@ -153,6 +241,9 @@ def main() -> int:
         )
     admin = fetch("GET", f"{args.chat}/super_admin")[0]
     results.append(check("Chatwoot's super admin is not public", admin == 404))
+    if args.other_client:
+        results.extend(other_client_checks(args))
+        return 0 if all(results) else 1
     conversation_id, reply = ask(args.chat, args.website_token, args.timeout)
     results.append(check("a visitor's question gets an answer", bool(reply)))
     results.append(

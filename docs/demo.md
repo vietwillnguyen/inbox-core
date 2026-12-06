@@ -41,6 +41,7 @@ inbox-core's webhook, `/healthz` and `/metrics`, and the gateway are reachable o
 
 The shop's configuration, knowledge base (thirty-three entries, two of them made-up price lists, one the shop's made-up email address, which `knowledge.allow` lets an answer give), golden set and stand-in rules are in `deploy/demo/client/`.
 Everything about the shop is invented; nothing describes a real business, place or person.
+To run another client's configuration and knowledge in the bundle instead, on your own machine, see [With another client's configuration](#with-another-clients-configuration).
 
 ## How it behaves
 
@@ -369,6 +370,36 @@ Free models are for fake data only, and may stop answering: the gateway sends th
 They are not what the demo runs on: on 25 of the shop's golden cases (2026-12-03), the default free one before this, Nemotron (`openrouter/nvidia/nemotron-3.5-super-vl:free`), answered the custom-quote case (`price-custom-quote`) itself in three runs out of three, where it must go to a person, while Gemini Flash-Lite sent every must-go-to-a-person case to a person in both of its runs.
 Free models allow about 50 requests a day per key on an OpenRouter account without credits, and each visitor message takes one or two (the triage call, then the answer).
 Once that allowance is spent, OpenRouter answers 429, and the assistant hands every message to a person, with the holding message, until the allowance resets the next day; the gateway's log says `free-models-per-day`.
+
+### With another client's configuration
+
+To try another client in the bundle, such as one you are about to put live, name its directory in `DEMO_CLIENT_DIR`.
+It must hold that client's `client.toml`, and its knowledge file as `knowledge.md` unless `DEMO_KNOWLEDGE` names the file elsewhere (a synced knowledge file is usually built outside the repository).
+Relative paths are read from the directory you run `demo.sh` in.
+Give it a real model: the stand-in's keyword rules are the shop's, so with another client's categories it hands every message to a person.
+
+```sh
+python -m inbox_core.knowledge sync --config ../my-client/client.toml --out /tmp/my-knowledge.md
+(set -a && . ~/.config/inbox-core/eval.env && set +a && \
+  DEMO_PROJECT=my-client DEMO_CLIENT_DIR=../my-client DEMO_KNOWLEDGE=/tmp/my-knowledge.md \
+  DEMO_MODEL=openrouter ./deploy/demo/demo.sh up)
+DEMO_PROJECT=my-client ./deploy/demo/demo.sh smoke
+```
+
+`up` checks first that both files are there and that `client.toml` names the organisation and its categories, and stops with the reason if not; the service checks the rest of the configuration as it starts.
+`up` copies the two files into `deploy/demo/.local/client/` and the service reads those copies, each mounted read-only on its own, so nothing else in that directory reaches it; after rebuilding the knowledge file, run `up` again.
+The copies are readable by the service's own user, which a synced knowledge file (written readable by its owner alone) is not, inside a directory only you can open.
+The seed takes Chatwoot's names from the configuration (the inbox and the widget's title are the organisation's name, the bot is "<name> assistant", a label for each category) and its English holding message as the text Chatwoot sends when the service is down; it sets no business hours, so there is no out-of-office message.
+The visitor's page shows the organisation's name and summary.
+The configuration's own delivery mode applies: in `draft` mode every reply, an answer or the holding message of a hand-off, is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing until you do.
+
+`smoke` follows the client the bundle was brought up with.
+For another client it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode nothing is sent, not even the holding message, until you send it.
+The shop's own checks, its opening-hours answer and its `QCW-` source ids, are left out.
+
+Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed into the shop's Chatwoot account.
+`up` refuses a project already brought up for another organisation, and says how to start afresh.
+The settings in `deploy/demo/.local/` belong to this copy of the repository, whatever the project, so run one bundle at a time from one copy: `down` or `destroy` the other first.
 
 ### Starting again
 

@@ -135,7 +135,16 @@ services:
     env_file: .local/service.env
     volumes:
       - service_data:/data
-      - ./client:/config:ro
+      # The bundled shop's, unless demo.sh was given DEMO_CLIENT_DIR: then that
+      # client's client.toml and knowledge file, each on its own.
+      - type: bind
+        source: ${DEMO_CLIENT_TOML_PATH:-./client/client.toml}
+        target: /config/client.toml
+        read_only: true
+      - type: bind
+        source: ${DEMO_KNOWLEDGE_PATH:-./client/knowledge.md}
+        target: /config/knowledge.md
+        read_only: true
     depends_on: [rails, litellm]
     restart: unless-stopped
     mem_limit: 512m
