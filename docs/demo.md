@@ -398,6 +398,7 @@ For another client it asks "What does your organisation do?", prints what the se
 The shop's own checks, its opening-hours answer and its `QCW-` source ids, are left out.
 
 Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed into the shop's Chatwoot account.
+`up` refuses a project already brought up for another organisation, and says how to start afresh.
 The settings in `deploy/demo/.local/` belong to this copy of the repository, whatever the project, so run one bundle at a time from one copy: `down` or `destroy` the other first.
 
 ### Starting again

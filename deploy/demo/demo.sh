@@ -352,6 +352,17 @@ seed() {
     # Out of hours, Chatwoot itself tells the visitor when a person will be back.
     OUT_OF_OFFICE_TEXT="The Quillmoor Cycle Works team is away right now: we are open Tuesday to Friday from 8am to 6pm and on Saturdays from 9am to 4pm (UK time). The assistant can still answer questions about the shop, and a person will pick up anything else when we open. (This is a demo of a made-up shop.)"
   fi
+  # The seed makes one Chatwoot account per organisation name, and each
+  # account numbers its conversations from 1, while the service keeps what it
+  # knows about a conversation by that number: a second client in the same
+  # project would inherit the first one's conversations.
+  local names name
+  names=$(inside postgres 'psql -U postgres -d chatwoot_production -tAc "select name from accounts"') \
+    || die "could not read the ${PROJECT} project's Chatwoot accounts"
+  while IFS= read -r name; do
+    [ -z "$name" ] || [ "$name" = "$ORG_NAME" ] || die "the ${PROJECT} project was brought up for ${name}, not ${ORG_NAME}.
+Set DEMO_PROJECT to another name for every demo.sh command, or delete this project's data with: ./deploy/demo/demo.sh destroy"
+  done <<< "$names"
   "${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e TEST_FIXTURES=false \
     -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" \
