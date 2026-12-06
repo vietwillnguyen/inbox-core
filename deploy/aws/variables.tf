@@ -299,7 +299,7 @@ variable "cloudflare_zone_id" {
 }
 
 variable "cloudflare_api_token" {
-  description = "Cloudflare API token (manage_cloudflare only). Leave it unset and export CLOUDFLARE_API_TOKEN at apply time instead, so the token is never in a file."
+  description = "Cloudflare API token (manage_cloudflare only). Leave it unset and export CLOUDFLARE_API_TOKEN at apply time instead, so the token is never in terraform.tfvars or a repository."
   type        = string
   default     = null
   sensitive   = true

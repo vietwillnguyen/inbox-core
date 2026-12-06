@@ -31,7 +31,7 @@ provider "aws" {
 }
 
 # Used only when manage_cloudflare is true. The token can also come from the
-# CLOUDFLARE_API_TOKEN environment variable, which keeps it out of every file.
+# CLOUDFLARE_API_TOKEN environment variable, which keeps it out of every repository.
 provider "cloudflare" {
   api_token = var.cloudflare_api_token
 }
