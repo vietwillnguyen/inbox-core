@@ -614,7 +614,7 @@ The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this 
 - Visitors arrive through a **Cloudflare Tunnel**: `cloudflared` connects out, and Traefik routes inside the host without requesting certificates in this mode.
   Rate limits count visitors by `Cf-Connecting-Ip`, since every request comes from the tunnel.
 - Shell access is through **AWS Systems Manager Session Manager**; there is no SSH key and no port 22.
-- Host names are `demo`, `demo-chat` and `demo-bot` under `vnlabs.dev`, so Cloudflare's free certificate covers them.
+- Host names are `inbox-core`, `inbox-core-chat` and `inbox-core-bot` under `vnlabs.dev`, so Cloudflare's free certificate covers them.
 
 ### Secrets
 
