@@ -12,7 +12,9 @@
 # proxy and Cloudflare serves the certificates. DEMO_ENV_FILE names a settings
 # file other than deploy/demo/.env. DEMO_CLIENT_DIR names another client's
 # directory (its client.toml, and knowledge.md unless DEMO_KNOWLEDGE names the
-# knowledge file) to run instead of the made-up shop in client/. See docs/demo.md.
+# knowledge file) to run instead of the made-up shop in client/; such a client's
+# inbox is open every day all day unless DEMO_BUSINESS_HOURS gives its hours
+# (and DEMO_OUT_OF_OFFICE_TEXT what Chatwoot says out of them). See docs/demo.md.
 #
 #   up              write secrets if missing, start everything, seed, wait
 #                   (first waits while DEMO_MAX_STACKS other demo stacks run, default 2)
@@ -109,6 +111,18 @@ load_settings() {
     CLIENT_KNOWLEDGE=$(absolute "${DEMO_KNOWLEDGE:-${dir}/knowledge.md}")
   elif [ -n "${DEMO_KNOWLEDGE:-}" ]; then
     die "DEMO_KNOWLEDGE needs DEMO_CLIENT_DIR: the bundled shop uses its own knowledge.md"
+  fi
+  if [ -z "${DEMO_CLIENT_DIR:-}" ] && [ -n "${DEMO_BUSINESS_HOURS:-}${DEMO_OUT_OF_OFFICE_TEXT:-}" ]; then
+    die "DEMO_BUSINESS_HOURS and DEMO_OUT_OF_OFFICE_TEXT need DEMO_CLIENT_DIR: the bundled shop has its own hours"
+  fi
+  # Days, each with HH:MM-HH:MM or all-day: the seed's BUSINESS_HOURS (deploy/chatwoot/seed.rb).
+  local day='(sun|mon|tue|wed|thu|fri|sat)' part
+  if [ -n "${DEMO_BUSINESS_HOURS:-}" ]; then
+    while IFS= read -r part; do
+      part=$(sed -E 's/^ +| +$//g' <<<"$part")
+      [[ "$part" =~ ^${day}(-${day})?\ ([0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2}|all-day)$ ]] \
+        || die "DEMO_BUSINESS_HOURS: \"${part}\" is not days and hours, such as \"mon-fri 09:00-17:00\" or \"sat all-day\""
+    done < <(tr ',' '\n' <<<"$DEMO_BUSINESS_HOURS")
   fi
   case "$DEMO_TLS" in on|off) ;; *) die "DEMO_TLS must be on or off" ;; esac
   case "$DEMO_TUNNEL" in on|off) ;; *) die "DEMO_TUNNEL must be on or off" ;; esac
@@ -339,13 +353,18 @@ SHOP_NAME="Quillmoor Cycle Works"
 # The names Chatwoot shows for the client: the other client's, from its
 # configuration, or the bundled shop's.
 client_values() {
-  BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT=""
+  BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT="" REPLY_TIME=""
   if [ -n "$CLIENT_TOML" ]; then
-    # The other client's names, categories and holding message; no business
-    # hours, so no out-of-office message.
+    # The other client's names, categories, holding message and timezone.
     local values
     values=$(python3 client_info.py seed-env "$CLIENT_TOML") || die "DEMO_CLIENT_DIR: could not read ${CLIENT_TOML}"
     eval "$values"
+    # Its hours if given, or open every day all day: outside an inbox's hours,
+    # with nobody signed in, Chatwoot's widget says "We will be back as soon as
+    # possible", which is not true of an assistant that answers at any hour.
+    BUSINESS_HOURS=${DEMO_BUSINESS_HOURS:-sun-sat all-day}
+    OUT_OF_OFFICE_TEXT=${DEMO_OUT_OF_OFFICE_TEXT:-}
+    REPLY_TIME=in_a_few_minutes
   else
     ORG_NAME=$SHOP_NAME
     BOT_NAME="Quillmoor assistant"
@@ -469,7 +488,7 @@ seed() {
     -e WIDGET_ORIGIN="${PAGE_ORIGIN}" -e FALLBACK_TEXT="${FALLBACK_TEXT}" \
     -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" \
     -e BUSINESS_HOURS="${BUSINESS_HOURS}" -e BUSINESS_TIMEZONE="${BUSINESS_TIMEZONE}" \
-    -e OUT_OF_OFFICE_TEXT="${OUT_OF_OFFICE_TEXT}" \
+    -e OUT_OF_OFFICE_TEXT="${OUT_OF_OFFICE_TEXT}" -e REPLY_TIME="${REPLY_TIME}" \
     -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
     rails bundle exec rails runner - < ../chatwoot/seed.rb | grep -E '^CHATWOOT_[A-Z_]+=' > .local/tokens.env.new
   mv .local/tokens.env.new .local/tokens.env
@@ -532,6 +551,7 @@ case "${1:-help}" in
     ;;
   settings)
     check_client
+    client_values
     mode=local
     [ "$DEMO_TLS" = on ] && mode=letsencrypt
     [ "$DEMO_TUNNEL" = on ] && mode=tunnel
@@ -544,6 +564,7 @@ case "${1:-help}" in
     if [ "$DEMO_MODEL" = openrouter ]; then echo "openrouter:      ${DEMO_OPENROUTER_MODEL}"; fi
     echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
     echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
+    echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
     ;;
   smoke)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"

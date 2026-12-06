@@ -128,6 +128,8 @@ What this covers and what it does not:
 
 **Out of hours: per-inbox business hours and the out-of-office message.**
 With `BUSINESS_HOURS` (for example `tue-fri 08:00-18:00, sat 09:00-16:00`; days not named are closed), `BUSINESS_TIMEZONE` (an IANA name) and `OUT_OF_OFFICE_TEXT`, the seed turns on the inbox's working hours with that message.
+A day's hours may be `all-day` (`sun-sat all-day` is always open), and `REPLY_TIME` (`in_a_few_minutes`, `in_a_few_hours` or `in_a_day`) sets what the widget says about reply times while the inbox is open.
+Chatwoot's widget shows that reply time in hours; out of them, with no agent online, it says when a person will be back, or "We will be back as soon as possible" when it cannot tell (`app/javascript/widget/components/Availability/AvailabilityText.vue`).
 Outside them, a visitor's first message of the day in a conversation gets the message, from Chatwoot, as a template message (`app/services/message_templates/hook_execution_service.rb`).
 The service ignores template messages, so the assistant still answers what it can, and a hand-off still gets the holding message.
 Chatwoot sends it at most once a day per conversation, and not when the conversation had a public reply in the last five minutes, so a visitor already talking to the assistant does not get it in the middle.

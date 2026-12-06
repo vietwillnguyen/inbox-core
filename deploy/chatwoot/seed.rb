@@ -21,10 +21,16 @@
 #                           inbox and every Messenger inbox, since Chatwoot only
 #                           assigns a member of the conversation's inbox.
 #   BUSINESS_HOURS          the inbox's working hours, such as
-#                           "tue-fri 08:00-18:00, sat 09:00-16:00"; days not
-#                           named are closed. With BUSINESS_TIMEZONE (an IANA
-#                           name) and OUT_OF_OFFICE_TEXT, Chatwoot sends that
-#                           text once a day to a visitor who writes out of hours.
+#                           "tue-fri 08:00-18:00, sat 09:00-16:00", or
+#                           "sun-sat all-day" for always open; days not named
+#                           are closed. With BUSINESS_TIMEZONE (an IANA name)
+#                           and OUT_OF_OFFICE_TEXT, Chatwoot sends that text
+#                           once a day to a visitor who writes out of hours.
+#                           In hours, the widget shows the reply time; out of
+#                           them with nobody online, when a person will be back.
+#   REPLY_TIME              what the widget says about reply times in hours:
+#                           in_a_few_minutes (Chatwoot's default),
+#                           in_a_few_hours or in_a_day. Left as it is if unset.
 #
 # Facebook Messenger (docs/messenger.md); off unless FB_APP_ID is set:
 #   FB_APP_ID, FB_APP_SECRET, FB_VERIFY_TOKEN, FACEBOOK_API_VERSION
@@ -56,6 +62,7 @@ handoff_assignee_email = ENV.fetch('HANDOFF_ASSIGNEE_EMAIL', '')
 business_hours = ENV.fetch('BUSINESS_HOURS', '')
 business_timezone = ENV.fetch('BUSINESS_TIMEZONE', 'UTC')
 out_of_office_text = ENV.fetch('OUT_OF_OFFICE_TEXT', '')
+reply_time = ENV.fetch('REPLY_TIME', '')
 fb_app_id = ENV.fetch('FB_APP_ID', '')
 
 Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
@@ -97,6 +104,11 @@ inbox.update!(name: org_name)
 inbox.channel.update!(welcome_title: org_name, welcome_tagline: tagline, continuity_via_email: false,
                       attachments: attachments, allowed_domains: allowed_domains)
 inbox.update!(csat_survey_enabled: false)
+unless reply_time.empty?
+  raise "REPLY_TIME must be one of #{Channel::WebWidget.reply_times.keys.join(', ')}" unless Channel::WebWidget.reply_times.key?(reply_time)
+
+  inbox.channel.update!(reply_time: reply_time)
+end
 people.each { |user| InboxMember.find_or_create_by!(user: user, inbox: inbox) }
 # The email-collect prompt posts two template messages with a new conversation,
 # and the bot receives those too. When this service is down, each failed
@@ -241,15 +253,23 @@ else
     last = days.index(to || from)
     raise "BUSINESS_HOURS: unknown day in #{part.inspect}" if first.nil? || last.nil?
 
+    if hours == 'all-day'
+      (first..last).each { |day| open_days[day] = :all_day }
+      next
+    end
+
     match = hours.to_s.match(/\A(\d{2}):(\d{2})-(\d{2}):(\d{2})\z/)
-    raise "BUSINESS_HOURS: hours must be HH:MM-HH:MM in #{part.inspect}" unless match
+    raise "BUSINESS_HOURS: hours must be HH:MM-HH:MM or all-day in #{part.inspect}" unless match
 
     (first..last).each { |day| open_days[day] = match.captures.map(&:to_i) }
   end
   inbox.update!(working_hours_enabled: true, timezone: business_timezone, out_of_office_message: out_of_office_text)
   (0..6).each do |day|
     hours = inbox.working_hours.find_or_initialize_by(day_of_week: day)
-    if open_days[day]
+    if open_days[day] == :all_day
+      # Chatwoot sets the hours of an all-day row itself (00:00-23:59).
+      hours.update!(closed_all_day: false, open_all_day: true)
+    elsif open_days[day]
       hours.update!(closed_all_day: false, open_all_day: false, open_hour: open_days[day][0], open_minutes: open_days[day][1],
                     close_hour: open_days[day][2], close_minutes: open_days[day][3])
     else
