@@ -12,6 +12,12 @@ caps, where may this reply go?
   for approval. Every reason not to send holds the reply for review rather than
   dropping it.
 
+The client's own fixed text (``fixed_text``: the holding message of a
+hand-off, written in the client's configuration, never by a model) is sent in
+``draft`` and ``auto`` alike, in any language it is written in, within the
+caps: draft mode and the language sign-off exist to stop the model's words,
+and a visitor handed to a person must be told so. ``off`` still sends nothing.
+
 :class:`ReplySink` is what a channel implements. Its ``send_to_public`` is
 called from exactly one place in this package, ``Delivery._send``, which is
 reached from two methods only: :meth:`Delivery.deliver`, after the route has
@@ -238,15 +244,20 @@ def choose_route(
     *,
     requires_approval: bool = False,
     approval_reason: str = HANDLER_APPROVAL,
+    fixed_text: bool = False,
 ) -> tuple[Route, str]:
     """Where a reply may go before caps are considered, and why not further.
 
     A pure table: ``off`` is nowhere, ``draft`` is held, and ``auto`` sends
     only a reply in a signed-off language that did not ask for approval.
     ``approval_reason`` is the fixed phrase recorded when approval holds it.
+    ``fixed_text`` (the client's own words, such as the holding message) is
+    sent in any mode but ``off``.
     """
     if mode is DeliveryMode.OFF:
         return Route.NONE, "delivery is off"
+    if fixed_text:
+        return Route.SEND, ""
     if mode is DeliveryMode.DRAFT:
         return Route.HOLD, "draft mode"
     if requires_approval:
@@ -284,14 +295,20 @@ class Delivery:
         sender_key: str,
         requires_approval: bool = False,
         approval_reason: str = HANDLER_APPROVAL,
+        fixed_text: bool = False,
     ) -> DeliveryResult:
-        """Route ``reply`` and deliver it. A failed send propagates and is not counted."""
+        """Route ``reply`` and deliver it. A failed send propagates and is not counted.
+
+        ``fixed_text`` says the reply is the client's own fixed text, not a
+        model's (see :func:`choose_route`); the caps still apply to it.
+        """
         route, why = choose_route(
             self.mode,
             reply.language,
             self.auto_languages,
             requires_approval=requires_approval,
             approval_reason=approval_reason,
+            fixed_text=fixed_text,
         )
         if route is Route.NONE:
             return DeliveryResult(Route.NONE, "none", None, why)

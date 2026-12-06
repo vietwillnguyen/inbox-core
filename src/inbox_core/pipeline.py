@@ -24,8 +24,10 @@ Every message takes the same steps, in this order:
    one that states a price, is held for approval.
 6. **Hand off.** Everything else - an escalating tier, a handler that declined
    or failed, a failed delivery, delivery being off - is handed to a person: a
-   holding message (through the same delivery rules), a notification, and the
-   conversation paused.
+   holding message, a notification, and the conversation paused. The holding
+   message is the client's fixed text, so it goes through delivery as
+   ``fixed_text``: sent in draft mode too, in any language the client wrote
+   it in, within the caps; nothing in ``off``.
 7. **Notify.** With ``notifications`` (:mod:`inbox_core.notify`), a finished
    hand-off and a held draft are announced, best effort: a failure is recorded
    as ``notification`` in ``handoff_failures`` and changes nothing else.
@@ -733,6 +735,7 @@ class Pipeline:
         *,
         requires_approval: bool = False,
         approval_reason: str = HANDLER_APPROVAL,
+        fixed_text: bool = False,
     ) -> DeliveryResult:
         """Deliver ``reply`` unless an earlier attempt for this message already did.
 
@@ -773,6 +776,7 @@ class Pipeline:
                 sender_key=conversation.sender_key,
                 requires_approval=requires_approval,
                 approval_reason=approval_reason,
+                fixed_text=fixed_text,
             )
         except Exception:
             self._store.finish_outbound(outbound.id, action="failed", provider_ref=None)
@@ -812,7 +816,8 @@ class Pipeline:
                 kind=HOLDING_KIND,
             )
             try:
-                delivered = self._deliver_once(conversation, row, holding, draft)
+                # The client's fixed text: sent even in draft mode (see delivery).
+                delivered = self._deliver_once(conversation, row, holding, draft, fixed_text=True)
                 draft.delivery = delivered.action
                 draft.held_because = delivered.held_because
             except _Unfinished:
@@ -917,6 +922,11 @@ class Pipeline:
         except Exception as exc:
             logger.error("audit sink failed for %s: %s", message_id, type(exc).__name__)
         return record
+
+    def is_paused(self, channel: str, thread_key: str) -> bool:
+        """Whether a person owns this conversation, after a hand-off or a reply."""
+        found = self._store.find_conversation(channel, thread_key)
+        return found is not None and found.status != "bot"
 
     def resume(self, channel: str, thread_key: str) -> bool:
         """Give a conversation back to the bot. A person's decision; False if it is unknown.

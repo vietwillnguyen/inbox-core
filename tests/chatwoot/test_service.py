@@ -15,6 +15,7 @@ from tests.chatwoot.conftest import (
     Stack,
     build_stack,
     message_payload,
+    resolved_payload,
     showing_sources,
 )
 
@@ -179,6 +180,254 @@ class TestAPersonReplying:
         stack.webhook(message_payload(12, 301, "x", message_type="outgoing", sender_type="user"))
         assert metrics(stack)["webhooks_rejected"] == {"re-fetched message is not from a person": 1}
         assert last_decision(stack) == "answered"
+
+
+def statuses(stack: Stack, conversation_id: int) -> list[str]:
+    writes = stack.chatwoot.writes
+    return [str(body) for kind, cid, body in writes if kind == "status" and cid == conversation_id]
+
+
+class TestAResolvedConversation:
+    """Resolving ends a hand-off: the visitor's next message is the bot's again.
+
+    Chatwoot itself does the same: a visitor writing in a resolved conversation
+    of an inbox with an active bot sets it to ``pending``, the bot's queue
+    (``Message#reopen_resolved_conversation``).
+    """
+
+    def resolve(self, stack: Stack, conversation_id: int) -> None:
+        stack.chatwoot.conversations[conversation_id]["status"] = "resolved"
+        response = stack.webhook(resolved_payload(conversation_id))
+        assert response.json() == {"status": "accepted"}
+
+    def visitor_writes_again(self, stack: Stack, conversation_id: int, message_id: int) -> None:
+        stack.chatwoot.conversations[conversation_id]["status"] = "pending"
+        stack.visitor_says(conversation_id, message_id, QUESTION)
+
+    def test_after_a_hand_off_the_bot_answers_again(self, stack: Stack) -> None:
+        stack.visitor_says(12, 300, DAMAGE)
+        assert last_decision(stack) == "handed_off"
+        stack.visitor_says(12, 301, QUESTION)
+        assert last_decision(stack) == "left_for_person"
+        self.resolve(stack, 12)
+        self.visitor_writes_again(stack, 12, 302)
+        assert last_decision(stack) == "answered"
+        assert metrics(stack)["processed"] == {
+            "handed_off": 1,
+            "left_for_person": 1,
+            "resumed": 1,
+            "answered": 1,
+        }
+
+    def test_after_a_person_replied_the_bot_answers_again(self, stack: Stack) -> None:
+        stack.visitor_says(12, 300, QUESTION)
+        stack.chatwoot.message(301, 12, "Sorry to hear that", message_type=1, sender_type="User")
+        stack.webhook(message_payload(12, 301, "x", message_type="outgoing", sender_type="user"))
+        assert last_decision(stack) == "person_replied"
+        self.resolve(stack, 12)
+        self.visitor_writes_again(stack, 12, 302)
+        assert last_decision(stack) == "answered"
+
+    def test_a_message_handled_before_the_resolution_is_answered(self, stack: Stack) -> None:
+        # Chatwoot sends both webhooks; each is handled on its own thread, so
+        # the visitor's message may be processed before the resolution.
+        stack.visitor_says(12, 300, DAMAGE)
+        assert last_decision(stack) == "handed_off"
+        stack.chatwoot.conversations[12]["status"] = "resolved"
+        self.visitor_writes_again(stack, 12, 301)
+        assert last_decision(stack) == "answered"
+        (_holding, answer) = stack.chatwoot.public_messages(12)
+        assert answer.startswith("The library is open on Wednesdays")
+        stack.webhook(resolved_payload(12))
+        assert metrics(stack)["processed"] == {"handed_off": 1, "answered": 1, "not resumed": 1}
+        stack.visitor_says(12, 302, QUESTION)
+        assert last_decision(stack) == "answered"
+
+    def test_a_message_handled_before_the_resolution_of_a_persons_reply_is_answered(
+        self, stack: Stack
+    ) -> None:
+        stack.visitor_says(12, 300, QUESTION)
+        stack.chatwoot.message(301, 12, "Sorry to hear that", message_type=1, sender_type="User")
+        stack.webhook(message_payload(12, 301, "x", message_type="outgoing", sender_type="user"))
+        assert last_decision(stack) == "person_replied"
+        self.visitor_writes_again(stack, 12, 302)
+        assert last_decision(stack) == "answered"
+
+    def test_a_person_marking_it_pending_gives_it_back_to_the_bot(self, stack: Stack) -> None:
+        stack.visitor_says(12, 300, DAMAGE)
+        stack.chatwoot.conversations[12]["status"] = "pending"
+        stack.visitor_says(12, 301, QUESTION)
+        assert last_decision(stack) == "answered"
+
+    def test_pending_read_before_the_pause_does_not_resume(self, stack: Stack) -> None:
+        # The first read raced the hand-off of an earlier message: it saw
+        # pending, the hand-off then opened the conversation and paused it.
+        # The read made after the store says paused is the one believed.
+        stack.visitor_says(12, 300, DAMAGE)
+        api = stack.parts.api
+        real = api.get_conversation
+        reads = 0
+
+        def racing(conversation_id: int) -> object:
+            nonlocal reads
+            reads += 1
+            facts = real(conversation_id)
+            stack.chatwoot.conversations[12]["status"] = "open"
+            return facts
+
+        stack.chatwoot.conversations[12]["status"] = "pending"
+        api.get_conversation = racing  # type: ignore[method-assign,assignment]
+        stack.visitor_says(12, 301, QUESTION)
+        assert reads == 2
+        assert last_decision(stack) == "left_for_person"
+        assert len(stack.chatwoot.public_messages(12)) == 1, "only the holding message"
+
+    def test_a_resolution_read_before_a_hand_off_does_not_undo_it(self, stack: Stack) -> None:
+        # A hand-off opens the conversation and pauses it just after the
+        # resolution's first read, whichever store or Chatwoot that is.
+        stack.visitor_says(12, 300, QUESTION)
+        api, store = stack.parts.api, stack.parts.store
+        real = api.get_conversation
+        handed_off = False
+
+        def hand_off() -> None:
+            nonlocal handed_off
+            if handed_off:
+                return
+            handed_off = True
+            stack.chatwoot.conversations[12]["status"] = "open"
+            found = store.find_conversation("chatwoot", "12")
+            assert found is not None
+            store.pause(found.id, "needs_admin: a hand-off")
+
+        def racing(conversation_id: int) -> object:
+            facts = real(conversation_id)
+            hand_off()
+            return facts
+
+        api.get_conversation = racing  # type: ignore[method-assign,assignment]
+        stack.webhook(resolved_payload(12))
+        hand_off()
+        api.get_conversation = real  # type: ignore[method-assign]
+        stack.visitor_says(12, 301, QUESTION)
+        assert last_decision(stack) == "left_for_person"
+        assert len(stack.chatwoot.public_messages(12)) == 1, "only the first answer"
+
+    def test_a_conversation_reopened_before_the_event_is_handled_stays_with_the_person(
+        self, stack: Stack
+    ) -> None:
+        # The body says resolved, Chatwoot now says open: Chatwoot is believed.
+        stack.visitor_says(12, 300, DAMAGE)
+        stack.webhook(resolved_payload(12))
+        assert metrics(stack)["processed"] == {"handed_off": 1}
+        stack.visitor_says(12, 301, QUESTION)
+        assert last_decision(stack) == "left_for_person"
+
+    def test_a_conversation_the_bot_never_saw_is_nothing_to_resume(self, stack: Stack) -> None:
+        stack.chatwoot.conversation(40)
+        self.resolve(stack, 40)
+        assert metrics(stack)["processed"] == {"not resumed": 1}
+        assert stack.chatwoot.writes == []
+
+    def test_a_resolution_in_another_account_is_ignored(self, stack: Stack) -> None:
+        response = stack.webhook(resolved_payload(12, account=99))
+        assert response.json() == {"status": "ignored"}
+
+    def test_a_resolution_chatwoot_cannot_confirm_is_refused(self, stack: Stack) -> None:
+        stack.visitor_says(12, 300, DAMAGE)
+        stack.chatwoot.conversations[12]["account_id"] = 99
+        stack.webhook(resolved_payload(12))
+        assert metrics(stack)["webhooks_rejected"] == {"another account": 1}
+
+    def test_the_service_down_fallback_may_run_again_after_a_resolution(
+        self, tmp_path: Path
+    ) -> None:
+        stack = build_stack(tmp_path)
+        real = stack.parts.store.is_handled
+
+        def down(*args: object, **kwargs: object) -> object:
+            raise ConnectionError("database unavailable")
+
+        stack.parts.store.is_handled = down  # type: ignore[method-assign,assignment]
+        stack.visitor_says(18, 1, QUESTION)
+        assert len(stack.chatwoot.public_messages(18)) == 1
+        stack.parts.store.is_handled = real  # type: ignore[method-assign]
+        self.resolve(stack, 18)
+        stack.parts.store.is_handled = down  # type: ignore[method-assign,assignment]
+        self.visitor_writes_again(stack, 18, 2)
+        assert len(stack.chatwoot.public_messages(18)) == 2
+        assert stack.chatwoot.conversations[18]["status"] == "open"
+        stack.parts.store.close()
+
+
+class TestNoVisitorIsLeftWaiting:
+    """A ``pending`` conversation whose last message is the visitor's shows the
+    visitor a typing indicator (``ConversationWrap.vue``, ``showStatusIndicator``).
+    When the bot will not reply, it must not stay ``pending``."""
+
+    def test_a_persons_reply_in_the_bots_queue_opens_it(self, stack: Stack) -> None:
+        # Answered, so still pending; then a person replied without opening it.
+        stack.visitor_says(12, 300, QUESTION)
+        stack.chatwoot.message(301, 12, "Hello from a person", message_type=1, sender_type="User")
+        stack.webhook(message_payload(12, 301, "x", message_type="outgoing", sender_type="user"))
+        assert last_decision(stack) == "person_replied"
+        assert statuses(stack, 12) == ["open"]
+        stack.visitor_says(12, 302, QUESTION)
+        assert last_decision(stack) == "left_for_person"
+        assert len(stack.chatwoot.public_messages(12)) == 1, "the bot still says nothing"
+
+    def test_a_persons_reply_is_paused_only_once_chatwoot_opened_it(self, stack: Stack) -> None:
+        # A pause recorded while Chatwoot still says pending would be resumed
+        # by the visitor's next message, and the bot would answer over the person.
+        stack.visitor_says(12, 300, QUESTION)
+        stack.chatwoot.failures["/toggle_status"] = 1
+        stack.chatwoot.message(301, 12, "Hello from a person", message_type=1, sender_type="User")
+        stack.webhook(message_payload(12, 301, "x", message_type="outgoing", sender_type="user"))
+        assert stack.slept == [0.5]
+        assert last_decision(stack) == "person_replied"
+        assert statuses(stack, 12) == ["open"]
+        stack.visitor_says(12, 302, QUESTION)
+        assert last_decision(stack) == "left_for_person"
+        assert len(stack.chatwoot.public_messages(12)) == 1, "the bot still says nothing"
+
+    def test_a_persons_reply_chatwoot_never_opens_is_not_a_pause(self, stack: Stack) -> None:
+        stack.visitor_says(12, 300, QUESTION)
+        stack.chatwoot.failures["/toggle_status"] = 5
+        stack.chatwoot.message(301, 12, "Hello from a person", message_type=1, sender_type="User")
+        stack.webhook(message_payload(12, 301, "x", message_type="outgoing", sender_type="user"))
+        assert stack.chatwoot.conversations[12]["status"] == "pending"
+        assert not stack.parts.pipeline.is_paused("chatwoot", "12")
+        assert metrics(stack)["processed"] == {"answered": 1, "fallback": 1}
+
+    def test_an_open_conversation_left_for_a_person_is_not_touched(self, stack: Stack) -> None:
+        stack.visitor_says(12, 300, DAMAGE)
+        before = len(stack.chatwoot.writes)
+        stack.visitor_says(12, 301, QUESTION)
+        assert last_decision(stack) == "left_for_person"
+        assert len(stack.chatwoot.writes) == before
+
+    def test_an_automated_message_changes_no_status(self, stack: Stack) -> None:
+        # Snoozed, Chatwoot would open it in agents' queues when the visitor
+        # writes again; resolved, the visitor would see it finished and may
+        # be sent a satisfaction survey.
+        stack.visitor_says(14, 1, "Automatic reply: I am out of the office")
+        assert last_decision(stack) == "skipped"
+        assert statuses(stack, 14) == []
+        assert stack.chatwoot.conversations[14]["status"] == "pending"
+        assert stack.chatwoot.public_messages(14) == []
+
+    def test_a_dropped_message_changes_no_status(self, stack: Stack) -> None:
+        stack.visitor_says(14, 1, "   ")
+        assert last_decision(stack) == "dropped"
+        assert statuses(stack, 14) == []
+
+    def test_a_skipped_message_mid_conversation_keeps_it_the_bots(self, stack: Stack) -> None:
+        stack.visitor_says(14, 1, QUESTION)
+        stack.visitor_says(14, 2, "Automatic reply: I am out of the office")
+        stack.visitor_says(14, 3, QUESTION)
+        assert last_decision(stack) == "answered"
+        assert statuses(stack, 14) == []
+        assert stack.chatwoot.conversations[14]["status"] == "pending"
 
 
 class TestIgnoring:
@@ -367,8 +616,24 @@ class TestWhenTheCoreCannotFinish:
         assert metrics(stack)["processed"] == {"fallback": 1}
         stack.parts.store.close()
 
-    def test_draft_mode_fallback_sends_nothing_but_still_opens(self, tmp_path: Path) -> None:
+    def test_draft_mode_fallback_still_sends_the_holding_message_and_opens(
+        self, tmp_path: Path
+    ) -> None:
+        # The holding message is the client's fixed text, so draft mode does not hold it.
         stack = build_stack(tmp_path, mode="draft")
+
+        def down(*args: object, **kwargs: object) -> object:
+            raise ConnectionError("database unavailable")
+
+        stack.parts.store.is_handled = down  # type: ignore[method-assign,assignment]
+        stack.visitor_says(18, 1, QUESTION)
+        (holding,) = stack.chatwoot.public_messages(18)
+        assert "A volunteer will read your message" in holding
+        assert stack.chatwoot.conversations[18]["status"] == "open"
+        stack.parts.store.close()
+
+    def test_off_mode_fallback_sends_nothing_but_still_opens(self, tmp_path: Path) -> None:
+        stack = build_stack(tmp_path, mode="off")
 
         def down(*args: object, **kwargs: object) -> object:
             raise ConnectionError("database unavailable")

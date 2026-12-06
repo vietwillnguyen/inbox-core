@@ -231,6 +231,9 @@ Built-ins:
 - `GroundedAnswer(retriever, generator, min_score=...)` retrieves passages, keeps those scoring at least `min_score`, and asks the generator to answer from them only.
   A client can set its own value as `knowledge.min_score` ([`knowledge-sync.md`](knowledge-sync.md) says who reads it and the defaults).
   It returns the ids and titles of the passages it used as `sources`, and hands off when nothing clears the threshold, when the generator returns the refusal sentinel or nothing, and when retrieval or generation fails.
+  A message that only asks what the organisation is ("What is Vietnam Hearts?", "Tell me about <name>", "Who are you?", `knowledge.is_about_organisation`) is searched for with the organisation's name and summary from the configuration instead of its own words.
+  A knowledge base names its organisation in nearly every entry, so the name's words carry almost no weight in BM25, and such a question matched every entry weakly and none well enough to clear `min_score`.
+  The summary is only the search query: the generator is still given the visitor's question and the retrieved passages alone, never the summary (see below), and the threshold applies as for any other question.
   The reply text is the generator's alone and never names its sources.
 - `Template(texts)` returns fixed text the client wrote, by language, and hands off rather than answer in a language it has no text for.
   `Template.from_config` reads a `[templates.<name>]` table from the client config.
@@ -297,13 +300,16 @@ New context a handler might need later, such as the conversation so far, is adde
 
 ## Delivery
 
-`choose_route(mode, language, auto_languages, requires_approval=...)` is a pure table:
+`choose_route(mode, language, auto_languages, requires_approval=..., fixed_text=...)` is a pure table:
 
 | Mode | Route |
 |---|---|
 | `off` | nowhere: nothing is sent and nothing is drafted |
-| `draft` | held for review |
-| `auto` | sent, unless the language is not signed off for automatic sending or approval is required, in which case held |
+| `draft` | held for review; the client's fixed text is sent |
+| `auto` | sent, unless the language is not signed off for automatic sending or approval is required, in which case held; the client's fixed text is sent in any language |
+
+`fixed_text` marks the holding message: text the client wrote in its configuration, never a model's.
+Draft mode and the language sign-off exist to stop a model's words reaching the public unchecked, so they do not hold it; `off` still sends nothing, and the caps still apply (see "Owner decisions").
 
 Approval is required when the handler asks for it (`requires_approval=True`), or when the message's category is listed in the configuration's `delivery.approval_categories`.
 That list may name only categories that can be auto-answered, and it holds for every handler: the assistant drafts the reply and a person sends it.
@@ -316,7 +322,7 @@ The caps are a `SendCaps` protocol: a daily cap and a per-sender cap counted in 
 A channel implements `ReplySink` with two methods, `send_to_public` and `hold_for_review`.
 The guarantee that there is exactly one code path to the public is enforced by `tests/test_delivery.py` in three ways:
 
-- every combination of mode, language, approval and cap state is driven through `Delivery` against a recording sink, and `send_to_public` is called only when all four allow it; `off` reaches neither method and `draft` never reaches `send_to_public`;
+- every combination of mode, language, approval, cap state and fixed text is driven through `Delivery` against a recording sink, and `send_to_public` is called only when all of them allow it; `off` reaches neither method and `draft` reaches `send_to_public` only for the client's fixed text;
 - every public function and method in every module of the package is walked, and the only send-shaped name is `ReplySink.send_to_public`;
 - the package source is parsed, and the only call of `send_to_public` anywhere is in `Delivery._send`, which `deliver` reaches only after the route is `send`.
 
@@ -386,7 +392,7 @@ Errors name the setting, the key id and caller-supplied ids, never key material 
 3. Guard: `dropped`, or straight to a person unclassified.
 4. Triage: the classifier with bounded retries (default 3 attempts, backoff 0.5 s then 2 s); still unavailable means `needs_admin` with the fallback category.
 5. Handle and deliver: only `auto_answer`, only within the per-conversation reply cap, and only while delivery is not `off`.
-6. Hand off: the holding message (through the same delivery rules), the notifier, then the pause, then `handled`.
+6. Hand off: the holding message (the client's fixed text, so sent in `draft` mode too), the notifier, then the pause, then `handled`.
 7. Notify: with `notifications`, a finished hand-off or held draft is announced, best effort (see "Notifications").
 
 Decisions are `duplicate`, `busy`, `left_for_person`, `dropped`, `skipped`, `answered`, `answer_held`, `handed_off` and `incomplete` (`busy` is below, under "Concurrency"); `Pipeline.person_replied` records one more, `person_replied`.
@@ -553,6 +559,14 @@ Assigning is still best effort, and nothing is assigned when the opening fails.
 The seed's automation rule stays as the alternative for a client that wants Chatwoot to choose the assignee; when both are configured the service's assignee wins, through the `inbox-core-assigns` label (see [chatwoot.md](chatwoot.md), "Telling a person").
 The cost: with inbox auto-assignment on and an agent online, Chatwoot assigns that agent as the conversation opens and the service then reassigns it, so two people are notified; such a client should turn auto-assignment off.
 
+### The holding message is sent in draft mode (behaviour change)
+
+A hand-off's holding message is the client's fixed text, so delivery sends it in `draft` mode, and in any language the client wrote it in, instead of holding it for review like an answer (approved by the owner on 2026-12-06).
+Before this version a visitor handed to a person in draft mode got nothing at all until someone sent the holding message from the draft tab; a live demo showed a visitor writing "hello?" and "are you online" to a conversation that had said nothing.
+Answers, which a model writes, are still held in draft mode, and `off` still sends nothing, so a client that wants nothing public at all uses `off`.
+The send caps still apply, and a capped holding message is held for review as before.
+This is a change in default behaviour rather than a new setting because the guarantee draft mode gives, that nothing a model wrote reaches the public unreviewed, is unchanged; what was given up is a draft-mode client's ability to keep even its own fixed text from going out, which `off` still provides.
+
 ## Evaluation
 
 `inbox_core.evals` carries the origin's three evaluation questions over to any client:
@@ -583,6 +597,18 @@ The summaries stay numbers and ids only, and the records, which hold message tex
 - **The store is the review queue.** `ChatwootReplySink.hold_for_review` sends nothing; the held reply is already the outbound row's encrypted content, the review hand-off opens the conversation, and the draft tab reads and resolves drafts through `DraftReview`.
   The service therefore requires an encryption key.
 - **One more send path, pinned.** The tab's send operation (`ServiceApi.send_draft`, `ChatwootService.send_draft`) and the sink's transport (`ChatwootApi.send_message`) are send-shaped names the delivery tests list explicitly; `tests/chatwoot/test_send_paths.py` checks that the transport is called only from the sink's `send_to_public`, that the tab reaches the public only through `DraftReview.send`, and that the service-level fallback holding message goes through `Delivery.deliver`.
+- **No visitor left looking at a typing indicator.** Chatwoot's widget shows "Agent is typing" while a conversation is `pending` (the bot's queue) and the last message is the visitor's (`ConversationWrap.vue`, `showStatusIndicator`), and a `pending` conversation is not in agents' open queues.
+  So a visitor's message left for a person in a `pending` conversation opens it.
+  A skipped or dropped message, which needs no reply, changes no status and leaves the indicator until the visitor writes again: that is the cost.
+  Snoozing would stop the indicator, but `Message#reopen_conversation` opens a snoozed conversation when the visitor writes again, putting a conversation the bot still answers in agents' queues for good; resolving would show the visitor a finished conversation and an inbox with `csat_survey_enabled` would send a survey, for a message the client chose to skip.
+  Chatwoot's typing toggle does not help: the indicator comes from the status and who wrote last, not from a typing event.
+  A person's reply in a `pending` conversation opens it before the pause is recorded; if opening fails, the webhook is retried and the pause is never recorded while Chatwoot still says `pending`.
+- **Resolved means finished.** On `conversation_resolved` (an agent, an automation, or the visitor's "End conversation" in the widget), the service re-reads the conversation and, if Chatwoot says resolved or pending, calls `Pipeline.resume`, so the visitor's next message is the bot's again instead of being left for a person who has closed the conversation.
+  The store is read before Chatwoot, as on the message path, so a resolution read taken before a concurrent hand-off paused the conversation never undoes that hand-off.
+  Chatwoot does the same on its side: a visitor writing in a resolved conversation of an inbox with an active bot sets it to `pending` (`Message#reopen_resolved_conversation`).
+  That message's webhook may be handled before the resolution's, so the message path resumes too: every pause is recorded after the conversation left `pending` (a hand-off opens it first, and so does a person's reply), so a paused conversation that Chatwoot has put back in `pending` was given back to the bot.
+  The service reads the store first and then re-reads Chatwoot, so a `pending` read taken before a concurrent hand-off opened the conversation never resumes it.
+  The bot reply count is kept, so a conversation already at its cap gets the holding message and a person.
 - **Never 429 or 500 to Chatwoot.** Chatwoot logs a retried webhook's whole payload at `warn`, so every verified webhook is answered 200 and handled in the background, and validation errors are answered with fixed phrases instead of FastAPI's input echo.
 
 ## Deployment

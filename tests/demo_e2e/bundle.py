@@ -170,6 +170,16 @@ class Visitor:
         )
         return messages
 
+    def end_conversation(self) -> None:
+        """Press "End conversation" in the widget: Chatwoot resolves the conversation."""
+        response = httpx.get(
+            f"{self.chat}/api/v1/widget/conversations/toggle_status",
+            params={"website_token": self.website_token},
+            headers={"X-Auth-Token": self.token},
+            timeout=20,
+        )
+        response.raise_for_status()
+
     def everything(self) -> list[str]:
         """Every message the visitor's widget can read, whoever wrote it."""
         return [str(m.get("content") or "") for m in self._messages()]
@@ -205,10 +215,24 @@ class Owner:
         found: dict[str, Any] = response.json()
         return found
 
+    def reply(self, conversation_id: int, text: str) -> None:
+        """Answer the visitor from the dashboard, as a person."""
+        response = self.call(
+            "POST",
+            f"/conversations/{conversation_id}/messages",
+            {"content": text, "message_type": "outgoing", "private": False},
+        )
+        response.raise_for_status()
+
     def notes(self, conversation_id: int) -> list[str]:
         response = self.call("GET", f"/conversations/{conversation_id}/messages")
         response.raise_for_status()
         return [str(m["content"]) for m in response.json()["payload"] if m["private"]]
+
+
+def service_log() -> list[str]:
+    """The inbox-core service's log lines."""
+    return compose("logs", "--no-color", "--no-log-prefix", "inbox-core").splitlines()
 
 
 def audit_for(conversation_id: int) -> list[dict[str, Any]]:

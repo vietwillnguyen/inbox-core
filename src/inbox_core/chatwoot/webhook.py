@@ -16,7 +16,7 @@ None. The service then re-fetches the message from Chatwoot's API with the
 bot's token and acts on what the API says, never on the webhook body, so even
 a leaked secret cannot make the service act on a message that does not exist.
 
-**Events.** The bot receives every event in its inbox. Only two matter:
+**Events.** The bot receives every event in its inbox. Only three matter:
 
 - ``visitor_message``: ``message_created``, ``incoming``, not private. The core
   processes it.
@@ -27,12 +27,19 @@ a leaked secret cannot make the service act on a message that does not exist.
   records from Meta's echo (it skips echoes of what it sent itself,
   ``lib/integrations/facebook/message_creator.rb``). The core treats it as
   "a person replied" and the bot stays silent there.
+- ``conversation_resolved``: whoever resolved it (an agent, an automation, or
+  the visitor with the widget's "End conversation"), the conversation is
+  finished, so the service gives it back to the bot. Chatwoot does the same:
+  a visitor writing in a resolved conversation of an inbox with an active bot
+  sets it to ``pending``, the bot's queue (``Message#reopen_resolved_conversation``).
+  Its body is the conversation itself (``Conversation#webhook_data``), so the
+  conversation id is the body's ``id``.
 
 Everything else is ``ignored``: the bot's own messages (sender ``agent_bot``),
 private notes, activity and template messages, other outgoing messages with no
-sender (automations), ``message_updated``, status changes and
+sender (automations), ``message_updated``, other status changes and
 ``webwidget_triggered``. The webhook body's types are only a first
-sort; the re-fetched message decides.
+sort; the re-fetched message or conversation decides.
 """
 
 from __future__ import annotations
@@ -59,7 +66,7 @@ __all__ = [
 MAX_SKEW_SECONDS = 300
 """How far a webhook's timestamp may be from now, either way."""
 
-EventKind = Literal["visitor_message", "agent_reply", "ignored"]
+EventKind = Literal["visitor_message", "agent_reply", "conversation_resolved", "ignored"]
 
 
 def signature_for(secret: str, timestamp: str, raw_body: bytes) -> str:
@@ -162,13 +169,19 @@ def _mapping(value: object) -> Mapping[str, object]:
 
 
 def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
-    """Sort a verified payload into the two kinds that matter, or ``ignored`` and why."""
+    """Sort a verified payload into the kinds that matter, or ``ignored`` and why."""
     event = str(payload.get("event", ""))
+    account_id = _int(_mapping(payload.get("account")).get("id"))
+    if event == "conversation_resolved":
+        # The body is the conversation: its "id" is the display id.
+        resolved = _int(payload.get("id"))
+        if resolved is None:
+            return WebhookEvent("ignored", event, account_id, None, None, "no ids")
+        return WebhookEvent("conversation_resolved", event, account_id, resolved, None)
     conversation = _mapping(payload.get("conversation"))
     # A message payload's "conversation" is Chatwoot's webhook form, whose
     # "id" is the display id the API and the dashboard use.
     conversation_id = _int(conversation.get("id"))
-    account_id = _int(_mapping(payload.get("account")).get("id"))
     message_id = _int(payload.get("id")) if event == "message_created" else None
     files = payload.get("attachments")
     attachments = len(files) if isinstance(files, list) else 0

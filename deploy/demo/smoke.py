@@ -13,7 +13,8 @@ With --other-client (demo.sh passes it when the bundle runs another client's
 configuration, DEMO_CLIENT_DIR) the shop's own question and source ids mean
 nothing, so it asks a general question and checks that the visitor got a reply
 exactly when the service's audit record says one was sent (an answer or the
-holding message); one held for a person, as in draft mode, reaches nobody yet.
+holding message, which draft mode sends too); an answer held for a person, as
+in draft mode, reaches nobody yet.
 """
 
 from __future__ import annotations

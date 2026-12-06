@@ -13,12 +13,36 @@ staff reply through ``Pipeline.person_replied``. The handler never answers 429
 or 500: Chatwoot retries those and logs the whole payload, visitor text
 included, at ``warn`` (``app/jobs/agent_bots/webhook_job.rb``).
 
+**Never left waiting.** Chatwoot's widget shows the visitor a typing
+indicator while a conversation is ``pending`` (the bot's queue) and the last
+message is the visitor's. A visitor message left for a person therefore
+opens the conversation. A person's reply in a ``pending``
+conversation opens it too, before the conversation is paused for them; if
+Chatwoot will not open it, the reply is retried and never recorded as a pause.
+A skipped or dropped message, which needs no reply, changes no status: snoozing
+would put the conversation in agents' queues when the visitor writes again, and
+resolving would show the visitor a finished conversation and may send a
+survey, so the indicator is left until the visitor's next message.
+
+**Back in the bot's queue means the bot's again.** Every pause is recorded
+after the conversation left ``pending``: a hand-off opens it before pausing,
+and so does a person's reply. A paused conversation that Chatwoot has put back
+in ``pending`` was therefore given back to the bot: a visitor wrote after it
+was resolved (an agent, an automation, or the visitor ending the chat; Chatwoot
+moves that message to the bot's queue), or a person marked it pending. The
+service resumes it (``Pipeline.resume``) before processing the message, so the
+visitor is answered whichever webhook Chatwoot delivers first. On
+``conversation_resolved`` it re-reads the conversation and resumes it too while
+Chatwoot says ``resolved`` or ``pending``; a conversation reopened since stays
+with whoever has it.
+
 **When the core cannot finish.** A ``busy`` or ``incomplete`` message is
 retried a few times. If it still did not deliver a holding message (because
 the store, the classifier, a model or Chatwoot itself failed), the service
 falls back: the client's holding text goes out through a
-:class:`inbox_core.delivery.Delivery` under the same mode and language gates,
-at most once per conversation per process, and the conversation is opened
+:class:`inbox_core.delivery.Delivery` as the client's fixed text (sent in
+``draft`` mode too, nothing in ``off``, within the caps), at most once per
+conversation per process until it is resolved, and the conversation is opened
 for a person with a note saying why. Nothing in the fallback carries message
 content.
 
@@ -230,6 +254,9 @@ class ChatwootService:
     # ---- the worker -------------------------------------------------------
 
     def _handle(self, event: WebhookEvent, text: str) -> None:
+        if event.kind == "conversation_resolved":
+            self._resolved(event)
+            return
         conversation_id = event.conversation_id or 0
         record: AuditRecord | None = None
         failure = ""
@@ -296,10 +323,15 @@ class ChatwootService:
         sender_key = make_sender_key(f"chatwoot-contact:{conversation.account_id}:{contact}")
         thread_key = str(conversation_id)
         if event.kind == "agent_reply":
+            # Opened first, so a paused conversation is never still pending.
+            if conversation.status == "pending":
+                self._api.open_conversation(conversation_id)
             return self._pipeline.person_replied(
                 CHANNEL, thread_key, sender_key, message_id=str(message_id)
             )
-        return self._pipeline.process(
+        if conversation.status == "pending":
+            self._back_in_the_bots_queue(conversation_id)
+        record = self._pipeline.process(
             IncomingMessage(
                 channel=CHANNEL,
                 thread_key=thread_key,
@@ -311,6 +343,89 @@ class ChatwootService:
                 attachments=attachments,
             )
         )
+        if record.decision == "left_for_person" and conversation.status == "pending":
+            self._not_left_waiting(conversation_id)
+        return record
+
+    def _not_left_waiting(self, conversation_id: int) -> None:
+        """Open a ``pending`` conversation left for a person. Best effort.
+
+        A ``pending`` conversation whose last message is the visitor's shows
+        the visitor a typing indicator in the widget (``ConversationWrap.vue``,
+        ``showStatusIndicator``) until its status changes, and stays out of
+        agents' open queues.
+        """
+        try:
+            self._api.open_conversation(conversation_id)
+        except ChatwootError as exc:
+            logger.warning("could not open conversation %s: %s", conversation_id, exc.status)
+
+    def _back_in_the_bots_queue(self, conversation_id: int) -> None:
+        """Resume a paused conversation Chatwoot has put back in ``pending``.
+
+        The store is read first and Chatwoot after it: a pause is recorded
+        only after the conversation left ``pending``, so a ``pending`` read
+        made after the pause was seen is a later decision, not the moment
+        before a hand-off opened it.
+        """
+        if not self._pipeline.is_paused(CHANNEL, str(conversation_id)):
+            return
+        if self._api.get_conversation(conversation_id).status != "pending":
+            return
+        self._resume(conversation_id, "back in the bot's queue")
+
+    def _resolved(self, event: WebhookEvent) -> None:
+        """A resolved conversation is finished: give it back to the bot.
+
+        The store is read first and Chatwoot after it, as in
+        :meth:`_back_in_the_bots_queue`. Chatwoot's own copy decides.
+        ``pending`` counts as resolved: the visitor's next message may already
+        have put it back in the bot's queue. A conversation reopened since
+        stays with whoever has it.
+        """
+        conversation_id = event.conversation_id or 0
+        try:
+            paused = self._pipeline.is_paused(CHANNEL, str(conversation_id))
+        except Exception as exc:
+            self._count("processed", "resume failed")
+            logger.error("reading conversation %s failed: %s", conversation_id, type(exc).__name__)
+            return
+        if not paused:
+            with self._lock:
+                self._fell_back.discard(conversation_id)
+            self._count("processed", "not resumed")
+            return
+        try:
+            conversation = self._api.get_conversation(conversation_id)
+        except ChatwootError as exc:
+            self._count("processed", "resume failed")
+            logger.warning(
+                "could not re-read resolved conversation %s: %s", conversation_id, exc.status
+            )
+            return
+        if conversation.account_id != self._settings.account_id:
+            self._count("rejected", "another account")
+            logger.warning("resolution of %s refused: another account", conversation_id)
+            return
+        if conversation.status not in ("resolved", "pending"):
+            self._count("ignored", "no longer resolved")
+            return
+        try:
+            resumed = self._resume(conversation_id, "resolved")
+        except Exception as exc:
+            self._count("processed", "resume failed")
+            logger.error("resuming conversation %s failed: %s", conversation_id, type(exc).__name__)
+            return
+        self._count("processed", "resumed" if resumed else "not resumed")
+
+    def _resume(self, conversation_id: int, why: str) -> bool:
+        """Give the conversation back to the bot; the service-down fallback may run again."""
+        with self._lock:
+            self._fell_back.discard(conversation_id)
+        resumed = self._pipeline.resume(CHANNEL, str(conversation_id))
+        if resumed:
+            logger.info("conversation %s %s: the assistant answers it again", conversation_id, why)
+        return resumed
 
     @staticmethod
     def _check_facts(event: WebhookEvent, facts: MessageFacts) -> None:
@@ -342,7 +457,9 @@ class ChatwootService:
                 kind="holding",
             )
             try:
-                self._fallback.deliver(reply, sender_key=f"fallback-{conversation_id}")
+                self._fallback.deliver(
+                    reply, sender_key=f"fallback-{conversation_id}", fixed_text=True
+                )
             except Exception as exc:
                 logger.error("fallback holding message failed: %s", type(exc).__name__)
         request = HandOffRequest(

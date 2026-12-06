@@ -13,7 +13,7 @@ from inbox_core.chatwoot.webhook import (
     classify_event,
     signature_for,
 )
-from tests.chatwoot.conftest import echo_payload, message_payload
+from tests.chatwoot.conftest import echo_payload, message_payload, resolved_payload
 
 # Computed inside chatwoot/chatwoot:v4.19.1-ce with Chatwoot's own expression
 # from lib/webhooks/trigger.rb:
@@ -156,6 +156,19 @@ class TestClassify:
     ) -> None:
         event = classify_event(payload)
         assert (event.kind, event.why_ignored) == ("ignored", why)
+
+    def test_a_resolved_conversation(self) -> None:
+        event = classify_event(resolved_payload(10))
+        assert (event.kind, event.conversation_id, event.message_id, event.account_id) == (
+            "conversation_resolved",
+            10,
+            None,
+            1,
+        )
+
+    def test_a_resolved_conversation_without_an_id_is_ignored(self) -> None:
+        event = classify_event({"event": "conversation_resolved", "id": "x"})
+        assert (event.kind, event.why_ignored) == ("ignored", "no ids")
 
     def test_string_ids_are_read(self) -> None:
         event = classify_event(

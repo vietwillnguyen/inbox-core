@@ -260,6 +260,76 @@ class TestGroundedAnswer:
             grounded(min_score=-1)
 
 
+NAMED_ENTRIES = (
+    KnowledgeEntry(
+        "NAMED-01",
+        "Contact Example Bike Workshop",
+        "Write to Example Bike Workshop through this chat.",
+    ),
+    KnowledgeEntry(
+        "NAMED-02",
+        "Example Bike Workshop opening hours",
+        "Example Bike Workshop is open Tuesday to Saturday.",
+    ),
+    KnowledgeEntry(
+        "NAMED-03",
+        "What does Example Bike Workshop do?",
+        "Example Bike Workshop is a made-up bicycle repair workshop run by volunteers.",
+    ),
+    KnowledgeEntry(
+        "NAMED-04",
+        "Flat tyres at Example Bike Workshop",
+        "Example Bike Workshop fixes flat tyres while you wait.",
+    ),
+)
+"""A knowledge base that names the organisation in every entry, as a real one does."""
+
+
+class TestAQuestionAboutTheOrganisation:
+    """Its name is in every entry, so it says nothing about which entry answers."""
+
+    def handler(self, generator: RecordingGenerator | None = None) -> GroundedAnswer:
+        return GroundedAnswer(
+            InMemoryRetriever(NAMED_ENTRIES), generator or RecordingGenerator(), min_score=1.0
+        )
+
+    def test_the_name_alone_scores_too_low_to_answer_from(self) -> None:
+        # Why the handler needs to know: plain retrieval finds nothing good.
+        best = InMemoryRetriever(NAMED_ENTRIES).search("What is Example Bike Workshop?", limit=1)
+        assert best[0].score < 1.0
+
+    @pytest.mark.parametrize(
+        ("text", "language"),
+        [
+            ("What is Example Bike Workshop?", "en"),
+            ("what is example bike workshop", "en"),
+            ("Tell me about Example Bike Workshop", "en"),
+            ("What does Example Bike Workshop do?", "en"),
+            ("Who are you?", "en"),
+            ("Hi, what exactly does Example Bike Workshop do?", "en"),
+            ("¿Qué es Example Bike Workshop?", "es"),
+        ],
+    )
+    def test_is_answered_from_the_entry_that_says_what_it_is(
+        self, text: str, language: str
+    ) -> None:
+        generator = RecordingGenerator(reply="We are a volunteer bicycle workshop.")
+        result = self.handler(generator).handle(request(text, language=language))
+        assert result.outcome == "reply", result.reason
+        assert result.sources[0].id == "NAMED-03"
+        # The model is still asked the visitor's own question.
+        assert generator.seen[0].question == text
+
+    def test_a_question_with_a_subject_is_retrieved_as_written(self) -> None:
+        result = self.handler().handle(request("Does Example Bike Workshop fix flat tyres?"))
+        assert result.sources[0].id == "NAMED-04"
+
+    @pytest.mark.parametrize("text", ["hello?", "are you online", "?", "Hi, thanks!"])
+    def test_a_greeting_is_not_a_question_about_the_organisation(self, text: str) -> None:
+        result = self.handler().handle(request(text))
+        assert result.outcome == "hand_off"
+
+
 class TestExtractiveGenerator:
     def test_returns_the_top_passage_verbatim(self) -> None:
         passages = (Passage(ENTRIES[0], 2.0), Passage(ENTRIES[1], 1.0))

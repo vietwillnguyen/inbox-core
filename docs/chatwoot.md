@@ -83,8 +83,18 @@ Do not put a proxy in front of it that can answer 500 or 429 on its behalf.
 - An incoming, non-private message from a contact goes through `Pipeline.process`.
   One with attachments and no text (a photo, voice note or sticker) is handed to a person with the holding message rather than dropped as empty; the core reads only how many attachments there were, never a file.
 - An outgoing, non-private message from a user (a person in the dashboard) is "a person replied": `Pipeline.person_replied`, after which the bot stays silent in that conversation until resumed.
+  A reply in a `pending` conversation opens it first, since a person now owns it.
   So is a reply staff typed outside Chatwoot, in Meta Business Suite or the Facebook app, which Chatwoot records from Meta's echo as an outgoing message with no sender and `content_attributes.external_echo` ([messenger.md](messenger.md#what-inbox-core-does-on-messenger)).
-- Everything else is ignored and counted: the bot's own messages, private notes, activity and template messages, other outgoing messages with no sender (automations), `message_updated`, status changes and `webwidget_triggered`.
+- A resolved conversation (`conversation_resolved`: an agent, an automation, or the visitor pressing "End conversation" in the widget) is finished: the bot takes the visitor's next message there again, as Chatwoot itself expects when it puts that message in the bot's queue (`pending`).
+  Chatwoot sends the resolution and the next message as separate webhooks, and either may be handled first, so the service resumes the conversation from whichever comes first: the resolution, while Chatwoot still says `resolved` or `pending`, or a visitor message in a paused conversation that Chatwoot has put back in `pending`.
+  A person marking a paused conversation pending gives it back to the bot the same way.
+- Everything else is ignored and counted: the bot's own messages, private notes, activity and template messages, other outgoing messages with no sender (automations), `message_updated`, other status changes and `webwidget_triggered`.
+
+The widget shows the visitor "Agent is typing" while a conversation is `pending` and the visitor wrote last.
+So a message left for a person (who replied or was handed it) in a `pending` conversation opens the conversation in agents' queues.
+A person's reply opens it before the pause is recorded; if Chatwoot will not open it, the reply is retried and the pause is not recorded.
+An automated or dropped message, which needs no reply, changes no status, so the indicator stays until the visitor writes again.
+Snoozing would put the conversation in agents' queues when the visitor writes again (`Message#reopen_conversation` opens a snoozed conversation), and resolving would show the visitor a finished conversation and, in an inbox with a satisfaction survey, send one.
 
 Every conversation the service processes gets the label `inbox-core`.
 An answer the bot sends is the answer alone: the visitor never sees a source id or title.
@@ -187,7 +197,7 @@ What remains: anyone holding an agent's Chatwoot access token can sign in as tha
 
 ## When the service is down
 
-If the service cannot finish a message (the store, a model or Chatwoot's API failing), it retries with back-off, then sends the client's holding text through the core's delivery rules (once per conversation per process) and opens the conversation with a note and the label `inbox-core-unavailable`.
+If the service cannot finish a message (the store, a model or Chatwoot's API failing), it retries with back-off, then sends the client's holding text through the core's delivery rules, which send it in `draft` mode too (once per conversation per process, or again after the conversation is resolved) and opens the conversation with a note and the label `inbox-core-unavailable`.
 
 If the whole service is down, Chatwoot opens the conversation itself ("marked open by system due to an error with the agent bot") and tells the visitor nothing.
 The seed adds an automation rule for that: on `conversation_opened`, if the conversation has no labels, send a holding message and add `inbox-core-unavailable`.
@@ -234,7 +244,7 @@ uv run pytest -m e2e tests/e2e
 
 It is marked `e2e`, which the default run deselects, and it skips itself if the stack is not up.
 It switches the service's mode and `show_sources` as it goes and leaves them in `auto` and off; it takes about four minutes.
-It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding a reply and nothing reaching the visitor; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; and the log proof above.
+It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding an answer and nothing of it reaching the visitor, and a hand-off's holding message sent at once; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; and the log proof above.
 
 ## Evidence
 

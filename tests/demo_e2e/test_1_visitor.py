@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import pytest
 
-from tests.demo_e2e.bundle import Owner, Visitor, audit_for, quiet_for, until
+from tests.demo_e2e.bundle import Owner, Visitor, audit_for, quiet_for, service_log, until
 
 HOLDING = "This one needs a person"
 
@@ -90,3 +90,71 @@ def test_a_booking_goes_to_a_person(visitor: Callable[[], Visitor]) -> None:
     assert HOLDING in reply
     record = only_record(person)
     assert (record["category"], record["decision"]) == ("booking", "handed_off")
+
+
+def typing_indicator_shown(owner: Owner, person: Visitor) -> bool:
+    """What the widget shows "Agent is typing" for (``ConversationWrap.vue``).
+
+    A ``pending`` conversation, the bot's queue, whose last message is the visitor's.
+    """
+    found = owner.conversation(person.conversation_id or 0)
+    last = found["messages"][-1] if found.get("messages") else {}
+    return bool(found["status"] == "pending" and last.get("message_type") == 0)
+
+
+def test_a_visitor_who_ends_the_chat_and_writes_again_is_answered(
+    visitor: Callable[[], Visitor], owner: Owner
+) -> None:
+    person = visitor()
+    person.say("Can I book my bike in for a service next Thursday morning?")
+    (holding,) = until(person.replies)
+    assert HOLDING in holding
+    person.say("hello?")
+    until(lambda: len(audit_for(person.conversation_id or 0)) == 2 or None)
+    assert not typing_indicator_shown(owner, person)
+    # "End conversation" in the widget resolves it as the visitor; the
+    # service then gives the conversation back to the bot.
+    person.end_conversation()
+    resumed = f"conversation {person.conversation_id} resolved: the assistant answers it again"
+    until(lambda: any(resumed in line for line in service_log()) or None)
+    person.say("What are your opening hours?")
+    answer = until(lambda: person.replies()[1:] or None)[-1]
+    assert "Tuesday to Friday from 8am to 6pm" in answer
+    decisions = [r["decision"] for r in audit_for(person.conversation_id or 0)]
+    assert decisions == ["handed_off", "left_for_person", "answered"]
+
+
+def test_a_visitor_who_ends_the_chat_and_writes_at_once_is_answered(
+    visitor: Callable[[], Visitor], owner: Owner
+) -> None:
+    # The resolution and the new message are separate webhooks handled on
+    # their own threads; whichever comes first, the visitor is answered.
+    person = visitor()
+    person.say("Can I book my bike in for a service next Thursday morning?")
+    (holding,) = until(person.replies)
+    assert HOLDING in holding
+    until(lambda: owner.conversation(person.conversation_id or 0)["status"] == "open" or None)
+    person.end_conversation()
+    person.say("What are your opening hours?")
+    answer = until(lambda: person.replies()[1:] or None)[-1]
+    assert "Tuesday to Friday from 8am to 6pm" in answer
+    decisions = [r["decision"] for r in audit_for(person.conversation_id or 0)]
+    assert decisions == ["handed_off", "answered"]
+    assert not typing_indicator_shown(owner, person)
+
+
+def test_a_message_left_for_a_person_does_not_leave_the_visitor_watching_dots(
+    visitor: Callable[[], Visitor], owner: Owner
+) -> None:
+    # Answered, so the conversation stays in the bot's queue; a person then
+    # replies there without opening it.
+    person = visitor()
+    person.say("What are your opening hours?")
+    until(person.replies)
+    owner.reply(person.conversation_id or 0, "Hello, I am here too.")
+    until(lambda: len(audit_for(person.conversation_id or 0)) == 2 or None)
+    person.say("Thanks! One more thing: do you sell bells?")
+    until(lambda: len(audit_for(person.conversation_id or 0)) == 3 or None)
+    assert audit_for(person.conversation_id or 0)[-1]["decision"] == "left_for_person"
+    until(lambda: owner.conversation(person.conversation_id or 0)["status"] == "open" or None)
+    assert not typing_indicator_shown(owner, person)
