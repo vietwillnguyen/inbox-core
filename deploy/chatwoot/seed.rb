@@ -21,10 +21,13 @@
 #                           inbox and every Messenger inbox, since Chatwoot only
 #                           assigns a member of the conversation's inbox.
 #   BUSINESS_HOURS          the inbox's working hours, such as
-#                           "tue-fri 08:00-18:00, sat 09:00-16:00"; days not
-#                           named are closed. With BUSINESS_TIMEZONE (an IANA
-#                           name) and OUT_OF_OFFICE_TEXT, Chatwoot sends that
-#                           text once a day to a visitor who writes out of hours.
+#                           "tue-fri 08:00-18:00, sat 09:00-16:00", or
+#                           "sun-sat all-day" for always open; days not named
+#                           are closed. With BUSINESS_TIMEZONE (an IANA name)
+#                           and OUT_OF_OFFICE_TEXT, Chatwoot sends that text
+#                           once a day to a visitor who writes out of hours.
+#                           In hours, the widget shows the reply time; out of
+#                           them with nobody online, when a person will be back.
 #
 # Facebook Messenger (docs/messenger.md); off unless FB_APP_ID is set:
 #   FB_APP_ID, FB_APP_SECRET, FB_VERIFY_TOKEN, FACEBOOK_API_VERSION
@@ -241,15 +244,23 @@ else
     last = days.index(to || from)
     raise "BUSINESS_HOURS: unknown day in #{part.inspect}" if first.nil? || last.nil?
 
+    if hours == 'all-day'
+      (first..last).each { |day| open_days[day] = :all_day }
+      next
+    end
+
     match = hours.to_s.match(/\A(\d{2}):(\d{2})-(\d{2}):(\d{2})\z/)
-    raise "BUSINESS_HOURS: hours must be HH:MM-HH:MM in #{part.inspect}" unless match
+    raise "BUSINESS_HOURS: hours must be HH:MM-HH:MM or all-day in #{part.inspect}" unless match
 
     (first..last).each { |day| open_days[day] = match.captures.map(&:to_i) }
   end
   inbox.update!(working_hours_enabled: true, timezone: business_timezone, out_of_office_message: out_of_office_text)
   (0..6).each do |day|
     hours = inbox.working_hours.find_or_initialize_by(day_of_week: day)
-    if open_days[day]
+    if open_days[day] == :all_day
+      # Chatwoot sets the hours of an all-day row itself (00:00-23:59).
+      hours.update!(closed_all_day: false, open_all_day: true)
+    elsif open_days[day]
       hours.update!(closed_all_day: false, open_all_day: false, open_hour: open_days[day][0], open_minutes: open_days[day][1],
                     close_hour: open_days[day][2], close_minutes: open_days[day][3])
     else

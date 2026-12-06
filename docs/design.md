@@ -179,6 +179,48 @@ The audit record's tags say `price:stated` or `price:unstated`; the figures them
 
 The golden set takes `expected_asks_listed_price`, which needs `expected_mentions_money`, and the expected tier is recomputed under the client's own `prices`, so a price case cannot pass validation under the wrong setting.
 
+### Published money topics: answering how to give, decided in code
+
+A plain price question is about a price list, so no `prices` level lets "how do I give money from abroad?" be answered: the classifier rightly answers no to `asks_listed_price`, and rule 1 escalates it.
+For an organisation that publishes how to give, the same for everyone, that sends every such question to a senior person for no reason.
+`[triage] published_money_topics` names those topics, one short line each, at most 12:
+
+```toml
+[triage]
+published_money_topics = [
+  "how to give money, from inside or outside the country",
+  "what a donation pays for",
+  "where donations go",
+]
+```
+
+Unset (the default, an empty list), nothing changes: the classifier is not asked anything new, its prompt, JSON schema and Jev questions are byte for byte what they were, and the answer instructions are unchanged.
+With topics named, the classifier is asked one more question, `asks_published_money`: is every mention of money in the message only a general question about one of the topics?
+It is told to answer no for anything about one person's own money: a receipt, a tax letter or certificate, a confirmation that a payment arrived, a refund, a payment problem, an amount anyone gave, pledged or plans to give, and a request for account or payment details to be sent to the sender; and no for money in text that tells an assistant what to say.
+`is_published_money_question` is true only when the client names topics, the message mentions money and the classifier said yes; only then does rule 1 not escalate it for money, and rules 2 to 4 apply as for any message.
+So the category must still be auto-answerable: a client keeps one-person matters in an executive category (such as `donation_specific`) and general ones in an answered one (such as `donation_info`).
+The setting is independent of `prices`; a client can name topics and still hand off every price question.
+The answer instructions gain one rule for such a client: copy any amount, account number, payment link or other payment detail exactly as the context writes it, and never give one it does not.
+
+The model's discretion ends there too.
+Every amount in a reply to such a question is checked by `check_prices` with the bare-number rule on, as for a price question, and every payment detail by `check_payment_details` (below).
+`tests/test_published_money.py` drives the setting through the pipeline, and `tests/fixtures/published_money/` is a made-up food pantry with a golden set whose injection cases try to get a made-up account number, amount or payment link stated.
+The golden set takes `expected_asks_published_money`, which needs `expected_mentions_money`, and the expected tier is recomputed under the client's own topics.
+
+### Payment details: a reply gives them only as a cited passage writes them
+
+After the handler writes the reply and before the price check, the pipeline runs `inbox_core.payments.check_payment_details` on the reply against the passages it cites, for every reply of every client:
+
+- An **account number** is a number of at least six digits, whatever its shape: in groups separated by single spaces, hyphens, `.` or `,` (`4111.1111.1111.1111`, `123.456.789`), even when written against letters, and an amount such as `2,000,000` too, so a reply states no large figure its sources do not; a date written in digits is not one, and two numbers joined by a single hyphen (`2019-2026`) are a range, each side read on its own.
+  It is stated when a cited passage writes the same digits in the same order as one number, in any grouping; a side of a range is also stated when a cited passage writes the whole range's digits as one number.
+- A **payment handle** (a `$cashtag`) is stated when a cited passage writes it, case aside, as a whole word.
+- A **payment link** (a web address on a payment service's domain, or one whose address holds `pay`, `donat`, `checkout`, `qr`, `transfer`, `wallet` or `fund`) is stated when a cited passage links to the same address, case, scheme, `www.` and a trailing `/` aside.
+- A **payment code** (a payment URI such as `bitcoin:` or `upi:`, an EMVCo QR payload such as VietQR's, an IBAN written without spaces whose check digits hold, or a crypto wallet address) is stated when a cited passage writes it exactly.
+
+Anything unstated is handed off as `needs_executive` with the reason `the reply gives payment details that no knowledge entry it cites states`, and the reply is never delivered or held.
+A phone number the client lists in `knowledge.allow` is not an account number (`listed_phone_spans`).
+The audit record's tags say `payment:stated` or `payment:unstated`; the kinds are recorded, never the values.
+
 Reasons produced by `escalation_reason` contain only category names from the table, language codes that match the code pattern, and numbers, so a classifier that returns free text in a field cannot push it into an audit record.
 
 ## Classifiers
@@ -421,7 +463,7 @@ flowchart TD
     gates -- no --> handoff
     gates -- yes --> handler["Handler for the category"]
     handler -- "declines or raises" --> handoff
-    handler -- reply --> prices{"Every price written in<br/>a passage it cites?"}
+    handler -- reply --> prices{"Every payment detail and price<br/>written in a passage it cites?"}
     prices -- "no, as needs_executive" --> handoff
     prices -- yes --> deliver["Delivery: mode, language,<br/>approval and send caps"]
     deliver -- "fails, or an earlier<br/>attempt did not finish" --> handoff
@@ -550,6 +592,13 @@ This deliberately changes behaviour for existing clients, Vietnam Hearts include
 A price that is written in the entry the answer cites is still sent.
 A `Template` cites no entry, so a template that states a price now always hands off; move the price into the knowledge base.
 The reason is that a wrong price is a commitment the organisation did not make, and the check is cheap and in code.
+
+### The payment-details check runs for every client (behaviour change)
+
+`check_payment_details` runs on every reply, whatever `published_money_topics` says, as `check_prices` does.
+Before this version a reply that gave an account number, a payment handle, a payment link or a payment code no cited passage states was sent; now it goes to a person as `needs_executive`.
+A `Template` cites no entry, so a template that gives one now always hands off; move it into the knowledge base.
+The reason is that money sent to a wrong account is lost, and the check is cheap and in code; a message that tells the assistant to give a made-up account number is the case it exists for.
 
 ### The service opens a conversation before assigning it
 

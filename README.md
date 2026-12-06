@@ -14,7 +14,7 @@ The reusable "brain" of an inbox assistant.
 A message comes in from any channel and takes the same steps:
 
 1. **Guard**: cheap checks before any model sees it (empty, oversize, a sender flooding).
-2. **Triage**: a classifier reports what the message is about, its language, whether the sender asked for a person and whether money or a commitment is mentioned (and, for a client that answers prices, whether that is only a question about a usual price). The **tier is then decided in code** from the client's category table, never by the model.
+2. **Triage**: a classifier reports what the message is about, its language, whether the sender asked for a person and whether money or a commitment is mentioned (and, for a client that answers prices, whether that is only a question about a usual price; for a client that names published money topics, whether it is only a general question about one of them). The **tier is then decided in code** from the client's category table, never by the model.
 3. **Handle**: a pluggable handler answers from the client's knowledge, returns a fixed template, or hands off.
 4. **Deliver**: under an `off`, `draft` or `auto` mode, with per-language gates and send caps.
 5. **Hand off**: anything sensitive, unsure or failed goes to a person, with a holding message and a notification.
@@ -54,6 +54,7 @@ One connection ships with it as an optional extra: [the Chatwoot connection](doc
 It guarantees, and its tests check:
 
 - **Prices come from the knowledge base, checked in code.** Every price in every reply must appear, written the same way, in a knowledge entry the reply cites, or the message goes to a person (`needs_executive`). This holds for every client and every setting; it is new in this version and changes behaviour for existing clients: an answer, or a template, that states a price the cited knowledge does not was sent before and is now handed off. By default any message that mentions money still goes to a person; a client that sets `triage.prices = "published_prices_only"` gets plain price questions answered, and `draft_for_approval` holds those replies for a person instead. Refunds, discounts, disputes, negotiation and custom quotes always go to a person.
+- **Payment details come from the knowledge base too.** An account number, payment handle, payment link or payment code (such as a QR payload) in any reply must be written in a knowledge entry the reply cites, or the message goes to a person (`needs_executive`); this also holds for every client, and is new in this version. A client that publishes how to give money can name those topics in `triage.published_money_topics`, so a general question such as "how can I donate from abroad?" is answered from its knowledge, with every amount checked like a price; receipts, confirmations, refunds, pledges and account details asked for one person still go to a person. See [docs/design.md](docs/design.md#published-money-topics-answering-how-to-give-decided-in-code).
 - **The tier is decided in code.** A model's output can choose a category from the client's table; it cannot choose a tier, a recipient or a delivery mode. A category marked as never auto-answered is never auto-answered, whatever the confidence.
 - **It fails closed.** An unavailable or malformed classifier, a handler that fails, a failed delivery and a reached reply cap all hand the message to a person. If no person could be told, the message is left unhandled so it is retried.
 - **`off` delivers nothing and `draft` never sends what a model wrote.** In `draft` mode only the client's own fixed holding message goes out, so a visitor handed to a person is told so. There is exactly one code path that can send to the public, and a test walks the package source to keep it that way.
@@ -127,6 +128,8 @@ Optional settings, all off by default so nothing changes for a client that does 
 [triage]
 prices = "published_prices_only"   # or "always_hand_off" (the default), or "draft_for_approval"
 # At every level, a reply stating a price no cited entry states goes to a person.
+published_money_topics = ["how to give money, from inside or outside the country"]
+# General money questions on these topics may be answered from the knowledge base.
 
 [notifications]                    # needs the notify extra
 urls = ["${INBOX_CORE_NOTIFY_URL}"]   # Apprise URLs; every secret in a ${VARIABLE} from the environment

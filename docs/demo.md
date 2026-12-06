@@ -390,7 +390,9 @@ DEMO_PROJECT=my-client ./deploy/demo/demo.sh smoke
 `up` checks first that both files are there and that `client.toml` names the organisation and its categories, and stops with the reason if not; the service checks the rest of the configuration as it starts.
 `up` copies the two files into `deploy/demo/.local/client/` and the service reads those copies, each mounted read-only on its own, so nothing else in that directory reaches it; after rebuilding the knowledge file, run `up` again.
 The copies are readable by the service's own user, which a synced knowledge file (written readable by its owner alone) is not, inside a directory only you can open.
-The seed takes Chatwoot's names from the configuration (the inbox and the widget's title are the organisation's name, the bot is "<name> assistant", a label for each category) and its English holding message as the text Chatwoot sends when the service is down; it sets no business hours, so there is no out-of-office message.
+The seed takes Chatwoot's names from the configuration (the inbox and the widget's title are the organisation's name, the bot is "<name> assistant", a label for each category) and its English holding message as the text Chatwoot sends when the service is down.
+The inbox is open every day all day, in the configuration's `delivery.timezone`, so the widget shows its reply time; `demo.sh settings` prints the hours it will use.
+Without that, Chatwoot's widget would say "We will be back as soon as possible" whenever nobody is signed in to the dashboard outside the inbox's hours (Chatwoot's default rows are Monday to Friday, 9am to 5pm, UTC), which is not true of an assistant that answers at any hour.
 The visitor's page shows the organisation's name and summary.
 The configuration's own delivery mode applies: in `draft` mode every answer is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing of it until you do.
 The holding message of a hand-off is the configuration's own fixed text, so it is sent to the visitor at once in `draft` mode too.

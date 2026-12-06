@@ -70,6 +70,13 @@ refuses "a client.toml without the organisation's name" "has no [organisation] n
   DEMO_CLIENT_DIR=no-name
 refuses "DEMO_KNOWLEDGE without DEMO_CLIENT_DIR" "DEMO_KNOWLEDGE needs DEMO_CLIENT_DIR" \
   DEMO_KNOWLEDGE=elsewhere/built.md
+# The inbox's hours: the shop's own; another client's open every day all day,
+# so the widget never says "We will be back as soon as possible" to a visitor
+# the assistant can answer.
+says "the shop keeps its hours" \
+  'hours: tue-fri 08:00-18:00, sat 09:00-16:00 \(Europe/London\)'
+says "another client is open every day all day" 'hours: sun-sat all-day \(UTC\)' \
+  DEMO_CLIENT_DIR=other
 mkdir -p "$work/with space" && cp "$work/other/"* "$work/with space/"
 says "a path with a space in it" "client: $work/with space/client.toml" DEMO_CLIENT_DIR="with space"
 

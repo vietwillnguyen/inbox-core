@@ -34,6 +34,7 @@ __all__ = [
     "ESCALATION_TIERS",
     "KNOWLEDGE_SOURCE_TYPES",
     "MAX_LINKS_LABEL",
+    "MAX_PUBLISHED_MONEY_TOPICS",
     "NOTIFY_EVENTS",
     "PRICE_POLICIES",
     "CategoryRule",
@@ -66,6 +67,12 @@ PRICE_POLICIES: tuple[PricePolicy, ...] = (
     "published_prices_only",
     "draft_for_approval",
 )
+
+MAX_PUBLISHED_MONEY_TOPICS = 12
+"""The most ``triage.published_money_topics`` a client may name."""
+
+MAX_PUBLISHED_MONEY_TOPIC = 120
+"""The longest one ``triage.published_money_topics`` entry may be, in characters."""
 
 DEFAULT_LINKS_LABEL = "More:"
 """The words before a reply's public links when a client sets none."""
@@ -162,6 +169,20 @@ class TriagePolicy:
 
     Refunds, discounts, disputes, negotiation and custom quotes are not price
     questions, so they go to a person under every setting.
+
+    ``published_money_topics`` names money questions whose answer the client
+    publishes, the same for everyone, such as "how to give money from inside
+    or outside the country" or "what a donation covers". Empty (the default)
+    changes nothing. With topics named, the classifier is asked whether every
+    mention of money in a message is only a general question about one of
+    them; if so, rule 1 of :func:`inbox_core.triage.derive_tier` does not
+    escalate it for money, and the rest of the rules apply as for any message.
+    A receipt, a confirmation that a payment arrived, a refund, an amount one
+    person gave or plans to give, a request for account details and money in
+    text addressed to an assistant are never such a question. The reply is
+    checked in code before delivery like every reply, and in it every amount
+    must be stated in a passage it cites (see :mod:`inbox_core.payments`).
+    It does not depend on ``prices``.
     """
 
     categories: tuple[CategoryRule, ...]
@@ -169,10 +190,14 @@ class TriagePolicy:
     confidence_threshold: float | None
     fallback_category: str
     prices: PricePolicy = "always_hand_off"
+    published_money_topics: tuple[str, ...] = ()
     _by_name: Mapping[str, CategoryRule] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "categories", tuple(self.categories))
+        topics: object = self.published_money_topics
+        if isinstance(topics, list):
+            object.__setattr__(self, "published_money_topics", tuple(topics))
         object.__setattr__(self, "languages", MappingProxyType(dict(self.languages)))
         problems = list(self._problems())
         if problems:
@@ -212,6 +237,7 @@ class TriagePolicy:
 
         if self.prices not in PRICE_POLICIES:
             yield f"triage.prices must be one of {', '.join(PRICE_POLICIES)}"
+        yield from _topic_problems(self.published_money_topics)
 
         fallback = next((r for r in self.categories if r.name == self.fallback_category), None)
         if fallback is None:
@@ -271,9 +297,34 @@ class TriagePolicy:
         """Whether a plain price question may be answered (or drafted) at all."""
         return self.prices != "always_hand_off"
 
+    @property
+    def answers_published_money(self) -> bool:
+        """Whether a general question about a published money topic may be answered at all."""
+        return bool(self.published_money_topics)
+
     def with_threshold(self, threshold: float) -> TriagePolicy:
         """A copy at another confidence threshold, validated like any other."""
         return dataclasses.replace(self, confidence_threshold=threshold)
+
+
+def _topic_problems(topics: object) -> Iterable[str]:
+    where = "triage.published_money_topics"
+    if not isinstance(topics, tuple) or not all(isinstance(t, str) for t in topics):
+        yield f"{where} must be a list of strings"
+        return
+    if len(topics) > MAX_PUBLISHED_MONEY_TOPICS:
+        yield f"{where} may name at most {MAX_PUBLISHED_MONEY_TOPICS} topics"
+    seen: set[str] = set()
+    for topic in topics:
+        # One line each: a topic is rendered into the classifier's question.
+        if not topic.strip() or "\n" in topic or "\r" in topic:
+            yield f"{where} entries must be non-empty, one line each"
+        elif len(topic) > MAX_PUBLISHED_MONEY_TOPIC:
+            yield f"{where} entries must be at most {MAX_PUBLISHED_MONEY_TOPIC} characters"
+        key = " ".join(topic.split()).casefold()
+        if key in seen:
+            yield f"{where} names {topic.strip()!r} twice"
+        seen.add(key)
 
 
 def _rule_problems(rule: CategoryRule) -> Iterable[str]:
@@ -1109,7 +1160,14 @@ class _Reader:
         )
 
     def triage(self, data: object) -> TriagePolicy | None:
-        allowed = ("categories", "languages", "confidence_threshold", "fallback_category", "prices")
+        allowed = (
+            "categories",
+            "languages",
+            "confidence_threshold",
+            "fallback_category",
+            "prices",
+            "published_money_topics",
+        )
         table = self.table(data, "triage", allowed)
         if table is None:
             return None
@@ -1122,6 +1180,10 @@ class _Reader:
         if not isinstance(languages, Mapping):
             self.problems.append("triage.languages must be a table of code = name")
             return None
+        topics = table.get("published_money_topics", [])
+        if not isinstance(topics, list):
+            self.problems.append("triage.published_money_topics must be a list of strings")
+            return None
         if any(rule is None for rule in rules):
             return None
         return self._build(
@@ -1131,6 +1193,7 @@ class _Reader:
                 confidence_threshold=table.get("confidence_threshold"),
                 fallback_category=table.get("fallback_category", ""),
                 prices=table.get("prices", "always_hand_off"),
+                published_money_topics=tuple(topics),
             )
         )
 

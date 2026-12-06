@@ -3,7 +3,9 @@
 A classifier is asked only what a classifier can be trusted with: what the
 message is about, what language it is in, whether the writer asked for a
 person, and whether money or a commitment is mentioned (and, for a client that
-answers prices, whether that mention is only a question about a usual price).
+answers prices, whether that mention is only a question about a usual price; for
+a client that names published money topics, whether it is only a general
+question about one of them).
 It is never asked what to do. :func:`derive_tier` decides that, from the client's category table,
 because the consequence of a wrong tier on a sensitive message is not a quality
 problem.
@@ -16,7 +18,12 @@ The four rules, in this order, and the order is the design:
    but ``always_hand_off``, a message whose only money is a question about a
    usual price (:func:`is_price_question`) is not escalated by this rule; it
    is triaged by the rules below like any other, and the pipeline checks the
-   reply's prices in code before anything is delivered.
+   reply's prices in code before anything is delivered. The same holds for a
+   client that names ``triage.published_money_topics``: a message whose only
+   money is a general question about one of them
+   (:func:`is_published_money_question`) is triaged like any other, and the
+   pipeline checks every amount and payment detail in the reply against the
+   passages it cites.
 2. Otherwise a skipped category (``automated``) is ``skip``, whatever the
    confidence and even if the text "asks for a person": an auto-responder
    saying "contact my colleague" must not start a loop.
@@ -54,6 +61,7 @@ __all__ = [
     "escalation_reason",
     "is_confident",
     "is_price_question",
+    "is_published_money_question",
     "signals_from_payload",
 ]
 
@@ -88,6 +96,11 @@ class TriageSignals:
     answers prices: every mention of money in the message is a question about
     what something usually costs, with no refund, discount, dispute,
     negotiation or custom quote. It is false for everyone else.
+
+    ``asks_published_money`` is asked only of a client that names
+    ``triage.published_money_topics``: every mention of money in the message
+    is only a general question about one of them. It is false for everyone
+    else.
     """
 
     category: str
@@ -97,6 +110,7 @@ class TriageSignals:
     mentions_money_or_commitment: bool
     classifier: str
     asks_listed_price: bool = False
+    asks_published_money: bool = False
 
     def as_record(self) -> dict[str, object]:
         """A JSON-ready form holding categories, codes and numbers only."""
@@ -110,6 +124,8 @@ class TriageSignals:
         }
         if self.asks_listed_price:
             record["asks_listed_price"] = True
+        if self.asks_published_money:
+            record["asks_published_money"] = True
         return record
 
 
@@ -129,6 +145,7 @@ class TriageDecision(TriageSignals):
             mentions_money_or_commitment=self.mentions_money_or_commitment,
             classifier=self.classifier,
             asks_listed_price=self.asks_listed_price,
+            asks_published_money=self.asks_published_money,
         )
 
     def with_tier(self, tier: Tier) -> TriageDecision:
@@ -169,10 +186,30 @@ def is_price_question(signals: TriageSignals, policy: TriagePolicy) -> bool:
     )
 
 
+def is_published_money_question(signals: TriageSignals, policy: TriagePolicy) -> bool:
+    """Whether the money this message mentions is only a question about a published money topic.
+
+    Never true for a client that names no ``triage.published_money_topics``,
+    so for such a client nothing changes.
+    """
+    return (
+        policy.answers_published_money
+        and bool(signals.mentions_money_or_commitment)
+        and signals.asks_published_money is True
+    )
+
+
+def _escalating_money(signals: TriageSignals, policy: TriagePolicy) -> bool:
+    """A mention of money the client has not chosen to let through."""
+    return bool(signals.mentions_money_or_commitment) and not (
+        is_price_question(signals, policy) or is_published_money_question(signals, policy)
+    )
+
+
 def derive_tier(signals: TriageSignals, policy: TriagePolicy) -> Tier:
     """Which tier handles this message. Pure, deterministic, never chosen by a model."""
     rule = policy.category(signals.category)
-    money = signals.mentions_money_or_commitment and not is_price_question(signals, policy)
+    money = _escalating_money(signals, policy)
     if (rule is not None and rule.escalates_to == "needs_executive") or money:
         return "needs_executive"
 
@@ -201,6 +238,7 @@ def decide(signals: TriageSignals, policy: TriagePolicy) -> TriageDecision:
         mentions_money_or_commitment=signals.mentions_money_or_commitment,
         classifier=signals.classifier,
         asks_listed_price=signals.asks_listed_price,
+        asks_published_money=signals.asks_published_money,
         tier=derive_tier(signals, policy),
     )
 
@@ -213,7 +251,7 @@ def escalation_reason(signals: TriageSignals, policy: TriagePolicy) -> str:
     """
     if signals.category in policy.executive_categories:
         return f"executive category {signals.category}"
-    if signals.mentions_money_or_commitment and not is_price_question(signals, policy):
+    if _escalating_money(signals, policy):
         return "mentions money or a commitment"
     if signals.asks_for_human:
         return "the sender asked for a person"
@@ -230,6 +268,7 @@ def escalation_reason(signals: TriageSignals, policy: TriagePolicy) -> str:
 
 _SIGNAL_FLAGS = ("asks_for_human", "mentions_money_or_commitment")
 _PRICE_FLAG = "asks_listed_price"
+_PUBLISHED_MONEY_FLAG = "asks_published_money"
 
 
 def signals_from_payload(
@@ -239,7 +278,8 @@ def signals_from_payload(
 
     Shared by every adapter so they refuse the same things. ``asks_listed_price``
     is required, and read, only when the client's ``triage.prices`` answers
-    prices. A category outside
+    prices; ``asks_published_money`` only when the client names
+    ``triage.published_money_topics``. A category outside
     the table is a malformed answer, not a new category: mapping it to a
     default would let a model typo choose a tier. Exception messages carry the
     message id and the field name, never the offending value, because a model
@@ -268,7 +308,11 @@ def signals_from_payload(
     if not math.isfinite(confidence):
         raise TriageUnavailable(f"{classifier} returned a non-finite confidence for {message_id}")
 
-    flags = (*_SIGNAL_FLAGS, _PRICE_FLAG) if policy.answers_prices else _SIGNAL_FLAGS
+    flags: tuple[str, ...] = _SIGNAL_FLAGS
+    if policy.answers_prices:
+        flags = (*flags, _PRICE_FLAG)
+    if policy.answers_published_money:
+        flags = (*flags, _PUBLISHED_MONEY_FLAG)
     for name in flags:
         if not isinstance(payload.get(name), bool):
             raise TriageUnavailable(f"{classifier} returned a non-boolean {name} for {message_id}")
@@ -282,6 +326,9 @@ def signals_from_payload(
         classifier=classifier,
         # Read only when the client answers prices; otherwise never asked, never trusted.
         asks_listed_price=bool(payload.get(_PRICE_FLAG)) if policy.answers_prices else False,
+        asks_published_money=(
+            bool(payload.get(_PUBLISHED_MONEY_FLAG)) if policy.answers_published_money else False
+        ),
     )
 
 

@@ -285,6 +285,9 @@ def _schema(config: ClientConfig) -> dict[str, Any]:
     if policy.answers_prices:
         # Asked only of a client that answers prices; the schema is otherwise unchanged.
         properties["asks_listed_price"] = {"type": "boolean"}
+    if policy.answers_published_money:
+        # Asked only of a client that names published money topics.
+        properties["asks_published_money"] = {"type": "boolean"}
     return {
         "type": "object",
         "properties": properties,

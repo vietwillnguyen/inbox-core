@@ -12,7 +12,8 @@
 # proxy and Cloudflare serves the certificates. DEMO_ENV_FILE names a settings
 # file other than deploy/demo/.env. DEMO_CLIENT_DIR names another client's
 # directory (its client.toml, and knowledge.md unless DEMO_KNOWLEDGE names the
-# knowledge file) to run instead of the made-up shop in client/. See docs/demo.md.
+# knowledge file) to run instead of the made-up shop in client/; such a client's
+# inbox is open every day all day. See docs/demo.md.
 #
 #   up              write secrets if missing, start everything, seed, wait
 #                   (first waits while DEMO_MAX_STACKS other demo stacks run, default 2)
@@ -341,11 +342,14 @@ SHOP_NAME="Quillmoor Cycle Works"
 client_values() {
   BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT=""
   if [ -n "$CLIENT_TOML" ]; then
-    # The other client's names, categories and holding message; no business
-    # hours, so no out-of-office message.
+    # The other client's names, categories, holding message and timezone.
     local values
     values=$(python3 client_info.py seed-env "$CLIENT_TOML") || die "DEMO_CLIENT_DIR: could not read ${CLIENT_TOML}"
     eval "$values"
+    # Open every day all day: outside an inbox's hours, with nobody signed in,
+    # Chatwoot's widget says "We will be back as soon as possible", which is
+    # not true of an assistant that answers at any hour.
+    BUSINESS_HOURS="sun-sat all-day"
   else
     ORG_NAME=$SHOP_NAME
     BOT_NAME="Quillmoor assistant"
@@ -532,6 +536,7 @@ case "${1:-help}" in
     ;;
   settings)
     check_client
+    client_values
     mode=local
     [ "$DEMO_TLS" = on ] && mode=letsencrypt
     [ "$DEMO_TUNNEL" = on ] && mode=tunnel
@@ -544,6 +549,7 @@ case "${1:-help}" in
     if [ "$DEMO_MODEL" = openrouter ]; then echo "openrouter:      ${DEMO_OPENROUTER_MODEL}"; fi
     echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
     echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
+    echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
     ;;
   smoke)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
