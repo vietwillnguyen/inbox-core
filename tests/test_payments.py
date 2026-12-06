@@ -92,6 +92,19 @@ class TestAccountNumbers:
     def test_a_large_figure_the_cited_passage_states_is_stated(self, reply: str) -> None:
         assert unstated(reply, "Last year we raised 1.250.000 for the pantry.") == ()
 
+    @pytest.mark.parametrize(
+        ("reply", "passage"),
+        [
+            ("Transfer to 0071001234567.", "Transfer to account 0071-001234567."),
+            ("Transfer to 0071 001234567.", "Transfer to account 0071-001234567."),
+            ("Transfer to 0071-001234567.", "Transfer to account 0071 0012 34567."),
+        ],
+    )
+    def test_a_number_with_one_hyphen_is_stated_in_any_grouping(
+        self, reply: str, passage: str
+    ) -> None:
+        assert unstated(reply, passage) == ()
+
     def test_an_exempt_span_is_skipped(self) -> None:
         reply = "Call us on 020 7946 0958."
         start = reply.index("020")

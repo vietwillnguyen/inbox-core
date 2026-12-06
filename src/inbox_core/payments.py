@@ -144,6 +144,7 @@ class PaymentCheck:
 class _Found:
     kind: PaymentKind
     key: str
+    whole: str = ""
 
 
 def _url_key(raw: str) -> str:
@@ -172,15 +173,17 @@ def _is_code(code: str) -> bool:
     return int("".join(str(int(char, 36)) for char in moved)) % 97 == 1
 
 
-def _numbers(text: str) -> Iterable[tuple[tuple[int, int], str]]:
+def _numbers(text: str) -> Iterable[tuple[tuple[int, int], str, str]]:
+    """Each number in ``text``: its span, its text, and for a side of a range the whole range."""
     for match in _NUMBER.finditer(text):
         sides = _RANGE.fullmatch(match.group(0))
         if sides is None:
-            yield match.span(), match.group(0)
+            yield match.span(), match.group(0), ""
         else:
-            start = match.start()
-            yield from (((start + sides.start(i), start + sides.end(i)), sides[i]) for i in (1, 2))
-    yield from ((m.span(), m.group(0)) for m in _GROUPED.finditer(text))
+            start, whole = match.start(), match.group(0)
+            for i in (1, 2):
+                yield (start + sides.start(i), start + sides.end(i)), sides[i], whole
+    yield from ((m.span(), m.group(0), "") for m in _GROUPED.finditer(text))
 
 
 def _blank(text: str, spans: Iterable[tuple[int, int]]) -> str:
@@ -215,20 +218,21 @@ def _details(text: str, *, exempt: Sequence[tuple[int, int]] = ()) -> list[_Foun
     found.extend(_Found("payment handle", m.group(0).casefold()) for m in cashtags)
     rest = _blank(rest, (m.span() for m in cashtags))
 
-    for span, number in _numbers(rest):
+    for span, number, whole in _numbers(rest):
         digits = _digits(number)
         if len(digits) < MIN_ACCOUNT_DIGITS or _DATE.fullmatch(number):
             continue
         if _overlaps(span, exempt):
             continue
-        found.append(_Found("account number", digits))
+        found.append(_Found("account number", digits, _digits(whole)))
     return found
 
 
 def _stated(cited: str) -> tuple[set[str], set[str], str]:
     """What the cited text states: its links, its numbers' digits, and the text itself."""
     links = {_url_key(m.group(0)) for m in _URL.finditer(cited)}
-    numbers = {_digits(number) for _, number in _numbers(cited)}
+    numbers = {_digits(number) for _, number, _ in _numbers(cited)}
+    numbers |= {_digits(whole) for _, _, whole in _numbers(cited) if whole}
     return links, numbers, cited
 
 
@@ -255,7 +259,7 @@ def check_payment_details(
         if item.kind == "payment link":
             ok = item.key in links
         elif item.kind == "account number":
-            ok = item.key in numbers
+            ok = item.key in numbers or item.whole in numbers
         elif item.kind == "payment handle":
             ok = _whole_word(item.key, cited, ignore_case=True)
         else:
