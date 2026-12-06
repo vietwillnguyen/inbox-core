@@ -151,6 +151,8 @@ jobs:
         run: ./deploy/tests/proxy_tunnel_test.sh
       - name: demo.sh's model guard
         run: ./deploy/tests/demo_model_test.sh
+      - name: The LiteLLM dashboard is local only and metadata only
+        run: ./deploy/tests/litellm_ui_test.sh
       - name: demo.sh with another client's configuration
         run: ./deploy/tests/demo_client_test.sh
       - name: demo.sh's limit on demo stacks running at once
