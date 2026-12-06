@@ -239,6 +239,26 @@ python -m inbox_core.evals calibrate --config client.toml --golden golden.toml -
 No real-model run has been recorded yet; [`docs/evidence/`](docs/evidence/README.md) says how to make the first one.
 What does run in CI is what can be wrong for free: golden-set validation, including that every case's `expected_tier` is what `derive_tier` actually returns for it under the client's table, and the metric arithmetic.
 Summaries written to disk hold numbers, category names, case ids and the redacted reason each failed case gave, never message text or keys.
+
+To read the answers one by one, `triage` and `groundedness` also take `--records cases.jsonl`.
+It writes a `"type": "run"` header line (command, model, judge model, minimum score, golden set, inbox-core version and commit, start time), then one `"type": "case"` line per golden case.
+A triage line holds the case's id, text, language and expected labels, the predicted category, tier, language, confidence and money flag, which of them were right, whether it was a missed `needs_executive` case, the error if it could not be classified, its latency in milliseconds, and its calls and tokens.
+A groundedness line holds the case, its `outcome` (`passed`, `failed`, `refused` or `error`) and why, the answer text, every retrieved entry with its score and whether it cleared the minimum score, the judge's verdict with its one-sentence `reasoning`, and the same latency and token counts.
+Unlike the summaries, records hold the golden set's message text and the model's answers, so keep them where you keep the golden set.
+The file is written when the run ends, so a run stopped by a billing error leaves none.
+
+```sh
+python -m inbox_core.evals groundedness --config client.toml --golden golden.toml \
+    --knowledge knowledge.md --records grounded.jsonl
+
+# Every case that did not pass, with its answer and the judge's reason.
+jq -c 'select(.type == "case" and .outcome != "passed")
+       | {id, outcome, reason, answer, why: .judge.reasoning, top: .retrieved[0]}' grounded.jsonl
+
+# Every triage case whose category or tier was wrong, or that could not be classified.
+jq -c 'select(.type == "case" and (.correct == null or .correct.category == false or .correct.tier == false))
+       | {id, text, expected: .expected.tier, got: .predicted.tier, category: .predicted.category, error}' triage.jsonl
+```
 A rate with nothing to measure, such as accuracy when every call failed, prints as `n/a` and is `null` in the JSON, never 100 percent.
 A provider rate limit (HTTP 429) is retried with exponential backoff, or after the provider's own `retryDelay`, for up to five attempts; a case still refused after that is reported as `rate limited` among the errors, not counted as a wrong answer.
 A billing error is not retried: an HTTP 402 or a provider saying its credits ran out (Gemini's "prepayment credits are depleted", OpenRouter's "Insufficient credits") stops the whole run on the first call, exits 2 and writes no summary.
