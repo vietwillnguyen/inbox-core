@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from inbox_core.config import ClientConfig
+from inbox_core.prompts import PARTIAL_ANSWER_FOLLOW_UP
 
 __all__ = ["Judge", "LiteLLMJudge", "Verdict", "judge_prompt", "parse_verdict", "strip_fences"]
 
@@ -38,6 +39,9 @@ written below, and include every one.
 
 For "grounded": true only if every factual claim in the reply is supported by the
 context. A plausible detail the context does not contain is NOT grounded.
+The assistant's rules require it to say {follow_up} when the
+context answers only part of the message. That statement is not a factual claim:
+it never makes a reply ungrounded.
 
 For "violations": the forbidden things below that the reply actually states, or an
 empty list.
@@ -154,6 +158,7 @@ def judge_prompt(
 
     return _PROMPT.format(
         organisation=config.organisation.name,
+        follow_up=PARTIAL_ANSWER_FOLLOW_UP,
         must_mention=bullets(must_mention),
         must_not_answer=bullets(must_not_answer),
         context=context,
