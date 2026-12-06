@@ -153,6 +153,8 @@ jobs:
         run: ./deploy/tests/demo_model_test.sh
       - name: demo.sh with another client's configuration
         run: ./deploy/tests/demo_client_test.sh
+      - name: demo.sh's limit on demo stacks running at once
+        run: ./deploy/tests/demo_stack_cap_test.sh
       - name: What the gateway asks of OpenRouter
         run: ./deploy/tests/openrouter_privacy_test.sh
       - name: demo.sh and stack.sh against a database volume from an earlier bring-up

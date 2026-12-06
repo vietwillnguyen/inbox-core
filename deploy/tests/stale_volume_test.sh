@@ -54,11 +54,12 @@ exec "$real_docker" "\$@"
 SHIM
 chmod +x "$work/bin/docker"
 
-# up, as the user runs it; prints its output and never fails this script.
+# up, as the user runs it; prints its output and never fails this script. It
+# starts only a database, so it is not held by demo stacks this machine runs.
 up() {
   local script=$1
   shift
-  env PATH="$work/bin:$PATH" "$@" "$script" up 2>&1 || true
+  env PATH="$work/bin:$PATH" DEMO_MAX_STACKS=0 "$@" "$script" up 2>&1 || true
 }
 
 check() {

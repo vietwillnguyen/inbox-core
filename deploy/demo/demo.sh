@@ -15,6 +15,7 @@
 # knowledge file) to run instead of the made-up shop in client/. See docs/demo.md.
 #
 #   up              write secrets if missing, start everything, seed, wait
+#                   (first waits while DEMO_MAX_STACKS other demo stacks run, default 2)
 #   seed            run the seed again (after connecting a Messenger inbox)
 #   settings        the mode and public origins this configuration gives
 #   smoke           check every public route, one answered question and its audit record
@@ -27,7 +28,8 @@
 #
 # Every docker command is scoped to the compose project "inboxcore-demo"
 # (DEMO_PROJECT in the settings names another, for a second copy on one machine);
-# nothing here touches any other container, volume or network.
+# nothing here touches any other container, volume or network (up only counts
+# the other demo projects' running containers, to keep to DEMO_MAX_STACKS).
 set -euo pipefail
 # DEMO_CLIENT_DIR and DEMO_KNOWLEDGE may be relative to where demo.sh is run from.
 CALLER_DIR=$PWD
@@ -391,11 +393,59 @@ recorded_same_client() {
 running_same_client() {
   local id names
   id=$(docker ps -q --filter "label=com.docker.compose.project=${PROJECT}" \
-    --filter "label=com.docker.compose.service=postgres")
+    --filter "label=com.docker.compose.service=postgres") \
+    || die "could not list the running containers: is Docker running?"
   [ -n "$id" ] || return 0
   # No Chatwoot database yet: no account to keep.
   names=$(docker exec "$id" sh -c "$ACCOUNT_NAMES" 2>/dev/null) || return 0
   same_client "$names"
+}
+
+# The other demo stacks running on this machine's Docker, one project name a
+# line. Compose labels every container with the compose file it was started
+# from, so a demo project is one started from a deploy/demo/compose.yaml, in any
+# copy of the repository; every other container is left out, and so is this
+# project, which up may be restarting.
+other_demo_projects() {
+  local out project files file
+  out=$(docker ps --filter label=com.docker.compose.project \
+    --format '{{.Label "com.docker.compose.project"}}'$'\t''{{.Label "com.docker.compose.project.config_files"}}') \
+    || die "could not list the running containers: is Docker running?"
+  while IFS=$'\t' read -r project files; do
+    [ -n "$project" ] && [ "$project" != "$PROJECT" ] || continue
+    IFS=, read -ra files <<<"$files"
+    for file in "${files[@]}"; do
+      case "$file" in */deploy/demo/compose.yaml) echo "$project"; break ;; esac
+    done
+  done <<<"$out" | sort -u
+}
+
+# Each stack takes about 2.5 to 3 GB, so more than a few at once can fill the
+# machine's memory and stop Docker. Before up writes or starts anything: while
+# DEMO_MAX_STACKS (default 2; 0 turns the limit off) other demo stacks are
+# running, wait up to DEMO_STACK_WAIT seconds (default 1800) for one to stop,
+# then give up.
+STACK_POLL_SECONDS=30
+wait_for_stack_room() {
+  local max=${DEMO_MAX_STACKS:-2} wait=${DEMO_STACK_WAIT:-1800} waited=0 running count
+  case "$max" in *[!0-9]*|'') die "DEMO_MAX_STACKS must be a whole number (0 turns the limit off)" ;; esac
+  case "$wait" in *[!0-9]*|'') die "DEMO_STACK_WAIT must be a whole number of seconds" ;; esac
+  max=$((10#$max)) wait=$((10#$wait))
+  [ "$max" -gt 0 ] || return 0
+  while :; do
+    running=$(other_demo_projects)
+    count=$(grep -c . <<<"$running" || true)
+    [ "$count" -ge "$max" ] || return 0
+    running=$(paste -sd ' ' <<<"$running")
+    if [ "$waited" -ge "$wait" ]; then
+      die "other demo stacks running: ${count} (${running}), and DEMO_MAX_STACKS is ${max}; gave up after ${wait}s.
+Stop one with: docker compose -p <project> stop   (or ./deploy/demo/demo.sh down, with DEMO_PROJECT=<project>, in the copy that started it)
+Or raise the limit, or set DEMO_MAX_STACKS=0 to turn it off, if this machine has the memory."
+    fi
+    echo "demo.sh: other demo stacks running: ${count} (${running}), and DEMO_MAX_STACKS is ${max}; waiting for one to stop ($((wait - waited))s left)" >&2
+    sleep "$STACK_POLL_SECONDS"
+    waited=$((waited + STACK_POLL_SECONDS))
+  done
 }
 
 seed() {
@@ -450,6 +500,7 @@ case "${1:-help}" in
     client_values
     recorded_same_client
     running_same_client
+    wait_for_stack_room
     write_bundle_env
     copy_client
     write_secrets
@@ -534,5 +585,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,30p' "$(basename "$0")" ;;
+  *) sed -n '2,32p' "$(basename "$0")" ;;
 esac
