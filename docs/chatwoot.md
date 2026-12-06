@@ -91,8 +91,10 @@ Do not put a proxy in front of it that can answer 500 or 429 on its behalf.
 - Everything else is ignored and counted: the bot's own messages, private notes, activity and template messages, other outgoing messages with no sender (automations), `message_updated`, other status changes and `webwidget_triggered`.
 
 The widget shows the visitor "Agent is typing" while a conversation is `pending` and the visitor wrote last.
-So when the bot will not reply to a message in a `pending` conversation, it moves the conversation out of the bot's queue: a message left for a person (who replied or was handed it) opens the conversation in agents' queues, and an automated or dropped message, which needs no reply, snoozes it until the visitor writes again.
-It is never resolved: the widget would show the visitor a finished conversation, and an inbox with a satisfaction survey would send one.
+So a message left for a person (who replied or was handed it) in a `pending` conversation opens the conversation in agents' queues.
+A person's reply opens it before the pause is recorded; if Chatwoot will not open it, the reply is retried and the pause is not recorded.
+An automated or dropped message, which needs no reply, changes no status, so the indicator stays until the visitor writes again.
+Snoozing would put the conversation in agents' queues when the visitor writes again (`Message#reopen_conversation` opens a snoozed conversation), and resolving would show the visitor a finished conversation and, in an inbox with a satisfaction survey, send one.
 
 Every conversation the service processes gets the label `inbox-core`.
 An answer the bot sends is the answer alone: the visitor never sees a source id or title.

@@ -15,12 +15,14 @@ included, at ``warn`` (``app/jobs/agent_bots/webhook_job.rb``).
 
 **Never left waiting.** Chatwoot's widget shows the visitor a typing
 indicator while a conversation is ``pending`` (the bot's queue) and the last
-message is the visitor's. A visitor message the bot will not reply to
-therefore takes the conversation out of ``pending``: opened when it is left for
-a person, snoozed until the visitor writes again when it is skipped or dropped
-and needs no reply. Snoozing, unlike resolving, ends nothing the visitor can
-see and sends no satisfaction survey. A person's reply in a ``pending``
-conversation opens it too, before the conversation is paused for them.
+message is the visitor's. A visitor message left for a person therefore
+opens the conversation. A person's reply in a ``pending``
+conversation opens it too, before the conversation is paused for them; if
+Chatwoot will not open it, the reply is retried and never recorded as a pause.
+A skipped or dropped message, which needs no reply, changes no status: snoozing
+would put the conversation in agents' queues when the visitor writes again, and
+resolving would show the visitor a finished conversation and may send a
+survey, so the indicator is left until the visitor's next message.
 
 **Back in the bot's queue means the bot's again.** Every pause is recorded
 after the conversation left ``pending``: a hand-off opens it before pausing,
@@ -121,9 +123,6 @@ WINDOWED_CHANNELS = {
     "Channel::Instagram": "Instagram",
 }
 """Channel types whose reply window is 24 hours, by the name a reviewer knows them by."""
-
-SETTLED_STATUS = {"left_for_person": "open", "skipped": "snoozed", "dropped": "snoozed"}
-"""Where a ``pending`` conversation goes when the bot will not reply to the visitor."""
 
 Submit = Callable[[Callable[[], None]], None]
 
@@ -325,7 +324,8 @@ class ChatwootService:
         thread_key = str(conversation_id)
         if event.kind == "agent_reply":
             # Opened first, so a paused conversation is never still pending.
-            self._not_left_waiting(conversation, "person_replied")
+            if conversation.status == "pending":
+                self._api.open_conversation(conversation_id)
             return self._pipeline.person_replied(
                 CHANNEL, thread_key, sender_key, message_id=str(message_id)
             )
@@ -343,32 +343,22 @@ class ChatwootService:
                 attachments=attachments,
             )
         )
-        self._not_left_waiting(conversation, record.decision)
+        if record.decision == "left_for_person" and conversation.status == "pending":
+            self._not_left_waiting(conversation_id)
         return record
 
-    def _not_left_waiting(self, conversation: ConversationFacts, decision: str) -> None:
-        """Take a conversation the bot will not reply in out of the bot's queue. Best effort.
+    def _not_left_waiting(self, conversation_id: int) -> None:
+        """Open a ``pending`` conversation left for a person. Best effort.
 
         A ``pending`` conversation whose last message is the visitor's shows
         the visitor a typing indicator in the widget (``ConversationWrap.vue``,
         ``showStatusIndicator``) until its status changes, and stays out of
-        agents' open queues. A message left for a person, or a person's reply,
-        opens it. A skipped or dropped message, which needs no reply, snoozes
-        it until the visitor writes again: never resolved, which would show
-        the visitor a finished conversation and may send a survey.
+        agents' open queues.
         """
-        status = "open" if decision == "person_replied" else SETTLED_STATUS.get(decision)
-        if status is None or conversation.status != "pending":
-            return
         try:
-            if status == "open":
-                self._api.open_conversation(conversation.id)
-            else:
-                self._api.snooze_conversation(conversation.id)
+            self._api.open_conversation(conversation_id)
         except ChatwootError as exc:
-            logger.warning(
-                "could not set conversation %s %s: %s", conversation.id, status, exc.status
-            )
+            logger.warning("could not open conversation %s: %s", conversation_id, exc.status)
 
     def _back_in_the_bots_queue(self, conversation_id: int) -> None:
         """Resume a paused conversation Chatwoot has put back in ``pending``.
@@ -387,11 +377,24 @@ class ChatwootService:
     def _resolved(self, event: WebhookEvent) -> None:
         """A resolved conversation is finished: give it back to the bot.
 
-        Chatwoot's own copy decides. ``pending`` counts as resolved: the
-        visitor's next message may already have put it back in the bot's
-        queue. A conversation reopened since stays with whoever has it.
+        The store is read first and Chatwoot after it, as in
+        :meth:`_back_in_the_bots_queue`. Chatwoot's own copy decides.
+        ``pending`` counts as resolved: the visitor's next message may already
+        have put it back in the bot's queue. A conversation reopened since
+        stays with whoever has it.
         """
         conversation_id = event.conversation_id or 0
+        try:
+            paused = self._pipeline.is_paused(CHANNEL, str(conversation_id))
+        except Exception as exc:
+            self._count("processed", "resume failed")
+            logger.error("reading conversation %s failed: %s", conversation_id, type(exc).__name__)
+            return
+        if not paused:
+            with self._lock:
+                self._fell_back.discard(conversation_id)
+            self._count("processed", "not resumed")
+            return
         try:
             conversation = self._api.get_conversation(conversation_id)
         except ChatwootError as exc:

@@ -561,7 +561,7 @@ The cost: with inbox auto-assignment on and an agent online, Chatwoot assigns th
 
 ### The holding message is sent in draft mode (behaviour change)
 
-A hand-off's holding message is the client's fixed text, so delivery sends it in `draft` mode, and in any language the client wrote it in, instead of holding it for review like an answer (made 2026-12-06).
+A hand-off's holding message is the client's fixed text, so delivery sends it in `draft` mode, and in any language the client wrote it in, instead of holding it for review like an answer (approved by the owner on 2026-12-06).
 Before this version a visitor handed to a person in draft mode got nothing at all until someone sent the holding message from the draft tab; a live demo showed a visitor writing "hello?" and "are you online" to a conversation that had said nothing.
 Answers, which a model writes, are still held in draft mode, and `off` still sends nothing, so a client that wants nothing public at all uses `off`.
 The send caps still apply, and a capped holding message is held for review as before.
@@ -598,10 +598,13 @@ The summaries stay numbers and ids only, and the records, which hold message tex
   The service therefore requires an encryption key.
 - **One more send path, pinned.** The tab's send operation (`ServiceApi.send_draft`, `ChatwootService.send_draft`) and the sink's transport (`ChatwootApi.send_message`) are send-shaped names the delivery tests list explicitly; `tests/chatwoot/test_send_paths.py` checks that the transport is called only from the sink's `send_to_public`, that the tab reaches the public only through `DraftReview.send`, and that the service-level fallback holding message goes through `Delivery.deliver`.
 - **No visitor left looking at a typing indicator.** Chatwoot's widget shows "Agent is typing" while a conversation is `pending` (the bot's queue) and the last message is the visitor's (`ConversationWrap.vue`, `showStatusIndicator`), and a `pending` conversation is not in agents' open queues.
-  So when the bot will not reply to a visitor's message in a `pending` conversation, the service moves it: a message left for a person opens it, and a skipped or dropped one, which needs no reply, snoozes it until the visitor writes again (`Message#reopen_conversation` opens it then).
-  Resolving would stop the indicator too, but the widget would show the visitor a finished conversation and an inbox with `csat_survey_enabled` would send a survey, for a message the client chose to skip.
-  A person's reply in a `pending` conversation opens it before the pause is recorded.
+  So a visitor's message left for a person in a `pending` conversation opens it.
+  A skipped or dropped message, which needs no reply, changes no status and leaves the indicator until the visitor writes again: that is the cost.
+  Snoozing would stop the indicator, but `Message#reopen_conversation` opens a snoozed conversation when the visitor writes again, putting a conversation the bot still answers in agents' queues for good; resolving would show the visitor a finished conversation and an inbox with `csat_survey_enabled` would send a survey, for a message the client chose to skip.
+  Chatwoot's typing toggle does not help: the indicator comes from the status and who wrote last, not from a typing event.
+  A person's reply in a `pending` conversation opens it before the pause is recorded; if opening fails, the webhook is retried and the pause is never recorded while Chatwoot still says `pending`.
 - **Resolved means finished.** On `conversation_resolved` (an agent, an automation, or the visitor's "End conversation" in the widget), the service re-reads the conversation and, if Chatwoot says resolved or pending, calls `Pipeline.resume`, so the visitor's next message is the bot's again instead of being left for a person who has closed the conversation.
+  The store is read before Chatwoot, as on the message path, so a resolution read taken before a concurrent hand-off paused the conversation never undoes that hand-off.
   Chatwoot does the same on its side: a visitor writing in a resolved conversation of an inbox with an active bot sets it to `pending` (`Message#reopen_resolved_conversation`).
   That message's webhook may be handled before the resolution's, so the message path resumes too: every pause is recorded after the conversation left `pending` (a hand-off opens it first, and so does a person's reply), so a paused conversation that Chatwoot has put back in `pending` was given back to the bot.
   The service reads the store first and then re-reads Chatwoot, so a `pending` read taken before a concurrent hand-off opened the conversation never resumes it.

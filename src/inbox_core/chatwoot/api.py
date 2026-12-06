@@ -272,23 +272,6 @@ class ChatwootApi:
             ),
         )
 
-    def snooze_conversation(self, conversation_id: int) -> None:
-        """Snooze the conversation until the visitor writes again: nobody needs to reply.
-
-        Unlike resolving, snoozing ends nothing the visitor can see and sends
-        no satisfaction survey. A visitor writing again opens it
-        (``Message#reopen_conversation``).
-        """
-        self._check(
-            "snooze",
-            lambda: toggle_status_of_a_conversation.sync_detailed(
-                self.account_id,
-                conversation_id,
-                client=self._client,
-                body=ToggleStatusOfAConversationBody(status="snoozed"),
-            ),
-        )
-
     def assign(self, conversation_id: int, user_id: int) -> None:
         """Assign the conversation to an agent."""
         self._check(
