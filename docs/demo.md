@@ -39,7 +39,7 @@ Three host names point at the server:
 
 inbox-core's webhook, `/healthz` and `/metrics`, and the gateway are reachable only inside the compose network.
 
-The shop's configuration, knowledge base (thirty-two entries, two of them made-up price lists), golden set and stand-in rules are in `deploy/demo/client/`.
+The shop's configuration, knowledge base (thirty-three entries, two of them made-up price lists, one the shop's made-up email address, which `knowledge.allow` lets an answer give), golden set and stand-in rules are in `deploy/demo/client/`.
 Everything about the shop is invented; nothing describes a real business, place or person.
 
 ## How it behaves

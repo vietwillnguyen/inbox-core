@@ -54,6 +54,7 @@ from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_sche
 from inbox_core.triage import TriageClassifier
 
 __all__ = [
+    "DEFAULT_MIN_SCORE",
     "LoggingNotifier",
     "ServiceParts",
     "build_service",
@@ -108,14 +109,21 @@ class ServiceParts:
     api: ChatwootApi
 
 
+DEFAULT_MIN_SCORE = 2.0
+"""The service's minimum retrieval score when neither the operator nor the client sets one."""
+
+
 def default_handlers(
     config: ClientConfig,
     retriever: InMemoryRetriever,
     generator: Generator,
     *,
-    min_score: float = 2.0,
+    min_score: float | None = None,
 ) -> HandlerRegistry:
     """A template for each auto-answered category that has one, else a grounded answer.
+
+    A grounded answer uses passages scoring at least ``min_score``, else the
+    client's ``knowledge.min_score``, else :data:`DEFAULT_MIN_SCORE`.
 
     The extractive stand-in answers from the best passage alone, so it is given
     only that one: the sources kept for staff must be the ones it was written from.
@@ -123,6 +131,10 @@ def default_handlers(
     private note on the conversation do.
     """
     limit = 1 if isinstance(generator, ExtractiveGenerator) else 3
+    if min_score is None:
+        min_score = config.knowledge.min_score
+    if min_score is None:
+        min_score = DEFAULT_MIN_SCORE
     handlers: dict[str, Handler] = {}
     for name in sorted(config.triage.auto_answer_categories):
         if name in config.templates:

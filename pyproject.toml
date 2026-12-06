@@ -17,8 +17,10 @@ classifiers = [
 ]
 # The core install is deliberately small: no database, cloud SDK or web
 # framework. `cryptography` is here because encrypting stored text is part of
-# what the core guarantees, not an optional add-on.
-dependencies = ["cryptography>=43"]
+# what the core guarantees, not an optional add-on. `phonenumbers` is here
+# because every grounded answer is checked for contact details the client has
+# not listed as public, and that check must not depend on an extra.
+dependencies = ["cryptography>=43", "phonenumbers>=9,<10"]
 
 [project.optional-dependencies]
 litellm = ["litellm>=1.77.0,<2"]
@@ -44,7 +46,6 @@ knowledge-sync = [
     "beautifulsoup4>=4.12,<5",
     "httpx>=0.27,<1",
     "markitdown>=0.1.10,<0.2",
-    "phonenumbers>=9,<10",
     "protego>=0.4,<1",
 ]
 

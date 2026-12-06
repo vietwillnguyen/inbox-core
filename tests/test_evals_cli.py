@@ -295,6 +295,50 @@ def test_groundedness_prints_why_cases_did_not_pass(files: dict[str, Path]) -> N
     assert "2 cases: no knowledge entry scored at least 99.00" in printed
 
 
+class TestTheMinimumRetrievalScore:
+    """``--min-score``, else the client's ``knowledge.min_score``, else 1.0 as before."""
+
+    def grounded(
+        self, files: dict[str, Path], tmp_path: Path, *extra: str, config: str = ""
+    ) -> tuple[str, dict[str, Any]]:
+        if config:
+            files["config"].write_text(CONFIG_TOML + config, encoding="utf-8")
+        out = tmp_path / "grounded.json"
+        _, printed = run(
+            [
+                *base(files, "groundedness"),
+                "--knowledge",
+                str(files["knowledge"]),
+                "--out",
+                str(out),
+                *extra,
+            ],
+            FakeCompletion(),
+        )
+        return printed, json.loads(out.read_text(encoding="utf-8"))
+
+    def test_unset_everywhere_it_is_one(self, files: dict[str, Path], tmp_path: Path) -> None:
+        printed, summary = self.grounded(files, tmp_path)
+        assert summary["min_score"] == 1.0
+        assert "min score 1.00 (the default)" in printed
+
+    def test_the_client_setting_is_used(self, files: dict[str, Path], tmp_path: Path) -> None:
+        printed, summary = self.grounded(files, tmp_path, config="[knowledge]\nmin_score = 99\n")
+        assert summary["min_score"] == 99.0
+        assert "min score 99.00 (knowledge.min_score)" in printed
+        assert "2 cases: no knowledge entry scored at least 99.00" in printed
+
+    def test_the_flag_wins_over_the_client_setting(
+        self, files: dict[str, Path], tmp_path: Path
+    ) -> None:
+        printed, summary = self.grounded(
+            files, tmp_path, "--min-score", "0.1", config="[knowledge]\nmin_score = 99\n"
+        )
+        assert summary["min_score"] == 0.1
+        assert "min score 0.10 (--min-score)" in printed
+        assert "correctness 100.0%" in printed
+
+
 class QuotaError(Exception):
     status_code = 429
 

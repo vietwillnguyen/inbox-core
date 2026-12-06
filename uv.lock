@@ -1119,6 +1119,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
+    { name = "phonenumbers" },
 ]
 
 [package.optional-dependencies]
@@ -1137,7 +1138,6 @@ knowledge-sync = [
     { name = "beautifulsoup4" },
     { name = "httpx" },
     { name = "markitdown" },
-    { name = "phonenumbers" },
     { name = "protego" },
 ]
 litellm = [
@@ -1187,7 +1187,7 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'knowledge-sync'", specifier = ">=0.27,<1" },
     { name = "litellm", marker = "extra == 'litellm'", specifier = ">=1.77.0,<2" },
     { name = "markitdown", marker = "extra == 'knowledge-sync'", specifier = ">=0.1.10,<0.2" },
-    { name = "phonenumbers", marker = "extra == 'knowledge-sync'", specifier = ">=9,<10" },
+    { name = "phonenumbers", specifier = ">=9,<10" },
     { name = "protego", marker = "extra == 'knowledge-sync'", specifier = ">=0.4,<1" },
     { name = "python-dateutil", marker = "extra == 'chatwoot'", specifier = ">=2.8" },
     { name = "pyyaml", marker = "extra == 'yaml'", specifier = ">=6" },

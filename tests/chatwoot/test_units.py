@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -11,14 +12,19 @@ from typing import Any
 
 import pytest
 
-from inbox_core.chatwoot.app import build_service
+from inbox_core.chatwoot.app import DEFAULT_MIN_SCORE, build_service, default_handlers
 from inbox_core.chatwoot.settings import SettingsError
 from inbox_core.chatwoot.sink import ChatwootHandOff, ChatwootReplySink, conversation_id_of
 from inbox_core.chatwoot.tab_auth import AttemptLimiter, TabAuthError, TabSigner, same_origin
+from inbox_core.config import KnowledgePolicy
+from inbox_core.handlers import ExtractiveGenerator, HandlerRequest
 from inbox_core.handoff import HandOffRequest
+from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry
 from inbox_core.messages import OutboundReply
+from inbox_core.triage import TriageSignals, decide
 from tests.chatwoot.conftest import Stack, build_stack, message_payload, settings
 from tests.chatwoot.fake import FakeChatwoot
+from tests.helpers import bike_config, message
 
 SECRET = "s" * 40
 
@@ -287,3 +293,32 @@ def test_an_unknown_asset_from_inside_is_a_404(tmp_path: Path) -> None:
     response = asyncio.run(stack.parts.service.draft_tab_asset(None, "x.js"))  # type: ignore[arg-type]
     assert response.status_code == 404
     stack.parts.store.close()
+
+
+class TestTheMinimumRetrievalScore:
+    """The service reads the client's ``knowledge.min_score``; unset, it stays 2.0."""
+
+    def refusal(self, min_score: float | None, *, argument: float | None = None) -> str:
+        config = dataclasses.replace(bike_config(), knowledge=KnowledgePolicy(min_score=min_score))
+        retriever = InMemoryRetriever(
+            (KnowledgeEntry("KB-01", "Opening hours", "We open at 9am on Saturdays."),)
+        )
+        handlers = default_handlers(config, retriever, ExtractiveGenerator(), min_score=argument)
+        signals = TriageSignals("faq", "en", 0.9, False, False, "test")
+        # No word of this question is in the knowledge, so nothing scores.
+        request = HandlerRequest(
+            message("Do you sell kites?"), decide(signals, config.triage), config
+        )
+        result = handlers.for_category("faq").handle(request)
+        assert result.outcome == "hand_off"
+        return result.reason
+
+    def test_unset_it_is_the_old_default(self) -> None:
+        assert DEFAULT_MIN_SCORE == 2.0
+        assert self.refusal(None) == "no knowledge entry scored at least 2.00"
+
+    def test_the_client_setting_is_used(self) -> None:
+        assert self.refusal(5.0) == "no knowledge entry scored at least 5.00"
+
+    def test_an_operator_argument_wins_over_the_client_setting(self) -> None:
+        assert self.refusal(5.0, argument=3.0) == "no knowledge entry scored at least 3.00"

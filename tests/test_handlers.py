@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import types
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any
 import pytest
 
 from inbox_core.adapters.litellm import LiteLLMGenerator
-from inbox_core.config import ConfigError
+from inbox_core.config import ConfigError, KnowledgePolicy
 from inbox_core.handlers import (
     ExtractiveGenerator,
     GenerationRequest,
@@ -462,3 +463,69 @@ def test_a_generation_without_a_subject_sends_the_question_alone() -> None:
     generation = GenerationRequest("When?", "", (Passage(ENTRIES[0], 1.0),), "en", "English", "R")
     LiteLLMGenerator(completion=fake).generate(generation)
     assert fake.calls[0]["messages"][1]["content"] == "When?"
+
+
+HAND_WRITTEN = """\
+## KB-20 Volunteering
+Keywords: volunteer, coordinator
+To volunteer, email our coordinator at jane.doe@mail.example.
+
+## KB-21 Contacting us
+Keywords: contact, email, write
+Write to the workshop at Hello@Bikes.example.
+
+## KB-22 Calling the coordinator
+Keywords: call, phone, ring
+Ring our coordinator on +1 415 555 2671.
+
+## KB-23 Calling the workshop
+Keywords: telephone, workshop line
+The workshop line is (212) 555-0123.
+"""
+
+
+class TestContactDetailsInAnAnswer:
+    """The owner's rule: a reply may give only contact details ``knowledge.allow`` lists.
+
+    The knowledge here is written by hand and loaded directly, so the sync's
+    gate never saw it; the extractive generator copies an entry verbatim, as a
+    model that copies a personal address into its reply would.
+    """
+
+    @pytest.fixture
+    def answerer(self, tmp_path: Path) -> GroundedAnswer:
+        path = tmp_path / "knowledge.md"
+        path.write_text(HAND_WRITTEN, encoding="utf-8")
+        retriever = InMemoryRetriever(load_markdown_knowledge(path))
+        return GroundedAnswer(retriever, ExtractiveGenerator(), min_score=0.1, limit=1)
+
+    @staticmethod
+    def ask(answerer: GroundedAnswer, text: str, allow: tuple[str, ...]) -> HandlerResult:
+        config = dataclasses.replace(CONFIG, knowledge=KnowledgePolicy(allow=allow))
+        return answerer.handle(HandlerRequest(message(text), decision(), config))
+
+    ALLOW = ("hello@bikes.example", "+1 212-555-0123")
+
+    def test_a_personal_email_address_is_handed_to_a_person(self, answerer: GroundedAnswer) -> None:
+        result = self.ask(answerer, "How do I volunteer?", self.ALLOW)
+        assert result.outcome == "hand_off"
+        assert result.reason == "the answer gives an unlisted email address"
+        assert "jane" not in result.reason
+
+    def test_the_listed_address_is_sent_whatever_its_case(self, answerer: GroundedAnswer) -> None:
+        result = self.ask(answerer, "Can I email you? How do I contact you?", self.ALLOW)
+        assert result.outcome == "reply"
+        assert "Hello@Bikes.example" in result.text
+
+    def test_a_personal_phone_number_is_handed_to_a_person(self, answerer: GroundedAnswer) -> None:
+        result = self.ask(answerer, "Can I call or phone someone?", self.ALLOW)
+        assert result.reason == "the answer gives an unlisted phone number"
+
+    def test_the_listed_number_is_sent_in_another_format(self, answerer: GroundedAnswer) -> None:
+        result = self.ask(answerer, "What is the workshop telephone line?", self.ALLOW)
+        assert result.outcome == "reply"
+        assert "(212) 555-0123" in result.text
+
+    def test_with_nothing_allowed_no_address_is_sent(self, answerer: GroundedAnswer) -> None:
+        result = self.ask(answerer, "Can I email you? How do I contact you?", ())
+        assert result.reason == "the answer gives an unlisted email address"

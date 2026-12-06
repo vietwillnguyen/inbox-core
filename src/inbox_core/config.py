@@ -749,13 +749,23 @@ class KnowledgePolicy:
     of ``phone_regions``, and in international format from anywhere), or a
     match for one of the client's own ``deny`` regular expressions. ``allow``
     lists values that are public on purpose, such as the organisation's own
-    published email address or phone number, which the gate then lets through.
+    published email address or phone number, which the gate then lets through;
+    with it set, a grounded answer may give the organisation's own contact
+    details when the context states them, and any answer giving one it does
+    not list goes to a person.
+
+    ``min_score`` is how well a passage must match a question (in the
+    retriever's BM25 units) before an answer may use it; below it the message
+    goes to a person. Unset, whoever builds the answerer chooses: the service
+    uses 2.0 and the groundedness eval 1.0. The eval's ``calibrate`` sweep shows
+    what each value would have let through.
     """
 
     sources: tuple[KnowledgeSource, ...] = ()
     phone_regions: tuple[str, ...] = ("US",)
     allow: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
+    min_score: float | None = None
 
     def __post_init__(self) -> None:
         for name in ("sources", "phone_regions", "allow", "deny"):
@@ -777,6 +787,17 @@ class KnowledgePolicy:
         if not isinstance(allow, tuple) or not all(isinstance(a, str) and a.strip() for a in allow):
             problems.append("knowledge.allow entries must be non-empty strings")
         problems.extend(_pattern_problems("knowledge.deny", self.deny))
+        score: object = self.min_score
+        if score is not None:
+            if (
+                isinstance(score, bool)
+                or not isinstance(score, int | float)
+                or not math.isfinite(score)
+                or score < 0
+            ):
+                problems.append("knowledge.min_score must be a number of at least 0")
+            else:
+                object.__setattr__(self, "min_score", float(score))
         if problems:
             raise ConfigError(problems)
 
@@ -953,7 +974,9 @@ class _Reader:
         return tuple(data)
 
     def knowledge(self, data: object) -> KnowledgePolicy | None:
-        table = self.table(data, "knowledge", ("sources", "phone_regions", "allow", "deny"))
+        table = self.table(
+            data, "knowledge", ("sources", "phone_regions", "allow", "deny", "min_score")
+        )
         if table is None:
             return None
         raw_sources = table.get("sources", [])
@@ -971,6 +994,7 @@ class _Reader:
         return self._build(
             lambda: KnowledgePolicy(
                 sources=tuple(source for source in sources if source is not None),
+                min_score=table.get("min_score"),
                 **cast("dict[str, Any]", lists),
             )
         )

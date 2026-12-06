@@ -56,8 +56,11 @@ class TestTheShop:
         assert loaded.delivery.mode.value == "auto"
         assert loaded.delivery.approval_categories == frozenset({"repair_advice"})
 
-    def test_thirty_two_knowledge_entries(self) -> None:
-        assert len(load_markdown_knowledge(CLIENT / "knowledge.md")) == 32
+    def test_thirty_three_knowledge_entries(self) -> None:
+        assert len(load_markdown_knowledge(CLIENT / "knowledge.md")) == 33
+
+    def test_the_shops_own_address_is_public_on_purpose(self) -> None:
+        assert config().knowledge.allow == ("hello@quillmoor-cycles.example",)
 
     def test_the_golden_set_is_valid_and_covers_every_category(self) -> None:
         cases = golden()
@@ -73,7 +76,9 @@ class TestTheShop:
     def test_the_data_holds_no_real_looking_address(self, name: str) -> None:
         text = (CLIENT / name).read_text(encoding="utf-8")
         assert re.findall(r"[\w.-]+\.(?:com|org|net|io|uk|dev|co)\b", text) == []
-        assert re.findall(r"[\w.+-]+@[\w.-]+", text) == []
+        # The only email address is the shop's made-up one, on the reserved .example domain.
+        emails = re.findall(r"[\w.+-]+@[\w.-]+", text)
+        assert set(emails) <= {"hello@quillmoor-cycles.example"}, emails
         # The only URLs are the shop's made-up public pages, on the reserved .example domain.
         urls = re.findall(r"\w+://\S+", text)
         assert all(url.startswith("https://quillmoor-cycles.example/") for url in urls), urls
