@@ -37,8 +37,8 @@ refuses() {
 
 none=/nonexistent/demo.env
 says "off by default" "$none" "litellm ui: off"
-says "on in a local run" "$none" "litellm ui: http://llm.demo.localhost:3930" DEMO_LITELLM_UI=on
-says "on in a second local copy" "$none" "litellm ui: http://llm.demo.localhost:3980" \
+says "on in a local run" "$none" "litellm ui: http://llm.demo.localhost:3930/ui" DEMO_LITELLM_UI=on
+says "on in a second local copy" "$none" "litellm ui: http://llm.demo.localhost:3980/ui" \
   DEMO_LITELLM_UI=on DEMO_HTTP_BIND=127.0.0.1:3980 DEMO_HTTPS_BIND=127.0.0.1:3981
 refuses "a value other than on or off" "$none" "DEMO_LITELLM_UI must be on or off" DEMO_LITELLM_UI=1
 
@@ -113,14 +113,29 @@ else
   echo "skip the compose check: no docker"
 fi
 
-# The dashboard's settings replace config.yaml's general_settings whole: the
-# rows are metadata only, the master key is kept, and the text stays out of
-# LiteLLM's logs (config.yaml's litellm_settings, which it keeps).
-settings=$here/litellm/dashboard-settings.yaml
-grep -qx '  store_prompts_in_spend_logs: false' "$settings" || fail "the dashboard stores prompts"
-grep -qx '  master_key: os.environ/LITELLM_MASTER_KEY' "$settings" || fail "the dashboard drops the master key"
-grep -qx '  turn_off_message_logging: true' "$here/litellm/config.yaml" || fail "message logging is on"
-! grep -q '^litellm_settings:' "$settings" || fail "the dashboard replaces config.yaml's litellm_settings"
+# The settings the gateway runs with on the dashboard: dashboard.yaml's
+# includes merged as LiteLLM merges them (each included file in order, lists
+# extended, every other top-level key replaced whole). The rows are metadata
+# only, the master key is kept, and the text stays out of LiteLLM's logs.
+python3 - "$here/litellm/dashboard.yaml" <<'PY' || fail "the dashboard's merged settings"
+import os, sys, yaml
+main = sys.argv[1]
+with open(main) as f:
+    merged = yaml.safe_load(f)
+for name in merged.pop("include"):
+    with open(os.path.join(os.path.dirname(main), name)) as f:
+        for key, value in yaml.safe_load(f).items():
+            if isinstance(value, list) and isinstance(merged.get(key), list):
+                merged[key] = merged[key] + value
+            else:
+                merged[key] = value
+general, settings = merged["general_settings"], merged["litellm_settings"]
+assert general["store_prompts_in_spend_logs"] is False, general
+assert general["master_key"] == "os.environ/LITELLM_MASTER_KEY", general
+assert general["database_url"] == "os.environ/DATABASE_URL", general
+assert settings["turn_off_message_logging"] is True, settings
+assert {m["model_name"] for m in merged["model_list"]} == {"stand-in", "gemini", "openrouter"}
+PY
 ok "the dashboard keeps prompts and replies out"
 
 echo "all ${passed} checks passed"

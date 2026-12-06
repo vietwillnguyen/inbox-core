@@ -575,7 +575,7 @@ case "${1:-help}" in
     echo "Model:           ${DEMO_MODEL}, at most ${DEMO_DAILY_BUDGET_USD} US dollars a day"
     if [ -n "$CLIENT_TOML" ]; then echo "Client:          ${CLIENT_TOML}"; fi
     if [ -n "$LLM_ORIGIN" ]; then
-      echo "LiteLLM:         ${LLM_ORIGIN} (user admin, password LITELLM_MASTER_KEY in deploy/demo/.local/secrets.env)"
+      echo "LiteLLM:         ${LLM_ORIGIN}/ui (user admin, password LITELLM_MASTER_KEY in deploy/demo/.local/secrets.env)"
     fi
     ;;
   seed)
@@ -601,7 +601,7 @@ case "${1:-help}" in
     echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
     echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
     echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
-    echo "litellm ui:      ${LLM_ORIGIN:-off}"
+    echo "litellm ui:      ${LLM_ORIGIN:-off}${LLM_ORIGIN:+/ui}"
     ;;
   smoke)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"

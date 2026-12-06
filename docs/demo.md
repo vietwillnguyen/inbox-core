@@ -415,7 +415,7 @@ DEMO_LITELLM_UI=on ./deploy/demo/demo.sh up
 
 | What | Where |
 |---|---|
-| LiteLLM's dashboard | http://llm.demo.localhost:3930 (it opens on `/ui`) |
+| LiteLLM's dashboard | http://llm.demo.localhost:3930/ui |
 | Sign-in | user `admin`, password `LITELLM_MASTER_KEY` in `deploy/demo/.local/secrets.env` |
 
 The master key is the gateway's administrator key: anyone with it can call the models and spend the day's budget.
