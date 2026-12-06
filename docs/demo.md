@@ -79,6 +79,7 @@ Measured on the local bundle (amd64) after its end-to-end suite had run:
 | **Total** | **about 2.0 GiB** |
 
 Run `./deploy/demo/demo.sh memory` on the server for its own numbers.
+On one machine, `up` keeps to two demo stacks at a time by default; see "How many stacks run at once".
 Each container has a memory limit in `compose.yaml` (4.6 GiB in total), so one runaway process cannot take the server down.
 
 - **2 vCPU and 4 GB** is enough: the public demo runs on an AWS `t4g.medium` (2 Graviton vCPU, 4 GB) with a 2 GB swap file for the image build ([aws.md](aws.md)).
@@ -413,6 +414,24 @@ DEMO_PROJECT=inboxcore-demo2 ./deploy/demo/demo.sh up    # or: a separate copy; 
 ```
 
 A second copy running at the same time also needs its own port: set `DEMO_HTTP_BIND` and `DEMO_HTTPS_BIND` (defaults `127.0.0.1:3930` and `127.0.0.1:3931`).
+
+### How many stacks run at once
+
+Each demo stack takes about 2.5 to 3 GB of memory, so a few at once can fill a machine's memory and stop Docker.
+Before `up` writes any settings or starts anything, it counts the other demo stacks running on this machine's Docker: the compose projects whose running containers were started from a `deploy/demo/compose.yaml`, in any copy of the repository.
+Every other container is left out, and so is the project being brought up, so `up` can always restart its own.
+While `DEMO_MAX_STACKS` (default 2) or more are running, `up` waits for one to stop, saying every 30 seconds which ones are running and how long it will still wait.
+After `DEMO_STACK_WAIT` seconds (default 1800) it gives up and exits non-zero, naming the running projects and how to stop one:
+
+```sh
+docker compose -p <project> stop                        # from anywhere
+DEMO_PROJECT=<project> ./deploy/demo/demo.sh down        # or from the copy that started it
+```
+
+Your own demo counts like any other: with the default limit, a machine already running your demo and one more stack holds a third `up` until one of them stops.
+`DEMO_MAX_STACKS=0` turns the limit off, and `DEMO_STACK_WAIT=0` gives up at once instead of waiting.
+Both can be set in the settings file or in the command's environment.
+Only `up` is held: `down`, `destroy`, `status`, `logs`, `smoke` and the others run at once.
 When you are done, `./deploy/demo/demo.sh destroy` and delete `deploy/demo/.local/`.
 
 ### The end-to-end suite
