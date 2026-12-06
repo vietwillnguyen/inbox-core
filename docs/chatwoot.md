@@ -30,7 +30,7 @@ The visitor page uses `localhost` and the dashboard `127.0.0.1` on purpose: brow
 
 The local stack's seed sets the hand-off rule (to the administrator) as well as `INBOX_CORE_ASSIGNEE_ID` (the volunteer), to check that the two do not both notify, and no business hours; the demo bundle sets the rule and business hours, and no `INBOX_CORE_ASSIGNEE_ID`.
 
-Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
+Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, `stack.sh seed` runs the seed again (after connecting a Messenger inbox), `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
 
 The local stack uses the worked example's deterministic keyword stand-in (`INBOX_CORE_CLASSIFIER=example-keywords`), which is not a model, and the example's configuration with its daily cap of 40 automatic sends raised to 1000, so the end-to-end suite can run many times in a day.
 When a cap is reached the core holds the reply, and in Chatwoot that shows as a `draft-pending` conversation for a person, not as silence.
