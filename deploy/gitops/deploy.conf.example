@@ -15,6 +15,17 @@ SETTINGS_FILE=/etc/inbox-core/demo.settings
 # secret store), or read from a root-only file. The command wins when both are set.
 SECRETS_COMMAND=
 SECRETS_FILE=/etc/inbox-core/secrets.env
+# Another client to run instead of the bundled shop (demo.sh's DEMO_CLIENT_DIR):
+# a git URL, the full commit id to take it from (never a branch), and the
+# client's directory in that repository. The deploy takes client.toml and the
+# knowledge file (CLIENT_KNOWLEDGE, relative to the directory) from exactly that
+# commit; if it cannot, it changes nothing. All three empty: the bundled shop.
+CLIENT_REPOSITORY=
+CLIENT_COMMIT=
+CLIENT_DIRECTORY=
+CLIENT_KNOWLEDGE=knowledge.md
+# The most seconds one fetch of the client's commit may take.
+CLIENT_FETCH_TIMEOUT=300
 # Settings plus secrets, written mode 600 before every deploy; demo.sh reads it.
 ENV_FILE=/etc/inbox-core/demo.env
 # Where the current tag, the failed tags, the status and the history are kept.

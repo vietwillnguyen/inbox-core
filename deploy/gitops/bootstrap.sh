@@ -20,6 +20,11 @@
 #   --settings FILE         the bundle's settings without secrets (required)
 #   --secrets-command CMD   prints the secrets as KEY=value lines
 #   --secrets-file FILE     or: a root-only file of KEY=value lines
+#   --client-repository URL another client to run instead of the bundled shop:
+#                           a public git URL, with the next two options
+#   --client-commit ID      the client's full commit id (never a branch)
+#   --client-directory DIR  the client's directory in that repository (client.toml)
+#   --client-knowledge FILE its knowledge file, relative to DIR [knowledge.md]
 #   --swap-size SIZE        swap file size, 0 for none [2G]
 #   --auto-reboot HH:MM     reboot after an update that needs one, at this time (UTC), or off [04:30]
 #   --interval SPAN         how often the timer checks for a tag, in systemd's syntax [5min]
@@ -38,6 +43,10 @@ initial_tag=""
 settings=""
 secrets_command=""
 secrets_file=""
+client_repository=""
+client_commit=""
+client_directory=""
+client_knowledge=""
 swap_size=2G
 auto_reboot=04:30
 interval=5min
@@ -57,13 +66,17 @@ while [ $# -gt 0 ]; do
     --settings) settings=$2; shift 2 ;;
     --secrets-command) secrets_command=$2; shift 2 ;;
     --secrets-file) secrets_file=$2; shift 2 ;;
+    --client-repository) client_repository=$2; shift 2 ;;
+    --client-commit) client_commit=$2; shift 2 ;;
+    --client-directory) client_directory=$2; shift 2 ;;
+    --client-knowledge) client_knowledge=$2; shift 2 ;;
     --swap-size) swap_size=$2; shift 2 ;;
     --auto-reboot) auto_reboot=$2; shift 2 ;;
     --interval) interval=$2; shift 2 ;;
     --no-packages) packages=no; shift ;;
     --no-start) start=no; shift ;;
     --root) root=$2; shift 2 ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -75,6 +88,16 @@ if [ -n "$secrets_file" ] && [ ! -f "${root}${secrets_file}" ]; then
 fi
 case "$auto_reboot" in off|[0-2][0-9]:[0-5][0-9]) ;; *) die "--auto-reboot must be HH:MM or off" ;; esac
 case "$swap_size" in 0|[1-9]*[GM]) ;; *) die "--swap-size must look like 2G, 512M or 0" ;; esac
+if [ -n "$client_repository$client_commit$client_directory$client_knowledge" ]; then
+  [ -n "$client_repository" ] && [ -n "$client_commit" ] && [ -n "$client_directory" ] \
+    || die "--client-repository, --client-commit and --client-directory go together"
+  [[ "$client_commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
+    || die "--client-commit must be a full commit id, not a branch or tag"
+  # deploy.conf quotes the values: no quote, space or control character in them.
+  for value in "$client_repository" "$client_directory" "$client_knowledge"; do
+    [[ "$value" =~ ^[A-Za-z0-9._~:/@%+-]*$ ]] || die "the --client-* values must be plain URLs and paths"
+  done
+fi
 if [ -z "$root" ] || [ "$packages" = yes ]; then
   [ "$(id -u)" = 0 ] || die "run as root"
 fi
@@ -144,7 +167,7 @@ CONF
 
 add_swap() {
   [ "$swap_size" = 0 ] && return 0
-  if swapon --show --noheadings | grep -q .; then say "swap is already on"; return 0; fi
+  if grep -q . < <(swapon --show --noheadings); then say "swap is already on"; return 0; fi
   if [ ! -f /swapfile ]; then
     fallocate -l "$swap_size" /swapfile
     chmod 600 /swapfile
@@ -173,6 +196,10 @@ INITIAL_TAG=${initial_tag}
 SETTINGS_FILE=${settings}
 SECRETS_COMMAND='${secrets_command}'
 SECRETS_FILE=${secrets_file}
+CLIENT_REPOSITORY='${client_repository}'
+CLIENT_COMMIT=${client_commit}
+CLIENT_DIRECTORY='${client_directory}'
+CLIENT_KNOWLEDGE='${client_knowledge:-knowledge.md}'
 ENV_FILE=/etc/inbox-core/demo.env
 STATE_DIR=/var/lib/inbox-core-deploy
 CONF
@@ -186,7 +213,7 @@ prepare_checkout() {
   fi
   # The agent runs as root; the clone may belong to someone else.
   if [ -z "$root" ] && [ "$(stat -c %u "$checkout")" != 0 ]; then
-    git config --system --get-all safe.directory | grep -qxF "$checkout" \
+    grep -qxF "$checkout" < <(git config --system --get-all safe.directory) \
       || git config --system --add safe.directory "$checkout"
   fi
 }

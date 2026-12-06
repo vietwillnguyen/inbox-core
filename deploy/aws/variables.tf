@@ -129,6 +129,34 @@ variable "auto_reboot_time" {
   }
 }
 
+variable "demo_client" {
+  description = "Another client to run instead of the bundled shop: a public https git repository, the full commit id to take it from (never a branch: a new commit is a deliberate change), the client's directory in it (holding client.toml), and its knowledge file relative to that directory. null: the bundled shop. Like every host setting, a change replaces the instance (docs/aws.md)."
+  type = object({
+    repository = string
+    commit     = string
+    directory  = string
+    knowledge  = optional(string, "knowledge.md")
+  })
+  default = null
+
+  validation {
+    condition     = var.demo_client == null || can(regex("^https://[A-Za-z0-9._~:/@%+-]+$", var.demo_client.repository))
+    error_message = "demo_client.repository must be a public https git URL."
+  }
+
+  validation {
+    condition     = var.demo_client == null || can(regex("^([0-9a-f]{40}|[0-9a-f]{64})$", var.demo_client.commit))
+    error_message = "demo_client.commit must be a full commit id (40 or 64 lowercase hex digits), not a branch or tag."
+  }
+
+  validation {
+    condition = var.demo_client == null || alltrue([for path in try([var.demo_client.directory, var.demo_client.knowledge], ["/"]) :
+      can(regex("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$", path)) && !can(regex("(^|/)[.]{1,2}(/|$)", path))
+    ])
+    error_message = "demo_client.directory and demo_client.knowledge must be relative paths of plain names, without . or .. parts."
+  }
+}
+
 # --- the bundle's settings (not secret) -------------------------------------
 
 variable "demo_domain" {
@@ -213,9 +241,9 @@ variable "demo_extra_settings" {
 
   validation {
     condition = alltrue([for k, v in var.demo_extra_settings :
-      can(regex("^DEMO_[A-Z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/@-]*$", v)) && !contains(["DEMO_TUNNEL_TOKEN", "DEMO_ENV_FILE"], k)
+      can(regex("^DEMO_[A-Z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/@-]*$", v)) && !contains(["DEMO_TUNNEL_TOKEN", "DEMO_ENV_FILE", "DEMO_CLIENT_DIR", "DEMO_KNOWLEDGE"], k)
     ])
-    error_message = "demo_extra_settings keys must be DEMO_* names (not DEMO_TUNNEL_TOKEN) and values plain words."
+    error_message = "demo_extra_settings keys must be DEMO_* names (not DEMO_TUNNEL_TOKEN, nor DEMO_CLIENT_DIR or DEMO_KNOWLEDGE: name a client with demo_client) and values plain words."
   }
 
   # demo.sh refuses it behind the tunnel as well; this stops it before an
