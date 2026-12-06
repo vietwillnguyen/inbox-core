@@ -33,7 +33,9 @@ What "stated in a cited passage" means, exactly:
 - An account number is stated when a cited passage writes the same digits in
   the same order as one number. The grouping may differ (``0071001234567``
   matches ``0071 0012 34567`` and ``1.234.567.890`` matches ``1234567890``);
-  a part of a longer number does not match.
+  a part of a longer number does not match. A side of a range is also stated
+  when a cited passage writes the whole range's digits as one number
+  (``0071-001234567`` matches ``0071001234567``).
 - A cashtag is stated when a cited passage writes it, case aside, as a whole
   word. A code is stated when a cited passage writes it exactly, as a whole
   word.

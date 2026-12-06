@@ -212,7 +212,7 @@ The golden set takes `expected_asks_published_money`, which needs `expected_ment
 After the handler writes the reply and before the price check, the pipeline runs `inbox_core.payments.check_payment_details` on the reply against the passages it cites, for every reply of every client:
 
 - An **account number** is a number of at least six digits, whatever its shape: in groups separated by single spaces, hyphens, `.` or `,` (`4111.1111.1111.1111`, `123.456.789`), even when written against letters, and an amount such as `2,000,000` too, so a reply states no large figure its sources do not; a date written in digits is not one, and two numbers joined by a single hyphen (`2019-2026`) are a range, each side read on its own.
-  It is stated when a cited passage writes the same digits in the same order as one number, in any grouping.
+  It is stated when a cited passage writes the same digits in the same order as one number, in any grouping; a side of a range is also stated when a cited passage writes the whole range's digits as one number.
 - A **payment handle** (a `$cashtag`) is stated when a cited passage writes it, case aside, as a whole word.
 - A **payment link** (a web address on a payment service's domain, or one whose address holds `pay`, `donat`, `checkout`, `qr`, `transfer`, `wallet` or `fund`) is stated when a cited passage links to the same address, case, scheme, `www.` and a trailing `/` aside.
 - A **payment code** (a payment URI such as `bitcoin:` or `upi:`, an EMVCo QR payload such as VietQR's, an IBAN written without spaces whose check digits hold, or a crypto wallet address) is stated when a cited passage writes it exactly.
