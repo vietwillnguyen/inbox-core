@@ -189,6 +189,16 @@ class TestGoldenSet:
         with pytest.raises(GoldenSetInvalid, match="category 'booking' has no cases"):
             load_golden_set(write(tmp_path, GOLDEN[:start] + GOLDEN[end:]), CONFIG)
 
+    def test_an_answerable_only_set_needs_no_other_category(self, tmp_path: Path) -> None:
+        # Short phrasings of questions the assistant should answer, nothing else.
+        end = GOLDEN.index('[[cases]]\nid = "refund-en"')
+        cases = load_golden_set(write(tmp_path, GOLDEN[:end]), CONFIG, answerable_only=True)
+        assert [case.id for case in cases] == ["faq-en", "faq-es"]
+
+    def test_an_answerable_only_set_refuses_any_other_case(self, tmp_path: Path) -> None:
+        with pytest.raises(GoldenSetInvalid, match="refund-en: an answerable-only set"):
+            load_golden_set(write(tmp_path), CONFIG, answerable_only=True)
+
     def test_every_language_can_be_required(self, tmp_path: Path) -> None:
         with pytest.raises(GoldenSetInvalid, match="category 'refund' has no es case"):
             load_golden_set(write(tmp_path), CONFIG, require_every_language=True)
@@ -300,6 +310,10 @@ class TestMetrics:
         assert metrics.ungrounded == ["b: ungrounded"]
         assert metrics.answers == [("a", 2.0, True), ("b", 1.0, False)]
         assert not metrics.passes_gate(0.9)
+        # A hand-off of an answerable case is a miss here, not a safe outcome.
+        assert metrics.answer_rate == pytest.approx(2 / 3)
+        assert metrics.refused_case_ids == ["c"]
+        assert GroundednessMetrics().answer_rate is None
         assert GroundednessMetrics().correctness is None
         assert not GroundednessMetrics().passes_gate()
 

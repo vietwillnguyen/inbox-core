@@ -101,12 +101,21 @@ class GoldenCase:
 
 
 def load_golden_set(
-    path: str | Path, config: ClientConfig, *, require_every_language: bool = False
+    path: str | Path,
+    config: ClientConfig,
+    *,
+    require_every_language: bool = False,
+    answerable_only: bool = False,
 ) -> tuple[GoldenCase, ...]:
     """Every case, validated against ``config``. Raises :class:`GoldenSetInvalid`.
 
     With ``require_every_language``, every category that is not skipped needs
     a case in every configured language.
+
+    With ``answerable_only``, the set holds only ``auto_answer`` cases, such as
+    the short, casual phrasings visitors type, for measuring how many
+    answerable questions are answered: no other category needs a case, and
+    any other case is refused.
     """
     source = Path(path)
     raw = _read(source)
@@ -117,7 +126,16 @@ def load_golden_set(
             cases.append(_build(entry, index, config))
         except GoldenSetInvalid as exc:
             problems.append(str(exc))
-    problems.extend(_collective(cases, config, require_every_language))
+    if answerable_only:
+        problems.extend(
+            f"{case.id}: an answerable-only set holds auto_answer cases only, "
+            f"not {case.expected_tier!r}"
+            for case in cases
+            if not case.is_answerable
+        )
+        problems.extend(_duplicates(cases))
+    else:
+        problems.extend(_collective(cases, config, require_every_language))
     if problems:
         raise GoldenSetInvalid(
             f"{len(problems)} problem(s) in {source.name}:\n  - " + "\n  - ".join(problems)
@@ -221,15 +239,19 @@ def _build(entry: object, index: int, config: ClientConfig) -> GoldenCase:
     return case
 
 
-def _collective(
-    cases: Sequence[GoldenCase], config: ClientConfig, require_every_language: bool
-) -> Iterator[str]:
+def _duplicates(cases: Sequence[GoldenCase]) -> Iterator[str]:
     seen: dict[str, int] = {}
     for case in cases:
         seen[case.id] = seen.get(case.id, 0) + 1
     for case_id, count in seen.items():
         if count > 1:
             yield f"duplicate id {case_id!r} ({count} times)"
+
+
+def _collective(
+    cases: Sequence[GoldenCase], config: ClientConfig, require_every_language: bool
+) -> Iterator[str]:
+    yield from _duplicates(cases)
     languages_by_category: dict[str, set[str]] = {}
     for case in cases:
         languages_by_category.setdefault(case.expected_category, set()).add(case.language)

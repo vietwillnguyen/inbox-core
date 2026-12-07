@@ -328,6 +328,8 @@ def groundedness_summary(
         "grounded": metrics.grounded,
         "refused": metrics.refused,
         "correctness": _rounded(metrics.correctness),
+        "answer_rate": _rounded(metrics.answer_rate),
+        "refused_case_ids": list(metrics.refused_case_ids),
         "errors": len(metrics.errors),
         "error_messages": list(metrics.errors),
         "not_passed_case_ids": sorted(

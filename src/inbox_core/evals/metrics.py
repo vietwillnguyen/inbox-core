@@ -154,6 +154,7 @@ class GroundednessMetrics:
     ungrounded: list[str] = field(default_factory=list)
     answers: list[tuple[str, float, bool]] = field(default_factory=list)
     phrase_matched: list[str] = field(default_factory=list)
+    refused_case_ids: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
     def record(
@@ -183,6 +184,7 @@ class GroundednessMetrics:
         """The handler declined an answerable case: safe, and still a miss."""
         self.refused += 1
         self.failures.append(f"{case_id}: {reason}")
+        self.refused_case_ids.append(case_id)
 
     def record_error(self, case_id: str, reason: str) -> None:
         """A case that could not be measured, such as a rate-limited call. Fails the gate."""
@@ -192,6 +194,15 @@ class GroundednessMetrics:
     def total(self) -> int:
         """Every answerable case that was measured, judged or refused."""
         return self.judged + self.refused
+
+    @property
+    def answer_rate(self) -> float | None:
+        """Answered cases over every answerable case measured.
+
+        A hand-off of a case the assistant should answer is a miss here,
+        not a safe outcome. None when there was no answerable case.
+        """
+        return _share(self.judged, self.total)
 
     @property
     def correctness(self) -> float | None:

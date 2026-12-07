@@ -202,6 +202,7 @@ def test_a_phrase_match_is_answered_whatever_the_minimum_score(
     # faq-es is no phrase match, so the minimum score refuses it: 50% fails the gate.
     assert code == 1
     assert "judged 1, grounded 1, refused 1" in printed
+    assert "answer rate 50.0% (1 of 2 answerable cases answered; a hand-off is a miss)" in printed
     [answer] = json.loads(answers.read_text(encoding="utf-8"))["answers"]
     assert answer["id"] == "faq-en"
     assert answer["similarity"] < 99
@@ -214,6 +215,62 @@ def test_a_phrase_match_is_answered_whatever_the_minimum_score(
     )
     rows = json.loads(sweep.read_text(encoding="utf-8"))["answer_sweep"]
     assert {row["answered"] for row in rows} == {1}
+
+
+class TestAnswerRate:
+    """``--min-answer-rate`` fails a run that hands off too many answerable cases."""
+
+    def grounded(self, files: dict[str, Path], tmp_path: Path, *extra: str) -> tuple[int, str]:
+        out = tmp_path / "grounded.json"
+        code, printed = run(
+            [
+                *base(files, "groundedness"),
+                "--knowledge",
+                str(files["knowledge"]),
+                "--out",
+                str(out),
+                *extra,
+            ],
+            FakeCompletion(),
+        )
+        self.summary = json.loads(out.read_text(encoding="utf-8"))
+        return code, printed
+
+    def test_reported_in_the_summary(self, files: dict[str, Path], tmp_path: Path) -> None:
+        code, _ = self.grounded(files, tmp_path, "--min-score", "0.1")
+        assert code == 0
+        assert self.summary["answer_rate"] == 1.0
+        assert self.summary["refused_case_ids"] == []
+        assert self.summary["min_answer_rate"] is None
+
+    def test_below_the_minimum_fails_the_run(self, files: dict[str, Path], tmp_path: Path) -> None:
+        # Correctness counts the refusals too; the answer-rate gate names them as such.
+        code, printed = self.grounded(
+            files, tmp_path, "--min-score", "99", "--min-answer-rate", "0.5"
+        )
+        assert code == 1
+        assert "answer rate 0.0% (0 of 2 answerable cases answered" in printed
+        assert "(the gate: 50.0%)" in printed
+        assert self.summary["refused_case_ids"] == ["faq-en", "faq-es"]
+        assert self.summary["answer_rate_gate_passed"] is False
+
+    def test_an_answerable_only_set(self, files: dict[str, Path], tmp_path: Path) -> None:
+        text = files["golden"].read_text(encoding="utf-8")
+        files["golden"].write_text(text[: text.index('[[cases]]\nid = "refund-en"')])
+        code, printed = self.grounded(
+            files, tmp_path, "--min-score", "0.1", "--answerable-only", "--min-answer-rate", "1"
+        )
+        assert code == 0, printed
+        assert self.summary["answerable_cases"] == 2
+        assert self.summary["answer_rate_gate_passed"] is True
+
+    @pytest.mark.parametrize("value", ["-0.1", "1.5", "nan"])
+    def test_the_minimum_is_a_share(
+        self, files: dict[str, Path], tmp_path: Path, value: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit):
+            self.grounded(files, tmp_path, "--min-answer-rate", value)
+        assert "between 0 and 1" in capsys.readouterr().err
 
 
 def test_calibrate_reads_answers_written_before_phrase_matches(
