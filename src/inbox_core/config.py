@@ -31,7 +31,9 @@ from inbox_core.knowledge import is_public_url
 __all__ = [
     "DEFAULT_LINKS_LABEL",
     "DEFAULT_NOTIFY_EVENTS",
+    "DEFAULT_WHOLE_MAX_TOKENS",
     "ESCALATION_TIERS",
+    "KNOWLEDGE_ANSWERING",
     "KNOWLEDGE_SOURCE_TYPES",
     "MAX_INSTAGRAM_POSTS",
     "MAX_LINKS_LABEL",
@@ -43,6 +45,7 @@ __all__ = [
     "ConfigError",
     "DeliveryPolicy",
     "EscalationTier",
+    "KnowledgeAnswering",
     "KnowledgePolicy",
     "KnowledgeSource",
     "KnowledgeSourceType",
@@ -656,6 +659,18 @@ _GENERAL_POSTS = ("skip", "keep")
 _PAST_EVENTS = ("keep", "skip")
 _DATE_ORDERS = ("dmy", "mdy")
 
+KnowledgeAnswering = Literal["retrieval", "whole"]
+"""What a grounded answer is written from. See :class:`KnowledgePolicy`."""
+
+KNOWLEDGE_ANSWERING: tuple[KnowledgeAnswering, ...] = ("retrieval", "whole")
+
+DEFAULT_WHOLE_MAX_TOKENS = 20_000
+"""The largest knowledge, in estimated tokens, that whole-knowledge answering accepts.
+
+About twice a 90-entry volunteer organisation's knowledge (about 8,400 tokens),
+which costs about $0.006 a message at Gemini Flash-Lite's prices.
+"""
+
 _SOURCE_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _FOLDER_ID = re.compile(r"^[A-Za-z0-9_-]{10,}$")
 _FOLDER_URL = re.compile(r"^https://drive\.google\.com/(?:drive/(?:u/\d+/)?folders/|open\?id=)")
@@ -894,6 +909,17 @@ class KnowledgePolicy:
     title or keyword, is used whatever its score. Unset, whoever builds the
     answerer chooses: the service uses 2.0 and the groundedness eval 1.0. The
     eval's ``calibrate`` sweep shows what each value would have let through.
+
+    ``answering`` is what a grounded answer is written from. ``"retrieval"``,
+    the default, gives the generator the few best-matching passages.
+    ``"whole"`` gives it every entry, whatever the question, and the reply
+    cites the entries it used; ``min_score`` then does not apply. It answers
+    short, casual questions that share no words with the entry that answers
+    them, at the price of sending the whole knowledge with every message, so
+    it is for a small knowledge base: one over ``whole_max_tokens`` (an
+    estimate, see :func:`inbox_core.knowledge.estimate_tokens`) is refused
+    with a :class:`ConfigError` by the knowledge sync, the service and the
+    groundedness eval (:meth:`check_whole_knowledge`).
     """
 
     sources: tuple[KnowledgeSource, ...] = ()
@@ -901,6 +927,8 @@ class KnowledgePolicy:
     allow: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
     min_score: float | None = None
+    answering: KnowledgeAnswering = "retrieval"
+    whole_max_tokens: int = DEFAULT_WHOLE_MAX_TOKENS
 
     def __post_init__(self) -> None:
         for name in ("sources", "phone_regions", "allow", "deny"):
@@ -933,8 +961,28 @@ class KnowledgePolicy:
                 problems.append("knowledge.min_score must be a number of at least 0")
             else:
                 object.__setattr__(self, "min_score", float(score))
+        if self.answering not in KNOWLEDGE_ANSWERING:
+            problems.append(f"knowledge.answering must be one of {', '.join(KNOWLEDGE_ANSWERING)}")
+        limit: object = self.whole_max_tokens
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            problems.append("knowledge.whole_max_tokens must be a whole number of at least 1")
         if problems:
             raise ConfigError(problems)
+
+    def check_whole_knowledge(self, tokens: int) -> None:
+        """Raise :class:`ConfigError` if whole-knowledge answering is on and ``tokens`` is too many.
+
+        ``tokens`` is the knowledge's estimated size. Nothing is checked when
+        ``answering`` is ``"retrieval"``.
+        """
+        if self.answering == "whole" and tokens > self.whole_max_tokens:
+            raise ConfigError(
+                [
+                    f"knowledge.answering is 'whole', but the knowledge is about {tokens} "
+                    f"tokens, over knowledge.whole_max_tokens ({self.whole_max_tokens}); "
+                    "raise the limit or answer with 'retrieval'"
+                ]
+            )
 
     @property
     def enabled(self) -> bool:
@@ -1110,7 +1158,17 @@ class _Reader:
 
     def knowledge(self, data: object) -> KnowledgePolicy | None:
         table = self.table(
-            data, "knowledge", ("sources", "phone_regions", "allow", "deny", "min_score")
+            data,
+            "knowledge",
+            (
+                "sources",
+                "phone_regions",
+                "allow",
+                "deny",
+                "min_score",
+                "answering",
+                "whole_max_tokens",
+            ),
         )
         if table is None:
             return None
@@ -1130,6 +1188,8 @@ class _Reader:
             lambda: KnowledgePolicy(
                 sources=tuple(source for source in sources if source is not None),
                 min_score=table.get("min_score"),
+                answering=table.get("answering", "retrieval"),
+                whole_max_tokens=table.get("whole_max_tokens", DEFAULT_WHOLE_MAX_TOKENS),
                 **cast("dict[str, Any]", lists),
             )
         )

@@ -65,7 +65,7 @@ It guarantees, and its tests check:
 
 It does not guarantee:
 
-- **That an answer is correct.** A grounded answer uses only retrieved knowledge entries and refuses when nothing relevant is found, but a model can still misread an entry. Measure it with the groundedness runner before turning on `auto`, and use `draft` mode first.
+- **That an answer is correct.** A grounded answer uses only knowledge entries (retrieved ones, or every entry with `answering = "whole"`) and refuses when nothing relevant is found, but a model can still misread an entry. Measure it with the groundedness runner before turning on `auto`, and use `draft` mode first.
 - **That the classifier is accurate.** The tier rules make low confidence and sensitive categories safe, but a classifier that confidently mislabels a sensitive message as an FAQ will be answered. That is what the triage evaluation and its 100 percent executive-recall gate are for.
 - **Anything about your code.** Your channel adapter, your own logging and your hosting are yours; run the privacy sweep over them.
 - **Retention, unless you schedule it.** The store deletes content when asked, and `inbox_core.retention` is the job that asks (content older than N days, keeping the skeleton); running it on a schedule is yours.
@@ -139,6 +139,7 @@ quiet_hours = { start = "22:00", end = "07:00" }
 
 [knowledge]
 min_score = 5                      # the retrieval score a passage needs before an answer uses it
+# answering = "whole"              # every entry is the context, for a small knowledge base; min_score then does not apply
 allow = ["hello@example.org"]      # public on purpose: the sync lets it through, an answer may give it
 ```
 
@@ -248,9 +249,9 @@ What does run in CI is what can be wrong for free: golden-set validation, includ
 Summaries written to disk hold numbers, category names, case ids and the redacted reason each failed case gave, never message text or keys.
 
 To read the answers one by one, `triage` and `groundedness` also take `--records cases.jsonl`.
-It writes a `"type": "run"` header line (command, model, judge model, minimum score, golden set, inbox-core version and commit, start time), then one `"type": "case"` line per golden case.
+It writes a `"type": "run"` header line (command, model, judge model, minimum score, way of answering, golden set, inbox-core version and commit, start time), then one `"type": "case"` line per golden case.
 A triage line holds the case's id, text, language and expected labels, the predicted category, tier, language, confidence and money flag, which of them were right, whether it was a missed `needs_executive` case, the error if it could not be classified, its latency in milliseconds, and its calls and tokens.
-A groundedness line holds the case, its `outcome` (`passed`, `failed`, `refused` or `error`) and why, the answer text, every retrieved entry with its score, whether it was a phrase match and whether it was used (it cleared the minimum score or was a phrase match), the judge's verdict with its one-sentence `reasoning`, and the same latency and token counts.
+A groundedness line holds the case, its `outcome` (`passed`, `failed`, `refused` or `error`) and why, the answer text, the ids of the entries it cites, every retrieved entry with its score (none with `answering = "whole"`), whether it was a phrase match and whether it was used (it cleared the minimum score or was a phrase match), the judge's verdict with its one-sentence `reasoning`, and the same latency and token counts.
 Unlike the summaries, records hold the golden set's message text and the model's answers, so keep them where you keep the golden set.
 The file is written when the run ends, so a run stopped by a billing error leaves none.
 

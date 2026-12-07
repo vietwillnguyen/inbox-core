@@ -18,6 +18,7 @@ from inbox_core.config import ClientConfig
 from inbox_core.messages import IncomingMessage
 
 __all__ = [
+    "CITATION_MARKER",
     "PARTIAL_ANSWER_FOLLOW_UP",
     "REFUSAL_SENTINEL",
     "TriagePrompts",
@@ -193,8 +194,23 @@ never has that noticing delivered as an answer.
 """
 
 
-def render_answer_instructions(config: ClientConfig, language: str) -> str:
+CITATION_MARKER = "SOURCES:"
+"""What starts the line on which a citing generator names the entries it used.
+
+Asked for only in whole-knowledge answering (``knowledge.answering = "whole"``):
+:class:`inbox_core.handlers.GroundedAnswer` reads the line and takes it out of
+the reply.
+"""
+
+
+def render_answer_instructions(
+    config: ClientConfig, language: str, *, cite_sources: bool = False
+) -> str:
     """The rules a grounded answer is written under, for one client and language.
+
+    With ``cite_sources``, as in whole-knowledge answering, the reply must end
+    with a :data:`CITATION_MARKER` line naming, by id, every context entry it
+    uses, and must never say or suggest that anyone is accepted or has a place.
 
     An unsupported language is answered in the client's default language; in
     practice such a message never reaches a handler, because triage escalates it.
@@ -246,4 +262,20 @@ def render_answer_instructions(config: ClientConfig, language: str) -> str:
         f"- Write the reply in {language_name}.\n"
         f"- Write as the {organisation.name} team, warmly and briefly, as plain text "
         "with no subject line and no signature."
+        + (
+            "\n- Never say or suggest that the sender, or anyone, is accepted, approved, "
+            "chosen, hired or signed up, or has a place or a role. When someone offers to "
+            "help or asks whether they can join or help, the team has not decided yet: do "
+            "not answer yes, and do not say you would love, welcome or be glad to have their "
+            "help. Say how to apply for what they offer, or sign up, as the context "
+            "describes.\n"
+            "- The context entries each start with an id in square brackets. After the "
+            f"reply, on a line of its own, write {CITATION_MARKER} and the id, in square "
+            "brackets, of every entry the reply takes any fact, link or detail from, not "
+            "only the main one, such as "
+            f"{CITATION_MARKER} [first-id] [second-id]. Never write an id in the reply "
+            "itself."
+            if cite_sources
+            else ""
+        )
     )

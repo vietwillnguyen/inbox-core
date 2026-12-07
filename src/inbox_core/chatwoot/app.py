@@ -123,7 +123,11 @@ def default_handlers(
     """A template for each auto-answered category that has one, else a grounded answer.
 
     A grounded answer uses passages scoring at least ``min_score``, else the
-    client's ``knowledge.min_score``, else :data:`DEFAULT_MIN_SCORE`.
+    client's ``knowledge.min_score``, else :data:`DEFAULT_MIN_SCORE`. A client
+    with ``knowledge.answering = "whole"`` is answered from every one of the
+    retriever's entries instead (:meth:`GroundedAnswer.whole_knowledge`), which
+    raises :class:`inbox_core.config.ConfigError` for knowledge over its
+    ``knowledge.whole_max_tokens``, so the service does not start.
 
     The extractive stand-in answers from the best passage alone, so it is given
     only that one: the sources kept for staff must be the ones it was written from.
@@ -139,6 +143,8 @@ def default_handlers(
     for name in sorted(config.triage.auto_answer_categories):
         if name in config.templates:
             handlers[name] = Template.from_config(config, name)
+        elif config.knowledge.answering == "whole":
+            handlers[name] = GroundedAnswer.whole_knowledge(config, retriever.entries, generator)
         else:
             handlers[name] = GroundedAnswer(retriever, generator, min_score=min_score, limit=limit)
     return HandlerRegistry(handlers)

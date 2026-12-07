@@ -250,3 +250,21 @@ def test_an_unreadable_previous_file_is_replaced_and_everything_counts_as_added(
     assert run() == 0
     entries = load_markdown_knowledge(run.out)
     assert f"{len(entries)} added, 0 changed, 0 removed" in run.stdout.getvalue()
+
+
+def test_knowledge_too_large_to_answer_from_whole_writes_nothing(run: Run) -> None:
+    whole = '[knowledge]\nanswering = "whole"\nwhole_max_tokens = 50\n'
+    run.config.write_text(CONFIG.replace("[knowledge]\n", whole), encoding="utf-8")
+    assert run() == 2
+    assert not run.out.exists()
+    errors = run.stderr.getvalue()
+    assert "over knowledge.whole_max_tokens (50)" in errors
+    assert "nothing was written" in errors
+
+
+def test_knowledge_within_the_limit_is_written_as_before(run: Run) -> None:
+    run.config.write_text(
+        CONFIG.replace("[knowledge]\n", '[knowledge]\nanswering = "whole"\n'), encoding="utf-8"
+    )
+    assert run() == 0
+    assert load_markdown_knowledge(run.out)

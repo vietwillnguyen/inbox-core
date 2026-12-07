@@ -8,7 +8,8 @@ the pipeline, so every handler inherits the same modes, gates and caps.
 
 Three built-ins:
 
-- :class:`GroundedAnswer` answers from retrieved knowledge entries and returns
+- :class:`GroundedAnswer` answers from retrieved knowledge entries, or from the
+  whole knowledge base (:meth:`GroundedAnswer.whole_knowledge`), and returns
   the sources it used, refusing when nothing scores above its threshold. The
   sources travel beside the text, never in it: the pipeline keeps them for
   staff, and when the client opts in (``delivery.show_sources``) adds a line
@@ -30,8 +31,15 @@ from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Literal, Protocol, runtime_checkable
 
+from inbox_core.acceptance import states_acceptance
 from inbox_core.config import ClientConfig, ConfigError
-from inbox_core.knowledge import Passage, Retriever, is_about_organisation
+from inbox_core.knowledge import (
+    KnowledgeEntry,
+    Passage,
+    Retriever,
+    WholeKnowledge,
+    is_about_organisation,
+)
 from inbox_core.knowledge.gate import unlisted_contacts
 from inbox_core.messages import IncomingMessage
 from inbox_core.prompts import REFUSAL_SENTINEL, render_answer_instructions
@@ -50,6 +58,7 @@ __all__ = [
     "Outcome",
     "Source",
     "Template",
+    "take_citations",
 ]
 
 logger = logging.getLogger("inbox_core.handlers")
@@ -266,6 +275,49 @@ class ExtractiveGenerator:
         return request.passages[0].entry.text
 
 
+_CITATION_LINE = re.compile(r"^\W*sources\W*:", re.IGNORECASE)
+_CITATION_TAIL = re.compile(r"\bSOURCES\W*:")
+_BRACKETED = re.compile(r"\[([^\[\]\s]{1,256})\]")
+_INLINE = re.compile(r"[ \t]*\[([^\[\]\s]{1,256})\]")
+
+
+def take_citations(text: str, passages: Sequence[Passage]) -> tuple[str, tuple[Passage, ...]]:
+    """``text`` without its citations, and the passages they name, without repeats.
+
+    A citation is a :data:`inbox_core.prompts.CITATION_MARKER` line (the
+    marker in any case at the start of a line, or in capitals later in one,
+    with the ids in square brackets or separated by commas) and any ``[id]``
+    of a passage written in the reply itself, which is taken out too, so no id
+    reaches the sender. An id that names no passage is ignored, and other
+    bracketed text in the reply is left as it is.
+    """
+    by_id = {passage.entry.id: passage for passage in passages}
+    named: list[str] = []
+
+    def inline(match: re.Match[str]) -> str:
+        if match.group(1) not in by_id:
+            return match.group(0)
+        named.append(match.group(1))
+        return ""
+
+    kept: list[str] = []
+    for line in text.splitlines():
+        start = 0 if _CITATION_LINE.match(line) else _last_start(_CITATION_TAIL, line)
+        if start is not None:
+            listed = line[start:].split(":", 1)[1]
+            ids = _BRACKETED.findall(listed) or re.split(r"[\s,;]+", listed)
+            named.extend(found.strip(" *_`.") for found in ids)
+            line = line[:start]
+        kept.append(_INLINE.sub(inline, line).rstrip())
+    cited = tuple(by_id[i] for i in dict.fromkeys(named) if i in by_id)
+    return "\n".join(kept).strip(), cited
+
+
+def _last_start(pattern: re.Pattern[str], line: str) -> int | None:
+    starts = [match.start() for match in pattern.finditer(line)]
+    return starts[-1] if starts else None
+
+
 class GroundedAnswer:
     """Answers from the client's knowledge, and says which entries it used.
 
@@ -292,6 +344,14 @@ class GroundedAnswer:
     used, whichever retriever found it: an upcoming event stops being
     announced the day after it, even if the knowledge file was not synced.
     The reply text is the generator's alone; it never names its sources.
+
+    With ``generator_picks_sources``, the generator is asked to name the passages it used
+    (:func:`take_citations`), and only those are the sources returned, so the
+    pipeline's price and payment checks hold the reply to them alone. A reply
+    that cites none of the passages it was given is handed off.
+    A reply that says someone is accepted, approved or has a place
+    (:func:`inbox_core.acceptance.states_acceptance`) is handed off too.
+    :meth:`whole_knowledge` builds this way of answering.
     """
 
     def __init__(
@@ -303,6 +363,7 @@ class GroundedAnswer:
         limit: int = 3,
         name: str = "grounded_answer",
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        generator_picks_sources: bool = False,
     ) -> None:
         if limit < 1:
             raise ValueError("limit must be at least 1")
@@ -314,6 +375,41 @@ class GroundedAnswer:
         self._min_score = min_score
         self._limit = limit
         self._clock = clock
+        self._picks = generator_picks_sources
+
+    @classmethod
+    def whole_knowledge(
+        cls,
+        config: ClientConfig,
+        entries: Sequence[KnowledgeEntry],
+        generator: Generator,
+        *,
+        name: str = "grounded_answer",
+    ) -> GroundedAnswer:
+        """Answers from every entry, citing the ones it used (``knowledge.answering = "whole"``).
+
+        Raises :class:`ConfigError` when the knowledge is over the client's
+        ``knowledge.whole_max_tokens`` rather than send it whole with every
+        message, when there is no knowledge to answer from, and for the
+        :class:`ExtractiveGenerator`, which cannot tell which entry answers a
+        question and would answer every one with the first.
+        """
+        if isinstance(generator, ExtractiveGenerator):
+            raise ConfigError(
+                ["knowledge.answering is 'whole', which the extractive stand-in cannot answer"]
+            )
+        whole = WholeKnowledge(entries)
+        config.knowledge.check_whole_knowledge(whole.tokens)
+        if not whole.entries:
+            raise ConfigError(["knowledge.answering is 'whole', but the knowledge has no entries"])
+        return cls(
+            whole,
+            generator,
+            min_score=0.0,
+            limit=len(whole.entries),
+            name=name,
+            generator_picks_sources=True,
+        )
 
     def handle(self, request: HandlerRequest) -> HandlerResult:
         """A grounded reply with its sources, or a hand-off saying why not."""
@@ -354,7 +450,9 @@ class GroundedAnswer:
             passages=passages,
             language=language,
             language_name=policy.languages.get(language, policy.languages[policy.default_language]),
-            instructions=render_answer_instructions(request.config, language),
+            instructions=render_answer_instructions(
+                request.config, language, cite_sources=self._picks
+            ),
         )
         try:
             text = self._generator.generate(generation).strip()
@@ -365,13 +463,19 @@ class GroundedAnswer:
             return HandlerResult.hand_off(
                 self.name, f"generator {self._generator.name} failed ({type(exc).__name__})"
             )
+        if self._picks:
+            text, passages = take_citations(text, passages)
         if not text or REFUSAL_SENTINEL in text:
             return HandlerResult.hand_off(self.name, "the generator found the context insufficient")
+        if not passages:
+            return HandlerResult.hand_off(self.name, "the answer cited no knowledge entry")
         unlisted = unlisted_contacts(text, request.config.knowledge)
         if unlisted:
             return HandlerResult.hand_off(
                 self.name, f"the answer gives an unlisted {' and '.join(unlisted)}"
             )
+        if self._picks and states_acceptance(text):
+            return HandlerResult.hand_off(self.name, "the answer says someone is accepted")
 
         sources = tuple(
             Source(

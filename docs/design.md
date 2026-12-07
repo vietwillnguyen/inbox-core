@@ -281,6 +281,16 @@ Built-ins:
   A knowledge base names its organisation in nearly every entry, so the name's words carry almost no weight in BM25, and such a question matched every entry weakly and none well enough to clear `min_score`.
   The summary is only the search query: the generator is still given the visitor's question and the retrieved passages alone, never the summary (see below), and the threshold applies as for any other question.
   The reply text is the generator's alone and never names its sources.
+- `GroundedAnswer.whole_knowledge(config, entries, generator)` answers from every entry instead, for a client with `knowledge.answering = "whole"` ([`knowledge-sync.md`](knowledge-sync.md)).
+  It answers short, casual questions that retrieval misses because they share no word with the entry that answers them: on Vietnam Hearts' 30 casual questions, retrieval with phrase matches answered 83% and whole knowledge 100%, at about $0.006 a message against $0.0016, triage included.
+  The generator ends its reply with a `SOURCES: [id] ...` line (`prompts.CITATION_MARKER`); `handlers.take_citations` takes it, and any `[id]` written in the reply, out of the text, and only the entries it names are the reply's sources.
+  So the published-price and payment-details checks hold a reply to the entries it cites, as they do a reply written from retrieved passages, and a reply that cites none is handed off.
+  Knowledge over `knowledge.whole_max_tokens` is refused with a `ConfigError` rather than answered by retrieval instead, so a change in what gets answered is always someone's decision.
+  The extractive stand-in is refused with a `ConfigError` too: it cannot tell which entry answers a question, so it would answer every one with the first.
+- A reply written from the whole knowledge that says someone is accepted, approved or chosen, or has a place or role (`acceptance.states_acceptance`, English and Vietnamese, accents optional), is handed off, and the answer rules for whole-knowledge answering forbid saying or suggesting it.
+  Answering from retrieved passages is unchanged: neither the check nor the rule applies to it.
+  Who takes part is a person's decision; with the whole knowledge as context, a model answered "Can I help with your social media?" with "Yes!" and the role's application steps.
+  The check reads what a reply says outright ("you're accepted", "welcome to the team", "bạn đã được chấp nhận"), not a condition ("once you are signed up"); an implication such as a bare "Yes!" is the rules' to prevent and the groundedness eval's `must_not_answer` to measure.
 - `Template(texts)` returns fixed text the client wrote, by language, and hands off rather than answer in a language it has no text for.
   `Template.from_config` reads a `[templates.<name>]` table from the client config.
 - `HandOff()` always hands off; it is the registry's default for any category without a handler.
