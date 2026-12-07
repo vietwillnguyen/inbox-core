@@ -279,9 +279,15 @@ def _main(
             for line in summarize_errors(not_passed):
                 say(f"  {line}")
         _write(args.out, {**meta, "min_score": min_score, **summary})
+        phrased = set(grounded.phrase_matched)
         _write(
             args.answers_out,
-            {"answers": [{"id": i, "similarity": s, "passed": p} for i, s, p in grounded.answers]},
+            {
+                "answers": [
+                    {"id": i, "similarity": s, "passed": p, "phrase_match": i in phrased}
+                    for i, s, p in grounded.answers
+                ]
+            },
         )
         if args.records is not None:
             write_records(args.records, header, answer_records)
@@ -319,7 +325,9 @@ def _main(
             (str(item["id"]), float(item["similarity"]), bool(item["passed"]))
             for item in loaded["answers"]
         ]
-        answer_rows = sweep_answer_threshold(answers)
+        # Written before phrase matches existed, an answer has no "phrase_match".
+        phrased = {str(item["id"]) for item in loaded["answers"] if item.get("phrase_match")}
+        answer_rows = sweep_answer_threshold(answers, phrase_matched=phrased)
         say()
         say(
             format_table(

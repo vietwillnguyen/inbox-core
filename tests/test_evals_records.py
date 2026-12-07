@@ -16,7 +16,14 @@ from inbox_core.evals import records
 from inbox_core.evals.cli import main
 from inbox_core.evals.records import UsageMeter
 from tests.test_evals import GOLDEN
-from tests.test_evals_cli import CASES, FakeCompletion, RejectingCompletion, base, files
+from tests.test_evals_cli import (
+    CASES,
+    PHRASE_KNOWLEDGE,
+    FakeCompletion,
+    RejectingCompletion,
+    base,
+    files,
+)
 
 __all__ = ["files"]  # the fixture, imported so pytest finds it here
 
@@ -181,7 +188,19 @@ class TestGroundednessRecords:
         assert faq["reason"] == "no knowledge entry scored at least 99.00"
         assert faq["retrieved"][0]["id"] == "KB-01"
         assert faq["retrieved"][0]["used"] is False
+        assert faq["retrieved"][0]["phrase_match"] is False
         assert faq["calls"] == 0
+
+    def test_a_phrase_match_below_the_minimum_score_is_marked_used(
+        self, files: dict[str, Path], tmp_path: Path
+    ) -> None:
+        files["knowledge"].write_text(PHRASE_KNOWLEDGE, encoding="utf-8")
+        _, records = self.records(files, tmp_path, "--min-score", "99")
+        faq = records["faq-en"]
+        assert faq["outcome"] == "passed"
+        assert faq["retrieved"][0]["score"] < 99
+        assert faq["retrieved"][0]["phrase_match"] is True
+        assert faq["retrieved"][0]["used"] is True
 
 
 def test_a_billing_error_leaves_no_records_file(

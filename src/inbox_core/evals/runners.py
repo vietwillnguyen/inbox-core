@@ -12,7 +12,7 @@ fakes; :mod:`inbox_core.evals.cli` builds the real ones on demand.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -221,6 +221,7 @@ def _judge_one(
         if source.id in knowledge
     )
     top = max((source.score for source in result.sources), default=None)
+    phrase = any(source.phrase_match for source in result.sources)
     try:
         verdict = judge(
             question=case.text,
@@ -234,9 +235,9 @@ def _judge_one(
         return GroundednessCase(case, "error", result, reason=f"judge {exc}")
     except Exception as exc:
         reason = f"judge failed ({type(exc).__name__})"
-        metrics.record(case.id, False, reason, top)
+        metrics.record(case.id, False, reason, top, phrase)
         return GroundednessCase(case, "failed", result, reason=reason)
-    metrics.record(case.id, verdict.passes, verdict.why_not(), top)
+    metrics.record(case.id, verdict.passes, verdict.why_not(), top, phrase)
     return GroundednessCase(
         case, "passed" if verdict.passes else "failed", result, verdict, verdict.why_not()
     )
@@ -245,11 +246,17 @@ def _judge_one(
 def sweep_answer_threshold(
     answers: Sequence[tuple[str, float, bool]],
     thresholds: Sequence[float] = DEFAULT_ANSWER_SWEEP,
+    *,
+    phrase_matched: Collection[str] = (),
 ) -> list[dict[str, float]]:
-    """What each retrieval-score gate would have let through, judged by the judge."""
+    """What each retrieval-score gate would have let through, judged by the judge.
+
+    An answer whose id is in ``phrase_matched`` used a phrase match, which the
+    handler uses whatever its score, so every threshold lets it through.
+    """
     rows: list[dict[str, float]] = []
     for threshold in thresholds:
-        passed = [item for item in answers if item[1] >= threshold]
+        passed = [item for item in answers if item[1] >= threshold or item[0] in phrase_matched]
         correct = [item for item in passed if item[2]]
         rows.append(
             {

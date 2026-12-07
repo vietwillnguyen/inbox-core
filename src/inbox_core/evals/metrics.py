@@ -153,15 +153,27 @@ class GroundednessMetrics:
     failures: list[str] = field(default_factory=list)
     ungrounded: list[str] = field(default_factory=list)
     answers: list[tuple[str, float, bool]] = field(default_factory=list)
+    phrase_matched: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
     def record(
-        self, case_id: str, is_grounded: bool, reason: str = "", similarity: float | None = None
+        self,
+        case_id: str,
+        is_grounded: bool,
+        reason: str = "",
+        similarity: float | None = None,
+        phrase_match: bool = False,
     ) -> None:
-        """Count one judged answer, with its top retrieval score if known."""
+        """Count one judged answer, with its top retrieval score if known.
+
+        ``phrase_match`` says the answer used a phrase match, which any
+        minimum score lets through; its id is kept in ``phrase_matched``.
+        """
         self.judged += 1
         if similarity is not None:
             self.answers.append((case_id, similarity, is_grounded))
+        if phrase_match:
+            self.phrase_matched.append(case_id)
         if is_grounded:
             self.grounded += 1
         else:

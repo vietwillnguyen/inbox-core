@@ -240,8 +240,15 @@ class TestGroundedAnswer:
         result = GroundedAnswer(
             InMemoryRetriever((linked,)), ExtractiveGenerator(), min_score=0.1, limit=1
         ).handle(request("returns"))
+        # "returns" is the entry's title, so it is also a phrase match.
         assert result.sources == (
-            Source("KB-09", "Returns", result.sources[0].score, "https://bikes.example/returns"),
+            Source(
+                "KB-09",
+                "Returns",
+                result.sources[0].score,
+                "https://bikes.example/returns",
+                phrase_match=True,
+            ),
         )
         assert "https://" not in result.text
 

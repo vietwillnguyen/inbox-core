@@ -57,6 +57,11 @@ Keywords: abren, sabado
 We open at 9am on Saturdays.
 """
 
+PHRASE_KNOWLEDGE = KNOWLEDGE.replace(
+    "Keywords: abren, sabado", "Keywords: when do you open on Saturday"
+)
+"""The faq-en case's question is exactly this entry's keyword: a phrase match."""
+
 
 class FakeCompletion:
     """Answers like a perfect model: the expected signals, the entry text, a passing verdict."""
@@ -175,6 +180,57 @@ def test_groundedness_and_calibration(files: dict[str, Path], tmp_path: Path) ->
     payload = json.loads(sweep.read_text(encoding="utf-8"))
     assert payload["errors"] == 0
     assert len(payload["answer_sweep"]) > 0
+
+
+def test_a_phrase_match_is_answered_whatever_the_minimum_score(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    files["knowledge"].write_text(PHRASE_KNOWLEDGE, encoding="utf-8")
+    answers = tmp_path / "answers.json"
+    code, printed = run(
+        [
+            *base(files, "groundedness"),
+            "--knowledge",
+            str(files["knowledge"]),
+            "--min-score",
+            "99",
+            "--answers-out",
+            str(answers),
+        ],
+        FakeCompletion(),
+    )
+    # faq-es is no phrase match, so the minimum score refuses it: 50% fails the gate.
+    assert code == 1
+    assert "judged 1, grounded 1, refused 1" in printed
+    [answer] = json.loads(answers.read_text(encoding="utf-8"))["answers"]
+    assert answer["id"] == "faq-en"
+    assert answer["similarity"] < 99
+    assert answer["phrase_match"] is True
+
+    sweep = tmp_path / "sweep.json"
+    run(
+        [*base(files, "calibrate"), "--answers", str(answers), "--out", str(sweep)],
+        FakeCompletion(),
+    )
+    rows = json.loads(sweep.read_text(encoding="utf-8"))["answer_sweep"]
+    assert {row["answered"] for row in rows} == {1}
+
+
+def test_calibrate_reads_answers_written_before_phrase_matches(
+    files: dict[str, Path], tmp_path: Path
+) -> None:
+    answers = tmp_path / "answers.json"
+    answers.write_text(
+        json.dumps({"answers": [{"id": "faq-en", "similarity": 0.2, "passed": True}]}),
+        encoding="utf-8",
+    )
+    sweep = tmp_path / "sweep.json"
+    run(
+        [*base(files, "calibrate"), "--answers", str(answers), "--out", str(sweep)],
+        FakeCompletion(),
+    )
+    rows = json.loads(sweep.read_text(encoding="utf-8"))["answer_sweep"]
+    assert rows[-1]["answered"] == 0
 
 
 def test_calibrate_without_answers(files: dict[str, Path]) -> None:

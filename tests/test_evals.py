@@ -510,6 +510,21 @@ class TestRunners:
             },
         ]
 
+    def test_a_phrase_match_is_answered_at_every_threshold(self) -> None:
+        # The handler uses a phrase match whatever its score, so no minimum
+        # score would have refused it.
+        metrics = GroundednessMetrics()
+        metrics.record("a", True, similarity=0.2, phrase_match=True)
+        metrics.record("b", False, "ungrounded", similarity=1.0)
+        assert metrics.phrase_matched == ["a"]
+        rows = sweep_answer_threshold(
+            metrics.answers, thresholds=(0.5, 1.5), phrase_matched=metrics.phrase_matched
+        )
+        assert [(row["threshold"], row["answered"], row["precision"]) for row in rows] == [
+            (0.5, 2, 0.5),
+            (1.5, 1, 1.0),
+        ]
+
     def test_summaries_hold_numbers_and_ids_only(self, tmp_path: Path) -> None:
         cases = self.cases(tmp_path)
         metrics = evaluate_triage(self.perfect(cases), cases, CONFIG.triage)

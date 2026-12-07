@@ -72,6 +72,10 @@ class Source:
     pipeline's published-price check (:mod:`inbox_core.prices`) reads it; it
     is never stored, audited or shown. A handler that leaves it empty cites
     no price, so any price in its reply is unstated.
+
+    ``phrase_match`` says the question was exactly the entry's title or one of
+    its keywords (:attr:`inbox_core.knowledge.Passage.phrase_match`), which is
+    why it was used even if ``score`` is below the minimum.
     """
 
     id: str
@@ -79,6 +83,7 @@ class Source:
     score: float
     url: str | None = None
     passage: str = field(default="", repr=False, compare=False)
+    phrase_match: bool = False
 
 
 @dataclass(frozen=True)
@@ -267,11 +272,17 @@ class GroundedAnswer:
     with the organisation's name and summary from the client's configuration
     instead of its own words, which every entry shares.
 
-    Refuses (hands off) when no passage scores at least ``min_score``, when
+    A passage is used when it scores at least ``min_score`` or is a phrase
+    match (:attr:`inbox_core.knowledge.Passage.phrase_match`): a short
+    question that is exactly an entry's title or keyword, such as "How can I
+    volunteer?", names that entry even when its words are in every entry and
+    so score low.
+
+    Refuses (hands off) when no passage is used, when
     the generator returns the refusal sentinel or nothing, and when retrieval
     or generation fails, and when the answer holds an email address or phone
-    number that ``knowledge.allow`` does not list. Only passages above the
-    threshold are given to the generator, and those are the sources returned,
+    number that ``knowledge.allow`` does not list. Only the passages used
+    are given to the generator, and those are the sources returned,
     so ``limit`` should match what the generator actually uses (1 for
     :class:`ExtractiveGenerator`).
     The reply text is the generator's alone; it never names its sources.
@@ -314,7 +325,7 @@ class GroundedAnswer:
             )
             return HandlerResult.hand_off(self.name, f"retrieval failed ({type(exc).__name__})")
 
-        passages = tuple(p for p in found if p.score >= self._min_score)
+        passages = tuple(p for p in found if p.score >= self._min_score or p.phrase_match)
         if not passages:
             return HandlerResult.hand_off(
                 self.name, f"no knowledge entry scored at least {self._min_score:.2f}"
@@ -349,7 +360,12 @@ class GroundedAnswer:
 
         sources = tuple(
             Source(
-                p.entry.id, p.entry.title, p.score, p.entry.url, f"{p.entry.title}\n{p.entry.text}"
+                p.entry.id,
+                p.entry.title,
+                p.score,
+                p.entry.url,
+                f"{p.entry.title}\n{p.entry.text}",
+                p.phrase_match,
             )
             for p in passages
         )
