@@ -1,5 +1,7 @@
 """The source adapters: a website, a link-shared Google Drive folder, a hand-written file.
 
+The fourth, an Instagram account's own posts, is in :mod:`inbox_core.knowledge.instagram`.
+
 Each adapter implements :class:`inbox_core.knowledge.sync.Source`. The two
 that fetch need the ``knowledge-sync`` extra (``httpx``, ``markitdown``,
 ``beautifulsoup4``) and take an :class:`httpx.Client`, so tests run them on
@@ -30,7 +32,9 @@ import time
 import warnings
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from datetime import UTC, date, tzinfo
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -48,6 +52,9 @@ from inbox_core.knowledge.sync import (
     SourceRead,
     document_entries,
 )
+
+if TYPE_CHECKING:
+    from inbox_core.knowledge.instagram import InstagramSource
 
 __all__ = [
     "DRIVE_API_KEY_VARIABLE",
@@ -100,6 +107,8 @@ class Fetcher:
     attempts: int = 3
     backoff: float = 1.0
     sleep: Callable[[float], None] = time.sleep
+    explain: Callable[[httpx.Response], str | None] | None = None
+    """Why a refused request was refused, from its response, safe to report."""
 
     def get(self, url: str, what: str, *, headers: dict[str, str] | None = None) -> httpx.Response:
         """The response for ``url``. ``what`` names it in an error instead of the URL."""
@@ -131,8 +140,10 @@ class Fetcher:
                 elif gone_ok and response.status_code in (404, 410):
                     return None
                 elif response.status_code >= 400:
+                    reason = self.explain(response) if self.explain else None
                     raise SourceError(
                         f"source {self.source_id!r}: {what} answered HTTP {response.status_code}"
+                        + (f": {reason}" if reason else "")
                     )
                 elif len(response.content) > MAX_RESPONSE_BYTES:
                     raise SourceError(
@@ -451,16 +462,45 @@ def make_sources(
     base: Path,
     client: httpx.Client,
     drive_api_key: str | None = None,
+    instagram_token: str | None = None,
+    organisation: str = "",
+    zone: tzinfo = UTC,
+    today: date | None = None,
+    phone_regions: Sequence[str] = (),
+    completion: Callable[..., Any] | None = None,
     sleep: Callable[[float], None] = time.sleep,
-) -> list[WebsiteSource | GoogleDriveSource | MarkdownSource]:
-    """One adapter per configured source, in order."""
+) -> list[WebsiteSource | GoogleDriveSource | MarkdownSource | InstagramSource]:
+    """One adapter per configured source, in order.
+
+    An ``instagram`` source reads with ``instagram_token``, keeps
+    ``organisation``'s name in its captions, finds the numbers of
+    ``phone_regions`` to remove them, and judges which events are over on
+    ``today`` (by default, today in ``zone``). ``completion`` replaces
+    ``litellm.completion`` for its ``model``, in tests.
+    """
+    from inbox_core.knowledge.instagram import InstagramSource
+
     converter = MarkItDown(enable_plugins=False)
-    made: list[WebsiteSource | GoogleDriveSource | MarkdownSource] = []
+    made: list[WebsiteSource | GoogleDriveSource | MarkdownSource | InstagramSource] = []
     for config in configs:
         if config.type == "website":
             made.append(WebsiteSource(config, client, converter=converter, sleep=sleep))
         elif config.type == "google_drive":
             made.append(GoogleDriveSource(config, client, api_key=drive_api_key, sleep=sleep))
+        elif config.type == "instagram":
+            made.append(
+                InstagramSource(
+                    config,
+                    client,
+                    token=instagram_token,
+                    organisation=organisation,
+                    zone=zone,
+                    today=today,
+                    phone_regions=phone_regions,
+                    completion=completion,
+                    sleep=sleep,
+                )
+            )
         else:
             made.append(MarkdownSource(config, base))
     return made

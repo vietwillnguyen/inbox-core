@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Literal, Protocol, runtime_checkable
 
@@ -285,6 +286,10 @@ class GroundedAnswer:
     the generator, and those are the sources returned,
     so ``limit`` should match what the generator actually uses (1 for
     :class:`ExtractiveGenerator`).
+    A passage whose entry has expired (:attr:`KnowledgeEntry.expires` before
+    today in the organisation's ``delivery.timezone``, by ``clock``) is never
+    used, whichever retriever found it: an upcoming event stops being
+    announced the day after it, even if the knowledge file was not synced.
     The reply text is the generator's alone; it never names its sources.
     """
 
@@ -296,6 +301,7 @@ class GroundedAnswer:
         min_score: float,
         limit: int = 3,
         name: str = "grounded_answer",
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         if limit < 1:
             raise ValueError("limit must be at least 1")
@@ -306,6 +312,7 @@ class GroundedAnswer:
         self._generator = generator
         self._min_score = min_score
         self._limit = limit
+        self._clock = clock
 
     def handle(self, request: HandlerRequest) -> HandlerResult:
         """A grounded reply with its sources, or a hand-off saying why not."""
@@ -325,7 +332,12 @@ class GroundedAnswer:
             )
             return HandlerResult.hand_off(self.name, f"retrieval failed ({type(exc).__name__})")
 
-        passages = tuple(p for p in found if p.score >= self._min_score or p.phrase_match)
+        today = self._clock().astimezone(request.config.delivery.zone).date()
+        passages = tuple(
+            p
+            for p in found
+            if (p.score >= self._min_score or p.phrase_match) and p.entry.is_current(today)
+        )
         if not passages:
             return HandlerResult.hand_off(
                 self.name, f"no knowledge entry scored at least {self._min_score:.2f}"

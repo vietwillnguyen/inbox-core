@@ -9,7 +9,9 @@ name: knowledge sync
 #   KNOWLEDGE_SYNC_CONFIG  the client configuration, such as clients/acme/client.toml
 #   KNOWLEDGE_SYNC_OUT     the knowledge file the service loads, such as clients/acme/knowledge.md
 # and, only if a Drive folder should be read through the Drive API, the secret
-# GOOGLE_DRIVE_API_KEY. Without it the folder's public links are used.
+# GOOGLE_DRIVE_API_KEY. Without it the folder's public links are used. An
+# instagram source needs the secret INSTAGRAM_ACCESS_TOKEN, and one with a
+# model the secret OPENROUTER_API_KEY.
 # Pull requests opened with the default token do not start other workflows;
 # set the secret KNOWLEDGE_SYNC_TOKEN (a fine-grained token with contents and
 # pull-request write access) for CI to run on them. See docs/knowledge-sync.md.
@@ -46,7 +48,8 @@ jobs:
           # No shared cache in a job that can push: nothing restored can poison it.
           enable-cache: false
       - name: Install
-        run: uv sync --locked --no-dev --extra knowledge-sync
+        # litellm only for an instagram source with a model; harmless otherwise.
+        run: uv sync --locked --no-dev --extra knowledge-sync --extra litellm
       - name: Sync
         # A failed source or a tripped secret gate fails the job and writes
         # nothing, so no pull request is opened and the last merged knowledge
@@ -54,6 +57,8 @@ jobs:
         # job summary also lists the source and entry, never what matched.
         env:
           GOOGLE_DRIVE_API_KEY: ${{ secrets.GOOGLE_DRIVE_API_KEY }}
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           CONFIG: ${{ vars.KNOWLEDGE_SYNC_CONFIG }}
           OUT: ${{ vars.KNOWLEDGE_SYNC_OUT }}
         run: |

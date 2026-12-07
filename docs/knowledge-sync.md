@@ -1,6 +1,6 @@
-# Keeping the knowledge base in sync with a website or a Drive folder
+# Keeping the knowledge base in sync with a website, a Drive folder or Instagram posts
 
-`python -m inbox_core.knowledge sync` builds a client's knowledge file from the public places its knowledge already lives: a website, a link-shared Google Drive folder, and a file of hand-written answers.
+`python -m inbox_core.knowledge sync` builds a client's knowledge file from the public places its knowledge already lives: a website, a link-shared Google Drive folder, the captions of its own Instagram posts, and a file of hand-written answers.
 A scheduled GitHub Actions workflow runs it every night and opens a pull request with the change, so a person reviews every addition, edit and removal before it goes live.
 Nothing in the knowledge base changes until that pull request is merged.
 
@@ -9,6 +9,8 @@ It needs the `knowledge-sync` extra (`httpx`, MarkItDown, `beautifulsoup4`, Prot
 ```sh
 uv add "inbox-core[knowledge-sync] @ git+https://github.com/vietwillnguyen/inbox-core@v0.1.0"
 ```
+
+An Instagram source that reads its captions with a `model` also needs the `litellm` extra (`inbox-core[knowledge-sync,litellm]`).
 
 ## What it does
 
@@ -49,6 +51,16 @@ exclude = ["Internal FAQ and Onboarding"]   # document names, ignoring case
 link_to_source = false
 
 [[knowledge.sources]]
+id = "posts"
+type = "instagram"
+account_id = "17841400000000000" # the Instagram professional account's id (see "Making the Instagram token")
+max_posts = 50                   # the most recent posts read, 1 to 100
+model = "openrouter/google/gemini-3.5-flash-lite"   # optional: reads which posts are events
+keep_words = ["Da Nang", "English Club"]            # never names: places, programmes
+general_posts = "skip"           # or "keep": posts that are no dated event, as background
+past_events = "keep"             # or "skip": events that are over, worded as past
+
+[[knowledge.sources]]
 id = "answers"
 type = "markdown"
 path = "knowledge/answers.md"    # relative to the configuration file
@@ -57,13 +69,20 @@ path = "knowledge/answers.md"    # relative to the configuration file
 | Option | Applies to | Meaning |
 |---|---|---|
 | `id` | all | Lower-case letters, digits and hyphens. Prefixes every entry id the source makes. |
-| `type` | all | `website`, `google_drive` or `markdown`. |
+| `type` | all | `website`, `google_drive`, `instagram` or `markdown`. |
 | `url` | website | The site, an absolute `https` URL. Only pages under it, on the same host, are read. |
 | `folder` | google_drive | A link-shared folder's link or id. |
 | `path` | markdown | A `## <id> <title>` knowledge file, relative to the configuration. |
-| `include`, `exclude` | website, google_drive | Shell-style patterns, against each page's path or each document's name. A document `exclude` names is never downloaded. |
+| `include`, `exclude` | website, google_drive, instagram | Shell-style patterns, against each page's path, each document's name, or each post's link path (such as `/p/AbC123/`). A document `exclude` names is never downloaded. |
 | `exclude_sections` | website, google_drive | Regular expressions, against every heading above a section and its own. Excluding a heading excludes everything under it. |
-| `link_to_source` | website, google_drive | Whether entries carry the page's or document's link, which a reply may show with `delivery.show_sources`. On for a website, off for Drive. |
+| `link_to_source` | website, google_drive, instagram | Whether entries carry the page's, document's or post's link, which a reply may show with `delivery.show_sources`. On for a website, off for Drive and Instagram. |
+| `account_id` | instagram | The Instagram professional account's numeric id, as a string. |
+| `max_posts` | instagram | How many of the most recent posts are read, 1 to 100; 50 unless set. |
+| `model` | instagram | A LiteLLM model name. When set, the model decides which posts are events and on which of their dates; unset, every post that names a date is an event on every date it names. |
+| `keep_words` | instagram | Words and phrases that are never names: place names, the organisation's programmes and partners. Matched ignoring case and accents. |
+| `general_posts` | instagram | `skip` (the default) or `keep`: whether a post that is no event, or has no usable date, becomes a background entry. |
+| `past_events` | instagram | `keep` (the default) or `skip`: whether an event that is over stays, worded as past. |
+| `date_order` | instagram | `dmy` (the default) or `mdy`: how a date such as 3/4 is read. |
 
 The configuration is validated when it is loaded, with every problem reported at once, and a problem never quotes a deny pattern or an allowed value.
 
@@ -98,6 +117,115 @@ With the `GOOGLE_DRIVE_API_KEY` environment variable set, the folder is listed a
 The key needs only the Drive API enabled on a Google Cloud project, works only for files shared with "Anyone with the link", and involves no Google sign-in.
 Without a key, the folder's public embedded view and each Doc's public export link are used: this needs no credentials but depends on pages Google does not document, so set a key for anything that matters.
 
+### Instagram posts
+
+An `instagram` source reads the captions of the organisation's own Instagram professional account, through Meta's official Graph API with a read-only token the organisation makes itself (see [Making the Instagram token](#making-the-instagram-token)).
+It never scrapes Instagram, never signs in, and never reads images, videos or comments: only each post's caption, time, link and id.
+It uses "Instagram API with Facebook Login", the account linked to a Facebook Page, which is the setup Meta documents as returning captions:
+
+```text
+GET https://graph.facebook.com/v27.0/{account_id}/media?fields=id,caption,media_type,permalink,timestamp&limit=50
+Authorization: Bearer <INSTAGRAM_ACCESS_TOKEN>
+```
+
+The endpoint, the fields and the version (v27.0, the latest) were checked against Meta's documentation on 2026-12-07; Meta retires a Graph API version about two years after it ships, and `GRAPH_API_VERSION` in `inbox_core/knowledge/instagram.py` names the one called.
+The token is read from the `INSTAGRAM_ACCESS_TOKEN` environment variable, sent only in the `Authorization` header, and never printed, logged or written.
+Pages are followed by their `after` cursor, never by Meta's `next` link, which can carry a token.
+
+Each post goes through these steps, in order:
+
+1. **De-identified first.**
+   Web links, email addresses, phone numbers (in the formats of `phone_regions` and international ones), `@handles` and `#hashtags` are removed, and every personal name becomes `[name]`.
+   Nothing reads a caption before this, except the deterministic date search below, which runs on this machine.
+   A name cannot be recognised for certain without a model, and a caption must lose its names before any model sees it, so the rule errs towards removing too much: a capitalised word stays only if it is a word of the organisation's name or of `keep_words`, a calendar, holiday or common event word ("Saturday", "Christmas", "Workshop"), a language, or a common word at the start of a sentence ("Join", "Thanks", "Hôm").
+   A word after a title or kinship word ("Mr", "Teacher", "cô", "thầy", "anh") and a run of capitals that starts with a common Vietnamese family name are always names.
+   A name written in lower case is not caught, and a common word used as a name at the start of a sentence is kept; the secret gate still runs over the result, and the pull request review is the check for the rest.
+   List the organisation's place names and programmes in `keep_words`, or they read as `[name]`.
+2. **Dated.**
+   The days the caption names are found without a model: written dates ("13 December", "Dec 13th", "13/12", "13.12.2025", "ngày 13 tháng 12"), day ranges ("13-15 December"), and, only when it writes no date, "today", "tonight", "tomorrow", "hôm nay" and weekdays ("this Saturday", "thứ Bảy").
+   A date without a year takes the year that puts it nearest the post, a weekday written beside a date must agree with it or the date is dropped, and recurring days ("every Saturday", "mỗi thứ Bảy") are not dates.
+   Numeric dates are read day first unless `date_order = "mdy"`.
+3. **Read as an event, or not.**
+   With `model` set, the model gets the de-identified caption, the day of the post and the candidate days, and answers whether the post announces or reports one event and on which of those days it happens, with a short title.
+   It can only choose among the candidate days (the schema lists them, and any other answer is dropped), and its title is used only if every capitalised word in it is in the caption.
+   A post that names no day never reaches the model.
+   The call times out after 30 seconds and is tried three times with backoff; the provider's key comes from its usual variable, such as `OPENROUTER_API_KEY`.
+   Without `model`, a post that names a day is an event on every day it names, which also counts a sign-up deadline as an event day, so set a model for an account whose posts give deadlines.
+4. **Worded for the day of the sync**, in the organisation's `delivery.timezone`:
+   - an event whose last day is today or later becomes "Upcoming event on Saturday 13 December 2025. From an Instagram post by ... on ...", and its entry expires after that last day;
+   - an event that is over becomes "Past event: it took place on ... and is over, so it can no longer be joined.", with no expiry, or nothing with `past_events = "skip"`;
+   - any other post is left out, or with `general_posts = "keep"` becomes a background entry that says it announces no upcoming event.
+
+An expired entry is never used for an answer from the day after it expires, in the organisation's timezone, whether or not a later sync has run or its pull request has been merged ([The entries](#the-entries)).
+The next sync rewrites the same post, with the same id, as a past event.
+
+A request that still fails after its retries, a token Meta refuses (expired, revoked, or missing a permission), or a model that keeps failing fails the whole sync with a message naming the source and the reason, and nothing is written, so the last good knowledge stays in place:
+
+```text
+knowledge sync failed: source 'posts': the list of posts answered HTTP 400: Meta refused the access token (expired, revoked or mistyped); make a new one as docs/knowledge-sync.md describes
+nothing was written
+```
+
+Meta's own error message is never repeated, only what its error code means.
+
+### Making the Instagram token
+
+These steps follow Meta's developer documentation as checked on 2026-12-07; Meta renames dashboard items from time to time, so match them by meaning if a label differs.
+The token only reads: it lists the account's own posts and their captions, and nothing in this sync can post, reply or change anything.
+
+Before you start, you need:
+
+- the organisation's Instagram account switched to a professional account (Business or Creator) and linked to its Facebook Page;
+- a Facebook account with full control of that Page;
+- that Facebook account registered as a Meta developer at [developers.facebook.com](https://developers.facebook.com/).
+
+1. **Create the app.**
+   At [developers.facebook.com/apps](https://developers.facebook.com/apps), choose **Create app** and give it a name such as "Example Hearts knowledge sync".
+   For the use case, choose **Manage messaging and content on Instagram**.
+   When asked for a business portfolio, **I don't want to connect a business portfolio yet** is fine: Meta asks for one only for apps that read data you do not own or manage.
+   ([Meta: Instagram use case](https://developers.facebook.com/documentation/development/create-an-app/instagram-use-case.md))
+2. **Pick the Facebook Login setup.**
+   In the app's dashboard, open **Use cases**, then **Customize** on "Manage messaging and content on Instagram", and select **API setup with Facebook Login** in the left menu.
+   Its permission list may also offer publishing permissions; this sync needs only `instagram_basic`, `pages_show_list` and `pages_read_engagement`, plus `business_management` if the Page belongs to a business portfolio.
+3. **Leave the app in Development mode.**
+   No App Review or Business Verification is needed: an app gets Standard Access to every permission, which people with a role on the app (you, its admin) can grant for their own Page and account.
+   ([Meta: access levels](https://developers.facebook.com/docs/graph-api/overview/access-levels), [app modes](https://developers.facebook.com/docs/development/build-and-test/app-modes))
+4. **Make a short-lived user token.**
+   Open the [Graph API Explorer](https://developers.facebook.com/tools/explorer/).
+   Set **Meta App** to the new app and **User or Page** to **User Token**.
+   Under **Permissions**, add `instagram_basic`, `pages_show_list` and `pages_read_engagement` (and `business_management` if the Page belongs to a business portfolio) from **Add a Permission**.
+   Choose **Generate Access Token**, and in Facebook's dialog choose the organisation's Page and Instagram account and allow access.
+   This token lasts about an hour.
+5. **Find the account id.**
+   In the Explorer, with that token, run `GET me/accounts?fields=name,instagram_business_account`.
+   The organisation's Page shows an `instagram_business_account` with an `id`: that number is `account_id` in `client.toml`.
+   It is an id, not a secret.
+6. **Make it long-lived.**
+   Paste the token into the [Access Token Debugger](https://developers.facebook.com/tools/debug/accesstoken/), choose **Debug**, then **Extend Access Token** at the bottom of the **Access Token Info** table.
+   The new token's **Expires** reads about 60 days, and its **Scopes** list the permissions from step 4.
+   ([Meta: long-lived tokens](https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived))
+7. **Store it, and nowhere else.**
+   Put it in `~/.config/inbox-core/instagram.env` as `INSTAGRAM_ACCESS_TOKEN=...` (made with `install -m 600`, as in [Running it](#running-it)), and, for the scheduled workflow, in the repository secret `INSTAGRAM_ACCESS_TOKEN`.
+   Never put it in `client.toml`, a commit, an issue, a chat message or a screenshot.
+8. **Check it.**
+   Run the sync: its first line reports how many posts the Instagram source read.
+   The first run also settles how the token is sent: in an `Authorization` header, or, if Meta answers that it saw none, in the request's query instead (Meta documents the header for other Graph API calls but not this one); either way it is never printed.
+
+**Renewing.**
+The long-lived user token lasts about 60 days, and once it has expired it cannot be extended.
+Set a reminder for about 50 days on, then repeat steps 4, 6 and 7 and replace the stored value.
+Changing the Facebook account's password, removing the app from it, or a security event at Meta also ends the token early.
+A sync with an ended token fails with "Meta refused the access token" and writes nothing: the knowledge base stops changing until the token is replaced, upcoming events in it still expire on their own days, and nothing is ever announced late.
+
+**A token that does not expire.**
+Meta also offers system user tokens in a business portfolio (Business Settings, **System users**), which can be set never to expire.
+They need the app and the Page in the same business portfolio, Meta recommends the expiring kind, and this sync has not been tried with one; the 60-day token above is the documented path for reading one account's own posts.
+A Page access token from `me/accounts` does not expire either, but Meta documents a user token for this call, so do not rely on a Page token.
+([Meta: system users](https://developers.facebook.com/docs/marketing-api/system-users/install-apps-and-generate-tokens))
+
+**Stopping.**
+To end the sync's access at once, delete the app in the App Dashboard (or remove it from the Facebook account's connected apps and business integrations), and remove the stored token.
+
 ### Hand-written answers
 
 A `markdown` source is a knowledge file written by a person, in the usual format.
@@ -114,6 +242,9 @@ Each heading with text under it becomes one entry:
   Text before the first heading is titled with the page or document.
 - **keywords**: the headings above it and the page or document title.
 - **url**: the page's or document's link, when `link_to_source` is on.
+- **expires**: for an upcoming event from Instagram, its last day, written as an `Expires: YYYY-MM-DD` line after any `Keywords:` and `URL:` lines.
+  An answer never uses an entry after that day in the organisation's `delivery.timezone`, whichever retriever found it.
+  The line is optional, and a reader older than it reads it as the first line of the entry's text, so a file with it still loads; upgrade the service before syncing an Instagram source, because an older one would keep showing an event after its day.
 
 A section with under 20 characters of text is dropped, and a section whose text an earlier synced section already has (a block repeated on several pages) is kept once.
 The file is checked by reading it back with `load_markdown_knowledge` before it is written.
@@ -153,6 +284,17 @@ It prints, per source, what it read and left out, then the gate result and how m
 It exits 0 when the file was written or already current, 1 when the gate refused, and 2 when the configuration or a source failed.
 Requests time out after 20 seconds and are retried twice with backoff on a dropped connection, a 429 or a 5xx.
 
+An Instagram source reads its token from `INSTAGRAM_ACCESS_TOKEN`, and a `model` its provider key from the provider's own variable, such as `OPENROUTER_API_KEY`.
+Keep them in a file only you can read under `~/.config/inbox-core/`, and load it for the one command:
+
+```sh
+install -m 600 /dev/null ~/.config/inbox-core/instagram.env   # then add INSTAGRAM_ACCESS_TOKEN=... with an editor
+(set -a && . ~/.config/inbox-core/instagram.env && set +a && \
+  python -m inbox_core.knowledge sync --config client.toml --out knowledge.md --summary summary.md)
+```
+
+Never put the token in `client.toml`, a command line, or a repository.
+
 ## The scheduled pull request
 
 `.github/workflows/knowledge-sync.yml` runs the sync daily at 02:23 UTC and on demand, and is off until configured.
@@ -160,7 +302,7 @@ To turn it on for a repository that holds a client's configuration:
 
 1. Set the repository variables `KNOWLEDGE_SYNC_CONFIG` (the configuration, such as `clients/acme/client.toml`) and `KNOWLEDGE_SYNC_OUT` (the knowledge file the service loads, such as `clients/acme/knowledge.md`).
 2. Allow GitHub Actions to create pull requests (Settings > Actions > General > Workflow permissions).
-3. Optionally, add the secret `GOOGLE_DRIVE_API_KEY`.
+3. Optionally, add the secret `GOOGLE_DRIVE_API_KEY`; for an Instagram source, the secret `INSTAGRAM_ACCESS_TOKEN`, and with a `model`, `OPENROUTER_API_KEY`.
 4. Optionally, add the secret `KNOWLEDGE_SYNC_TOKEN`, a fine-grained token with contents and pull-request write access on the repository: pull requests opened with the workflow's own token do not start other workflows, so CI does not run on them without it.
 
 Each run updates one pull request on the `knowledge-sync` branch, and opens none when nothing changed.
@@ -170,6 +312,7 @@ Merging the pull request deploys the new knowledge the same way as any other cha
 
 A pull request puts the knowledge diff in git.
 That is right for public website content; for a client whose configuration repository is public, keep the client's files in a private repository.
+Instagram captions are de-identified before they reach the file, but they are still about the organisation's activities, often with children: keep a client with an Instagram source in a private repository.
 
 ## Not built
 

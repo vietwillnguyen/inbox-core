@@ -239,3 +239,82 @@ def test_the_type_decides_the_defaults() -> None:
     assert website.links_to_source is False
     drive = make(id="d", type="google_drive", folder="1AbCdEfGhIjKlMn")
     assert drive.links_to_source is False
+
+
+INSTAGRAM = """
+[[knowledge.sources]]
+id = "posts"
+type = "instagram"
+account_id = "17841400000000001"
+"""
+
+
+class TestInstagram:
+    def test_it_loads_with_safe_defaults(self) -> None:
+        (source,) = parse(INSTAGRAM).knowledge.sources
+        assert source == KnowledgeSource(
+            id="posts", type="instagram", account_id="17841400000000001"
+        )
+        assert (source.max_posts, source.model, source.general_posts) == (50, "", "skip")
+        assert (source.past_events, source.date_order, source.keep_words) == ("keep", "dmy", ())
+        assert source.links_to_source is False
+
+    def test_every_option_is_read(self) -> None:
+        (source,) = parse(
+            INSTAGRAM + "max_posts = 20\nmodel = 'openrouter/google/gemini-3.5-flash-lite'\n"
+            "general_posts = 'keep'\npast_events = 'skip'\ndate_order = 'mdy'\n"
+            "keep_words = ['Riverside Hall', 'Da Nang']\ninclude = ['/p/*']\n"
+            "exclude = ['/p/Old/']\nlink_to_source = true\n"
+        ).knowledge.sources
+        assert source.max_posts == 20
+        assert source.model == "openrouter/google/gemini-3.5-flash-lite"
+        assert (source.general_posts, source.past_events, source.date_order) == (
+            "keep",
+            "skip",
+            "mdy",
+        )
+        assert source.keep_words == ("Riverside Hall", "Da Nang")
+        assert (source.include, source.exclude) == (("/p/*",), ("/p/Old/",))
+        assert source.links_to_source is True
+
+    @pytest.mark.parametrize(
+        ("extra", "expected"),
+        [
+            ("", "account_id must be the Instagram account's numeric id"),
+            ("account_id = 'vietnam.hearts'", "account_id must be the Instagram account's numeric"),
+            (
+                "account_id = 17841400000000001",
+                "account_id must be the Instagram account's numeric",
+            ),
+            ("account_id = '1784140000'\nmax_posts = 0", "max_posts must be a whole number from 1"),
+            (
+                "account_id = '1784140000'\nmax_posts = 101",
+                "max_posts must be a whole number from 1",
+            ),
+            ("account_id = '1784140000'\nmax_posts = true", "max_posts must be a whole number"),
+            ("account_id = '1784140000'\nmodel = ' gpt '", "model must be a LiteLLM model name"),
+            ("account_id = '1784140000'\nmodel = 3", "model must be a LiteLLM model name"),
+            ("account_id = '1784140000'\ngeneral_posts = 'all'", "general_posts must be one of"),
+            ("account_id = '1784140000'\npast_events = 'drop'", "past_events must be one of"),
+            ("account_id = '1784140000'\ndate_order = 'ymd'", "date_order must be one of dmy, mdy"),
+            (
+                "account_id = '1784140000'\nkeep_words = ['']",
+                "keep_words must be a list of non-empty",
+            ),
+            ("account_id = '1784140000'\nkeep_words = [1]", "keep_words must be a list of strings"),
+            ("account_id = '1784140000'\nurl = 'https://x.org'", "(instagram): unknown key 'url'"),
+            (
+                "account_id = '1784140000'\nexclude_sections = ['x']",
+                "(instagram): unknown key 'exclude_sections'",
+            ),
+        ],
+    )
+    def test_it_reports_the_problem(self, extra: str, expected: str) -> None:
+        body = "[[knowledge.sources]]\nid = 'posts'\ntype = 'instagram'\n" + extra
+        assert expected in problems(body)
+
+    def test_its_options_do_not_apply_to_other_types(self) -> None:
+        with pytest.raises(ConfigError, match="account_id does not apply to a website source"):
+            KnowledgeSource(id="x", type="website", url="https://example.org", account_id="12345")
+        with pytest.raises(ConfigError, match="keep_words does not apply to a markdown source"):
+            KnowledgeSource(id="x", type="markdown", path="a.md", keep_words=("x",))

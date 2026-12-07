@@ -8,7 +8,9 @@ them with the hand-written answers first, runs the secret gate and, only if
 the gate passes, writes the knowledge file. ``--summary`` writes a Markdown
 report (sources read, what was left out, the gate result, and the entries
 added, changed and removed against the file that was there) for a pull
-request body. A Drive API key, if any, is read from ``GOOGLE_DRIVE_API_KEY``.
+request body. A Drive API key, if any, is read from ``GOOGLE_DRIVE_API_KEY``,
+and an ``instagram`` source's Graph API token from ``INSTAGRAM_ACCESS_TOKEN``.
+Neither is ever printed.
 
 Nothing is written to ``--out`` unless every source was read and the gate
 passed, so a failed run leaves the last good knowledge in place. Output names
@@ -27,14 +29,16 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 import httpx
 
 from inbox_core.config import ConfigError, KnowledgeSource, load_config
 from inbox_core.knowledge import KnowledgeEntry, parse_markdown_knowledge
 from inbox_core.knowledge.gate import Finding, GateError, check
+from inbox_core.knowledge.instagram import ACCESS_TOKEN_VARIABLE
 from inbox_core.knowledge.sources import DRIVE_API_KEY_VARIABLE, make_client, make_sources
 from inbox_core.knowledge.sync import (
     Built,
@@ -93,10 +97,15 @@ def run_sync(
     *,
     client: httpx.Client,
     drive_api_key: str | None = None,
+    instagram_token: str | None = None,
+    completion: Callable[..., Any] | None = None,
+    now: datetime | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> SyncOutcome:
     """Read, merge, gate and, if the gate passes, write ``out``.
 
+    ``now`` (by default the current time) decides, in the organisation's
+    ``delivery.timezone``, which events are already over.
     Raises :class:`inbox_core.config.ConfigError`, :class:`SourceError`,
     :class:`GateError` or ValueError when the sync cannot finish; nothing is
     written then.
@@ -105,11 +114,18 @@ def run_sync(
     policy = config.knowledge
     if not policy.enabled:
         raise ConfigError(["the configuration has no [[knowledge.sources]]"], config_path.name)
+    zone = config.delivery.zone
     sources = make_sources(
         policy.sources,
         base=config_path.parent,
         client=client,
         drive_api_key=drive_api_key,
+        instagram_token=instagram_token,
+        organisation=config.organisation.name,
+        zone=zone,
+        today=(now or datetime.now(UTC)).astimezone(zone).date(),
+        phone_regions=policy.phone_regions,
+        completion=completion,
         sleep=sleep,
     )
     reads = tuple((source.config, source.read()) for source in sources)
@@ -144,7 +160,12 @@ def summary_markdown(outcome: SyncOutcome) -> str:
     ]
     for source, read in outcome.reads:
         kept = sum(1 for origin in built.origin.values() if origin == source.id)
-        unit = {"website": "pages", "google_drive": "documents", "markdown": "file"}[source.type]
+        unit = {
+            "website": "pages",
+            "google_drive": "documents",
+            "markdown": "file",
+            "instagram": "posts",
+        }[source.type]
         lines.append(
             f"| {source.id} | {source.type} | {read.read} {unit} | {kept} | {len(read.skipped)} |"
         )
@@ -207,6 +228,8 @@ def main(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    completion: Callable[..., Any] | None = None,
+    now: datetime | None = None,
 ) -> int:
     """Run the command line. Returns the exit status."""
     args = _parser().parse_args(argv)
@@ -214,10 +237,20 @@ def main(
     err_stream = stderr or sys.stderr
     environment = os.environ if environ is None else environ
     api_key = environment.get(DRIVE_API_KEY_VARIABLE, "").strip() or None
+    token = environment.get(ACCESS_TOKEN_VARIABLE, "").strip() or None
     owned = client is None
     http = client or make_client()
     try:
-        outcome = run_sync(args.config, args.out, client=http, drive_api_key=api_key, sleep=sleep)
+        outcome = run_sync(
+            args.config,
+            args.out,
+            client=http,
+            drive_api_key=api_key,
+            instagram_token=token,
+            completion=completion,
+            now=now,
+            sleep=sleep,
+        )
     except (ConfigError, SourceError, GateError, ValueError) as exc:
         print(f"knowledge sync failed: {exc}", file=err_stream)
         print("nothing was written", file=err_stream)

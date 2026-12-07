@@ -82,7 +82,7 @@ uv add "inbox-core[litellm,sqlalchemy,yaml] @ git+https://github.com/vietwillngu
 ```
 
 The core needs only `cryptography` and `phonenumbers` (which finds phone numbers in an answer that the client has not listed as public).
-Extras: `litellm` (the LiteLLM classifier and generator), `jev` (the Jev classifier), `sqlalchemy` (the SQL store), `yaml` (YAML configuration files), `chatwoot` (the Chatwoot connection, the only extra with a web framework), `notify` (Apprise, for notifications), `knowledge-sync` (building the knowledge file from a website or a Drive folder).
+Extras: `litellm` (the LiteLLM classifier and generator), `jev` (the Jev classifier), `sqlalchemy` (the SQL store), `yaml` (YAML configuration files), `chatwoot` (the Chatwoot connection, the only extra with a web framework), `notify` (Apprise, for notifications), `knowledge-sync` (building the knowledge file from a website, a Drive folder or an Instagram account's posts).
 
 ## A configuration
 
@@ -176,13 +176,14 @@ record = pipeline.process(incoming_message)
 A channel provides two things: a parser into `IncomingMessage`, and a `ReplySink` with `send_to_public` and `hold_for_review`.
 A channel with a shared inbox can also pass `handoff_actions` (a note, labels, an assignee and opening the conversation), call `pipeline.person_replied(...)` when a person answers, and review held drafts through `pipeline.drafts`.
 
-## Syncing knowledge from a website or a Drive folder
+## Syncing knowledge from a website, a Drive folder or Instagram posts
 
 ```sh
 python -m inbox_core.knowledge sync --config client.toml --out knowledge.md --summary summary.md
 ```
 
-A client lists its public sources (a website, a link-shared Google Drive folder, a file of hand-written answers) in a `[knowledge]` section of its configuration.
+A client lists its public sources (a website, a link-shared Google Drive folder, its own Instagram account's post captions, a file of hand-written answers) in a `[knowledge]` section of its configuration.
+Instagram captions lose personal names, handles and contact details before anything reads them, and an upcoming event's entry expires after its day, so an answer never announces an event that has passed.
 The sync rebuilds the knowledge file from them, one entry per heading with a stable id, puts the hand-written answers first, and refuses to write anything if an entry looks like it holds a password, a lock code, a key, an email address or a phone number.
 A scheduled workflow opens a pull request with the change, so nothing reaches the knowledge base until a person merges it.
 [`docs/knowledge-sync.md`](docs/knowledge-sync.md) has the options, the gate and the workflow.
