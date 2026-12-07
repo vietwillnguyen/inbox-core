@@ -33,3 +33,17 @@ output "tunnel_id" {
   description = "The Cloudflare tunnel (manage_cloudflare only)."
   value       = var.manage_cloudflare ? cloudflare_zero_trust_tunnel_cloudflared.demo[0].id : null
 }
+
+output "addresses" {
+  description = "Everything to open once the first deploy is done, and where the sign-in is kept (never the password itself). On the instance, demo.sh urls prints the same with the exact report links."
+  value = {
+    visitor_page      = "https://${var.demo_domain}"
+    owner_dashboard   = "https://${var.demo_chat_host}"
+    reports           = "https://${var.demo_chat_host}/app/accounts/1/reports/overview"
+    bot_reports       = "https://${var.demo_chat_host}/app/accounts/1/reports/bot"
+    draft_tab         = "https://${var.demo_bot_host}/tab"
+    dashboard_sign_in = "sudo cat /opt/inbox-core/deploy/demo/.local/people.env, in the shell"
+    every_address     = "sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env /opt/inbox-core/deploy/demo/demo.sh urls, in the shell"
+    deploy_log        = "sudo journalctl -u inbox-core-deploy, in the shell: each deploy ends with the same list"
+  }
+}

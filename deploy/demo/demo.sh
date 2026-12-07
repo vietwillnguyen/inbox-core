@@ -23,8 +23,10 @@
 #                   (first waits while DEMO_MAX_STACKS other demo stacks run, default 2)
 #   seed            run the seed again (after connecting a Messenger inbox)
 #   settings        the mode and public origins this configuration gives
+#   urls            every address and command to open the running demo (up prints it too)
 #   smoke           check every public route, one answered question and its audit record
 #   status          what is running
+#   metrics         inbox-core's counters by reason (numbers only)
 #   memory          each container's memory use now, and the total
 #   reset [DAYS]    delete conversations older than DAYS (default 1) right now
 #   logs            every container's logs
@@ -38,6 +40,22 @@
 set -euo pipefail
 # DEMO_CLIENT_DIR and DEMO_KNOWLEDGE may be relative to where demo.sh is run from.
 CALLER_DIR=$PWD
+# The settings the caller named in the environment that choose the stack (its
+# settings file, project, ports, host names and client), before the settings
+# file is read: the commands urls prints carry them, so they reach this same
+# stack. Never a key or a token. Paths are made absolute, as demo.sh reads them.
+CALLER_SETTINGS=()
+for name in DEMO_ENV_FILE DEMO_PROJECT DEMO_HTTP_BIND DEMO_HTTPS_BIND DEMO_DOMAIN \
+  DEMO_CHAT_HOST DEMO_BOT_HOST DEMO_TLS DEMO_TUNNEL DEMO_LITELLM_UI DEMO_CLIENT_DIR DEMO_KNOWLEDGE; do
+  value=${!name:-}
+  [ -n "$value" ] || continue
+  case "$name" in
+    DEMO_ENV_FILE) case "$value" in /*) ;; *) value="$(cd "$(dirname "$0")" && pwd)/${value}" ;; esac ;;
+    DEMO_CLIENT_DIR|DEMO_KNOWLEDGE) case "$value" in /*) ;; *) value="${CALLER_DIR}/${value}" ;; esac ;;
+  esac
+  CALLER_SETTINGS+=("${name}=$(printf '%q' "$value")")
+done
+unset name value
 cd "$(dirname "$0")"
 ENV_FILE=${DEMO_ENV_FILE:-.env}
 
@@ -539,8 +557,54 @@ seed() {
   echo "seeded account ${CHATWOOT_ACCOUNT_ID}, inbox ${CHATWOOT_INBOX_ID}"
 }
 
+# Everything the person running the demo can open, from this configuration:
+# printed at the end of up, and by urls. Never a secret itself: where the
+# dashboard's sign-in is kept, not the password.
+print_urls() {
+  local here run account="" knowledge setting
+  here=$PWD
+  # The commands below run from the repository's root, for this same stack.
+  run=""
+  for setting in "${CALLER_SETTINGS[@]}"; do run+="${setting} "; done
+  run+="./deploy/demo/demo.sh"
+  # The account the seed made, recorded by the last up of this project.
+  if [ -f .local/tokens.env ] && [ -f .local/bundle.env ] \
+    && [ "$(sed -n 's/^DEMO_PROJECT=//p' .local/bundle.env)" = "$PROJECT" ]; then
+    account=$(sed -n 's/^CHATWOOT_ACCOUNT_ID=//p' .local/tokens.env)
+  fi
+  knowledge=${CLIENT_KNOWLEDGE:-${here}/client/knowledge.md}
+  echo "The ${PROJECT} demo:"
+  echo "  Visitor page       ${PAGE_ORIGIN}"
+  echo "  Owner dashboard    ${CHAT_ORIGIN}"
+  echo "  Dashboard sign-in  ${here}/.local/people.env (CHATWOOT_ADMIN_EMAIL and CHATWOOT_ADMIN_PASSWORD)"
+  if [ -n "$account" ]; then
+    echo "  Reports            ${CHAT_ORIGIN}/app/accounts/${account}/reports/overview (signed in)"
+    echo "  Bot reports        ${CHAT_ORIGIN}/app/accounts/${account}/reports/bot (signed in)"
+  else
+    echo "  Reports            in the owner dashboard, once up has seeded it"
+  fi
+  echo "  Draft tab          ${BOT_ORIGIN}/tab (opens inside a conversation in the dashboard)"
+  if [ -n "$LLM_ORIGIN" ]; then
+    echo "  LiteLLM dashboard  ${LLM_ORIGIN}/ui (user admin, password LITELLM_MASTER_KEY in ${here}/.local/secrets.env)"
+  fi
+  echo "  Model              ${DEMO_MODEL}, at most ${DEMO_DAILY_BUDGET_USD} US dollars a day"
+  if [ -n "$CLIENT_TOML" ]; then echo "  Client             ${CLIENT_TOML}"; fi
+  echo "From $(cd ../.. && pwd):"
+  echo "  Counters           ${run} metrics"
+  echo "  Audit records      ${run} logs | grep ' inbox_core.audit '"
+  # The trace viewer, in a checkout that has it.
+  if [ -f ../../src/inbox_core/evals/trace.py ]; then
+    echo "  Live trace page    ${run} logs | grep ' inbox_core.audit ' > audit.log"
+    echo "                     uv run python -m inbox_core.evals view audit.log --knowledge $(printf '%q' "$knowledge") --out live.html"
+    echo "  Eval trace page    uv run python -m inbox_core.evals view triage.jsonl grounded.jsonl --out traces.html (files from evals --records)"
+  fi
+  echo "  Smoke test         ${run} smoke"
+  echo "  Memory             ${run} memory"
+  echo "  Containers         ${run} status"
+}
+
 load_settings
-case "${1:-help}" in status|memory|reset|logs|down|destroy) complete_local ;; esac
+case "${1:-help}" in status|metrics|memory|reset|logs|down|destroy) complete_local ;; esac
 
 case "${1:-help}" in
   up)
@@ -570,13 +634,11 @@ case "${1:-help}" in
     wait_for "inbox-core" 40 service_up
     wait_for "the LiteLLM gateway" 60 gateway_up
     echo
-    echo "Visitor page:    ${PAGE_ORIGIN}"
-    echo "Owner dashboard: ${CHAT_ORIGIN} (sign-in in deploy/demo/.local/people.env)"
-    echo "Model:           ${DEMO_MODEL}, at most ${DEMO_DAILY_BUDGET_USD} US dollars a day"
-    if [ -n "$CLIENT_TOML" ]; then echo "Client:          ${CLIENT_TOML}"; fi
-    if [ -n "$LLM_ORIGIN" ]; then
-      echo "LiteLLM:         ${LLM_ORIGIN}/ui (user admin, password LITELLM_MASTER_KEY in deploy/demo/.local/secrets.env)"
-    fi
+    print_urls
+    ;;
+  urls)
+    check_client
+    print_urls
     ;;
   seed)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
@@ -614,6 +676,9 @@ case "${1:-help}" in
       --compose-project "$PROJECT" --compose-env-file .local/bundle.env "${smoke_client[@]}"
     ;;
   status) "${COMPOSE[@]}" ps ;;
+  metrics)
+    inside inbox-core "/app/.venv/bin/python -c \"import sys, urllib.request; sys.stdout.write(urllib.request.urlopen('http://127.0.0.1:8000/metrics', timeout=5).read().decode() + chr(10))\""
+    ;;
   memory)
     mapfile -t containers < <("${COMPOSE[@]}" ps -q)
     docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' \
@@ -643,5 +708,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,32p' "$(basename "$0")" ;;
+  *) sed -n '2,34p' "$(basename "$0")" ;;
 esac
