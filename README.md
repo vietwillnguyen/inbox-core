@@ -251,7 +251,7 @@ Summaries written to disk hold numbers, category names, case ids and the redacte
 To read the answers one by one, `triage` and `groundedness` also take `--records cases.jsonl`.
 It writes a `"type": "run"` header line (command, model, judge model, minimum score, way of answering, golden set, inbox-core version and commit, start time), then one `"type": "case"` line per golden case.
 A triage line holds the case's id, text, language and expected labels, the predicted category, tier, language, confidence and money flag, which of them were right, whether it was a missed `needs_executive` case, the error if it could not be classified, its latency in milliseconds, and its calls and tokens.
-A groundedness line holds the case, its `outcome` (`passed`, `failed`, `refused` or `error`) and why, the answer text, the ids of the entries it cites, every retrieved entry with its score (none with `answering = "whole"`), whether it was a phrase match and whether it was used (it cleared the minimum score or was a phrase match), the judge's verdict with its one-sentence `reasoning`, and the same latency and token counts.
+A groundedness line holds the case, its `outcome` (`passed`, `failed`, `refused` or `error`) and why, the answer text, the ids of the entries it cites, every retrieved entry with its score (none with `answering = "whole"`), whether it was a phrase match and whether it was used (it cleared the minimum score or was a phrase match), the `checks` the pipeline runs on every reply (`payments:none`, `prices:stated`, `prices:unstated` and so on, so an answer the judge passes but the pipeline would hand off shows as such), the judge's verdict with its one-sentence `reasoning`, and the same latency and token counts.
 Unlike the summaries, records hold the golden set's message text and the model's answers, so keep them where you keep the golden set.
 The file is written when the run ends, so a run stopped by a billing error leaves none.
 
@@ -267,6 +267,19 @@ jq -c 'select(.type == "case" and .outcome != "passed")
 jq -c 'select(.type == "case" and (.correct == null or .correct.category == false or .correct.tier == false))
        | {id, text, expected: .expected.tier, got: .predicted.tier, category: .predicted.category, error}' triage.jsonl
 ```
+To read them in a browser, `view` writes one self-contained HTML page (no server, nothing fetched) from any number of records files, and from live audit records too:
+
+```sh
+python -m inbox_core.evals view triage.jsonl grounded.jsonl --out traces.html
+```
+
+Each file is a run with its own page, and each case expands into a tree: the message, its triage category and tier, the retrieved entries with their scores, the answer or why it was handed off, the payment and price post-checks, and the judge's verdict.
+Cases can be filtered by outcome (passed, failed, handed off), category and language, and two runs can be compared side by side, listing the cases whose outcome changed.
+A groundedness run is joined to the triage run of the same golden set, commit and model that started closest to it, case by case, so a case the judge passes but triage would hand to a person is flagged.
+Records of any `records_version` are read, with a warning for one the viewer does not know, and lines it cannot parse are skipped and counted.
+The page holds whatever its inputs hold, so keep it where you keep the records.
+For live audit records, see [docs/demo.md](docs/demo.md#tracing-live-answers).
+
 A rate with nothing to measure, such as accuracy when every call failed, prints as `n/a` and is `null` in the JSON, never 100 percent.
 A provider rate limit (HTTP 429) is retried with exponential backoff, or after the provider's own `retryDelay`, for up to five attempts; a case still refused after that is reported as `rate limited` among the errors, not counted as a wrong answer.
 A billing error is not retried: an HTTP 402 or a provider saying its credits ran out (Gemini's "prepayment credits are depleted", OpenRouter's "Insufficient credits") stops the whole run on the first call, exits 2 and writes no summary.

@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>__TITLE__</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f7f7f5;
+  --panel: #ffffff;
+  --ink: #1d1d1b;
+  --ink-2: #5b5b57;
+  --ink-3: #8a8a84;
+  --line: #e4e3df;
+  --line-2: #d2d1cc;
+  --accent: #2f5bd3;
+  --accent-soft: #e8eefc;
+  --good: #1f7a46;
+  --good-soft: #e3f3e9;
+  --bad: #b3261e;
+  --bad-soft: #fbe7e5;
+  --warn: #8a5a00;
+  --warn-soft: #fbf0d9;
+  --muted-soft: #efefec;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615;
+    --panel: #1f1f1d;
+    --ink: #ecebe7;
+    --ink-2: #b2b1ab;
+    --ink-3: #85847e;
+    --line: #2e2e2b;
+    --line-2: #3d3d39;
+    --accent: #8aa8ff;
+    --accent-soft: #24304f;
+    --good: #6fcf97;
+    --good-soft: #1b3326;
+    --bad: #ff8a80;
+    --bad-soft: #3d1f1d;
+    --warn: #f2c063;
+    --warn-soft: #3a2f17;
+    --muted-soft: #2a2a27;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.45 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+button, select, input { font: inherit; color: inherit; }
+.layout { display: grid; grid-template-columns: 272px minmax(0, 1fr); min-height: 100vh; }
+.side {
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  padding: 20px 14px;
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+}
+.brand { font-weight: 650; font-size: 15px; margin: 0 6px 2px; }
+.generated { color: var(--ink-3); font-size: 12px; margin: 0 6px 18px; }
+.side h2 {
+  font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--ink-3); margin: 18px 6px 6px;
+}
+.nav { list-style: none; margin: 0; padding: 0; }
+.nav button {
+  display: block; width: 100%; text-align: left; border: 0; background: none;
+  padding: 7px 8px; border-radius: 7px; cursor: pointer;
+}
+.nav button:hover { background: var(--muted-soft); }
+.nav button[aria-current="true"] { background: var(--accent-soft); }
+.nav .name { display: block; font-weight: 550; overflow-wrap: anywhere; line-height: 1.3; }
+.nav .kind { display: block; color: var(--ink-3); font-size: 11.5px; margin-top: 1px; }
+.bar { display: flex; height: 4px; border-radius: 2px; overflow: hidden; margin-top: 6px; background: var(--muted-soft); }
+.bar span { display: block; height: 100%; }
+.main { padding: 24px 32px 64px; max-width: 1280px; }
+.head h1 { font-size: 20px; font-weight: 650; margin: 0 0 4px; overflow-wrap: anywhere; }
+.meta {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 6px 20px; margin: 12px 0 0; padding: 0;
+}
+.meta div { min-width: 0; }
+.meta dt { color: var(--ink-3); font-size: 11.5px; }
+.meta dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.warning {
+  background: var(--warn-soft); color: var(--warn); border-radius: 8px;
+  padding: 8px 12px; margin: 12px 0 0; font-size: 13px;
+}
+.toolbar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  margin: 20px 0 12px; padding: 10px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 10px;
+  position: sticky; top: 0; z-index: 2;
+}
+.chip {
+  border: 1px solid var(--line-2); background: var(--panel); border-radius: 999px;
+  padding: 3px 10px; cursor: pointer; font-size: 13px; display: inline-flex; gap: 6px; align-items: center;
+}
+.chip[aria-pressed="false"] { opacity: .45; }
+.chip .count { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.toolbar select, .toolbar input {
+  border: 1px solid var(--line-2); background: var(--panel); border-radius: 7px; padding: 4px 8px; font-size: 13px;
+}
+.toolbar input[type="search"] { flex: 1 1 180px; min-width: 140px; }
+.toolbar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.toolbar .spacer { flex: 1; }
+.shown { color: var(--ink-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.cases { display: flex; flex-direction: column; gap: 6px; }
+.group {
+  font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 14px 2px 2px;
+  text-transform: none; letter-spacing: 0;
+}
+.case, .pair { scroll-margin-top: 72px; }
+.case { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.case > summary {
+  list-style: none; cursor: pointer; padding: 9px 12px;
+  display: grid; grid-template-columns: 8.4em minmax(0, 14em) minmax(0, 9.5em) minmax(0, 1fr) auto; gap: 10px; align-items: center;
+}
+.case > summary::-webkit-details-marker { display: none; }
+.case > summary:hover { background: var(--muted-soft); border-radius: 10px; }
+.case[open] > summary { border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; }
+.key { font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tags { display: inline-flex; gap: 4px; overflow: hidden; }
+.tag {
+  font-size: 11.5px; color: var(--ink-2); background: var(--muted-soft);
+  border-radius: 5px; padding: 1px 6px; white-space: nowrap;
+}
+.headline { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flags { display: inline-flex; gap: 4px; justify-content: flex-end; }
+.badge {
+  font-size: 11.5px; font-weight: 600; border-radius: 5px; padding: 2px 7px; white-space: nowrap;
+  display: inline-block; min-width: 76px; max-width: 100%; text-align: center;
+  justify-self: start; overflow: hidden; text-overflow: ellipsis;
+}
+.tone-good { color: var(--good); }
+.tone-bad { color: var(--bad); }
+.tone-warn { color: var(--warn); }
+.tone-muted { color: var(--ink-3); }
+.badge.passed, .badge.answered { background: var(--good-soft); color: var(--good); }
+.badge.failed, .badge.error { background: var(--bad-soft); color: var(--bad); }
+.badge.handed_off, .badge.held { background: var(--warn-soft); color: var(--warn); }
+.badge.other, .badge.none { background: var(--muted-soft); color: var(--ink-2); }
+.flag { font-size: 11.5px; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+.flag.tone-bad { background: var(--bad-soft); }
+.flag.tone-warn { background: var(--warn-soft); }
+.flag.tone-muted { background: var(--muted-soft); }
+.body { padding: 10px 14px 14px; }
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul { margin-left: 7px; padding-left: 14px; border-left: 1px solid var(--line-2); }
+.tree li { margin: 3px 0; }
+.row { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.row .twist {
+  width: 14px; flex: none; border: 0; background: none; padding: 0; cursor: pointer;
+  color: var(--ink-3); font-size: 10px; line-height: 1; transform: translateY(-1px);
+}
+.row .twist:disabled { cursor: default; }
+.row .label { font-weight: 600; flex: none; }
+.row .label.mono { font-family: var(--mono); font-weight: 500; font-size: 12.5px; min-width: 3.2em; text-align: right; }
+.row .value { min-width: 0; overflow-wrap: anywhere; }
+.row .value a { color: var(--accent); text-decoration: none; }
+.row .value a:hover { text-decoration: underline; }
+.row .metaid { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); flex: none; }
+.block {
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 6px 22px; padding: 8px 10px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 7px; font-size: 13.5px;
+}
+li.closed > ul, li.closed > .block { display: none; }
+.empty { color: var(--ink-3); padding: 24px 4px; }
+.compare-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.compare-pick { flex: 1 1 auto; min-width: 0; }
+.compare-pick select { max-width: 100%; min-width: 0; }
+.pairs { display: flex; flex-direction: column; gap: 10px; }
+.pair { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.pair > summary {
+  list-style: none; cursor: pointer; padding: 9px 12px; display: grid;
+  grid-template-columns: minmax(0, 14em) auto auto auto minmax(0, 1fr); gap: 10px; align-items: center;
+}
+.pair > summary::-webkit-details-marker { display: none; }
+.pair[open] > summary { border-bottom: 1px solid var(--line); }
+.arrow { color: var(--ink-3); }
+.columns { display: grid; grid-template-columns: 1fr 1fr; }
+.columns > div { padding: 10px 14px 14px; min-width: 0; }
+.columns > div + div { border-left: 1px solid var(--line); }
+.columns h3 { font-size: 12px; font-weight: 600; color: var(--ink-3); margin: 0 0 8px; overflow-wrap: anywhere; }
+.summary-line { color: var(--ink-2); margin: 4px 0 12px; }
+.hidden { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+  .side { position: static; height: auto; max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
+  .main { padding: 18px 14px 48px; }
+  .case > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .case > summary .headline, .case > summary .tags { display: none; }
+  .pair > summary { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .pair > summary .headline { display: none; }
+  .columns { grid-template-columns: 1fr; }
+  .columns > div + div { border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="side" aria-label="Runs">
+    <p class="brand" id="brand"></p>
+    <p class="generated" id="generated"></p>
+    <h2>Runs</h2>
+    <ul class="nav" id="runs"></ul>
+    <h2>Compare</h2>
+    <ul class="nav"><li><button type="button" id="compare-nav">Two runs side by side</button></li></ul>
+  </nav>
+  <main class="main" id="main"></main>
+</div>
+<script type="application/json" id="trace-data">__DATA__</script>
+<script>
+(function () {
+  "use strict";
+  var DATA = JSON.parse(document.getElementById("trace-data").textContent);
+  var COLORS = {
+    passed: "var(--good)", answered: "var(--good)",
+    failed: "var(--bad)", error: "var(--bad)",
+    handed_off: "var(--warn)", held: "var(--warn)",
+    other: "var(--ink-3)"
+  };
+  var ORDER = ["passed", "answered", "held", "handed_off", "failed", "error", "other"];
+  var LABEL = {
+    passed: "passed", answered: "answered", held: "held", handed_off: "handed off",
+    failed: "failed", error: "error", other: "other"
+  };
+  var KIND = { triage: "triage", groundedness: "groundedness", live: "live", unknown: "unknown" };
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (key) {
+        var value = attrs[key];
+        if (value === null || value === undefined || value === false) return;
+        if (key === "text") node.textContent = value;
+        else if (key === "class") node.className = value;
+        else node.setAttribute(key, value === true ? "" : String(value));
+      });
+    }
+    (children || []).forEach(function (child) {
+      if (child) node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+    });
+    return node;
+  }
+
+  function safeHref(href) {
+    return /^https?:\/\//i.test(href || "") ? href : null;
+  }
+
+  function counts(run) {
+    var found = {};
+    run.cases.forEach(function (c) { found[c.outcome] = (found[c.outcome] || 0) + 1; });
+    return found;
+  }
+
+  function bar(run) {
+    var found = counts(run), total = run.cases.length || 1;
+    return el("span", { class: "bar", "aria-hidden": "true" }, ORDER.filter(function (o) { return found[o]; }).map(function (o) {
+      return el("span", { style: "width:" + (100 * found[o] / total) + "%;background:" + COLORS[o] });
+    }));
+  }
+
+  function badge(outcome, text) {
+    return el("span", { class: "badge " + (outcome || "none"), text: text || LABEL[outcome] || "none" });
+  }
+
+  function treeItem(node) {
+    var kids = node.children || [];
+    var hasBody = kids.length > 0 || !!node.block;
+    var li = el("li", { class: hasBody && !node.open ? "closed" : null });
+    var twist = el("button", {
+      type: "button", class: "twist", disabled: !hasBody,
+      "aria-expanded": hasBody ? String(!!node.open) : null,
+      "aria-label": hasBody ? "Show or hide " + node.label : null,
+      text: hasBody ? (node.open ? "▾" : "▸") : "·"
+    });
+    if (hasBody) {
+      twist.addEventListener("click", function () {
+        var closed = li.classList.toggle("closed");
+        twist.textContent = closed ? "▸" : "▾";
+        twist.setAttribute("aria-expanded", String(!closed));
+      });
+    }
+    var value = el("span", { class: "value" + (node.tone ? " tone-" + node.tone : "") });
+    if (node.value !== undefined) {
+      var href = safeHref(node.href);
+      value.appendChild(href ? el("a", { href: href, target: "_blank", rel: "noopener noreferrer", text: node.value }) : document.createTextNode(node.value));
+    }
+    var row = el("div", { class: "row" }, [
+      twist,
+      el("span", { class: "label" + (node.mono_label ? " mono" : "") + (node.mono_label && node.tone ? " tone-" + node.tone : ""), text: node.label }),
+      value,
+      node.meta ? el("span", { class: "metaid", text: node.meta }) : null
+    ]);
+    li.appendChild(row);
+    if (node.block) li.appendChild(el("div", { class: "block", text: node.block }));
+    if (kids.length) li.appendChild(el("ul", null, kids.map(treeItem)));
+    return li;
+  }
+
+  function tree(nodes) {
+    return el("ul", { class: "tree" }, nodes.map(treeItem));
+  }
+
+  function caseSummary(c) {
+    var tags = [];
+    if (c.language) tags.push(el("span", { class: "tag", text: c.language }));
+    if (c.category) tags.push(el("span", { class: "tag", text: c.category }));
+    return el("summary", null, [
+      badge(c.outcome, c.outcome_label),
+      el("span", { class: "key", title: c.key, text: c.key }),
+      el("span", { class: "tags" }, tags),
+      el("span", { class: "headline", title: c.headline, text: c.headline }),
+      el("span", { class: "flags" }, (c.flags || []).map(function (f) {
+        return el("span", { class: "flag tone-" + f.tone, text: f.text });
+      }))
+    ]);
+  }
+
+  function caseView(c) {
+    var details = el("details", { class: "case" }, [caseSummary(c)]);
+    var built = false;
+    details.addEventListener("toggle", function () {
+      if (details.open && !built) {
+        built = true;
+        details.appendChild(el("div", { class: "body" }, [tree(c.tree)]));
+      }
+    });
+    return details;
+  }
+
+  var state = { view: null, filters: {} };
+
+  function navigate(hash) {
+    if (location.hash !== hash) location.hash = hash;
+    else route();
+  }
+
+  function sideNav() {
+    var list = document.getElementById("runs");
+    list.textContent = "";
+    DATA.runs.forEach(function (run) {
+      var current = state.view === "run:" + run.id;
+      var button = el("button", { type: "button", "aria-current": current ? "true" : "false" }, [
+        el("span", { class: "name", text: run.label }),
+        el("span", { class: "kind", text: KIND[run.kind] + " · " + run.cases.length + (run.kind === "live" ? " messages" : " cases") }),
+        bar(run)
+      ]);
+      button.addEventListener("click", function () { navigate("#run=" + run.id); });
+      list.appendChild(el("li", null, [button]));
+    });
+    document.getElementById("compare-nav").setAttribute("aria-current", state.view === "compare" ? "true" : "false");
+  }
+
+  function metaList(run) {
+    return el("dl", { class: "meta" }, run.meta.map(function (pair) {
+      return el("div", null, [el("dt", { text: pair[0] }), el("dd", { text: pair[1] })]);
+    }));
+  }
+
+  function filtersFor(run) {
+    if (!state.filters[run.id]) {
+      state.filters[run.id] = { outcomes: {}, category: "", language: "", query: "" };
+    }
+    return state.filters[run.id];
+  }
+
+  function uniq(values) {
+    var seen = {};
+    return values.filter(function (v) { if (!v || seen[v]) return false; seen[v] = true; return true; }).sort();
+  }
+
+  function selectOf(name, values, current, onChange) {
+    var select = el("select", { "aria-label": name, name: name }, [el("option", { value: "", text: "every " + name })].concat(values.map(function (v) {
+      return el("option", { value: v, text: v, selected: v === current });
+    })));
+    select.addEventListener("change", function () { onChange(select.value); });
+    return select;
+  }
+
+  function runView(run) {
+    var main = document.getElementById("main");
+    main.textContent = "";
+    var f = filtersFor(run);
+    var found = counts(run);
+    var head = el("header", { class: "head" }, [
+      el("h1", { text: run.label }),
+      el("div", { class: "summary-line", text: KIND[run.kind] + " run · " + run.cases.length + (run.kind === "live" ? " messages" : " cases") }),
+      metaList(run)
+    ]);
+    run.warnings.forEach(function (w) { head.appendChild(el("p", { class: "warning", text: w })); });
+    main.appendChild(head);
+
+    var list = el("div", { class: "cases" });
+    var shown = el("span", { class: "shown" });
+    var toolbar = el("div", { class: "toolbar", role: "group", "aria-label": "Filters" });
+    ORDER.filter(function (o) { return found[o]; }).forEach(function (o) {
+      var on = f.outcomes[o] !== false;
+      var chip = el("button", { type: "button", class: "chip", "aria-pressed": String(on) }, [
+        el("span", { class: "dot", style: "background:" + COLORS[o] }),
+        LABEL[o],
+        el("span", { class: "count", text: String(found[o]) })
+      ]);
+      chip.addEventListener("click", function () {
+        f.outcomes[o] = !(f.outcomes[o] !== false);
+        chip.setAttribute("aria-pressed", String(f.outcomes[o]));
+        draw();
+      });
+      toolbar.appendChild(chip);
+    });
+    var categories = uniq(run.cases.map(function (c) { return c.category; }));
+    if (categories.length > 1) toolbar.appendChild(selectOf("category", categories, f.category, function (v) { f.category = v; draw(); }));
+    var languages = uniq(run.cases.map(function (c) { return c.language; }));
+    if (languages.length > 1) toolbar.appendChild(selectOf("language", languages, f.language, function (v) { f.language = v; draw(); }));
+    var search = el("input", { type: "search", name: "query", placeholder: "Search ids and text", "aria-label": "Search", value: f.query });
+    search.addEventListener("input", function () { f.query = search.value; draw(); });
+    toolbar.appendChild(search);
+    toolbar.appendChild(shown);
+    main.appendChild(toolbar);
+    main.appendChild(list);
+
+    function draw() {
+      list.textContent = "";
+      var q = f.query.trim().toLowerCase();
+      var visible = run.cases.filter(function (c) {
+        if (f.outcomes[c.outcome] === false) return false;
+        if (f.category && c.category !== f.category) return false;
+        if (f.language && c.language !== f.language) return false;
+        if (q && (c.key + " " + c.headline + " " + c.group).toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      });
+      shown.textContent = visible.length + " of " + run.cases.length + " shown";
+      var group = null;
+      visible.forEach(function (c) {
+        if (c.group && c.group !== group) {
+          group = c.group;
+          list.appendChild(el("div", { class: "group", text: group }));
+        }
+        list.appendChild(caseView(c));
+      });
+      if (!visible.length) list.appendChild(el("p", { class: "empty", text: "No case matches these filters." }));
+    }
+    draw();
+  }
+
+  function runOptions(selected) {
+    return DATA.runs.map(function (run) {
+      return el("option", { value: run.id, text: run.label + " (" + KIND[run.kind] + ")", selected: run.id === selected });
+    });
+  }
+
+  function compareView(aId, bId) {
+    var main = document.getElementById("main");
+    main.textContent = "";
+    var byId = {};
+    DATA.runs.forEach(function (r) { byId[r.id] = r; });
+    var a = byId[aId], b = byId[bId];
+    main.appendChild(el("header", { class: "head" }, [
+      el("h1", { text: "Compare two runs" }),
+      el("div", { class: "summary-line", text: "Cases are matched by id; a case whose outcome changed is listed first." })
+    ]));
+    var pickA = el("select", { "aria-label": "Run A", name: "run-a" }, runOptions(aId));
+    var pickB = el("select", { "aria-label": "Run B", name: "run-b" }, runOptions(bId));
+    var all = el("input", { type: "checkbox", id: "show-all", name: "show-all" });
+    function go() { navigate("#compare=" + pickA.value + "," + pickB.value); }
+    pickA.addEventListener("change", go);
+    pickB.addEventListener("change", go);
+    var toolbar = el("div", { class: "toolbar" }, [
+      el("div", { class: "compare-pick" }, [el("strong", { text: "A" }), pickA, el("span", { class: "arrow", text: "→" }), el("strong", { text: "B" }), pickB]),
+      el("label", { class: "shown" }, [all, "show unchanged cases too"])
+    ]);
+    main.appendChild(toolbar);
+    if (!a || !b) {
+      main.appendChild(el("p", { class: "empty", text: DATA.runs.length < 2 ? "Give the viewer two runs to compare them." : "Pick two runs." }));
+      return;
+    }
+    if (a.kind !== b.kind) {
+      main.appendChild(el("p", { class: "warning", text: "These runs are of different kinds (" + a.kind + " and " + b.kind + "): their outcomes mean different things." }));
+    }
+    var mapA = {}, mapB = {};
+    a.cases.forEach(function (c) { mapA[c.key] = c; });
+    b.cases.forEach(function (c) { mapB[c.key] = c; });
+    var keys = uniq(Object.keys(mapA).concat(Object.keys(mapB)));
+    var rows = keys.map(function (k) {
+      var ca = mapA[k], cb = mapB[k];
+      var changed = !ca || !cb || ca.outcome !== cb.outcome;
+      return { key: k, a: ca, b: cb, changed: changed };
+    });
+    rows.sort(function (x, y) { return (y.changed - x.changed) || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0); });
+    var changed = rows.filter(function (r) { return r.changed; });
+    var onlyA = rows.filter(function (r) { return !r.b; }).length;
+    var onlyB = rows.filter(function (r) { return !r.a; }).length;
+    var line = changed.length - onlyA - onlyB + " changed outcome · " + onlyA + " only in A · " + onlyB + " only in B · " + (rows.length - changed.length) + " unchanged";
+    main.appendChild(el("p", { class: "summary-line", text: line }));
+    var list = el("div", { class: "pairs" });
+    main.appendChild(list);
+    function side(run, c) {
+      var box = el("div", null, [el("h3", { text: run.label })]);
+      if (c) box.appendChild(tree(c.tree));
+      else box.appendChild(el("p", { class: "empty", text: "Not in this run." }));
+      return box;
+    }
+    function draw() {
+      list.textContent = "";
+      var visible = all.checked ? rows : changed;
+      visible.forEach(function (r) {
+        var any = r.a || r.b;
+        var details = el("details", { class: "pair" }, [el("summary", null, [
+          el("span", { class: "key", title: r.key, text: r.key }),
+          r.a ? badge(r.a.outcome, r.a.outcome_label) : badge("none", "absent"),
+          el("span", { class: "arrow", text: "→" }),
+          r.b ? badge(r.b.outcome, r.b.outcome_label) : badge("none", "absent"),
+          el("span", { class: "headline", title: any.headline, text: any.headline })
+        ])]);
+        var built = false;
+        details.addEventListener("toggle", function () {
+          if (details.open && !built) {
+            built = true;
+            details.appendChild(el("div", { class: "columns" }, [side(a, r.a), side(b, r.b)]));
+          }
+        });
+        list.appendChild(details);
+      });
+      if (!visible.length) list.appendChild(el("p", { class: "empty", text: "No case changed outcome between these runs." }));
+    }
+    all.addEventListener("change", draw);
+    draw();
+  }
+
+  function route() {
+    var hash = location.hash.replace(/^#/, "");
+    var match;
+    if ((match = /^compare=([^,]*),(.*)$/.exec(hash))) {
+      state.view = "compare";
+      sideNav();
+      compareView(match[1], match[2]);
+      return;
+    }
+    if (hash === "compare") {
+      var first = DATA.runs[0], second = DATA.runs[1] || DATA.runs[0];
+      state.view = "compare";
+      sideNav();
+      compareView(first ? first.id : "", second ? second.id : "");
+      return;
+    }
+    match = /^run=(.*)$/.exec(hash);
+    var run = DATA.runs.filter(function (r) { return match && r.id === match[1]; })[0] || DATA.runs[0];
+    state.view = run ? "run:" + run.id : null;
+    sideNav();
+    if (run) runView(run);
+    else document.getElementById("main").appendChild(el("p", { class: "empty", text: "No runs were given." }));
+  }
+
+  document.getElementById("brand").textContent = DATA.title;
+  document.title = DATA.title;
+  document.getElementById("generated").textContent = "Generated " + DATA.generated_at.replace("T", " ").replace("+00:00", " UTC");
+  document.getElementById("compare-nav").addEventListener("click", function () { navigate("#compare"); });
+  window.addEventListener("hashchange", route);
+  route();
+})();
+</script>
+</body>
+</html>

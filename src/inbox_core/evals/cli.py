@@ -8,6 +8,7 @@ These spend real API calls (LiteLLM reads provider keys such as
         --knowledge knowledge.md --out grounded.json --answers-out answers.json
     python -m inbox_core.evals calibrate --config client.toml --golden golden.toml \\
         --answers answers.json
+    python -m inbox_core.evals view triage.jsonl grounded.jsonl audit.jsonl --out traces.html
 
 Summaries written hold numbers, category names, case ids and error reasons; the
 reasons never carry message text or API keys. ``triage`` and ``groundedness``
@@ -23,6 +24,10 @@ be classified, ``groundedness`` when correctness is below 90 percent or the
 answer rate below ``--min-answer-rate``, and ``calibrate`` when any case could
 not be classified. Any command exits 2,
 writing no summary, when the provider reports a billing error.
+
+``view`` calls no model: it writes one self-contained HTML page from records
+files and live audit records, with every case as a tree (see
+:mod:`inbox_core.evals.trace`). The page holds what its inputs hold.
 """
 
 from __future__ import annotations
@@ -66,6 +71,7 @@ from inbox_core.evals.runners import (
     sweep_triage_threshold,
     triage_summary,
 )
+from inbox_core.evals.trace import load_run, pair_triage, render_page
 from inbox_core.handlers import GroundedAnswer
 from inbox_core.knowledge import InMemoryRetriever, WholeKnowledge, load_markdown_knowledge
 from inbox_core.triage import RetryingClassifier, TriageSignals
@@ -130,6 +136,19 @@ def _parser() -> argparse.ArgumentParser:
     calibrate = commands.add_parser("calibrate", help="sweep both thresholds")
     common(calibrate)
     calibrate.add_argument("--answers", type=Path, default=None)
+
+    view = commands.add_parser("view", help="write a trace page from records and audit files")
+    view.add_argument(
+        "inputs", nargs="+", type=Path, help="records files (--records) and audit JSONL or logs"
+    )
+    view.add_argument("--out", required=True, type=Path, help="the HTML file to write")
+    view.add_argument(
+        "--knowledge",
+        type=Path,
+        default=None,
+        help="a knowledge file, to show titles for the entry ids in audit records",
+    )
+    view.add_argument("--title", default="inbox-core traces")
     return parser
 
 
@@ -142,6 +161,35 @@ def _share(text: str) -> float:
     if not 0 <= value <= 1:
         raise argparse.ArgumentTypeError(f"must be a number between 0 and 1, not {text!r}")
     return value
+
+
+def _view(args: argparse.Namespace, say: Callable[[str], None]) -> int:
+    """Write the trace page; exit 2 when an input cannot be read."""
+    titles: dict[str, str] = {}
+    if args.knowledge is not None:
+        titles = {entry.id: entry.title for entry in load_markdown_knowledge(args.knowledge)}
+    runs = []
+    for index, path in enumerate(args.inputs):
+        try:
+            runs.append(load_run(path, index, titles=titles))
+        except OSError as exc:
+            print(f"cannot read {path}: {type(exc).__name__}", file=sys.stderr)
+            return 2
+    names = [run.label for run in runs]
+    for run, path in zip(runs, args.inputs, strict=True):
+        if names.count(run.label) > 1:
+            run.label = f"{path.parent.name}/{path.stem}"
+    pair_triage(runs)
+    page = render_page(runs, title=args.title, generated_at=datetime.now(UTC))
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(page, encoding="utf-8")
+    for run in runs:
+        noun = "messages" if run.kind == "live" else "cases"
+        say(f"{run.label}: {run.kind}, {len(run.cases)} {noun}")
+        for warning in run.warnings:
+            say(f"  warning: {warning}")
+    say(f"wrote {args.out}")
+    return 0
 
 
 def _write(path: Path | None, payload: dict[str, object]) -> None:
@@ -193,6 +241,8 @@ def _main(
 ) -> int:
     out = stdout or sys.stdout
     args = _parser().parse_args(argv)
+    if args.command == "view":
+        return _view(args, lambda text: print(text, file=out))
     try:
         raw = completion if completion is not None else load_completion()
     except ImportError as exc:

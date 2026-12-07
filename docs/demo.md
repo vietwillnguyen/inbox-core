@@ -318,6 +318,24 @@ The commands carry every setting you named in the environment that chooses the s
 ./deploy/demo/demo.sh urls         # every address and command, as up printed them
 ```
 
+### Tracing live answers
+
+Every message the service handles writes one audit record to the inbox-core container's log: what triage decided, every knowledge entry retrieval returned with its score and whether it was used, the payment and price post-checks, and what was delivered.
+It holds ids and decisions only, never what the visitor wrote.
+To read them as a trace page, export the log and give it to the viewer:
+
+```sh
+./deploy/demo/demo.sh logs | grep ' inbox_core.audit ' > audit.log
+uv run python -m inbox_core.evals view audit.log --knowledge deploy/demo/client/knowledge.md --out live.html
+```
+
+Each conversation's messages are grouped together, and each message expands into its tree; `--knowledge` (the bundle's own knowledge file, or another client's) shows each entry's title beside its id.
+The viewer also reads a file written with `INBOX_CORE_AUDIT_PATH` (one JSON record per line), and the eval records of the same client, so a live page and an eval run can sit side by side in one file.
+Records written before retrieval was recorded show their retrieval and post-checks as "not recorded".
+
+The audit records are kept only as long as the container's log: Docker rotates it at 10 MB, keeping three files, and drops it when the container is recreated, as `up` does after an upgrade, so export first.
+`reset` deletes conversations, not the log.
+
 ### Switching the model
 
 Set `DEMO_MODEL=openrouter` and `OPENROUTER_API_KEY` (or `DEMO_MODEL=gemini` and `GEMINI_API_KEY`, or back to `stand-in`) in `deploy/demo/.env` and run `demo.sh up` again.
