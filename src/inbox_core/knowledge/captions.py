@@ -33,9 +33,12 @@ the reviewer's check for the rest.
 day it was posted: written dates ("14 December", "Dec 14th", "14/12",
 "14.12.2026", "ngày 14 tháng 12"), day ranges ("14-16 December"), and, when it
 names no written date, "yesterday", "today", "tonight", "tomorrow" and
-weekdays that say which week they mean: "this Saturday", "next Saturday",
-"thứ Bảy này" and "thứ Bảy tới" are the coming one, "last Saturday" and "thứ
-Bảy tuần trước" the one before the post. A weekday on its own ("the trip on
+weekdays that say which week they mean: "this Saturday", "next Saturday"
+and "thứ Bảy này" are the coming one (never the post day for "next"), "thứ
+Bảy tuần sau" and "thứ Bảy tuần tới" the one in the following week, and
+"last Saturday" and "thứ Bảy tuần trước" the one before the post. "thứ Bảy
+tới" is not read, since without accents it is "thứ Bảy tối" (Saturday
+evening). A weekday on its own ("the trip on
 Sunday") may look back or ahead, so it is not a date. A date without a year
 is put in the year that brings it nearest the post. A weekday written beside
 a date must agree with it, or the date is dropped. Recurring days ("every
@@ -493,7 +496,9 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 _RECURRING = re.compile(r"\b(?:every|each|moi|hang|hang tuan)\s+$")
 _FORWARD_BEFORE = re.compile(r"\b(?:this|next|coming)\s+$")
-_FORWARD_AFTER = re.compile(r"^\s+(?:(?:tuan\s+)?(?:nay|toi|sau)|sap toi)\b")
+_NEXT_BEFORE = re.compile(r"\bnext\s+$")
+_FORWARD_AFTER = re.compile(r"^\s+(?:(?:tuan\s+)?nay|sap toi)\b")
+_NEXT_WEEK_AFTER = re.compile(r"^\s+tuan\s+(?:sau|toi)\b")
 _BACKWARD_BEFORE = re.compile(r"\b(?:last|past)\s+$")
 _BACKWARD_AFTER = re.compile(r"^\s+(?:tuan truoc|vua qua)\b")
 _RELATIVE = (
@@ -630,8 +635,13 @@ def _relative_days(folded: str, posted: date) -> set[date]:
         weekday = _FULL_WEEKDAYS[match.group("weekday")]
         if _BACKWARD_BEFORE.search(before) or _BACKWARD_AFTER.search(after):
             days.add(posted - timedelta(days=(posted.weekday() - weekday - 1) % 7 + 1))
+        elif _NEXT_WEEK_AFTER.search(after):
+            days.add(posted + timedelta(days=7 + weekday - posted.weekday()))
         elif _FORWARD_BEFORE.search(before) or _FORWARD_AFTER.search(after):
-            days.add(posted + timedelta(days=(weekday - posted.weekday()) % 7))
+            offset = (weekday - posted.weekday()) % 7
+            if offset == 0 and _NEXT_BEFORE.search(before):
+                offset = 7
+            days.add(posted + timedelta(days=offset))
     return days
 
 
