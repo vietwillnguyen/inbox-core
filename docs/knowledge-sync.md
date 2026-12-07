@@ -142,8 +142,9 @@ Each post goes through these steps, in order:
    A name written in lower case is not caught, and a common word used as a name at the start of a sentence is kept; the secret gate still runs over the result, and the pull request review is the check for the rest.
    List the organisation's place names and programmes in `keep_words`, or they read as `[name]`.
 2. **Dated.**
-   The days the caption names are found without a model: written dates ("13 December", "Dec 13th", "13/12", "13.12.2025", "ngày 13 tháng 12"), day ranges ("13-15 December"), and, only when it writes no date, "yesterday", "today", "tonight", "tomorrow", "hôm nay" and weekdays that say which week they mean ("this Saturday" and "thứ Bảy này" are the coming one, "thứ Bảy tuần sau" and "thứ Bảy tuần tới" the one in the following week, "last Saturday" and "thứ Bảy tuần trước" the one before the post).
+   The days the caption names are found without a model: written dates ("13 December", "Dec 13th", "13/12", "13.12.2025", "ngày 13 tháng 12"), day ranges ("13-15 December"), and, only when it writes no date, "yesterday", "tomorrow", "hôm qua", "ngày mai" and weekdays that say which week they mean ("this Saturday" and "thứ Bảy này" are the coming one, "thứ Bảy tuần sau" and "thứ Bảy tuần tới" the one in the following week, "last Saturday" and "thứ Bảy tuần trước" the one before the post).
    A weekday on its own ("the beach trip on Sunday") may look back or ahead, so it is not a date.
+   "Today", "tonight" and "hôm nay" are candidate days only with `model` set: "Register today for our summer camp in July" names the day of the post, not of the camp, so without a model such a post names no day.
    A date without a year takes the year that puts it nearest the post, a weekday written beside a date must agree with it or the date is dropped, and recurring days ("every Saturday", "mỗi thứ Bảy") and Vietnamese ordinals after a common noun ("lần thứ hai", "năm thứ ba") are not dates.
    Numeric dates are read day first unless `date_order = "mdy"`.
 3. **Read as an event, or not.**
@@ -153,7 +154,7 @@ Each post goes through these steps, in order:
    The call times out after 30 seconds and is tried three times with backoff; the provider's key comes from its usual variable, such as `OPENROUTER_API_KEY`.
    Without `model`, a post that names a day is an event on every day it names, which also counts a sign-up deadline as an event day, so set a model for an account whose posts give deadlines.
 4. **Worded for the day of the sync**, in the organisation's `delivery.timezone`:
-   - an event whose last day is today or later becomes "Upcoming event on Saturday 13 December 2025. From an Instagram post by ... on ...", and its entry expires after that last day;
+   - an event whose last day is today or later becomes "Upcoming event on Saturday 13 December 2025. From an Instagram post by ... on ...", naming only its days from today on, and its entry expires after that last day;
    - an event that is over becomes "Past event: it took place on ... and is over, so it can no longer be joined.", with no expiry, or nothing with `past_events = "skip"`;
    - any other post is left out, or with `general_posts = "keep"` becomes a background entry that says it announces no upcoming event.
 

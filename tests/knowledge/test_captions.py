@@ -133,6 +133,23 @@ class TestDates:
         assert list(find_dates(caption, POSTED).days) == days
 
     @pytest.mark.parametrize(
+        ("caption", "days"),
+        [
+            ("Register today for our summer camp in July!", []),
+            ("Party tonight!", []),
+            ("Hôm nay các em học vẽ", []),
+            ("Thanks for coming this morning", []),
+            ("Picnic tomorrow", [date(2025, 12, 2)]),
+            ("Hôm qua các em học vẽ", [date(2025, 11, 30)]),
+            ("Party tonight, 13 December!", [date(2025, 12, 13)]),
+        ],
+    )
+    def test_without_same_day_words_today_names_no_day(
+        self, caption: str, days: list[date]
+    ) -> None:
+        assert list(find_dates(caption, POSTED, same_day=False).days) == days
+
+    @pytest.mark.parametrize(
         "caption",
         [
             "Classes every Saturday and each Sunday",

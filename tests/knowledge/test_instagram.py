@@ -298,10 +298,65 @@ class TestEntries:
         )
 
     def test_the_day_of_a_post_is_the_organisations(self) -> None:
-        # 20:00 UTC on 12 December is already the 13th in Vietnam, so "tonight" is the 13th.
-        late = media("Late", "Party tonight!", "2025-12-12T20:00:00+0000")
+        # 20:00 UTC on 12 December is already the 13th in Vietnam, so "tomorrow" is the 14th.
+        late = media("Late", "Party tomorrow!", "2025-12-12T20:00:00+0000")
         (entry,) = source(Graph(pages=[[late]])).read().entries
+        assert entry.expires == date(2025, 12, 14)
+
+    @pytest.mark.parametrize(
+        "caption",
+        [
+            "Register today for our summer camp in July!",
+            "Đăng ký hôm nay cho trại hè!",
+            "Donate tonight and help a child learn.",
+        ],
+    )
+    def test_without_a_model_today_is_not_an_event_day(self, caption: str) -> None:
+        # Posted 1 December, synced 3 December: reading "today" as the event day
+        # would call the camp over and no longer open to join.
+        post = media("Today", caption)
+        read = source(Graph(pages=[[post]]), today=date(2025, 12, 3)).read()
+        assert read.entries == ()
+        assert [s.reason for s in read.skipped] == ["not an event"]
+        kept = source(
+            Graph(pages=[[post]]), today=date(2025, 12, 3), config=config(general_posts="keep")
+        ).read()
+        (entry,) = kept.entries
+        assert entry.title.startswith("Instagram post:")
+        assert "no longer be joined" not in entry.text
+
+    def test_with_a_model_today_is_a_candidate_day(self) -> None:
+        post = media("Tonight", "Party tonight!")
+        model = FakeModel([{"is_event": True, "event_dates": ["2025-12-01"], "title": "Party"}])
+        (entry,) = with_model(Graph(pages=[[post]]), model).read().entries
+        sent = json.loads(model.calls[0]["messages"][1]["content"])
+        assert sent["candidate_dates"] == ["2025-12-01"]
+        assert entry.title == "Past event: Party (1 December 2025)"
+
+    def test_a_past_day_beside_a_later_one_is_not_announced(self) -> None:
+        # Posted 1 December; synced 2 December, the picnic on 30 November is over.
+        post = media(
+            "Mix",
+            "Thank you everyone who joined our picnic on 30 November! "
+            "Our next class is on 13 December.",
+        )
+        (entry,) = source(Graph(pages=[[post]]), today=date(2025, 12, 2)).read().entries
+        assert entry.title.endswith("(13 December 2025)")
+        assert entry.text.startswith(
+            "Upcoming event on Saturday 13 December 2025. From an Instagram post"
+        )
+        assert "30 November 2025" not in entry.text.split("\n\n")[0]
+        assert "started" not in entry.text
         assert entry.expires == date(2025, 12, 13)
+
+    def test_days_with_a_gap_are_not_one_running_event(self) -> None:
+        # Synced 8 December: the sign-up day has passed and the camp is still ahead.
+        post = media("Camp", "Sign-ups close 5 December. Camp runs 20 December.")
+        (entry,) = source(Graph(pages=[[post]]), today=date(2025, 12, 8)).read().entries
+        assert entry.title.endswith("(20 December 2025)")
+        assert entry.text.startswith("Upcoming event on Saturday 20 December 2025.")
+        assert "5 December 2025" not in entry.text.split("\n\n")[0]
+        assert "started" not in entry.text
 
     def test_an_event_on_the_sync_day_is_upcoming(self) -> None:
         today = media("Today", "Party on 10 December")

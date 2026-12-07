@@ -234,8 +234,13 @@ def groundedness_record(
     min_score: float,
     usage: Mapping[str, int],
 ) -> dict[str, object]:
-    """One answered (or refused) case: its retrieval, answer and verdict."""
+    """One answered (or refused) case: its retrieval, answer and verdict.
+
+    A retrieved passage is ``used`` when the answer was written from it (it is
+    one of the reply's sources), not merely when it scored above ``min_score``.
+    """
     case, result, verdict = outcome.case, outcome.result, outcome.verdict
+    used = {source.id for source in result.sources}
     judge: dict[str, object] | None = None
     if verdict is not None:
         judge = {
@@ -264,7 +269,7 @@ def groundedness_record(
                 "title": passage.entry.title,
                 "url": passage.entry.url,
                 "score": round(passage.score, 4),
-                "used": passage.score >= min_score or passage.phrase_match,
+                "used": passage.entry.id in used,
                 "phrase_match": passage.phrase_match,
             }
             for passage in retrieved

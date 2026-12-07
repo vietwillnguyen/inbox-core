@@ -24,13 +24,16 @@ before anything else reads it. The dates it names are found deterministically
 reads the de-identified caption to decide whether the post announces or
 reports an event and on which of those dates. It may only choose among them:
 any other date it gives is dropped. Without ``model``, a post that names a
-date is an event on every date it names.
+date is an event on every date it names, and "today", "tonight" and "hôm
+nay" name no date ("Register today for our camp in July" is not an event
+on the post day).
 
 What a post becomes, judged on the day of the sync in the organisation's
 timezone:
 
-- an event whose last day is today or later: an "Upcoming event" entry that
-  expires after that day (:attr:`inbox_core.knowledge.KnowledgeEntry.expires`),
+- an event whose last day is today or later: an "Upcoming event" entry,
+  naming only its days from today on unless they are one run that has begun,
+  that expires after that day (:attr:`inbox_core.knowledge.KnowledgeEntry.expires`),
   so an answer stops using it the next day even if no sync has run since;
 - an event that is over: a "Past event" entry that says so, or nothing with
   ``past_events = "skip"``;
@@ -383,6 +386,9 @@ def caption_entry(
     url = post.permalink if source.links_to_source and post.permalink else None
     if reading.event and reading.days:
         days = reading.days
+        running = days[0] < today <= days[-1] and (days[-1] - days[0]).days == len(days) - 1
+        if not running and days[-1] >= today:
+            days = tuple(day for day in days if day >= today)
         when = describe_days(days)
         on_when = when if when.startswith("from ") else f"on {when}"
         months = tuple(dict.fromkeys(describe_days([day]).split()[2] for day in days))
@@ -400,7 +406,7 @@ def caption_entry(
                 ("Instagram", "event", "past", *months),
                 url,
             )
-        if days[0] < today:
+        if running:
             lead = (
                 f"Event running {on_when}: it has started and ends on {describe_days(days[-1:])}."
             )
@@ -562,7 +568,7 @@ class InstagramSource:
             # Dates are read from the caption as posted, which never leaves this
             # machine; only the de-identified caption reaches a model.
             order = cast("DateOrder", config.date_order)
-            found = find_dates(post.caption, posted, order=order)
+            found = find_dates(post.caption, posted, order=order, same_day=bool(config.model))
             reading = self._reader.read(caption, posted, found.days)
             made = caption_entry(
                 config,

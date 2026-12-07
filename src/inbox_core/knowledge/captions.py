@@ -32,10 +32,11 @@ the reviewer's check for the rest.
 :func:`find_dates` lists the calendar days a caption names, read against the
 day it was posted: written dates ("14 December", "Dec 14th", "14/12",
 "14.12.2026", "ngày 14 tháng 12"), day ranges ("14-16 December"), and, when it
-names no written date, "yesterday", "today", "tonight", "tomorrow" and
-weekdays that say which week they mean: "this Saturday", "next Saturday"
-and "thứ Bảy này" are the coming one (never the post day for "next"), "thứ
-Bảy tuần sau" and "thứ Bảy tuần tới" the one in the following week, and
+names no written date, "yesterday", "today", "tonight", "tomorrow" (the
+same-day words only when asked: see :func:`find_dates`) and weekdays that
+say which week they mean: "this Saturday", "next Saturday" and "thứ Bảy
+này" are the coming one (never the post day for "next"), "thứ Bảy tuần sau"
+and "thứ Bảy tuần tới" the one in the following week, and
 "last Saturday" and "thứ Bảy tuần trước" the one before the post. "thứ Bảy
 tới" is not read, since without accents it is "thứ Bảy tối" (Saturday
 evening). A weekday on its own ("the trip on
@@ -507,9 +508,10 @@ _BACKWARD_BEFORE = re.compile(r"\b(?:last|past)\s+$")
 _BACKWARD_AFTER = re.compile(r"^\s+(?:tuan truoc|vua qua)\b")
 _RELATIVE = (
     (re.compile(r"\b(?:yesterday|hom qua|toi qua)\b"), -1),
-    (re.compile(r"\b(?:today|tonight|this (?:morning|afternoon|evening))\b"), 0),
-    (re.compile(r"\b(?:hom nay|toi nay|sang nay|chieu nay)\b"), 0),
     (re.compile(r"\b(?:tomorrow|ngay mai)\b"), 1),
+)
+_SAME_DAY = re.compile(
+    r"\b(?:today|tonight|this (?:morning|afternoon|evening)|hom nay|toi nay|sang nay|chieu nay)\b"
 )
 _WEEKDAY_MENTION = re.compile(rf"\b(?P<weekday>{_alternation(_FULL_WEEKDAYS)})\b")
 _WINDOW = timedelta(days=400)
@@ -597,11 +599,16 @@ def _days(match: re.Match[str], kind: str, posted: date, order: DateOrder) -> li
     return [first + timedelta(days=n) for n in range(span + 1)]
 
 
-def find_dates(caption: str, posted: date, *, order: DateOrder = "dmy") -> FoundDates:
+def find_dates(
+    caption: str, posted: date, *, order: DateOrder = "dmy", same_day: bool = True
+) -> FoundDates:
     """The calendar days ``caption`` names, read against the day it was ``posted``.
 
-    See the module docstring. Days more than about 13 months from the post are
-    not counted, and a range longer than a month is not a range of days.
+    See the module docstring. With ``same_day`` False, "today", "tonight" and
+    the like name no day: in "Register today for our camp in July" the post
+    day is not the event's, and only a model can tell. Days more than about
+    13 months from the post are not counted, and a range longer than a month
+    is not a range of days.
     """
     folded = fold(caption)
     taken: list[tuple[int, int]] = []
@@ -623,15 +630,17 @@ def find_dates(caption: str, posted: date, *, order: DateOrder = "dmy") -> Found
                 continue
             days.update(found)
     if not days and not taken:
-        days.update(_relative_days(folded, posted))
+        days.update(_relative_days(folded, posted, same_day=same_day))
     return FoundDates(tuple(sorted(days)), dropped)
 
 
-def _relative_days(folded: str, posted: date) -> set[date]:
+def _relative_days(folded: str, posted: date, *, same_day: bool) -> set[date]:
     days = set()
     for pattern, offset in _RELATIVE:
         if pattern.search(folded):
             days.add(posted + timedelta(days=offset))
+    if same_day and _SAME_DAY.search(folded):
+        days.add(posted)
     for match in _WEEKDAY_MENTION.finditer(folded):
         before, after = folded[: match.start()], folded[match.end() :]
         if _RECURRING.search(before):
