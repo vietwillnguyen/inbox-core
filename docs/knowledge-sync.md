@@ -142,7 +142,8 @@ Each post goes through these steps, in order:
    A name written in lower case is not caught, and a common word used as a name at the start of a sentence is kept; the secret gate still runs over the result, and the pull request review is the check for the rest.
    List the organisation's place names and programmes in `keep_words`, or they read as `[name]`.
 2. **Dated.**
-   The days the caption names are found without a model: written dates ("13 December", "Dec 13th", "13/12", "13.12.2025", "ngày 13 tháng 12"), day ranges ("13-15 December"), and, only when it writes no date, "today", "tonight", "tomorrow", "hôm nay" and weekdays ("this Saturday", "thứ Bảy").
+   The days the caption names are found without a model: written dates ("13 December", "Dec 13th", "13/12", "13.12.2025", "ngày 13 tháng 12"), day ranges ("13-15 December"), and, only when it writes no date, "yesterday", "today", "tonight", "tomorrow", "hôm nay" and weekdays that say which week they mean ("this Saturday" and "thứ Bảy này" are the coming one, "last Saturday" and "thứ Bảy tuần trước" the one before the post).
+   A weekday on its own ("the beach trip on Sunday") may look back or ahead, so it is not a date.
    A date without a year takes the year that puts it nearest the post, a weekday written beside a date must agree with it or the date is dropped, and recurring days ("every Saturday", "mỗi thứ Bảy") are not dates.
    Numeric dates are read day first unless `date_order = "mdy"`.
 3. **Read as an event, or not.**

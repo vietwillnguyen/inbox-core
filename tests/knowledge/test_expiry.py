@@ -125,3 +125,23 @@ class TestAnswers:
         late = datetime(2025, 12, 20, 18, 0, tzinfo=UTC)
         assert self._handler(late).handle(_request(config)).outcome == "hand_off"
         assert self._handler(late).handle(_request(bike_config())).outcome == "reply"
+
+    def test_an_expired_entry_ranked_first_does_not_crowd_out_a_current_one(self) -> None:
+        past = KnowledgeEntry(
+            "ig-1-past",
+            "Past event: tune-up",
+            "Past event: the tune-up took place on Saturday 20 December 2025 and is over.",
+        )
+        retriever = InMemoryRetriever((EVENT, past))
+        query = "Is there a tune-up morning event?"
+        assert [p.entry.id for p in retriever.search(query, limit=2)] == ["ig-1", "ig-1-past"]
+        handler = GroundedAnswer(
+            retriever,
+            ExtractiveGenerator(),
+            min_score=0.1,
+            limit=1,
+            clock=lambda: datetime(2025, 12, 22, tzinfo=UTC),
+        )
+        result = handler.handle(_request(bike_config()))
+        assert result.outcome == "reply"
+        assert [source.id for source in result.sources] == ["ig-1-past"]

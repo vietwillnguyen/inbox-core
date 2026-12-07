@@ -58,6 +58,7 @@ Outcome = Literal["reply", "hand_off"]
 """What a handler decided: deliver this text, or give the message to a person."""
 
 MAX_REASON = 120
+_EXPIRED_SLACK = 10
 _TAG = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,63}$")
 
 
@@ -325,7 +326,9 @@ class GroundedAnswer:
             # organisation is. The generator still gets the visitor's question.
             query = f"{organisation.name}\n{organisation.summary}"
         try:
-            found: Sequence[Passage] = self._retriever.search(query, limit=self._limit)
+            found: Sequence[Passage] = self._retriever.search(
+                query, limit=self._limit + _EXPIRED_SLACK
+            )
         except Exception as exc:
             logger.warning(
                 "retrieval failed for %s: %s", message.provider_message_id, type(exc).__name__
@@ -337,7 +340,7 @@ class GroundedAnswer:
             p
             for p in found
             if (p.score >= self._min_score or p.phrase_match) and p.entry.is_current(today)
-        )
+        )[: self._limit]
         if not passages:
             return HandlerResult.hand_off(
                 self.name, f"no knowledge entry scored at least {self._min_score:.2f}"

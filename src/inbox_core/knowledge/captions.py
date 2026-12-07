@@ -32,11 +32,14 @@ the reviewer's check for the rest.
 :func:`find_dates` lists the calendar days a caption names, read against the
 day it was posted: written dates ("14 December", "Dec 14th", "14/12",
 "14.12.2026", "ngày 14 tháng 12"), day ranges ("14-16 December"), and, when it
-names no written date, "today", "tonight", "tomorrow" and weekdays ("this
-Saturday", "thứ Bảy"). A date without a year is put in the year that brings it
-nearest the post. A weekday written beside a date must agree with it, or the
-date is dropped. Recurring days ("every Saturday", "mỗi thứ Bảy") are not
-dates.
+names no written date, "yesterday", "today", "tonight", "tomorrow" and
+weekdays that say which week they mean: "this Saturday", "next Saturday",
+"thứ Bảy này" and "thứ Bảy tới" are the coming one, "last Saturday" and "thứ
+Bảy tuần trước" the one before the post. A weekday on its own ("the trip on
+Sunday") may look back or ahead, so it is not a date. A date without a year
+is put in the year that brings it nearest the post. A weekday written beside
+a date must agree with it, or the date is dropped. Recurring days ("every
+Saturday", "mỗi thứ Bảy") are not dates.
 """
 
 from __future__ import annotations
@@ -489,7 +492,12 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _RECURRING = re.compile(r"\b(?:every|each|moi|hang|hang tuan)\s+$")
+_FORWARD_BEFORE = re.compile(r"\b(?:this|next|coming)\s+$")
+_FORWARD_AFTER = re.compile(r"^\s+(?:(?:tuan\s+)?(?:nay|toi|sau)|sap toi)\b")
+_BACKWARD_BEFORE = re.compile(r"\b(?:last|past)\s+$")
+_BACKWARD_AFTER = re.compile(r"^\s+(?:tuan truoc|vua qua)\b")
 _RELATIVE = (
+    (re.compile(r"\b(?:yesterday|hom qua|toi qua)\b"), -1),
     (re.compile(r"\b(?:today|tonight|this (?:morning|afternoon|evening))\b"), 0),
     (re.compile(r"\b(?:hom nay|toi nay|sang nay|chieu nay)\b"), 0),
     (re.compile(r"\b(?:tomorrow|ngay mai)\b"), 1),
@@ -616,10 +624,14 @@ def _relative_days(folded: str, posted: date) -> set[date]:
         if pattern.search(folded):
             days.add(posted + timedelta(days=offset))
     for match in _WEEKDAY_MENTION.finditer(folded):
-        if _RECURRING.search(folded[: match.start()]):
+        before, after = folded[: match.start()], folded[match.end() :]
+        if _RECURRING.search(before):
             continue
         weekday = _FULL_WEEKDAYS[match.group("weekday")]
-        days.add(posted + timedelta(days=(weekday - posted.weekday()) % 7))
+        if _BACKWARD_BEFORE.search(before) or _BACKWARD_AFTER.search(after):
+            days.add(posted - timedelta(days=(posted.weekday() - weekday - 1) % 7 + 1))
+        elif _FORWARD_BEFORE.search(before) or _FORWARD_AFTER.search(after):
+            days.add(posted + timedelta(days=(weekday - posted.weekday()) % 7))
     return days
 
 

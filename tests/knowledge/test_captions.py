@@ -120,6 +120,12 @@ class TestDates:
             ("Picnic tomorrow", [date(2025, 12, 2)]),
             ("Picnic this Saturday", [date(2025, 12, 6)]),
             ("Picnic thứ Bảy này", [date(2025, 12, 6)]),
+            ("Picnic next Saturday", [date(2025, 12, 6)]),
+            ("Picnic thứ Bảy tới", [date(2025, 12, 6)]),
+            ("Thanks for coming last Saturday!", [date(2025, 11, 29)]),
+            ("Cảm ơn mọi người đã đến thứ Bảy tuần trước", [date(2025, 11, 29)]),
+            ("Last Monday we planted trees", [date(2025, 11, 24)]),
+            ("Hôm qua các em học vẽ", [date(2025, 11, 30)]),
         ],
     )
     def test_the_days_a_caption_names(self, caption: str, days: list[date]) -> None:
@@ -138,6 +144,19 @@ class TestDates:
     )
     def test_what_is_not_a_day(self, caption: str) -> None:
         assert find_dates(caption, POSTED).days == ()
+
+    @pytest.mark.parametrize(
+        ("caption", "posted"),
+        [
+            (
+                "Thank you to everyone who came to our Christmas party last Saturday!",
+                date(2025, 12, 21),
+            ),
+            ("Our kids loved the beach trip on Sunday.", date(2025, 12, 22)),
+        ],
+    )
+    def test_a_recap_never_names_a_day_after_the_post(self, caption: str, posted: date) -> None:
+        assert all(day <= posted for day in find_dates(caption, posted).days)
 
     def test_a_weekday_that_disagrees_with_its_date_drops_the_date(self) -> None:
         assert find_dates("Friday 13 December: workshop", POSTED) == FoundDates((), dropped=1)
