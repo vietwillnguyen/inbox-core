@@ -178,10 +178,16 @@ def _view(args: argparse.Namespace, say: Callable[[str], None]) -> int:
         except OSError as exc:
             print(f"cannot read {path}: {type(exc).__name__}", file=sys.stderr)
             return 2
-    names = [run.label for run in runs]
-    for run, path in zip(runs, args.inputs, strict=True):
-        if names.count(run.label) > 1:
-            run.label = f"{path.parent.name}/{path.stem}"
+    # A clashing label gains its folder, then its extension, then its whole path.
+    for name in (
+        lambda path: f"{path.parent.name}/{path.stem}",
+        lambda path: f"{path.parent.name}/{path.name}",
+        str,
+    ):
+        names = [run.label for run in runs]
+        for run, path in zip(runs, args.inputs, strict=True):
+            if names.count(run.label) > 1:
+                run.label = name(path)
     pair_triage(runs)
     page = render_page(runs, generated_at=datetime.now(UTC))
     args.out.parent.mkdir(parents=True, exist_ok=True)

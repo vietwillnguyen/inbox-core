@@ -541,6 +541,22 @@ class TestTheCommand:
         assert "2026-01-01/g: groundedness" in printed.getvalue()
         assert "2026-01-02/g: groundedness" in printed.getvalue()
 
+    def test_files_with_the_same_stem_in_one_folder_are_told_apart(self, tmp_path: Path) -> None:
+        # docs/demo.md's exported log beside an INBOX_CORE_AUDIT_PATH file of the same name.
+        jsonl = write(tmp_path / "audit.jsonl", audit("m1"))
+        log = tmp_path / "audit.log"
+        log.write_text(
+            "2026-01-02 10:00:00,000 inbox_core.audit INFO audit "
+            + json.dumps(audit("m2"), sort_keys=True)
+            + "\n",
+            encoding="utf-8",
+        )
+        out = tmp_path / "traces.html"
+        printed = io.StringIO()
+        assert main(["view", str(log), str(jsonl), "--out", str(out)], stdout=printed) == 0
+        labels = [line.split(":")[0] for line in printed.getvalue().splitlines()[:2]]
+        assert len(set(labels)) == 2, labels
+
     def test_an_unreadable_input_exits_2(self, tmp_path: Path) -> None:
         code = main(["view", str(tmp_path / "missing.jsonl"), "--out", str(tmp_path / "x.html")])
         assert code == 2
