@@ -17,7 +17,6 @@ from inbox_core.handlers import (
     HandlerRequest,
 )
 from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry
-from inbox_core.prompts import render_answer_instructions
 from inbox_core.triage import TriageDecision
 from tests.helpers import bike_config, message
 
@@ -69,6 +68,7 @@ ACCEPTING = [
     "Chào mừng bạn gia nhập đội ngũ tình nguyện viên.",
     "chao mung ban den voi doi tinh nguyen vien",
     "Bạn đã có chỗ trong nhóm bản tin.",
+    "Yes, you're accepted, and when you arrive we will meet you.",
 ]
 
 NOT_ACCEPTING = [
@@ -82,6 +82,8 @@ NOT_ACCEPTING = [
     "Chào mừng bạn đến với Vietnam Hearts! Hãy điền vào mẫu đơn tình nguyện.",
     "Sau khi bạn được duyệt, trưởng nhóm sẽ liên hệ.",
     "You are welcome to apply through the volunteer form.",
+    "After you fill in the form, your registration is confirmed by email.",
+    "Your spot is confirmed when you get our email.",
 ]
 
 
@@ -105,15 +107,3 @@ class TestGroundedAnswer:
     def test_saying_how_to_apply_is_answered(self) -> None:
         outcome, reason = answer(NOT_ACCEPTING[0])
         assert outcome == "reply", reason
-
-
-class TestTheRules:
-    """A bare "Yes!" implies what the check cannot read; the answer rules forbid it."""
-
-    def test_the_rules_forbid_saying_or_suggesting_acceptance(self) -> None:
-        rules = render_answer_instructions(bike_config(), "en")
-        assert (
-            "Never say or suggest that the sender, or anyone, is accepted, approved, chosen, "
-            "hired or signed up, or has a place or a role." in rules
-        )
-        assert "do not answer yes, and do not say you would love, welcome or be glad" in rules

@@ -88,7 +88,7 @@ path = "knowledge/answers.md"    # relative to the configuration file
 
 The configuration is validated when it is loaded, with every problem reported at once, and a problem never quotes a deny pattern or an allowed value.
 
-Two `[knowledge]` settings are read when answering, not only when syncing:
+Four `[knowledge]` settings are read when answering, not only when syncing:
 
 - `allow` lists values public on purpose; with it set, the answer rules, which otherwise forbid any email address or phone number, let a reply give the organisation's own contact details when the context states them.
   Every grounded reply is also checked against it: a reply with an email address or phone number the list does not hold goes to a person, which covers knowledge written by hand that never passed the gate.
