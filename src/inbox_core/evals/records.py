@@ -26,11 +26,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from inbox_core.config import TriagePolicy
+from inbox_core.checks import check_reply
+from inbox_core.config import ClientConfig, TriagePolicy
 from inbox_core.evals.golden import GoldenCase
 from inbox_core.evals.runners import GroundednessCase
 from inbox_core.knowledge import Passage, Retriever
-from inbox_core.triage import TriageSignals, decide
+from inbox_core.triage import TriageDecision, TriageSignals, decide
 
 __all__ = [
     "RECORDS_VERSION",
@@ -233,11 +234,18 @@ def groundedness_record(
     retrieved: Sequence[Passage],
     min_score: float,
     usage: Mapping[str, int],
+    *,
+    config: ClientConfig | None = None,
 ) -> dict[str, object]:
-    """One answered (or refused) case: its retrieval, answer and verdict.
+    """One answered (or refused) case: its retrieval, answer, post-checks and verdict.
 
     A retrieved passage is ``used`` when the answer was written from it (it is
     one of the reply's sources), not merely when it scored above ``min_score``.
+
+    With ``config``, ``checks`` holds the outcomes of the post-checks the
+    pipeline runs on every reply (see :mod:`inbox_core.checks`), so an answer
+    the judge passes but the pipeline would hand off shows as such; it is
+    empty for a refusal. Without ``config`` there is no ``checks`` field.
     """
     case, result, verdict = outcome.case, outcome.result, outcome.verdict
     used = {source.id for source in result.sources}
@@ -250,6 +258,15 @@ def groundedness_record(
             "violations": list(verdict.violations),
             "reasoning": verdict.reasoning,
         }
+    checks: dict[str, object] = {}
+    if config is not None:
+        checks["checks"] = []
+        if result.outcome == "reply":
+            # The groundedness eval answers as if triage were right, as the runner does.
+            decision = TriageDecision(**vars(case.expected_signals()), tier="auto_answer")
+            checks["checks"] = list(
+                check_reply(result.text, result.sources, decision, config).outcomes
+            )
     return {
         **_case_fields(case),
         "expected": {
@@ -276,6 +293,7 @@ def groundedness_record(
             for passage in retrieved
         ],
         "judge": judge,
+        **checks,
         **usage,
     }
 

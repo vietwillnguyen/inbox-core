@@ -289,7 +289,7 @@ def _main(
 
         def keep_answer(outcome: GroundednessCase) -> None:
             answer_records.append(
-                groundedness_record(outcome, retriever.last, min_score, meter.take())
+                groundedness_record(outcome, retriever.last, min_score, meter.take(), config=config)
             )
             retriever.last = ()
 

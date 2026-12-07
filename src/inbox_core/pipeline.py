@@ -57,6 +57,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
+from inbox_core.checks import check_reply
 from inbox_core.config import ClientConfig
 from inbox_core.delivery import (
     HANDLER_APPROVAL,
@@ -68,7 +69,7 @@ from inbox_core.delivery import (
     SendCaps,
 )
 from inbox_core.guards import Guard, default_guards, run_guards
-from inbox_core.handlers import HandlerRegistry, HandlerRequest, Source
+from inbox_core.handlers import HandlerRegistry, HandlerRequest, Retrieved, Source
 from inbox_core.handoff import (
     HandOffActions,
     HandOffPurpose,
@@ -77,11 +78,8 @@ from inbox_core.handoff import (
     handoff_labels,
     handoff_note,
 )
-from inbox_core.knowledge.gate import listed_phone_spans
 from inbox_core.messages import IncomingMessage, OutboundReply
 from inbox_core.notify import Notifications
-from inbox_core.payments import check_payment_details
-from inbox_core.prices import check_prices
 from inbox_core.review import DraftReview
 from inbox_core.store import (
     Conversation,
@@ -99,8 +97,6 @@ from inbox_core.triage import (
     TriageUnavailable,
     decide,
     escalation_reason,
-    is_price_question,
-    is_published_money_question,
 )
 
 __all__ = [
@@ -175,6 +171,17 @@ class AuditRecord:
     could not be sent. ``notifications`` lists each notification attempted as
     ``<event>:<outcome>``, such as ``hand_off:sent``, ``draft_held:quiet`` or
     ``hand_off:failed``.
+
+    ``retrieved`` is every knowledge entry a retrieving handler looked at for
+    this message, with its score and whether it was used: given to the
+    generator when answering from retrieved passages, or cited by the answer
+    when answering from the whole knowledge (see
+    :class:`inbox_core.handlers.Retrieved`). ``checks`` is the reply's
+    post-check outcomes (``payments:none``, ``prices:stated``,
+    ``prices:unstated`` and so on; see :mod:`inbox_core.checks`), so a live
+    answer or refusal can be traced without running retrieval again. Both are
+    empty when no handler ran or it retrieved nothing, and both were added
+    later: a reader must accept records without them.
     """
 
     at: str
@@ -197,6 +204,8 @@ class AuditRecord:
     tags: tuple[str, ...]
     handoff_failures: tuple[str, ...] = ()
     notifications: tuple[str, ...] = ()
+    retrieved: tuple[Retrieved, ...] = ()
+    checks: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """A JSON-ready dictionary."""
@@ -205,6 +214,8 @@ class AuditRecord:
         data["tags"] = list(self.tags)
         data["handoff_failures"] = list(self.handoff_failures)
         data["notifications"] = list(self.notifications)
+        data["retrieved"] = [asdict(entry) for entry in self.retrieved]
+        data["checks"] = list(self.checks)
         return data
 
 
@@ -310,6 +321,8 @@ class _Draft:
     tags: tuple[str, ...] = ()
     handoff_failures: list[str] = field(default_factory=list)
     notifications: list[str] = field(default_factory=list)
+    retrieved: tuple[Retrieved, ...] = ()
+    checks: tuple[str, ...] = ()
     lease_owner: str = ""
     escalate_to: Tier | None = None
 
@@ -345,6 +358,8 @@ class _Draft:
             tags=self.tags,
             handoff_failures=tuple(self.handoff_failures),
             notifications=tuple(self.notifications),
+            retrieved=self.retrieved,
+            checks=self.checks,
         )
 
 
@@ -623,6 +638,7 @@ class Pipeline:
             )
             return f"handler {handler.name} failed ({type(exc).__name__})"
         draft.tags = result.tags
+        draft.retrieved = result.retrieved
         if result.outcome == "hand_off":
             return result.reason
 
@@ -634,37 +650,27 @@ class Pipeline:
         # The invented-price check runs for every client, whatever its price
         # setting (an owner decision; see docs/design.md, "Prices").
         policy = self._config.triage
-        price_question = is_price_question(decision, policy)
-        cited = [source.passage for source in result.sources]
+        checks = check_reply(result.text, result.sources, decision, self._config)
+        draft.checks = checks.outcomes
         # Payment details first, for every client: an invented account number
         # is money lost, so it never reaches the sender (docs/design.md, "Prices").
-        payment = check_payment_details(
-            result.text, cited, exempt=listed_phone_spans(result.text, self._config.knowledge)
-        )
-        if payment.unstated:
+        if checks.payments.unstated:
             draft.tags = (*result.tags, "payment:unstated")
             draft.escalate_to = "needs_executive"
             return UNSTATED_PAYMENT
-        # A reply to a published money question is held to its passages for
-        # every amount it gives, bare numbers included, like a price answer.
-        check = check_prices(
-            result.text,
-            cited,
-            price_question=price_question or is_published_money_question(decision, policy),
-        )
-        if check.unstated:
+        if checks.prices.unstated:
             draft.tags = (*result.tags, "price:unstated")
             draft.escalate_to = "needs_executive"
             return UNSTATED_PRICE
         tags = list(result.tags)
-        if check.states_prices:
+        if checks.prices.states_prices:
             tags.append("price:stated")
-        if payment.gives_payment_details:
+        if checks.payments.gives_payment_details:
             tags.append("payment:stated")
         draft.tags = tuple(tags)
         if (
             policy.prices == "draft_for_approval"
-            and (price_question or check.states_prices)
+            and (checks.price_question or checks.prices.states_prices)
             and not requires_approval
         ):
             requires_approval = True

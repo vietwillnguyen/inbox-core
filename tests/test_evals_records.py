@@ -195,6 +195,29 @@ class TestGroundednessRecords:
         assert faq["retrieved"][0]["used"] is False
         assert faq["retrieved"][0]["phrase_match"] is False
         assert faq["calls"] == 0
+        assert faq["checks"] == [], "no reply, so no post-check ran"
+
+    def test_an_answer_records_the_pipelines_post_checks(
+        self, files: dict[str, Path], tmp_path: Path
+    ) -> None:
+        _, records = self.records(files, tmp_path, "--min-score", "0.1")
+        assert records["faq-en"]["checks"] == ["payments:none", "prices:none"]
+
+    def test_an_invented_price_shows_in_the_checks_the_pipeline_would_hand_off_on(
+        self, files: dict[str, Path], tmp_path: Path
+    ) -> None:
+        class Invents(Metered):
+            def __call__(self, **kwargs: Any) -> dict[str, Any]:
+                response = super().__call__(**kwargs)
+                grading = kwargs["messages"][0]["content"].startswith("You are grading")
+                if "response_format" not in kwargs and not grading:
+                    response["choices"][0]["message"]["content"] = "A tune-up costs $60."
+                return response
+
+        path = tmp_path / "grounded.jsonl"
+        argv = [*base(files, "groundedness"), "--knowledge", str(files["knowledge"])]
+        run([*argv, "--records", str(path), "--min-score", "0.1"], Invents())
+        assert read(path)[1]["faq-en"]["checks"] == ["payments:none", "prices:unstated"]
 
     def test_a_phrase_match_below_the_minimum_score_is_marked_used(
         self, files: dict[str, Path], tmp_path: Path

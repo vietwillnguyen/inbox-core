@@ -21,6 +21,7 @@ from inbox_core.handlers import (
     HandlerRequest,
     HandlerResult,
     HandOff,
+    Retrieved,
     Source,
     Template,
 )
@@ -265,6 +266,77 @@ class TestGroundedAnswer:
             grounded(limit=0)
         with pytest.raises(ValueError, match="min_score"):
             grounded(min_score=-1)
+
+
+class TestRetrievedEntries:
+    """Every entry retrieval returned, used or not, for the audit record's trace."""
+
+    def test_a_reply_records_every_entry_retrieved_and_which_were_used(self) -> None:
+        result = grounded(min_score=0.5).handle(request("opening hours on Saturday"))
+        assert result.retrieved
+        assert result.retrieved[0] == Retrieved("KB-01", result.retrieved[0].score, used=True)
+        assert all(r.used == (r.score >= 0.5) for r in result.retrieved)
+        assert [r.id for r in result.retrieved if r.used] == [s.id for s in result.sources]
+
+    def test_a_refusal_below_the_minimum_score_keeps_the_near_misses(self) -> None:
+        result = grounded(min_score=50).handle(request("opening hours on Saturday"))
+        assert result.outcome == "hand_off"
+        assert [r.id for r in result.retrieved][:1] == ["KB-01"]
+        assert not any(r.used for r in result.retrieved)
+
+    def test_a_generator_refusal_keeps_what_was_retrieved(self) -> None:
+        generator = RecordingGenerator(reply=REFUSAL_SENTINEL)
+        result = grounded(generator).handle(request("opening hours on Saturday"))
+        assert result.reason == "the generator found the context insufficient"
+        assert [r.id for r in result.retrieved if r.used] == ["KB-01"]
+
+    def test_answering_from_the_whole_knowledge_uses_only_the_entries_cited(self) -> None:
+        # Every entry is given to the generator, so "used" means the answer cited it.
+        config = dataclasses.replace(CONFIG, knowledge=KnowledgePolicy(answering="whole"))
+        generator = RecordingGenerator(reply="We fix flat tyres while you wait.\nSOURCES: [KB-02]")
+        handler = GroundedAnswer.whole_knowledge(config, ENTRIES, generator)
+        result = handler.handle(HandlerRequest(message("Can you fix a flat?"), decision(), config))
+        assert result.outcome == "reply"
+        assert {r.id: r.used for r in result.retrieved} == {
+            "KB-01": False,
+            "KB-02": True,
+            "KB-03": False,
+        }
+
+    def test_answering_from_the_whole_knowledge_citing_nothing_uses_nothing(self) -> None:
+        config = dataclasses.replace(CONFIG, knowledge=KnowledgePolicy(answering="whole"))
+        generator = RecordingGenerator(reply="We fix flat tyres while you wait.")
+        handler = GroundedAnswer.whole_knowledge(config, ENTRIES, generator)
+        result = handler.handle(HandlerRequest(message("Can you fix a flat?"), decision(), config))
+        assert result.reason == "the answer cited no knowledge entry"
+        assert [r.id for r in result.retrieved] == ["KB-01", "KB-02", "KB-03"]
+        assert not any(r.used for r in result.retrieved)
+
+    def test_scores_are_rounded_and_only_ids_are_kept(self) -> None:
+        result = grounded().handle(request("opening hours on Saturday"))
+        for entry in result.retrieved:
+            assert entry.score == round(entry.score, 4)
+            assert "Tuesday" not in repr(entry)
+            assert "Opening hours" not in repr(entry)
+
+    def test_retrieved_entries_do_not_change_what_a_result_equals(self) -> None:
+        result = grounded(min_score=50).handle(request("opening hours on Saturday"))
+        assert result == HandlerResult.hand_off(
+            "grounded_answer", "no knowledge entry scored at least 50.00"
+        )
+
+    def test_a_retriever_failure_retrieved_nothing(self) -> None:
+        class Broken:
+            def search(self, query: str, *, limit: int) -> list[Passage]:
+                raise OSError("index missing")
+
+        result = GroundedAnswer(Broken(), RecordingGenerator(), min_score=0.1).handle(request())
+        assert result.retrieved == ()
+
+    def test_the_constructors_take_retrieved_entries(self) -> None:
+        found = (Retrieved("KB-01", 2.5, used=False),)
+        assert HandlerResult.hand_off("x", "why", retrieved=found).retrieved == found
+        assert HandlerResult.reply("x", "text", retrieved=found).retrieved == found
 
 
 NAMED_ENTRIES = (

@@ -56,6 +56,7 @@ __all__ = [
     "HandlerRequest",
     "HandlerResult",
     "Outcome",
+    "Retrieved",
     "Source",
     "Template",
     "take_citations",
@@ -98,6 +99,24 @@ class Source:
 
 
 @dataclass(frozen=True)
+class Retrieved:
+    """A knowledge entry retrieval returned for a message, whether or not it was used.
+
+    For the audit record, so a live answer or refusal can be traced: the
+    entry's id, its score, and whether it was ``used``. Answering from
+    retrieved passages, an entry is used when it was given to the generator
+    (it cleared the minimum score and is current). Answering from the whole
+    knowledge, every entry is given to the generator, so an entry is used
+    only when the answer cites it. Ids only, like the audit record's ``sources``: never the
+    entry's title or text, which a reader looks up in the knowledge file.
+    """
+
+    id: str
+    score: float
+    used: bool
+
+
+@dataclass(frozen=True)
 class HandlerRequest:
     """Everything a handler is given about one message.
 
@@ -121,6 +140,9 @@ class HandlerResult:
     the mode, which is how a handler that proposes an action asks for sign-off.
     ``tags`` are identifiers for the audit record, such as ``tool:order_lookup``;
     the pattern they must match cannot carry free text.
+    ``retrieved`` is every entry a retrieving handler looked at, used or not,
+    for the audit record's trace; it is diagnostic and never part of what two
+    results compare equal on.
     """
 
     outcome: Outcome
@@ -130,6 +152,7 @@ class HandlerResult:
     reason: str = ""
     requires_approval: bool = False
     tags: tuple[str, ...] = ()
+    retrieved: tuple[Retrieved, ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         if self.outcome not in ("reply", "hand_off"):
@@ -153,6 +176,7 @@ class HandlerResult:
         sources: tuple[Source, ...] = (),
         requires_approval: bool = False,
         tags: tuple[str, ...] = (),
+        retrieved: tuple[Retrieved, ...] = (),
     ) -> HandlerResult:
         """A reply to deliver."""
         return cls(
@@ -162,12 +186,20 @@ class HandlerResult:
             sources=sources,
             requires_approval=requires_approval,
             tags=tags,
+            retrieved=retrieved,
         )
 
     @classmethod
-    def hand_off(cls, kind: str, reason: str, *, tags: tuple[str, ...] = ()) -> HandlerResult:
+    def hand_off(
+        cls,
+        kind: str,
+        reason: str,
+        *,
+        tags: tuple[str, ...] = (),
+        retrieved: tuple[Retrieved, ...] = (),
+    ) -> HandlerResult:
         """Give the message to a person, for ``reason``."""
-        return cls("hand_off", kind, reason=reason, tags=tags)
+        return cls("hand_off", kind, reason=reason, tags=tags, retrieved=retrieved)
 
 
 @runtime_checkable
@@ -437,9 +469,15 @@ class GroundedAnswer:
             for p in found
             if (p.score >= self._min_score or p.phrase_match) and p.entry.is_current(today)
         )[: self._limit]
+        # Answering from the whole knowledge gives the generator every entry,
+        # so there an entry is used only once the answer cites it (below).
+        given = set() if self._picks else {id(p) for p in passages}
+        retrieved = _retrieved(found, given)
         if not passages:
             return HandlerResult.hand_off(
-                self.name, f"no knowledge entry scored at least {self._min_score:.2f}"
+                self.name,
+                f"no knowledge entry scored at least {self._min_score:.2f}",
+                retrieved=retrieved,
             )
 
         language = request.decision.language
@@ -461,21 +499,32 @@ class GroundedAnswer:
                 "generator failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
             return HandlerResult.hand_off(
-                self.name, f"generator {self._generator.name} failed ({type(exc).__name__})"
+                self.name,
+                f"generator {self._generator.name} failed ({type(exc).__name__})",
+                retrieved=retrieved,
             )
         if self._picks:
             text, passages = take_citations(text, passages)
+            retrieved = _retrieved(found, {id(p) for p in passages})
         if not text or REFUSAL_SENTINEL in text:
-            return HandlerResult.hand_off(self.name, "the generator found the context insufficient")
+            return HandlerResult.hand_off(
+                self.name, "the generator found the context insufficient", retrieved=retrieved
+            )
         if not passages:
-            return HandlerResult.hand_off(self.name, "the answer cited no knowledge entry")
+            return HandlerResult.hand_off(
+                self.name, "the answer cited no knowledge entry", retrieved=retrieved
+            )
         unlisted = unlisted_contacts(text, request.config.knowledge)
         if unlisted:
             return HandlerResult.hand_off(
-                self.name, f"the answer gives an unlisted {' and '.join(unlisted)}"
+                self.name,
+                f"the answer gives an unlisted {' and '.join(unlisted)}",
+                retrieved=retrieved,
             )
         if self._picks and states_acceptance(text):
-            return HandlerResult.hand_off(self.name, "the answer says someone is accepted")
+            return HandlerResult.hand_off(
+                self.name, "the answer says someone is accepted", retrieved=retrieved
+            )
 
         sources = tuple(
             Source(
@@ -488,7 +537,11 @@ class GroundedAnswer:
             )
             for p in passages
         )
-        return HandlerResult.reply(self.name, text, sources=sources)
+        return HandlerResult.reply(self.name, text, sources=sources, retrieved=retrieved)
+
+
+def _retrieved(found: Sequence[Passage], used: set[int]) -> tuple[Retrieved, ...]:
+    return tuple(Retrieved(p.entry.id, round(p.score, 4), id(p) in used) for p in found)
 
 
 class HandlerRegistry:
