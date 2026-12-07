@@ -157,6 +157,19 @@ run "defaults" {
     error_message = "everything regional is in ap-southeast-2 by default, the only region the account allows"
   }
 
+  # --- what to open once it is up, and never a secret -------------------------
+  assert {
+    condition = (output.addresses.visitor_page == "https://inbox-core.vnlabs.dev"
+      && output.addresses.owner_dashboard == "https://inbox-core-chat.vnlabs.dev"
+      && output.addresses.draft_tab == "https://inbox-core-bot.vnlabs.dev/tab"
+    && output.addresses.reports == "https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview")
+    error_message = "the addresses name the three public host names"
+  }
+  assert {
+    condition     = strcontains(output.addresses.dashboard_sign_in, "/opt/inbox-core/deploy/demo/.local/people.env")
+    error_message = "the sign-in is named by where it is kept on the instance"
+  }
+
   # --- Cloudflare is off unless asked for -----------------------------------------
   assert {
     condition     = length(cloudflare_zero_trust_tunnel_cloudflared.demo) == 0 && length(cloudflare_dns_record.demo) == 0 && length(aws_ssm_parameter.tunnel_token) == 0

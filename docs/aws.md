@@ -296,7 +296,8 @@ unset CLOUDFLARE_API_TOKEN
 
 `plan` should show nineteen resources, all new: thirteen in AWS, plus the tunnel, its configuration, three DNS records and the tunnel-token parameter (thirteen with `manage_cloudflare = false`).
 Terraform writes the tunnel token to Parameter Store before it creates the instance, so the first deploy finds both secrets.
-The outputs include the instance ID, the tunnel ID and the exact `shell` command.
+The outputs include the instance ID, the tunnel ID, the exact `shell` command, the Parameter Store names of the secrets (`secret_parameters`, never their values) and `addresses`, everything to open once the first deploy is done.
+`terraform output addresses` prints them again at any time.
 
 ### 3. Watch the first boot
 
@@ -315,6 +316,31 @@ The smoke test goes out through Cloudflare and back through the tunnel, so it ch
 If it keeps failing with 403 from Cloudflare, a bot rule is refusing it: turn off *Bot Fight Mode* (*Security, Bots*) for the zone, or add a rule that skips it for the instance's address.
 
 Your dashboard sign-in is on the instance: `sudo cat /opt/inbox-core/deploy/demo/.local/people.env`; change the password after signing in at `https://inbox-core-chat.vnlabs.dev`.
+
+### Everything you can open
+
+| What | Where |
+|---|---|
+| The visitor page | `https://inbox-core.vnlabs.dev` |
+| The owner dashboard (Chatwoot) | `https://inbox-core-chat.vnlabs.dev` |
+| Its reports: conversations, response times, what the bot resolved or handed off | `https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview` and `.../reports/bot`, signed in |
+| The draft tab, opened from a conversation in the dashboard | `https://inbox-core-bot.vnlabs.dev/tab` |
+| The dashboard sign-in | `/opt/inbox-core/deploy/demo/.local/people.env` on the instance, read through the `shell` command; never in Terraform or Parameter Store |
+| The model's key and the tunnel token | Parameter Store, under the names in `terraform output secret_parameters` |
+| Your AWS sign-in | The `vnlabs` profile in `~/.aws/config`, signed in with `aws login --profile vnlabs`; the instance keeps no AWS key, it uses its instance role |
+| The Cloudflare API token, for `terraform apply` only | `~/.config/inbox-core/infra.env` on your machine ([step 4](#4-the-cloudflare-tunnel)) |
+
+`terraform output addresses` lists the first four with the host names you chose.
+The account number in the report links is 1, the first and only account the seed makes on a new instance.
+
+On the instance, each deploy's log (`sudo journalctl -u inbox-core-deploy`) ends with the list `demo.sh up` prints, and the bundle prints it again on demand, with the commands for the counters and the audit records:
+
+```sh
+cd /opt/inbox-core && sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env ./deploy/demo/demo.sh urls
+```
+
+The LiteLLM dashboard is never served here: the bundle refuses it with the tunnel ([docs/demo.md](demo.md#the-litellm-dashboard)).
+To read the audit records as a trace page, export them on the instance with the `Audit records` command `urls` prints, and run the viewer in a checkout on your own machine ([docs/demo.md](demo.md#everything-you-can-open)).
 
 ## Releases
 

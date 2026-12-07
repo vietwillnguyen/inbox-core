@@ -165,6 +165,8 @@ jobs:
         run: ./deploy/tests/stale_volume_test.sh
       - name: The destroy prompt, and smoke before up
         run: ./deploy/tests/destroy_prompt_test.sh
+      - name: What demo.sh urls and up print
+        run: ./deploy/tests/demo_urls_test.sh
 
   tunnel-e2e:
     name: tunnel mode end to end (deploy agent, smoke test through a stand-in edge, rollback)

@@ -185,6 +185,7 @@ The rate limits and the reset period have sensible defaults, listed in the file.
 It generates the secrets into `deploy/demo/.local/`, builds the inbox-core image, starts everything, sets up Chatwoot (the shop's account, your administrator sign-in, the widget inbox, the bot, the labels, the draft tab and the service-down rule) and waits until each part answers.
 The first run takes ten to twenty minutes on a small server, most of it pulling images and building; later runs take a minute or two.
 Running it again is safe: it keeps the data and the secrets.
+It ends by printing everything you can open (see [Everything you can open](#everything-you-can-open)).
 
 Your dashboard password is in `deploy/demo/.local/people.env`.
 Sign in at `https://chat.DEMO_DOMAIN` and change it under Profile settings.
@@ -262,6 +263,50 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
   Every log is rotated at 10 MB, three files per container.
 - The end-to-end suite sends unique phrases through every path and searches every container's log for them.
 
+### Everything you can open
+
+`up` ends by printing every address and command for the stack it started, and `urls` prints the same list again at any time.
+Run `urls` with the same settings as `up` (the same `.env` or `DEMO_ENV_FILE`, `DEMO_PROJECT`, `DEMO_HTTP_BIND`, `DEMO_CLIENT_DIR` and `DEMO_LITELLM_UI`), so it names the same ports and project.
+
+```sh
+./deploy/demo/demo.sh urls
+```
+
+For a local run with the defaults it prints:
+
+```text
+The inboxcore-demo demo:
+  Visitor page       http://demo.localhost:3930
+  Owner dashboard    http://chat.demo.localhost:3930
+  Dashboard sign-in  /path/to/inbox-core/deploy/demo/.local/people.env (CHATWOOT_ADMIN_EMAIL and CHATWOOT_ADMIN_PASSWORD)
+  Reports            http://chat.demo.localhost:3930/app/accounts/1/reports/overview (signed in)
+  Bot reports        http://chat.demo.localhost:3930/app/accounts/1/reports/bot (signed in)
+  Draft tab          http://bot.demo.localhost:3930/tab (opens inside a conversation in the dashboard)
+  Model              stand-in, at most 1.00 US dollars a day
+From /path/to/inbox-core:
+  Counters           ./deploy/demo/demo.sh metrics
+  Audit records      ./deploy/demo/demo.sh logs | grep ' inbox_core.audit '
+  Smoke test         ./deploy/demo/demo.sh smoke
+  Memory             ./deploy/demo/demo.sh memory
+  Containers         ./deploy/demo/demo.sh status
+```
+
+| Line | What it is |
+|---|---|
+| Visitor page | The made-up shop's page with the chat widget, what a visitor sees |
+| Owner dashboard | Chatwoot, where the owner reads conversations, approves drafts and takes over |
+| Dashboard sign-in | The file that holds the administrator's email and password; the password itself is never printed |
+| Reports, Bot reports | Chatwoot's own statistics: conversations, response and resolution times, and how many conversations the bot resolved or handed to a person |
+| Draft tab | inbox-core's draft tab; it is meant to be opened from a conversation in the dashboard, where it shows the held draft |
+| LiteLLM dashboard | Only with `DEMO_LITELLM_UI=on` in a local run: every model call's spend, latency and errors ([The LiteLLM dashboard](#the-litellm-dashboard)) |
+| Counters | inbox-core's own counters, numbers only: webhooks accepted, ignored and rejected by reason, and messages processed by outcome |
+| Audit records | One line per message the service handled: what triage decided and what was delivered; they last only as long as the container's log, so export them |
+| Live trace page, Eval trace page | Only in a checkout with the trace viewer (`python -m inbox_core.evals view`): the commands that turn the exported audit records, or the records files of an eval run (`--records`), into one HTML page to read in a browser |
+| Smoke test, Memory, Containers | `demo.sh smoke`, `memory` and `status` for this project |
+
+The report links name the account the seed made, read from `deploy/demo/.local/tokens.env`; before the first `up` has seeded it, the list says so instead.
+The commands carry every setting you named in the environment that chooses the stack (`DEMO_ENV_FILE`, `DEMO_PROJECT`, the ports, the host names, `DEMO_CLIENT_DIR` and `DEMO_LITELLM_UI`), so they reach the same stack and never another one on the default port; keys and tokens are never printed.
+
 ### Reset, logs, status
 
 ```sh
@@ -269,6 +314,8 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 ./deploy/demo/demo.sh status
 ./deploy/demo/demo.sh logs
 ./deploy/demo/demo.sh memory
+./deploy/demo/demo.sh metrics      # inbox-core's counters by reason
+./deploy/demo/demo.sh urls         # every address and command, as up printed them
 ```
 
 ### Switching the model
@@ -316,6 +363,9 @@ It needs Docker with the compose plugin, and Python 3 for the generated secrets.
 | The visitor's page | http://demo.localhost:3930 |
 | The dashboard | http://chat.demo.localhost:3930 (sign-in in `deploy/demo/.local/people.env`) |
 | The draft tab | http://bot.demo.localhost:3930/tab, inside the dashboard |
+| The reports | http://chat.demo.localhost:3930/app/accounts/1/reports/overview, signed in |
+
+`up` prints these with the ports and project it used, along with the commands for the counters, the audit records and the trace page; `./deploy/demo/demo.sh urls` prints them again.
 
 Browsers resolve every `*.localhost` name to this machine.
 Do not create `deploy/demo/.env` for a local run: with that file the bundle runs as a server, on ports 80 and 443 with certificates from Let's Encrypt for `DEMO_DOMAIN`.
