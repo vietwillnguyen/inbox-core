@@ -42,7 +42,8 @@ evening). A weekday on its own ("the trip on
 Sunday") may look back or ahead, so it is not a date. A date without a year
 is put in the year that brings it nearest the post. A weekday written beside
 a date must agree with it, or the date is dropped. Recurring days ("every
-Saturday", "mỗi thứ Bảy") are not dates.
+Saturday", "mỗi thứ Bảy") are not dates, and neither are ordinals that read
+like weekdays ("lần thứ hai", the second time).
 """
 
 from __future__ import annotations
@@ -495,6 +496,9 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _RECURRING = re.compile(r"\b(?:every|each|moi|hang|hang tuan)\s+$")
+_ORDINAL_NOUN = re.compile(
+    r"\b(?:lan|nam|dot|khoa|ky|mua|buoi|tap|so|phan|giai|hang|vong|tuan)\s+$"
+)
 _FORWARD_BEFORE = re.compile(r"\b(?:this|next|coming)\s+$")
 _NEXT_BEFORE = re.compile(r"\bnext\s+$")
 _FORWARD_AFTER = re.compile(r"^\s+(?:(?:tuan\s+)?nay|sap toi)\b")
@@ -631,6 +635,8 @@ def _relative_days(folded: str, posted: date) -> set[date]:
     for match in _WEEKDAY_MENTION.finditer(folded):
         before, after = folded[: match.start()], folded[match.end() :]
         if _RECURRING.search(before):
+            continue
+        if match.group("weekday").startswith("thu ") and _ORDINAL_NOUN.search(before):
             continue
         weekday = _FULL_WEEKDAYS[match.group("weekday")]
         if _BACKWARD_BEFORE.search(before) or _BACKWARD_AFTER.search(after):

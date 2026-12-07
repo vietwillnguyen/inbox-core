@@ -137,6 +137,9 @@ class TestDates:
         [
             "Classes every Saturday and each Sunday",
             "Lớp học mỗi thứ Bảy",
+            "Ngày hội lần thứ 5 sắp tới, mời các bạn tham gia!",
+            "Lớp học lần thứ hai tuần sau",
+            "Đây là năm thứ ba này chúng tôi tổ chức",
             "Open 24/7",
             "We enjoyed the sun and sat together on Saturdays",
             "Founded in 2019",
