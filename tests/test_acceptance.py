@@ -69,6 +69,11 @@ ACCEPTING = [
     "chao mung ban den voi doi tinh nguyen vien",
     "Bạn đã có chỗ trong nhóm bản tin.",
     "Yes, you're accepted, and when you arrive we will meet you.",
+    "Yes, you are accepted and when you arrive we will meet you.",
+    "Great news, you have been approved so if you have questions just ask.",
+    "You are accepted when you want to start.",
+    "When you applied last week, you were accepted.",
+    "If you asked about it, yes, you are accepted to the team.",
 ]
 
 NOT_ACCEPTING = [
@@ -82,8 +87,6 @@ NOT_ACCEPTING = [
     "Chào mừng bạn đến với Vietnam Hearts! Hãy điền vào mẫu đơn tình nguyện.",
     "Sau khi bạn được duyệt, trưởng nhóm sẽ liên hệ.",
     "You are welcome to apply through the volunteer form.",
-    "After you fill in the form, your registration is confirmed by email.",
-    "Your spot is confirmed when you get our email.",
 ]
 
 

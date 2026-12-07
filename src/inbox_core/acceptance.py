@@ -21,9 +21,8 @@ optional), such as:
   "chào mừng bạn gia nhập", "bạn đã có chỗ".
 
 A condition is not a claim: "once you are signed up", "after you're accepted",
-"nếu bạn được duyệt", "after you fill in the form, your place is confirmed" and
-"your spot is confirmed when you get our email" pass. Nor is a welcome to a
-place: "chào mừng bạn đến với ..." passes unless it is "... đến với đội".
+"nếu bạn được duyệt" pass. Nor is a welcome to a place: "chào mừng bạn đến
+với ..." passes unless it is "... đến với đội".
 
 What it cannot catch is an implication, such as a bare "Yes!" to "Can I
 help?": the answer rules are what keep that out, and the groundedness eval's
@@ -69,30 +68,23 @@ _CLAIMS = tuple(
     )
 )
 
-_CONDITION_WORD = (
-    r"(?:once|when|whenever|after|if|until|unless|before|whether|"
-    r"khi|sau khi|neu|mot khi|truoc khi)"
+_CONDITION = re.compile(
+    r"\b(?:once|when|whenever|after|if|until|unless|before|whether|"
+    r"khi|sau khi|neu|mot khi|truoc khi)\b(?:\W+\w+){0,3}\W*$"
 )
-
-_CONDITION = re.compile(rf"\b{_CONDITION_WORD}\b(?:\W+\w+){{0,6}}\W*$")
 """A condition ending just before a claim: "once you are signed up"."""
-
-_TRAILING_CONDITION = re.compile(rf"(?:\s+[\w'-]+){{0,3}}?\s+{_CONDITION_WORD}\b")
-"""A condition right after a claim: "is confirmed when you get our email"."""
 
 
 def states_acceptance(text: str) -> bool:
     """Whether ``text`` tells someone they are accepted, approved or have a place.
 
     ``text`` is read without case or accents. A claim that follows a condition
-    in its own sentence ("once you are registered") or is followed by one within
-    three words ("is confirmed when you get our email") does not count.
+    within its own clause ("once you are registered") does not count.
     """
     folded = fold(text).replace("\N{RIGHT SINGLE QUOTATION MARK}", "'")
     for pattern in _CLAIMS:
         for match in pattern.finditer(folded):
-            before = re.split(r"[.!?;\n]", folded[: match.start()])[-1]
-            if _CONDITION.search(before) or _TRAILING_CONDITION.match(folded, match.end()):
-                continue
-            return True
+            clause = re.split(r"[.!?;:,\n]", folded[: match.start()])[-1]
+            if not _CONDITION.search(clause):
+                return True
     return False
