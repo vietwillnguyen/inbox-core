@@ -144,7 +144,7 @@ Each post goes through these steps, in order:
 2. **Dated.**
    The days the caption names are found without a model: written dates ("13 December", "Dec 13th", "13/12", "13.12.2025", "ngày 13 tháng 12"), day ranges ("13-15 December"), and, only when it writes no date, "yesterday", "today", "tonight", "tomorrow", "hôm nay" and weekdays that say which week they mean ("this Saturday" and "thứ Bảy này" are the coming one, "thứ Bảy tuần sau" and "thứ Bảy tuần tới" the one in the following week, "last Saturday" and "thứ Bảy tuần trước" the one before the post).
    A weekday on its own ("the beach trip on Sunday") may look back or ahead, so it is not a date.
-   A date without a year takes the year that puts it nearest the post, a weekday written beside a date must agree with it or the date is dropped, and recurring days ("every Saturday", "mỗi thứ Bảy") are not dates.
+   A date without a year takes the year that puts it nearest the post, a weekday written beside a date must agree with it or the date is dropped, and recurring days ("every Saturday", "mỗi thứ Bảy") and Vietnamese ordinals after a common noun ("lần thứ hai", "năm thứ ba") are not dates.
    Numeric dates are read day first unless `date_order = "mdy"`.
 3. **Read as an event, or not.**
    With `model` set, the model gets the de-identified caption, the day of the post and the candidate days, and answers whether the post announces or reports one event and on which of those days it happens, with a short title.
