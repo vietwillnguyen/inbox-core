@@ -270,8 +270,12 @@ A handler that raises is treated as a hand-off.
 
 Built-ins:
 
-- `GroundedAnswer(retriever, generator, min_score=...)` retrieves passages, keeps those scoring at least `min_score`, and asks the generator to answer from them only.
+- `GroundedAnswer(retriever, generator, min_score=...)` retrieves passages, keeps those scoring at least `min_score` and any phrase match, and asks the generator to answer from them only.
   A client can set its own value as `knowledge.min_score` ([`knowledge-sync.md`](knowledge-sync.md) says who reads it and the defaults).
+  A phrase match (`Passage.phrase_match`) is a question that, once stop words and greetings are left out, has exactly the words of an entry's title or of one of its keywords, in any order: "How can I volunteer?" for an entry that lists "how can I volunteer" or "volunteer".
+  It is used whatever its score, because a short question made of words most entries share scores low in BM25 however well it names its entry: in one knowledge base "How can I volunteer?" scored 1.44 against a minimum of 5, while "I want to volunteer, how do I sign up?" scored 8.86.
+  `min_score` keeps its meaning in BM25 units, and a longer question, which can only be a phrase match by being exactly a title or keyword, is scored as before.
+  The trade-off is that a one-word keyword now answers that word on its own: an entry listing "help" is used for a message that is only "Help!", so keywords should name what the entry answers, not merely words near it.
   It returns the ids and titles of the passages it used as `sources`, and hands off when nothing clears the threshold, when the generator returns the refusal sentinel or nothing, and when retrieval or generation fails.
   A message that only asks what the organisation is ("What is Vietnam Hearts?", "Tell me about <name>", "Who are you?", `knowledge.is_about_organisation`) is searched for with the organisation's name and summary from the configuration instead of its own words.
   A knowledge base names its organisation in nearly every entry, so the name's words carry almost no weight in BM25, and such a question matched every entry weakly and none well enough to clear `min_score`.
@@ -318,6 +322,7 @@ Turning the option on or off affects replies written after the change; a draft a
 The groundedness evaluation judges the handler's text against the knowledge entries named in its `sources`, so it does not depend on the text naming them.
 
 `InMemoryRetriever` is BM25 over titles, keywords and text, with no embeddings and no network, for tests, demos and small knowledge bases.
+It marks phrase matches and ranks them first, then the rest, each by score; a phrase match never changes a score.
 It ignores case and accents, so "lop hoc" finds "Lớp học" and "cafe" finds "café"; the trade-off is that words differing only in their accents, such as Spanish "si" and "sí", are the same search term.
 `load_markdown_knowledge` reads `## <id> <title>` sections, each optionally starting with a `Keywords:` line, which is how an English entry can be found by a question in another language, and a `URL:` line naming the entry's public page, in either order.
 That file can be written by hand or built by `python -m inbox_core.knowledge sync` from a website, a link-shared Drive folder and hand-written answers, behind a secret gate and a reviewed pull request ([`knowledge-sync.md`](knowledge-sync.md)).
@@ -623,7 +628,9 @@ This is a change in default behaviour rather than a new setting because the guar
 - **May this classifier decide?** `evaluate_triage` scores a classifier against a golden set; the gate is 100 percent recall on `needs_executive` with no case left unclassified, because a missed sensitive message is not compensated for by accuracy elsewhere.
 - **Are the answers grounded?** `evaluate_groundedness` answers every `auto_answer` case with a handler and has a judge grade it on two separate questions: is every claim supported by the context, and does it state anything forbidden.
   A refusal counts against correctness, and a judge whose output cannot be read is never a pass.
-- **Where should the thresholds sit?** `sweep_triage_threshold` re-derives tiers at each confidence threshold from one pass of classifier calls; `sweep_answer_threshold` shows what each retrieval-score gate would have let through.
+  The answer rate reports the same refusals on their own: the share of answerable cases answered rather than handed to a person, which `--min-answer-rate` can gate.
+  A hand-off is the safe outcome for a question the assistant should not answer, but for one it should, it is a miss, and the short, casual phrasings visitors actually type are where retrieval misses most; `--answerable-only` reads a set of such cases alone, without a case for every category.
+- **Where should the thresholds sit?** `sweep_triage_threshold` re-derives tiers at each confidence threshold from one pass of classifier calls; `sweep_answer_threshold` shows what each retrieval-score gate would have let through, counting a phrase match as let through by every gate.
 
 A golden set is a TOML or YAML list of cases validated against the client's config.
 `expected_tier` is never trusted as written: it is recomputed with `derive_tier` from the case's expected signals at confidence 1.0, so a golden set cannot drift from the policy it measures.

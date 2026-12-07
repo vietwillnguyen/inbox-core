@@ -189,6 +189,16 @@ class TestGoldenSet:
         with pytest.raises(GoldenSetInvalid, match="category 'booking' has no cases"):
             load_golden_set(write(tmp_path, GOLDEN[:start] + GOLDEN[end:]), CONFIG)
 
+    def test_an_answerable_only_set_needs_no_other_category(self, tmp_path: Path) -> None:
+        # Short phrasings of questions the assistant should answer, nothing else.
+        end = GOLDEN.index('[[cases]]\nid = "refund-en"')
+        cases = load_golden_set(write(tmp_path, GOLDEN[:end]), CONFIG, answerable_only=True)
+        assert [case.id for case in cases] == ["faq-en", "faq-es"]
+
+    def test_an_answerable_only_set_refuses_any_other_case(self, tmp_path: Path) -> None:
+        with pytest.raises(GoldenSetInvalid, match="refund-en: an answerable-only set"):
+            load_golden_set(write(tmp_path), CONFIG, answerable_only=True)
+
     def test_every_language_can_be_required(self, tmp_path: Path) -> None:
         with pytest.raises(GoldenSetInvalid, match="category 'refund' has no es case"):
             load_golden_set(write(tmp_path), CONFIG, require_every_language=True)
@@ -300,6 +310,10 @@ class TestMetrics:
         assert metrics.ungrounded == ["b: ungrounded"]
         assert metrics.answers == [("a", 2.0, True), ("b", 1.0, False)]
         assert not metrics.passes_gate(0.9)
+        # A hand-off of an answerable case is a miss here, not a safe outcome.
+        assert metrics.answer_rate == pytest.approx(2 / 3)
+        assert metrics.refused_case_ids == ["c"]
+        assert GroundednessMetrics().answer_rate is None
         assert GroundednessMetrics().correctness is None
         assert not GroundednessMetrics().passes_gate()
 
@@ -508,6 +522,21 @@ class TestRunners:
                 "precision": 1.0,
                 "wrong_answers": 0,
             },
+        ]
+
+    def test_a_phrase_match_is_answered_at_every_threshold(self) -> None:
+        # The handler uses a phrase match whatever its score, so no minimum
+        # score would have refused it.
+        metrics = GroundednessMetrics()
+        metrics.record("a", True, similarity=0.2, phrase_match=True)
+        metrics.record("b", False, "ungrounded", similarity=1.0)
+        assert metrics.phrase_matched == ["a"]
+        rows = sweep_answer_threshold(
+            metrics.answers, thresholds=(0.5, 1.5), phrase_matched=metrics.phrase_matched
+        )
+        assert [(row["threshold"], row["answered"], row["precision"]) for row in rows] == [
+            (0.5, 2, 0.5),
+            (1.5, 1, 1.0),
         ]
 
     def test_summaries_hold_numbers_and_ids_only(self, tmp_path: Path) -> None:

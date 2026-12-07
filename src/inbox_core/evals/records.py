@@ -264,7 +264,8 @@ def groundedness_record(
                 "title": passage.entry.title,
                 "url": passage.entry.url,
                 "score": round(passage.score, 4),
-                "used": passage.score >= min_score,
+                "used": passage.score >= min_score or passage.phrase_match,
+                "phrase_match": passage.phrase_match,
             }
             for passage in retrieved
         ],

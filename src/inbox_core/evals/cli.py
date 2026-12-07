@@ -15,9 +15,13 @@ also take ``--records cases.jsonl``: one JSON line per case, with its text, the
 prediction or answer, and the judge's reason (see
 :mod:`inbox_core.evals.records`). A rate with nothing to measure
 prints as "n/a" and is null in the JSON, never 100 percent.
+``groundedness`` also reports the answer rate, the share of answerable cases
+answered rather than handed to a person, and with ``--answerable-only`` reads a
+set of answerable cases alone, such as short, casual phrasings.
 ``triage`` exits 1 when the executive recall gate fails or any case could not
-be classified, ``groundedness`` when correctness is below 90 percent, and
-``calibrate`` when any case could not be classified. Any command exits 2,
+be classified, ``groundedness`` when correctness is below 90 percent or the
+answer rate below ``--min-answer-rate``, and ``calibrate`` when any case could
+not be classified. Any command exits 2,
 writing no summary, when the provider reports a billing error.
 """
 
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -110,11 +115,33 @@ def _parser() -> argparse.ArgumentParser:
         help=f"default: the client's knowledge.min_score, else {DEFAULT_MIN_SCORE}",
     )
     grounded.add_argument("--answers-out", type=Path, default=None)
+    grounded.add_argument(
+        "--min-answer-rate",
+        type=_share,
+        default=None,
+        help="fail when fewer answerable cases than this share (0 to 1) are answered",
+    )
+    grounded.add_argument(
+        "--answerable-only",
+        action="store_true",
+        help="the golden set holds only auto_answer cases, such as short casual phrasings",
+    )
 
     calibrate = commands.add_parser("calibrate", help="sweep both thresholds")
     common(calibrate)
     calibrate.add_argument("--answers", type=Path, default=None)
     return parser
+
+
+def _share(text: str) -> float:
+    """A share from 0 to 1, for argparse."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError(f"must be a number between 0 and 1, not {text!r}")
+    return value
 
 
 def _write(path: Path | None, payload: dict[str, object]) -> None:
@@ -176,7 +203,12 @@ def _main(
     # A free-tier key runs out within one eval: wait out a 429 rather than score it.
     call = RateLimitRetry(meter, sleep=sleep)
     config = load_config(args.config)
-    cases = load_golden_set(args.golden, config, require_every_language=args.require_every_language)
+    cases = load_golden_set(
+        args.golden,
+        config,
+        require_every_language=args.require_every_language,
+        answerable_only=getattr(args, "answerable_only", False),
+    )
     meta = {
         "evaluated_at": datetime.now(UTC).date().isoformat(),
         "golden_set": args.golden.name,
@@ -271,6 +303,20 @@ def _main(
         say(f"min score {min_score:.2f} ({chosen_by})")
         say(f"correctness {percentage(grounded.correctness)} (the gate: 90.0%)")
         say(f"judged {grounded.judged}, grounded {grounded.grounded}, refused {grounded.refused}")
+        gate = "" if args.min_answer_rate is None else f" (the gate: {args.min_answer_rate:.1%})"
+        say(
+            f"answer rate {percentage(grounded.answer_rate)} ({grounded.judged} of "
+            f"{grounded.total} answerable cases answered; a hand-off is a miss){gate}"
+        )
+        rate = grounded.answer_rate
+        rate_passed = args.min_answer_rate is None or (
+            rate is not None and rate >= args.min_answer_rate
+        )
+        summary = {
+            **summary,
+            "min_answer_rate": args.min_answer_rate,
+            "answer_rate_gate_passed": rate_passed,
+        }
         _report_errors(say, grounded.errors, len(answerable_cases(cases)), "correctness")
         not_passed = [*grounded.ungrounded, *grounded.failures]
         if not_passed:
@@ -279,13 +325,19 @@ def _main(
             for line in summarize_errors(not_passed):
                 say(f"  {line}")
         _write(args.out, {**meta, "min_score": min_score, **summary})
+        phrased = set(grounded.phrase_matched)
         _write(
             args.answers_out,
-            {"answers": [{"id": i, "similarity": s, "passed": p} for i, s, p in grounded.answers]},
+            {
+                "answers": [
+                    {"id": i, "similarity": s, "passed": p, "phrase_match": i in phrased}
+                    for i, s, p in grounded.answers
+                ]
+            },
         )
         if args.records is not None:
             write_records(args.records, header, answer_records)
-        return 0 if grounded.passes_gate() else 1
+        return 0 if grounded.passes_gate() and rate_passed else 1
 
     plain = LiteLLMClassifier(config, model=args.model, completion=call, api_base=args.api_base)
     answered, errors = classify_once(plain, cases)
@@ -319,7 +371,9 @@ def _main(
             (str(item["id"]), float(item["similarity"]), bool(item["passed"]))
             for item in loaded["answers"]
         ]
-        answer_rows = sweep_answer_threshold(answers)
+        # Written before phrase matches existed, an answer has no "phrase_match".
+        phrased = {str(item["id"]) for item in loaded["answers"] if item.get("phrase_match")}
+        answer_rows = sweep_answer_threshold(answers, phrase_matched=phrased)
         say()
         say(
             format_table(

@@ -8,6 +8,11 @@ over it instead.
 Scores are BM25 units, not probabilities. A score of zero means no query term
 appears in the entry, and such entries are never returned.
 
+A query that is exactly an entry's title or one of its keywords is a phrase
+match (:attr:`Passage.phrase_match`), whatever its score: "How can I
+volunteer?" names the entry that lists "how can I volunteer" even when
+"volunteer" is in every entry and so weighs almost nothing in BM25.
+
 Matching ignores case and accents: "Lớp học", "lop hoc" and "LOP HOC" are the
 same words, so a visitor who types Vietnamese, Spanish or French without
 diacritics still finds the entry.
@@ -193,10 +198,20 @@ class KnowledgeEntry:
 
 @dataclass(frozen=True)
 class Passage:
-    """An entry a retriever found, with its score."""
+    """An entry a retriever found, with its score.
+
+    ``phrase_match`` is True when the query, once stop words and greetings
+    (:data:`FILLER_WORDS`) are left out, has exactly the words of the entry's
+    title or of one of its keywords, in any order. The entry's author said
+    that is what it answers, so it is relevant however low its score: a
+    short question made of words most entries share scores low in BM25
+    however well it names the entry. A retriever that cannot tell leaves it
+    False.
+    """
 
     entry: KnowledgeEntry
     score: float
+    phrase_match: bool = False
 
 
 @runtime_checkable
@@ -327,7 +342,11 @@ _FILLER = frozenset(_tokens(" ".join(FILLER_WORDS), frozenset()))
 
 
 class InMemoryRetriever:
-    """BM25 over a fixed set of entries. Deterministic: ties keep corpus order."""
+    """BM25 over a fixed set of entries. Deterministic: ties keep corpus order.
+
+    Phrase matches (:attr:`Passage.phrase_match`) come first, then the rest,
+    each by score. A phrase match never changes a score.
+    """
 
     def __init__(
         self,
@@ -362,12 +381,25 @@ class InMemoryRetriever:
         self._idf = {
             term: math.log(1 + (count - df + 0.5) / (df + 0.5)) for term, df in frequency.items()
         }
+        self._phrases = [
+            frozenset(
+                phrase for text in (entry.title, *entry.keywords) if (phrase := self._phrase(text))
+            )
+            for entry in self.entries
+        ]
+
+    def _phrase(self, text: str) -> frozenset[str]:
+        """The words of ``text`` a phrase match compares: no stop words or greetings."""
+        return frozenset(_tokens(text, self._stopwords)) - _FILLER
 
     def search(self, query: str, *, limit: int) -> list[Passage]:
         """The best ``limit`` entries with a positive score."""
         terms = _tokens(query, self._stopwords)
+        phrase = self._phrase(query)
         scored: list[Passage] = []
-        for entry, doc, length in zip(self.entries, self._docs, self._lengths, strict=True):
+        for entry, doc, length, phrases in zip(
+            self.entries, self._docs, self._lengths, self._phrases, strict=True
+        ):
             score = 0.0
             for term in terms:
                 tf = doc.get(term, 0)
@@ -376,8 +408,8 @@ class InMemoryRetriever:
                 norm = self._k1 * (1 - self._b + self._b * length / (self._average or 1.0))
                 score += self._idf[term] * tf * (self._k1 + 1) / (tf + norm)
             if score > 0:
-                scored.append(Passage(entry, round(score, 6)))
-        scored.sort(key=lambda passage: passage.score, reverse=True)
+                scored.append(Passage(entry, round(score, 6), bool(phrase) and phrase in phrases))
+        scored.sort(key=lambda passage: (passage.phrase_match, passage.score), reverse=True)
         return scored[:limit]
 
 

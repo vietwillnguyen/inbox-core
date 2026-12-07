@@ -153,15 +153,28 @@ class GroundednessMetrics:
     failures: list[str] = field(default_factory=list)
     ungrounded: list[str] = field(default_factory=list)
     answers: list[tuple[str, float, bool]] = field(default_factory=list)
+    phrase_matched: list[str] = field(default_factory=list)
+    refused_case_ids: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
     def record(
-        self, case_id: str, is_grounded: bool, reason: str = "", similarity: float | None = None
+        self,
+        case_id: str,
+        is_grounded: bool,
+        reason: str = "",
+        similarity: float | None = None,
+        phrase_match: bool = False,
     ) -> None:
-        """Count one judged answer, with its top retrieval score if known."""
+        """Count one judged answer, with its top retrieval score if known.
+
+        ``phrase_match`` says the answer used a phrase match, which any
+        minimum score lets through; its id is kept in ``phrase_matched``.
+        """
         self.judged += 1
         if similarity is not None:
             self.answers.append((case_id, similarity, is_grounded))
+        if phrase_match:
+            self.phrase_matched.append(case_id)
         if is_grounded:
             self.grounded += 1
         else:
@@ -171,6 +184,7 @@ class GroundednessMetrics:
         """The handler declined an answerable case: safe, and still a miss."""
         self.refused += 1
         self.failures.append(f"{case_id}: {reason}")
+        self.refused_case_ids.append(case_id)
 
     def record_error(self, case_id: str, reason: str) -> None:
         """A case that could not be measured, such as a rate-limited call. Fails the gate."""
@@ -180,6 +194,15 @@ class GroundednessMetrics:
     def total(self) -> int:
         """Every answerable case that was measured, judged or refused."""
         return self.judged + self.refused
+
+    @property
+    def answer_rate(self) -> float | None:
+        """Answered cases over every answerable case measured.
+
+        A hand-off of a case the assistant should answer is a miss here,
+        not a safe outcome. None when there was no answerable case.
+        """
+        return _share(self.judged, self.total)
 
     @property
     def correctness(self) -> float | None:

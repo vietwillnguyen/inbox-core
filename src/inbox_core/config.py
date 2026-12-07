@@ -807,9 +807,10 @@ class KnowledgePolicy:
 
     ``min_score`` is how well a passage must match a question (in the
     retriever's BM25 units) before an answer may use it; below it the message
-    goes to a person. Unset, whoever builds the answerer chooses: the service
-    uses 2.0 and the groundedness eval 1.0. The eval's ``calibrate`` sweep shows
-    what each value would have let through.
+    goes to a person. A phrase match, a question that is exactly an entry's
+    title or keyword, is used whatever its score. Unset, whoever builds the
+    answerer chooses: the service uses 2.0 and the groundedness eval 1.0. The
+    eval's ``calibrate`` sweep shows what each value would have let through.
     """
 
     sources: tuple[KnowledgeSource, ...] = ()
