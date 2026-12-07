@@ -278,11 +278,11 @@ class GroundedAnswer:
     volunteer?", names that entry even when its words are in every entry and
     so score low.
 
-    Refuses (hands off) when no passage is used, when
-    the generator returns the refusal sentinel or nothing, and when retrieval
-    or generation fails, and when the answer holds an email address or phone
-    number that ``knowledge.allow`` does not list. Only the passages used
-    are given to the generator, and those are the sources returned,
+    Refuses (hands off) when no passage is used, when the generator returns
+    the refusal sentinel or nothing, and when retrieval or generation fails,
+    and when the answer holds an email address or phone number that
+    ``knowledge.allow`` does not list. Only the passages used are given to
+    the generator, and those are the sources returned,
     so ``limit`` should match what the generator actually uses (1 for
     :class:`ExtractiveGenerator`).
     The reply text is the generator's alone; it never names its sources.

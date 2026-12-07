@@ -231,7 +231,10 @@ uv pip install 'inbox-core[litellm]'      # LiteLLM reads GEMINI_API_KEY (or a g
 python -m inbox_core.evals triage --config client.toml --golden golden.toml --out triage.json
 
 # Are the answers grounded? Exits 1 below 90 percent. The minimum retrieval score is
-# --min-score, else the client's knowledge.min_score, else 1.0.
+# --min-score, else the client's knowledge.min_score, else 1.0. It also reports the
+# answer rate, answered over answerable cases, a hand-off counting as a miss;
+# --min-answer-rate 0.9 exits 1 below it, and --answerable-only reads a set of
+# auto_answer cases alone, such as the short, casual questions visitors type.
 python -m inbox_core.evals groundedness --config client.toml --golden golden.toml \
     --knowledge knowledge.md --out grounded.json --answers-out answers.json
 
@@ -246,7 +249,7 @@ Summaries written to disk hold numbers, category names, case ids and the redacte
 To read the answers one by one, `triage` and `groundedness` also take `--records cases.jsonl`.
 It writes a `"type": "run"` header line (command, model, judge model, minimum score, golden set, inbox-core version and commit, start time), then one `"type": "case"` line per golden case.
 A triage line holds the case's id, text, language and expected labels, the predicted category, tier, language, confidence and money flag, which of them were right, whether it was a missed `needs_executive` case, the error if it could not be classified, its latency in milliseconds, and its calls and tokens.
-A groundedness line holds the case, its `outcome` (`passed`, `failed`, `refused` or `error`) and why, the answer text, every retrieved entry with its score and whether it cleared the minimum score, the judge's verdict with its one-sentence `reasoning`, and the same latency and token counts.
+A groundedness line holds the case, its `outcome` (`passed`, `failed`, `refused` or `error`) and why, the answer text, every retrieved entry with its score, whether it was a phrase match and whether it was used (it cleared the minimum score or was a phrase match), the judge's verdict with its one-sentence `reasoning`, and the same latency and token counts.
 Unlike the summaries, records hold the golden set's message text and the model's answers, so keep them where you keep the golden set.
 The file is written when the run ends, so a run stopped by a billing error leaves none.
 
