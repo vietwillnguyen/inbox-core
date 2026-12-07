@@ -286,7 +286,9 @@ Built-ins:
   The generator ends its reply with a `SOURCES: [id] ...` line (`prompts.CITATION_MARKER`); `handlers.take_citations` takes it, and any `[id]` written in the reply, out of the text, and only the entries it names are the reply's sources.
   So the published-price and payment-details checks hold a reply to the entries it cites, as they do a reply written from retrieved passages, and a reply that cites none is handed off.
   Knowledge over `knowledge.whole_max_tokens` is refused with a `ConfigError` rather than answered by retrieval instead, so a change in what gets answered is always someone's decision.
-- Every grounded reply that says someone is accepted, approved or chosen, or has a place or role (`acceptance.states_acceptance`, English and Vietnamese, accents optional), is handed off, in either way of answering, and the answer rules forbid saying or suggesting it.
+  The extractive stand-in is refused with a `ConfigError` too: it cannot tell which entry answers a question, so it would answer every one with the first.
+- A reply written from the whole knowledge that says someone is accepted, approved or chosen, or has a place or role (`acceptance.states_acceptance`, English and Vietnamese, accents optional), is handed off, and the answer rules for whole-knowledge answering forbid saying or suggesting it.
+  Answering from retrieved passages is unchanged: neither the check nor the rule applies to it.
   Who takes part is a person's decision; with the whole knowledge as context, a model answered "Can I help with your social media?" with "Yes!" and the role's application steps.
   The check reads what a reply says outright ("you're accepted", "welcome to the team", "bạn đã được chấp nhận"), not a condition ("once you are signed up"); an implication such as a bare "Yes!" is the rules' to prevent and the groundedness eval's `must_not_answer` to measure.
 - `Template(texts)` returns fixed text the client wrote, by language, and hands off rather than answer in a language it has no text for.

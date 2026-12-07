@@ -3,20 +3,26 @@
 The shape comes from a real case: a visitor listed their skills and asked
 whether they could help with the organisation's social media, and an answer
 written from the whole knowledge base opened with "Yes!" as if they were
-already in. Who is taken on is a person's decision. Made-up text only.
+already in. Who is taken on is a person's decision. The check and the rule
+apply to whole-knowledge answering only; answering from retrieved passages is
+unchanged. Made-up text only.
 """
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from inbox_core.acceptance import states_acceptance
+from inbox_core.config import ClientConfig, KnowledgePolicy
 from inbox_core.handlers import (
     GenerationRequest,
     GroundedAnswer,
     HandlerRequest,
 )
 from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry
+from inbox_core.prompts import CITATION_MARKER
 from inbox_core.triage import TriageDecision
 from tests.helpers import bike_config, message
 
@@ -43,10 +49,18 @@ class Says:
         return self.text
 
 
-def answer(text: str, *, language: str = "en") -> tuple[str, str]:
-    handler = GroundedAnswer(InMemoryRetriever(ENTRIES), Says(text), min_score=0.1)
-    decision = TriageDecision("faq", language, 0.9, False, False, "test", tier="auto_answer")
-    result = handler.handle(HandlerRequest(message(OFFER), decision, bike_config()))
+def whole_config() -> ClientConfig:
+    return dataclasses.replace(bike_config(), knowledge=KnowledgePolicy(answering="whole"))
+
+
+def answer(text: str, *, whole: bool = True) -> tuple[str, str]:
+    config = whole_config() if whole else bike_config()
+    if whole:
+        handler = GroundedAnswer.whole_knowledge(config, ENTRIES, Says(text))
+    else:
+        handler = GroundedAnswer(InMemoryRetriever(ENTRIES), Says(text), min_score=0.1)
+    decision = TriageDecision("faq", "en", 0.9, False, False, "test", tier="auto_answer")
+    result = handler.handle(HandlerRequest(message(OFFER), decision, config))
     return result.outcome, result.reason
 
 
@@ -103,10 +117,18 @@ class TestTheCheck:
 class TestGroundedAnswer:
     def test_the_overreach_is_handed_to_a_person(self) -> None:
         outcome, reason = answer(
-            "Yes! You're accepted onto the newsletter team. Fill in the volunteer form."
+            "Yes! You're accepted onto the newsletter team. Fill in the volunteer form.\n"
+            f"{CITATION_MARKER} [newsletter-role]"
         )
         assert (outcome, reason) == ("hand_off", "the answer says someone is accepted")
 
     def test_saying_how_to_apply_is_answered(self) -> None:
-        outcome, reason = answer(NOT_ACCEPTING[0])
+        outcome, reason = answer(f"{NOT_ACCEPTING[0]}\n{CITATION_MARKER} [newsletter-role]")
+        assert outcome == "reply", reason
+
+    def test_retrieval_answering_is_not_checked(self) -> None:
+        outcome, reason = answer(
+            "Yes! You're accepted onto the newsletter team. Fill in the volunteer form.",
+            whole=False,
+        )
         assert outcome == "reply", reason

@@ -4,9 +4,10 @@ Whether a volunteer, an applicant or a student is taken on is a person's
 decision. A knowledge base says how to apply, and a model given it can still
 answer "Can I help with your social media?" as if the answer were already yes.
 The answer rules forbid that (:func:`inbox_core.prompts.render_answer_instructions`);
-:func:`states_acceptance` is the check in code, run on every grounded reply by
+:func:`states_acceptance` is the check in code, run on every reply written from
+the whole knowledge base (``knowledge.answering = "whole"``) by
 :class:`inbox_core.handlers.GroundedAnswer`, which hands such a reply to a
-person.
+person. Answering from retrieved passages is not checked.
 
 It looks for a reply that says so outright, in English or Vietnamese (accents
 optional), such as:

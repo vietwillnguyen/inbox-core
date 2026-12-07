@@ -155,7 +155,6 @@ class TestTheContext:
     def test_the_generator_is_asked_to_cite(self) -> None:
         _, generator = ask(f"Tuesday.\n{CITATION_MARKER} [class-times]")
         request = generator.seen[0]
-        assert request.cite_sources
         assert CITATION_MARKER in request.instructions
         # Every other rule is the same as when answering from retrieved passages.
         retrieval = render_answer_instructions(whole_config(), "en")
@@ -234,13 +233,10 @@ class TestCitations:
         assert reply == "Bring [optional] snacks."
         assert [p.entry.id for p in cited] == ["prices"]
 
-    def test_the_extractive_stand_in_cites_its_passage(self) -> None:
-        config = whole_config()
-        handler = GroundedAnswer.whole_knowledge(config, ENTRIES, ExtractiveGenerator())
-        decision = TriageDecision("faq", "en", 0.9, False, False, "test", tier="auto_answer")
-        result = handler.handle(HandlerRequest(message(QUESTION), decision, config))
-        assert result.text == ENTRIES[0].text
-        assert [s.id for s in result.sources] == ["class-times"]
+    def test_the_extractive_stand_in_is_refused(self) -> None:
+        # It would answer every question with the first entry, whatever was asked.
+        with pytest.raises(ConfigError, match="extractive stand-in"):
+            GroundedAnswer.whole_knowledge(whole_config(), ENTRIES, ExtractiveGenerator())
 
 
 class TestTheService:

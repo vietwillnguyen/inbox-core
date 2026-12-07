@@ -42,11 +42,7 @@ from inbox_core.knowledge import (
 )
 from inbox_core.knowledge.gate import unlisted_contacts
 from inbox_core.messages import IncomingMessage
-from inbox_core.prompts import (
-    CITATION_MARKER,
-    REFUSAL_SENTINEL,
-    render_answer_instructions,
-)
+from inbox_core.prompts import REFUSAL_SENTINEL, render_answer_instructions
 from inbox_core.triage import TriageDecision
 
 __all__ = [
@@ -243,13 +239,7 @@ class Template:
 
 @dataclass(frozen=True)
 class GenerationRequest:
-    """What a generator is given: the question, the passages and the rules.
-
-    ``cite_sources`` is True when the reply must end with a
-    :data:`inbox_core.prompts.CITATION_MARKER` line naming, by id, the
-    passages it uses; ``instructions`` then say so. A generator that does not
-    follow ``instructions`` (:class:`ExtractiveGenerator`) reads it here.
-    """
+    """What a generator is given: the question, the passages and the rules."""
 
     question: str = field(repr=False)
     subject: str = field(repr=False)
@@ -257,7 +247,6 @@ class GenerationRequest:
     language: str
     language_name: str
     instructions: str = field(repr=False)
-    cite_sources: bool = False
 
 
 @runtime_checkable
@@ -280,16 +269,10 @@ class ExtractiveGenerator:
     name = "extractive"
 
     def generate(self, request: GenerationRequest) -> str:
-        """The top passage's text, or the refusal sentinel when there is none.
-
-        Cites the top passage when ``cite_sources`` asks for it.
-        """
+        """The top passage's text, or the refusal sentinel when there is none."""
         if not request.passages:
             return REFUSAL_SENTINEL
-        top = request.passages[0].entry
-        if request.cite_sources:
-            return f"{top.text}\n{CITATION_MARKER} [{top.id}]"
-        return top.text
+        return request.passages[0].entry.text
 
 
 _CITATION_LINE = re.compile(r"^\W*sources\W*:", re.IGNORECASE)
@@ -366,10 +349,9 @@ class GroundedAnswer:
     (:func:`take_citations`), and only those are the sources returned, so the
     pipeline's price and payment checks hold the reply to them alone. A reply
     that cites none of the passages it was given is handed off.
-    :meth:`whole_knowledge` builds this way of answering.
-
-    Every reply that says someone is accepted, approved or has a place
+    A reply that says someone is accepted, approved or has a place
     (:func:`inbox_core.acceptance.states_acceptance`) is handed off too.
+    :meth:`whole_knowledge` builds this way of answering.
     """
 
     def __init__(
@@ -408,8 +390,14 @@ class GroundedAnswer:
 
         Raises :class:`ConfigError` when the knowledge is over the client's
         ``knowledge.whole_max_tokens`` rather than send it whole with every
-        message, and when there is no knowledge to answer from.
+        message, when there is no knowledge to answer from, and for the
+        :class:`ExtractiveGenerator`, which cannot tell which entry answers a
+        question and would answer every one with the first.
         """
+        if isinstance(generator, ExtractiveGenerator):
+            raise ConfigError(
+                ["knowledge.answering is 'whole', which the extractive stand-in cannot answer"]
+            )
         whole = WholeKnowledge(entries)
         config.knowledge.check_whole_knowledge(whole.tokens)
         if not whole.entries:
@@ -465,7 +453,6 @@ class GroundedAnswer:
             instructions=render_answer_instructions(
                 request.config, language, cite_sources=self._picks
             ),
-            cite_sources=self._picks,
         )
         try:
             text = self._generator.generate(generation).strip()
@@ -487,7 +474,7 @@ class GroundedAnswer:
             return HandlerResult.hand_off(
                 self.name, f"the answer gives an unlisted {' and '.join(unlisted)}"
             )
-        if states_acceptance(text):
+        if self._picks and states_acceptance(text):
             return HandlerResult.hand_off(self.name, "the answer says someone is accepted")
 
         sources = tuple(
