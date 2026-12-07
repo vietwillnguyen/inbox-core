@@ -193,7 +193,8 @@ def _view(args: argparse.Namespace, say: Callable[[str], None]) -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(page, encoding="utf-8")
     for run in runs:
-        noun = "messages" if run.kind == "live" else "cases"
+        noun = "message" if run.kind == "live" else "case"
+        noun += "" if len(run.cases) == 1 else "s"
         say(f"{run.label}: {run.kind}, {len(run.cases)} {noun}")
         for warning in run.warnings:
             say(f"  warning: {warning}")

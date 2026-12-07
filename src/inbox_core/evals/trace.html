@@ -259,6 +259,11 @@ li.closed > ul, li.closed > .block { display: none; }
     return /^https?:\/\//i.test(href || "") ? href : null;
   }
 
+  function countOf(run) {
+    var n = run.cases.length;
+    return n + " " + (run.kind === "live" ? "message" : "case") + (n === 1 ? "" : "s");
+  }
+
   function counts(run) {
     var found = {};
     run.cases.forEach(function (c) { found[c.outcome] = (found[c.outcome] || 0) + 1; });
@@ -355,7 +360,7 @@ li.closed > ul, li.closed > .block { display: none; }
       var current = state.view === "run:" + run.id;
       var button = el("button", { type: "button", title: run.label, "aria-current": current ? "true" : "false" }, [
         el("span", { class: "name", text: run.label }),
-        el("span", { class: "kind", text: KIND[run.kind] + " · " + run.cases.length + (run.kind === "live" ? " messages" : " cases") }),
+        el("span", { class: "kind", text: KIND[run.kind] + " · " + countOf(run) }),
         bar(run)
       ]);
       button.addEventListener("click", function () { navigate("#run=" + run.id); });
@@ -397,7 +402,7 @@ li.closed > ul, li.closed > .block { display: none; }
     var found = counts(run);
     var head = el("header", { class: "head" }, [
       el("h1", { text: run.label }),
-      el("div", { class: "summary-line", text: KIND[run.kind] + " run · " + run.cases.length + (run.kind === "live" ? " messages" : " cases") }),
+      el("div", { class: "summary-line", text: KIND[run.kind] + " run · " + countOf(run) }),
       metaList(run)
     ]);
     run.warnings.forEach(function (w) { head.appendChild(el("p", { class: "warning", text: w })); });

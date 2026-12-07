@@ -515,8 +515,8 @@ class TestTheCommand:
         assert code == 0
         page = out.read_text(encoding="utf-8")
         assert '"Opening hours"' in page
-        assert "g: groundedness, 1 cases" in printed.getvalue()
-        assert "audit: live, 1 messages" in printed.getvalue()
+        assert "g: groundedness, 1 case" in printed.getvalue()
+        assert "audit: live, 1 message" in printed.getvalue()
         assert f"wrote {out}" in printed.getvalue()
 
     def test_an_unreadable_knowledge_file_exits_2(self, tmp_path: Path) -> None:
