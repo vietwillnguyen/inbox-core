@@ -43,3 +43,13 @@ runcmd:
     - "${deploy_interval}"
     - --auto-reboot
     - "${auto_reboot_time}"
+%{ if client != null ~}
+    - --client-repository
+    - "${client.repository}"
+    - --client-commit
+    - "${client.commit}"
+    - --client-directory
+    - "${client.directory}"
+    - --client-knowledge
+    - "${client.knowledge}"
+%{ endif ~}

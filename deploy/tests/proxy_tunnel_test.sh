@@ -69,7 +69,7 @@ for _ in 1 2 3 4 5 6; do statuses="$statuses $(post 198.51.100.7)"; done
 [ "$(post 203.0.113.9)" != 429 ] || fail "a second visitor was limited by the first one's count"
 ok "the message limit counts each visitor by Cf-Connecting-Ip:$statuses, then a new visitor passes"
 
-if "${compose[@]}" logs --no-color proxy | grep -Eiq 'acme|certificate'; then fail "the proxy tried to get a certificate"; fi
+if grep -Eiq 'acme|certificate' < <("${compose[@]}" logs --no-color proxy); then fail "the proxy tried to get a certificate"; fi
 ok "no certificate is requested"
 
 echo "all ${passed} tunnel-mode proxy checks passed"

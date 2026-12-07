@@ -34,6 +34,7 @@ locals {
     demo_settings     = join("\n", [for key in sort(keys(local.demo_settings)) : "${key}=${local.demo_settings[key]}"])
     secret_parameters = local.secret_parameters
     fetch_secrets_b64 = filebase64("${path.module}/files/fetch-ssm-secrets.sh")
+    client            = var.demo_client
   })
 }
 

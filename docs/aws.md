@@ -361,11 +361,43 @@ Without `pause`, the next timer run would move forward to the newest tag again.
   An instance made before the default became `openrouter` moves from Gemini-direct to OpenRouter this way; afterwards the old `/inbox-core/demo/gemini-api-key` parameter is unused and can be deleted.
 - A new tunnel token: with `manage_cloudflare = true`, `terraform apply -replace='cloudflare_zero_trust_tunnel_cloudflared.demo[0]'` makes a new tunnel, points the records at it and writes its token to Parameter Store (the parameter is replaced with the tunnel); then `sudo inbox-core-deploy redeploy`.
   With the dashboard tunnel, put the new token into Parameter Store as above, then redeploy.
-- A bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
+- A bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, `demo_client`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
   **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first).
   Everything on the old instance is lost: its conversations, its generated secrets and your dashboard password, which you read again from the new instance's `people.env`.
   That is accepted for this demo, which deletes its conversations every day anyway; `terraform plan` says `must be replaced` before it happens.
 - A newer Ubuntu image does not replace the instance (`ami` is ignored); the instance updates itself. To move to a new image on purpose, `terraform apply -replace=aws_instance.demo`.
+
+### Another client instead of the shop
+
+The bundle runs the made-up shop unless `demo_client` names another client, as `DEMO_CLIENT_DIR` does on your own machine ([demo.md](demo.md#with-another-clients-configuration)).
+It names a public git repository, the full id of the commit to take the client from, the client's directory in it (holding `client.toml`), and the knowledge file relative to that directory (`knowledge.md` unless named).
+For Vietnam Hearts, in `terraform.tfvars`:
+
+```hcl
+demo_client = {
+  repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
+  commit     = "<the full 40-character commit id>"
+  directory  = "inbox"
+  knowledge  = "answers.md"
+}
+```
+
+`git ls-remote https://github.com/vietwillnguyen/vietnam-hearts.git refs/heads/main` prints the newest commit on `main`; check that it holds the client you mean before naming it.
+Vietnam Hearts commits only its hand-written `answers.md`; its synced knowledge file (the website and the public Drive folder) is built outside the repository, so the demo answers from the hand-written entries alone.
+
+Before every deploy, the agent fetches exactly that commit by its id, never a branch, so a push to the client's repository changes nothing until you name a newer commit; git checks every object it receives against its id.
+It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, and keeps the fetched commit, so a redeploy needs no network.
+If the commit cannot be fetched or lacks either file, the deploy stops before anything changes: the running release keeps running with its settings, the status says `failed` (the journal has the reason), and the tag is tried again on the next run.
+`sudo inbox-core-deploy status` names the client the host deploys.
+
+The client's own configuration applies, its delivery mode included: Vietnam Hearts is in `draft` mode, so every answer waits in the draft tab for you to send.
+The service checks the rest of the configuration as it starts, against the inbox-core version of the tag being deployed; a configuration it refuses fails the deploy like a failing release.
+Give it a real model (`openrouter` or `gemini`): the stand-in's keyword rules are the shop's, so it would hand every message to a person.
+
+Setting or changing `demo_client` **replaces the instance**, as for every bundle setting above.
+The new instance boots at `initial_tag`, so that tag must have this option: its `deploy/gitops/bootstrap.sh --help` lists `--client-repository`.
+An older tag's bootstrap stops on the unknown option and deploys nothing.
+Without `demo_client`, the user data is the same as before this option existed, so adding it to the code changes nothing on an instance that runs the shop.
 
 ## Running it
 
@@ -395,7 +427,7 @@ There is no SSH key and no port 22.
 | `/etc/inbox-core/demo.env` | Settings plus secrets, mode 600, rewritten before every deploy |
 | `/etc/inbox-core/deploy.conf` | The agent's configuration (`deploy/gitops/deploy.conf.example`) |
 | `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets |
-| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log` |
+| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
 
 ## Staging on another machine
 
@@ -452,9 +484,11 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   The tests assert that the security group has no inbound rule, IMDSv2 is required, the root volume is encrypted, the role reads only the named parameters, the budget exists, the user data carries no secret, and the region and instance type follow their variables.
   With `manage_cloudflare`, they assert that the token Terraform writes is the parameter the role may read and the instance fetches, under any prefix and name, and that the model's key is then the only parameter left to create by hand.
   They also assert that the instance fetches the key its `demo_model` needs, and that `plan` refuses a model whose key is not named.
+  With `demo_client`, they assert that the host is told the client's repository, commit, directory and knowledge file, and that `plan` refuses a branch for the commit, a non-https repository and a path outside the repository.
 - `checkov` over `deploy/aws`; each skipped check carries its reason next to the resource.
 - `shellcheck` on every script.
 - `deploy/tests/agent_test.sh`: the agent against a local git remote, in an Ubuntu container: a new tag is deployed, a failing one rolled back, nothing happens without a new tag, and the secrets step fails closed.
+  A pinned client is taken from exactly its commit, also once its branch has moved on and with its remote gone, and a client that cannot be fetched, lacks a file or has a symlink for one stops the deploy with nothing changed.
 - `deploy/tests/bootstrap_test.sh`: the bootstrap on a fresh Ubuntu 24.04 container, packages included.
 - `deploy/tests/proxy_tunnel_test.sh`: the bundle's proxy in tunnel mode.
 - `deploy/tests/tunnel_e2e.sh`: the agent deploys the real bundle in tunnel mode behind a local TLS edge that stands in for Cloudflare, the smoke test passes over https through it, and a release whose smoke test fails is rolled back.
