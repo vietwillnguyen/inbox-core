@@ -148,7 +148,6 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help="a knowledge file, to show titles for the entry ids in audit records",
     )
-    view.add_argument("--title", default="inbox-core traces")
     return parser
 
 
@@ -167,7 +166,11 @@ def _view(args: argparse.Namespace, say: Callable[[str], None]) -> int:
     """Write the trace page; exit 2 when an input cannot be read."""
     titles: dict[str, str] = {}
     if args.knowledge is not None:
-        titles = {entry.id: entry.title for entry in load_markdown_knowledge(args.knowledge)}
+        try:
+            titles = {entry.id: entry.title for entry in load_markdown_knowledge(args.knowledge)}
+        except OSError as exc:
+            print(f"cannot read {args.knowledge}: {type(exc).__name__}", file=sys.stderr)
+            return 2
     runs = []
     for index, path in enumerate(args.inputs):
         try:
@@ -180,7 +183,7 @@ def _view(args: argparse.Namespace, say: Callable[[str], None]) -> int:
         if names.count(run.label) > 1:
             run.label = f"{path.parent.name}/{path.stem}"
     pair_triage(runs)
-    page = render_page(runs, title=args.title, generated_at=datetime.now(UTC))
+    page = render_page(runs, generated_at=datetime.now(UTC))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(page, encoding="utf-8")
     for run in runs:

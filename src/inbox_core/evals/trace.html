@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>__TITLE__</title>
+<title>inbox-core traces</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -177,6 +177,7 @@ li.closed > ul, li.closed > .block { display: none; }
 .empty { color: var(--ink-3); padding: 24px 4px; }
 .compare-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .compare-pick { flex: 1 1 auto; min-width: 0; }
+.compare-pick .pick { display: inline-flex; gap: 8px; align-items: center; min-width: 0; max-width: 100%; }
 .compare-pick select { max-width: 100%; min-width: 0; }
 .pairs { display: flex; flex-direction: column; gap: 10px; }
 .pair { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
@@ -210,7 +211,7 @@ li.closed > ul, li.closed > .block { display: none; }
 <body>
 <div class="layout">
   <nav class="side" aria-label="Runs">
-    <p class="brand" id="brand"></p>
+    <p class="brand">inbox-core traces</p>
     <p class="generated" id="generated"></p>
     <h2>Runs</h2>
     <ul class="nav" id="runs"></ul>
@@ -352,7 +353,7 @@ li.closed > ul, li.closed > .block { display: none; }
     list.textContent = "";
     DATA.runs.forEach(function (run) {
       var current = state.view === "run:" + run.id;
-      var button = el("button", { type: "button", "aria-current": current ? "true" : "false" }, [
+      var button = el("button", { type: "button", title: run.label, "aria-current": current ? "true" : "false" }, [
         el("span", { class: "name", text: run.label }),
         el("span", { class: "kind", text: KIND[run.kind] + " · " + run.cases.length + (run.kind === "live" ? " messages" : " cases") }),
         bar(run)
@@ -477,7 +478,10 @@ li.closed > ul, li.closed > .block { display: none; }
     pickA.addEventListener("change", go);
     pickB.addEventListener("change", go);
     var toolbar = el("div", { class: "toolbar" }, [
-      el("div", { class: "compare-pick" }, [el("strong", { text: "A" }), pickA, el("span", { class: "arrow", text: "→" }), el("strong", { text: "B" }), pickB]),
+      el("div", { class: "compare-pick" }, [
+        el("span", { class: "pick" }, [el("strong", { text: "A" }), pickA]),
+        el("span", { class: "pick" }, [el("span", { class: "arrow", text: "→" }), el("strong", { text: "B" }), pickB])
+      ]),
       el("label", { class: "shown" }, [all, "show unchanged cases too"])
     ]);
     main.appendChild(toolbar);
@@ -562,8 +566,6 @@ li.closed > ul, li.closed > .block { display: none; }
     else document.getElementById("main").appendChild(el("p", { class: "empty", text: "No runs were given." }));
   }
 
-  document.getElementById("brand").textContent = DATA.title;
-  document.title = DATA.title;
   document.getElementById("generated").textContent = "Generated " + DATA.generated_at.replace("T", " ").replace("+00:00", " UTC");
   document.getElementById("compare-nav").addEventListener("click", function () { navigate("#compare"); });
   window.addEventListener("hashchange", route);

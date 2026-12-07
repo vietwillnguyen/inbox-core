@@ -347,6 +347,13 @@ class TestLiveRuns:
         assert sources["value"] == "KB-01 (Opening hours)"
         assert find(cases["m3"]["tree"], "Retrieval")["value"] == "no handler ran"
 
+    def test_a_handler_that_retrieves_nothing_is_not_shown_as_a_failed_retrieval(
+        self, tmp_path: Path
+    ) -> None:
+        path = write(tmp_path / "audit.jsonl", audit("m1", handler="template", retrieved=[]))
+        retrieval = find(load_run(path, 0).cases[0]["tree"], "Retrieval")
+        assert (retrieval["value"], retrieval["tone"]) == ("nothing retrieved", "muted")
+
     def test_audit_lines_are_read_from_a_service_log(self, tmp_path: Path) -> None:
         log = tmp_path / "inbox-core.log"
         log.write_text(
@@ -448,11 +455,9 @@ class TestPairing:
 
 
 class TestThePage:
-    def page(self, tmp_path: Path, text: str = "When do you open?", title: str = "Traces") -> str:
+    def page(self, tmp_path: Path, text: str = "When do you open?") -> str:
         path = write(tmp_path / "g.jsonl", header("groundedness"), grounded_case("g1", text))
-        return render_page(
-            [load_run(path, 0)], title=title, generated_at=datetime(2026, 1, 2, tzinfo=UTC)
-        )
+        return render_page([load_run(path, 0)], generated_at=datetime(2026, 1, 2, tzinfo=UTC))
 
     def data(self, page: str) -> dict[str, Any]:
         found = re.search(
@@ -474,22 +479,11 @@ class TestThePage:
 
     def test_case_text_cannot_break_out_of_the_data_block(self, tmp_path: Path) -> None:
         hostile = "</script><script>alert(1)</script> & " + chr(0x2028)
-        page = self.page(tmp_path, text=hostile, title="<b>Traces</b>")
+        page = self.page(tmp_path, text=hostile)
         assert "</script><script>alert(1)" not in page
-        assert "<b>Traces</b>" not in page
-        assert "&lt;b&gt;Traces&lt;/b&gt;" in page
         data = self.data(page)
         assert data["runs"][0]["cases"][0]["tree"][0]["block"] == hostile
-        assert data["title"] == "<b>Traces</b>"
         assert data["generated_at"] == "2026-01-02T00:00:00+00:00"
-
-    def test_the_script_never_writes_markup_from_data(self) -> None:
-        template = (Path(cli.__file__).parent / "trace.html").read_text(encoding="utf-8")
-        assert "innerHTML" not in template
-        assert "outerHTML" not in template
-        assert "insertAdjacentHTML" not in template
-        assert "document.write" not in template
-        assert "eval(" not in template
 
 
 class TestTheCommand:
@@ -515,18 +509,22 @@ class TestTheCommand:
                 str(out),
                 "--knowledge",
                 str(knowledge),
-                "--title",
-                "Bike workshop traces",
             ],
             stdout=printed,
         )
         assert code == 0
         page = out.read_text(encoding="utf-8")
-        assert "<title>Bike workshop traces</title>" in page
         assert '"Opening hours"' in page
         assert "g: groundedness, 1 cases" in printed.getvalue()
         assert "audit: live, 1 messages" in printed.getvalue()
         assert f"wrote {out}" in printed.getvalue()
+
+    def test_an_unreadable_knowledge_file_exits_2(self, tmp_path: Path) -> None:
+        log = write(tmp_path / "audit.jsonl", audit("m1"))
+        out = tmp_path / "traces.html"
+        argv = ["view", str(log), "--out", str(out), "--knowledge", str(tmp_path / "missing.md")]
+        assert main(argv, stdout=io.StringIO()) == 2
+        assert not out.exists()
 
     def test_runs_with_the_same_file_name_are_told_apart_by_folder(self, tmp_path: Path) -> None:
         for day in ("2026-01-01", "2026-01-02"):

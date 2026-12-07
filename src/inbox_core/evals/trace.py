@@ -535,10 +535,12 @@ def _live_case(record: Mapping[str, Any], titles: Mapping[str, str]) -> dict[str
     )
     handler = _text(record.get("handler"))
     if handler or "retrieved" in record:
-        retrieval = _retrieval_node(record.get("retrieved"), None, titles)
-        if retrieval.get("value") == "0 retrieved, 0 used" and not handler:
-            retrieval = _node("Retrieval", "no handler ran", tone="muted")
-        tree.append(retrieval)
+        retrieved = record.get("retrieved")
+        if retrieved == []:
+            empty = "nothing retrieved" if handler else "no handler ran"
+            tree.append(_node("Retrieval", empty, tone="muted"))
+        else:
+            tree.append(_retrieval_node(retrieved, None, titles))
     decision_tone = {"answered": "good", "held": "warn", "handed_off": "warn", "error": "bad"}
     tree.append(
         _node(
@@ -709,19 +711,12 @@ def _script_json(value: object) -> str:
     )
 
 
-def _html_escape(text: str) -> str:
-    return (
-        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-    )
-
-
-def render_page(runs: Iterable[Run], *, title: str, generated_at: datetime) -> str:
+def render_page(runs: Iterable[Run], *, generated_at: datetime) -> str:
     """The whole page: the template with the runs embedded as JSON."""
     template = resources.files("inbox_core.evals").joinpath("trace.html").read_text("utf-8")
     data = {
-        "title": title,
         "generated_at": generated_at.astimezone(UTC).isoformat(timespec="seconds"),
         "runs": [run.to_json() for run in runs],
     }
     head, tail = template.split("__DATA__")
-    return head.replace("__TITLE__", _html_escape(title)) + _script_json(data) + tail
+    return head + _script_json(data) + tail
