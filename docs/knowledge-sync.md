@@ -154,7 +154,7 @@ Each post goes through these steps, in order:
    The call times out after 30 seconds and is tried three times with backoff; the provider's key comes from its usual variable, such as `OPENROUTER_API_KEY`.
    Without `model`, a post that names a day is an event on every day it names, which also counts a sign-up deadline as an event day, so set a model for an account whose posts give deadlines.
 4. **Worded for the day of the sync**, in the organisation's `delivery.timezone`:
-   - an event whose last day is today or later becomes "Upcoming event on Saturday 13 December 2025. From an Instagram post by ... on ...", naming only its days from today on, and its entry expires after that last day;
+   - an event whose last day is today or later becomes "Upcoming event on Saturday 13 December 2025. From an Instagram post by ... on ...", naming only its days from today on unless they are one run of days that has begun, and its entry expires after that last day;
    - an event that is over becomes "Past event: it took place on ... and is over, so it can no longer be joined.", with no expiry, or nothing with `past_events = "skip"`;
    - any other post is left out, or with `general_posts = "keep"` becomes a background entry that says it announces no upcoming event.
 
