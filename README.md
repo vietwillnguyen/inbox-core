@@ -139,6 +139,7 @@ quiet_hours = { start = "22:00", end = "07:00" }
 
 [knowledge]
 min_score = 5                      # the retrieval score a passage needs before an answer uses it
+answering = "whole"                # every entry is the context, for a small knowledge base (default "retrieval")
 allow = ["hello@example.org"]      # public on purpose: the sync lets it through, an answer may give it
 ```
 

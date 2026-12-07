@@ -34,6 +34,8 @@ Sources live in the client configuration, beside the category table, in a `[know
 phone_regions = ["US"]          # the formats phone numbers are looked for in (two-letter regions)
 allow = ["hello@example.org"]   # values public on purpose, such as the published contact address
 min_score = 5                   # optional: the retrieval score a passage needs before an answer uses it
+answering = "retrieval"         # optional: "whole" answers from every entry (a small knowledge base)
+whole_max_tokens = 20000        # optional: the largest knowledge "whole" accepts, in estimated tokens
 
 [[knowledge.sources]]
 id = "site"
@@ -94,6 +96,16 @@ Two `[knowledge]` settings are read when answering, not only when syncing:
   A phrase match, a question that is exactly an entry's title or one of its keywords, is used whatever its score ([`design.md`](design.md)).
   The service's `default_handlers` and `python -m inbox_core.evals groundedness` read it; unset, they keep 2.0 and 1.0 as before, and an explicit `min_score` argument or `--min-score` flag wins over it.
   The `calibrate` command's answer sweep shows what each value would have let through.
+- `answering` (optional) is what a grounded answer is written from: `"retrieval"`, the default, gives the generator the few passages that match the question; `"whole"` gives it every entry, whatever the question.
+  Whole-knowledge answering answers short, casual questions that share no word with the entry that answers them ("when do you guys teach?" for an entry titled "Class schedule"), which retrieval hands to a person; `min_score` then does not apply.
+  The reply ends with a line naming, by id, the entries it used; the handler takes that line out of the text, so the sender never sees it, and keeps only those entries as the reply's sources.
+  A reply that cites none is handed to a person, and the price and payment checks hold the reply to the entries it cites, not to the whole knowledge base.
+  A model can cite fewer entries than it took facts from (Gemini Flash-Lite sometimes cites only the main one); that errs on the safe side, since a price from an uncited entry goes to a person, but staff then see fewer sources and the groundedness eval, which judges a reply against the entries it cites, counts such a reply as ungrounded.
+  The cost is that every message carries the whole knowledge: for Vietnam Hearts' 88 entries (about 8,400 tokens) an answer costs about $0.005 against about $0.0005 from retrieved passages, at Gemini Flash-Lite's prices.
+- `whole_max_tokens` (optional, a whole number, 20,000 by default) is the largest knowledge, in estimated tokens (one per four bytes of UTF-8, see `knowledge.estimate_tokens`), that `answering = "whole"` accepts.
+  Over it, the sync fails and writes nothing, and the service and `python -m inbox_core.evals groundedness` refuse to start, each with the knowledge's estimated size and the limit.
+  It refuses rather than falling back to retrieval on purpose: a silent fallback would change which questions get answered, and how, without anyone deciding it.
+  The sync catches a knowledge base that has outgrown the limit before it is published, so only a hand-edited file can stop the service; the trade-off is that such a file stops the service rather than degrading it.
 
 ### Websites
 

@@ -13,6 +13,10 @@ match (:attr:`Passage.phrase_match`), whatever its score: "How can I
 volunteer?" names the entry that lists "how can I volunteer" even when
 "volunteer" is in every entry and so weighs almost nothing in BM25.
 
+:class:`WholeKnowledge` is the other way to answer: every entry, whatever the
+question, for a knowledge base small enough to send whole
+(``knowledge.answering = "whole"``).
+
 Matching ignores case and accents: "Lớp học", "lop hoc" and "LOP HOC" are the
 same words, so a visitor who types Vietnamese, Spanish or French without
 diacritics still finds the entry.
@@ -43,6 +47,8 @@ __all__ = [
     "KnowledgeEntry",
     "Passage",
     "Retriever",
+    "WholeKnowledge",
+    "estimate_tokens",
     "fold",
     "is_about_organisation",
     "is_public_url",
@@ -425,6 +431,42 @@ class InMemoryRetriever:
                 scored.append(Passage(entry, round(score, 6), bool(phrase) and phrase in phrases))
         scored.sort(key=lambda passage: (passage.phrase_match, passage.score), reverse=True)
         return scored[:limit]
+
+
+def estimate_tokens(text: str) -> int:
+    """About how many model tokens ``text`` is: one per four bytes of UTF-8, rounded up.
+
+    No tokenizer is needed. Measured on Gemini Flash-Lite, a 33,694-byte
+    knowledge base in English and Vietnamese was about 8,230 tokens, which this
+    puts at 8,424: a little over, the safe side for a size limit. Scripts with
+    three-byte characters (Chinese, Japanese) can run to more tokens than this.
+    """
+    return math.ceil(len(text.encode("utf-8")) / 4)
+
+
+class WholeKnowledge:
+    """Every entry, in corpus order, whatever the query: whole-knowledge answering.
+
+    A :class:`Retriever` that does not rank. Each passage has score 1.0 and is
+    never a phrase match, because nothing was matched; the reply's sources are
+    the entries the generator says it used, not these.
+    ``tokens`` is the estimated size of the knowledge as a generator is given
+    it, which ``knowledge.whole_max_tokens`` limits.
+    """
+
+    def __init__(self, entries: Iterable[KnowledgeEntry]) -> None:
+        self.entries = tuple(entries)
+        ids = [entry.id for entry in self.entries]
+        duplicates = sorted({entry_id for entry_id in ids if ids.count(entry_id) > 1})
+        if duplicates:
+            raise ValueError(f"duplicate knowledge entry id(s): {', '.join(duplicates)}")
+        self.tokens = estimate_tokens(
+            "\n\n".join(f"[{entry.id}] {entry.title}\n{entry.text}" for entry in self.entries)
+        )
+
+    def search(self, query: str, *, limit: int) -> list[Passage]:
+        """The first ``limit`` entries, each with score 1.0."""
+        return [Passage(entry, 1.0) for entry in self.entries[:limit]]
 
 
 _KEYWORDS = re.compile(r"^keywords:\s*(.*)$", re.IGNORECASE)

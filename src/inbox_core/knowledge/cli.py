@@ -36,7 +36,7 @@ from typing import Any, TextIO
 import httpx
 
 from inbox_core.config import ConfigError, KnowledgeSource, load_config
-from inbox_core.knowledge import KnowledgeEntry, parse_markdown_knowledge
+from inbox_core.knowledge import KnowledgeEntry, WholeKnowledge, parse_markdown_knowledge
 from inbox_core.knowledge.gate import Finding, GateError, check
 from inbox_core.knowledge.instagram import ACCESS_TOKEN_VARIABLE
 from inbox_core.knowledge.sources import DRIVE_API_KEY_VARIABLE, make_client, make_sources
@@ -108,7 +108,8 @@ def run_sync(
     ``delivery.timezone``, which events are already over.
     Raises :class:`inbox_core.config.ConfigError`, :class:`SourceError`,
     :class:`GateError` or ValueError when the sync cannot finish; nothing is
-    written then.
+    written then. That includes knowledge over ``knowledge.whole_max_tokens``
+    for a client that answers from the whole knowledge (``knowledge.answering``).
     """
     config = load_config(config_path)
     policy = config.knowledge
@@ -133,6 +134,7 @@ def run_sync(
     findings = tuple(check(built.entries, built.origin, policy))
     if findings:
         return SyncOutcome(reads, built, findings, None)
+    policy.check_whole_knowledge(WholeKnowledge(built.entries).tokens)
     text = render(built.entries)
     changes = diff_entries(_previous(out), built.entries)
     current = out.read_text(encoding="utf-8") if out.is_file() else None

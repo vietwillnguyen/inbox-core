@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from inbox_core.config import ConfigError
 from inbox_core.evals.cli import main
 from tests.test_evals import GOLDEN
 
@@ -450,6 +451,61 @@ class TestTheMinimumRetrievalScore:
         assert summary["min_score"] == 0.1
         assert "min score 0.10 (--min-score)" in printed
         assert "correctness 100.0%" in printed
+
+
+class CitingCompletion(FakeCompletion):
+    """A perfect model that, when asked to, cites the entry it answered from."""
+
+    def __call__(self, **kwargs: Any) -> dict[str, Any]:
+        response = super().__call__(**kwargs)
+        system = kwargs["messages"][0]["content"]
+        if "response_format" not in kwargs and "SOURCES: [first-id]" in system:
+            message = response["choices"][0]["message"]
+            message["content"] += "\nSOURCES: [KB-01]"
+        return response
+
+
+class TestWholeKnowledge:
+    """``knowledge.answering = "whole"``: every entry is the context, whatever the score."""
+
+    WHOLE = '[knowledge]\nanswering = "whole"\nmin_score = 99\n'
+
+    def test_every_case_is_answered_from_the_entries_it_cites(
+        self, files: dict[str, Path], tmp_path: Path
+    ) -> None:
+        files["config"].write_text(CONFIG_TOML + self.WHOLE, encoding="utf-8")
+        out, records = tmp_path / "grounded.json", tmp_path / "records.jsonl"
+        code, printed = run(
+            [
+                *base(files, "groundedness"),
+                "--knowledge",
+                str(files["knowledge"]),
+                "--out",
+                str(out),
+                "--records",
+                str(records),
+            ],
+            CitingCompletion(),
+        )
+        assert code == 0, printed
+        assert "answering from the whole knowledge (about 13 tokens" in printed
+        assert "min score" not in printed
+        assert "answer rate 100.0%" in printed
+        assert json.loads(out.read_text(encoding="utf-8"))["answering"] == "whole"
+        lines = [json.loads(line) for line in records.read_text(encoding="utf-8").splitlines()]
+        assert lines[0]["answering"] == "whole"
+        assert [line["cited"] for line in lines[1:]] == [["KB-01"], ["KB-01"]]
+        assert all("SOURCES" not in line["answer"] for line in lines[1:])
+
+    def test_knowledge_over_the_limit_is_refused(self, files: dict[str, Path]) -> None:
+        files["config"].write_text(
+            CONFIG_TOML + self.WHOLE + "whole_max_tokens = 5\n", encoding="utf-8"
+        )
+        with pytest.raises(ConfigError, match=r"over knowledge\.whole_max_tokens \(5\)"):
+            run(
+                [*base(files, "groundedness"), "--knowledge", str(files["knowledge"])],
+                CitingCompletion(),
+            )
 
 
 class QuotaError(Exception):

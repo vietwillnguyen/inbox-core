@@ -67,7 +67,7 @@ from inbox_core.evals.runners import (
     triage_summary,
 )
 from inbox_core.handlers import GroundedAnswer
-from inbox_core.knowledge import InMemoryRetriever, load_markdown_knowledge
+from inbox_core.knowledge import InMemoryRetriever, WholeKnowledge, load_markdown_knowledge
 from inbox_core.triage import RetryingClassifier, TriageSignals
 
 __all__ = ["main"]
@@ -263,11 +263,13 @@ def _main(
         else:
             min_score, chosen_by = DEFAULT_MIN_SCORE, "the default"
         retriever = RecordingRetriever(InMemoryRetriever(entries))
-        handler = GroundedAnswer(
-            retriever,
-            LiteLLMGenerator(model=args.model, completion=call, api_base=args.api_base),
-            min_score=min_score,
-        )
+        generator = LiteLLMGenerator(model=args.model, completion=call, api_base=args.api_base)
+        whole = config.knowledge.answering == "whole"
+        if whole:
+            # Every entry is the context: nothing is retrieved, so nothing is recorded.
+            handler = GroundedAnswer.whole_knowledge(config, entries, generator)
+        else:
+            handler = GroundedAnswer(retriever, generator, min_score=min_score)
         judge = LiteLLMJudge(
             config, model=args.judge_model, completion=call, api_base=args.api_base
         )
@@ -278,6 +280,7 @@ def _main(
                 **meta,
                 "judge_model": args.judge_model,
                 "min_score": min_score,
+                "answering": config.knowledge.answering,
                 "knowledge": args.knowledge.name,
                 "knowledge_entries": len(entries),
                 "cases": len(answerable_cases(cases)),
@@ -300,7 +303,11 @@ def _main(
             judge=f"litellm:{args.judge_model}",
             cases=len(answerable_cases(cases)),
         )
-        say(f"min score {min_score:.2f} ({chosen_by})")
+        if whole:
+            tokens = WholeKnowledge(entries).tokens
+            say(f"answering from the whole knowledge (about {tokens} tokens, knowledge.answering)")
+        else:
+            say(f"min score {min_score:.2f} ({chosen_by})")
         say(f"correctness {percentage(grounded.correctness)} (the gate: 90.0%)")
         say(f"judged {grounded.judged}, grounded {grounded.grounded}, refused {grounded.refused}")
         gate = "" if args.min_answer_rate is None else f" (the gate: {args.min_answer_rate:.1%})"
@@ -324,7 +331,10 @@ def _main(
             say("why cases did not pass:")
             for line in summarize_errors(not_passed):
                 say(f"  {line}")
-        _write(args.out, {**meta, "min_score": min_score, **summary})
+        _write(
+            args.out,
+            {**meta, "min_score": min_score, "answering": config.knowledge.answering, **summary},
+        )
         phrased = set(grounded.phrase_matched)
         _write(
             args.answers_out,
