@@ -29,6 +29,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 from urllib.parse import urlsplit
@@ -180,6 +181,11 @@ class KnowledgeEntry:
     :func:`is_public_url`). It is the only part of an entry a reply may show
     the public, and only when the client sets ``delivery.show_sources``; the
     id and title are for staff.
+
+    ``expires`` is the optional last day the entry is true, such as the day
+    of an upcoming event, in the organisation's timezone. From the next day
+    on, an answer never uses it (see :meth:`is_current`), whether or not the
+    knowledge file has been synced again since.
     """
 
     id: str
@@ -187,6 +193,7 @@ class KnowledgeEntry:
     text: str = field(repr=False)
     keywords: tuple[str, ...] = ()
     url: str | None = None
+    expires: date | None = None
 
     def __post_init__(self) -> None:
         if self.url is not None and not is_public_url(self.url):
@@ -194,6 +201,13 @@ class KnowledgeEntry:
                 f"knowledge entry {self.id!r}: url must be an absolute https URL "
                 "with a host and no user name or password"
             )
+        expires: object = self.expires
+        if expires is not None and (not isinstance(expires, date) or isinstance(expires, datetime)):
+            raise ValueError(f"knowledge entry {self.id!r}: expires must be a date")
+
+    def is_current(self, today: date) -> bool:
+        """Whether the entry may be used on ``today``: it has no expiry, or not yet past it."""
+        return self.expires is None or today <= self.expires
 
 
 @dataclass(frozen=True)
@@ -415,16 +429,24 @@ class InMemoryRetriever:
 
 _KEYWORDS = re.compile(r"^keywords:\s*(.*)$", re.IGNORECASE)
 _URL = re.compile(r"^url:\s*(.*)$", re.IGNORECASE)
+_EXPIRES = re.compile(r"^expires:\s*(.*)$", re.IGNORECASE)
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def load_markdown_knowledge(path: str | Path) -> tuple[KnowledgeEntry, ...]:
     """Entries from a Markdown file of ``## <id> <title>`` sections.
 
     Text before the first ``##`` heading is ignored. A section may start with a
-    ``Keywords: a, b`` line and a ``URL: https://...`` line, in either order:
-    the URL is the entry's public page. Raises ValueError for a missing title,
-    an empty section, a duplicate id, a URL that is not an absolute https URL,
-    or a file with no entries.
+    ``Keywords: a, b`` line, a ``URL: https://...`` line and an
+    ``Expires: YYYY-MM-DD`` line, in any order: the URL is the entry's public
+    page, and the date the last day it is true (:attr:`KnowledgeEntry.expires`).
+    Raises ValueError for a missing title, an empty section, a duplicate id, a
+    URL that is not an absolute https URL, an expiry that is not a date, or a
+    file with no entries.
+
+    A reader older than the ``Expires`` line reads it as the first line of the
+    entry's text, which is why :func:`inbox_core.knowledge.sync.render` writes
+    it after the other two.
     """
     source = Path(path)
     return parse_markdown_knowledge(source.read_text(encoding="utf-8"), source.name)
@@ -445,12 +467,15 @@ def parse_markdown_knowledge(text: str, name: str = "knowledge") -> tuple[Knowle
         lines = body.strip().splitlines()
         keywords: tuple[str, ...] = ()
         url: str | None = None
-        for _ in range(2):
+        expires: date | None = None
+        for _ in range(3):
             head_line = lines[0].strip() if lines else ""
             if not keywords and (match := _KEYWORDS.match(head_line)):
                 keywords = tuple(word.strip() for word in match.group(1).split(",") if word.strip())
             elif url is None and (match := _URL.match(head_line)):
                 url = match.group(1).strip()
+            elif expires is None and (match := _EXPIRES.match(head_line)):
+                expires = _expiry(match.group(1).strip(), name, entry_id)
             else:
                 break
             lines = lines[1:]
@@ -460,9 +485,20 @@ def parse_markdown_knowledge(text: str, name: str = "knowledge") -> tuple[Knowle
         if any(entry.id == entry_id for entry in entries):
             raise ValueError(f"{name}: duplicate entry id {entry_id!r}")
         try:
-            entries.append(KnowledgeEntry(entry_id, title.strip(), body_text, keywords, url))
+            entries.append(
+                KnowledgeEntry(entry_id, title.strip(), body_text, keywords, url, expires)
+            )
         except ValueError as exc:
             raise ValueError(f"{name}: {exc}") from None
     if not entries:
         raise ValueError(f"{name}: no entries (expected '## <id> <title>' sections)")
     return tuple(entries)
+
+
+def _expiry(value: str, name: str, entry_id: str) -> date:
+    if _ISO_DATE.match(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    raise ValueError(f"{name}: entry {entry_id!r} has an expiry that is not a YYYY-MM-DD date")

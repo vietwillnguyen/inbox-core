@@ -325,6 +325,9 @@ def render(entries: Sequence[KnowledgeEntry]) -> str:
             lines.append("Keywords: " + ", ".join(entry.keywords))
         if entry.url:
             lines.append(f"URL: {entry.url}")
+        if entry.expires:
+            # Last of the three: a reader that predates it keeps the others.
+            lines.append(f"Expires: {entry.expires.isoformat()}")
         lines.append(entry.text)
         blocks.append("\n".join(lines) + "\n")
     text = "\n".join(blocks)

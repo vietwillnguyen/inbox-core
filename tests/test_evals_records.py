@@ -14,7 +14,11 @@ import pytest
 
 from inbox_core.evals import records
 from inbox_core.evals.cli import main
-from inbox_core.evals.records import UsageMeter
+from inbox_core.evals.golden import GoldenCase
+from inbox_core.evals.records import RecordingRetriever, UsageMeter, groundedness_record
+from inbox_core.evals.runners import GroundednessCase
+from inbox_core.handlers import ExtractiveGenerator, GroundedAnswer
+from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry
 from tests.test_evals import GOLDEN
 from tests.test_evals_cli import (
     CASES,
@@ -24,6 +28,7 @@ from tests.test_evals_cli import (
     base,
     files,
 )
+from tests.test_handlers import request
 
 __all__ = ["files"]  # the fixture, imported so pytest finds it here
 
@@ -201,6 +206,23 @@ class TestGroundednessRecords:
         assert faq["retrieved"][0]["score"] < 99
         assert faq["retrieved"][0]["phrase_match"] is True
         assert faq["retrieved"][0]["used"] is True
+
+
+def test_only_the_passages_the_answer_was_written_from_are_marked_used() -> None:
+    entries = (
+        KnowledgeEntry("KB-01", "Saturday opening", "We open at 9am on Saturday."),
+        KnowledgeEntry("KB-02", "Saturday classes", "Saturday classes start at 10am."),
+        KnowledgeEntry("KB-03", "Saturday parking", "Parking is free on Saturday."),
+    )
+    retriever = RecordingRetriever(InMemoryRetriever(entries))
+    handler = GroundedAnswer(retriever, ExtractiveGenerator(), min_score=0.01, limit=1)
+    result = handler.handle(request("What happens on Saturday?"))
+    assert result.outcome == "reply"
+    assert sum(p.score >= 0.01 for p in retriever.last) >= 2, "several clear the minimum"
+    case = GoldenCase("c1", "en", "", "What happens on Saturday?", "faq", "auto_answer")
+    record = groundedness_record(GroundednessCase(case, "passed", result), retriever.last, 0.01, {})
+    used = [item["id"] for item in record["retrieved"] if item["used"]]  # type: ignore[attr-defined]
+    assert used == [result.sources[0].id]
 
 
 def test_a_billing_error_leaves_no_records_file(

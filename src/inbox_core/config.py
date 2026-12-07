@@ -33,6 +33,7 @@ __all__ = [
     "DEFAULT_NOTIFY_EVENTS",
     "ESCALATION_TIERS",
     "KNOWLEDGE_SOURCE_TYPES",
+    "MAX_INSTAGRAM_POSTS",
     "MAX_LINKS_LABEL",
     "MAX_PUBLISHED_MONEY_TOPICS",
     "NOTIFY_EVENTS",
@@ -637,10 +638,23 @@ class NotificationPolicy:
         return self.enabled and event in self.events
 
 
-KnowledgeSourceType = Literal["website", "google_drive", "markdown"]
+KnowledgeSourceType = Literal["website", "google_drive", "markdown", "instagram"]
 """Where a knowledge source's text comes from. See :class:`KnowledgeSource`."""
 
-KNOWLEDGE_SOURCE_TYPES: tuple[KnowledgeSourceType, ...] = ("website", "google_drive", "markdown")
+KNOWLEDGE_SOURCE_TYPES: tuple[KnowledgeSourceType, ...] = (
+    "website",
+    "google_drive",
+    "markdown",
+    "instagram",
+)
+
+MAX_INSTAGRAM_POSTS = 100
+"""The most recent posts an ``instagram`` source may be set to read."""
+
+_ACCOUNT_ID = re.compile(r"^[0-9]{5,30}$")
+_GENERAL_POSTS = ("skip", "keep")
+_PAST_EVENTS = ("keep", "skip")
+_DATE_ORDERS = ("dmy", "mdy")
 
 _SOURCE_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _FOLDER_ID = re.compile(r"^[A-Za-z0-9_-]{10,}$")
@@ -662,6 +676,18 @@ _SOURCE_OPTIONS: Mapping[str, tuple[str, ...]] = {
         "link_to_source",
     ),
     "markdown": ("path",),
+    "instagram": (
+        "account_id",
+        "max_posts",
+        "model",
+        "general_posts",
+        "past_events",
+        "date_order",
+        "keep_words",
+        "include",
+        "exclude",
+        "link_to_source",
+    ),
 }
 
 
@@ -704,11 +730,27 @@ class KnowledgeSource:
     - ``markdown``: ``path`` is a hand-written knowledge file, relative to the
       configuration file, in the ``## <id> <title>`` format. Its entries win
       over synced ones with the same id or title.
+    - ``instagram``: ``account_id`` is an Instagram professional account's id;
+      the captions of its ``max_posts`` most recent posts are read through
+      Meta's Graph API (see :mod:`inbox_core.knowledge.instagram`), never
+      their images. ``include`` and ``exclude`` are patterns matched against
+      each post's link path, such as ``"/p/AbC123/"``. Each caption loses
+      personal names, handles and contact details first; a capitalised word
+      is kept only if it is a common word, a calendar word, a word of the
+      organisation's name or one of ``keep_words`` (place names, the
+      organisation's programmes). An event post's date is read from its
+      caption, with numeric dates read in ``date_order`` (``"dmy"``, the
+      default, or ``"mdy"``); ``model``, a LiteLLM model name, optionally
+      decides which posts announce or report an event and on which of the
+      caption's dates. An upcoming event expires after its last day; a past one
+      is worded as past, or left out with ``past_events = "skip"``. A post
+      that is no event, or has no usable date, is left out unless
+      ``general_posts = "keep"``.
 
     ``exclude_sections`` are regular expressions matched against every heading
     above a section as well as its own, so excluding a heading excludes the
     sections under it. ``link_to_source`` gives each entry the public link of
-    its page or document (on by default for a website, off for Drive).
+    its page, document or post (on by default for a website, off otherwise).
     """
 
     id: str
@@ -720,9 +762,16 @@ class KnowledgeSource:
     exclude: tuple[str, ...] = ()
     exclude_sections: tuple[str, ...] = ()
     link_to_source: bool | None = None
+    account_id: str = ""
+    max_posts: int = 50
+    model: str = ""
+    general_posts: str = "skip"
+    past_events: str = "keep"
+    date_order: str = "dmy"
+    keep_words: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        for name in ("include", "exclude", "exclude_sections"):
+        for name in ("include", "exclude", "exclude_sections", "keep_words"):
             value = getattr(self, name)
             if isinstance(value, list):
                 object.__setattr__(self, name, tuple(value))
@@ -755,6 +804,13 @@ class KnowledgeSource:
             "include",
             "exclude",
             "exclude_sections",
+            "account_id",
+            "max_posts",
+            "model",
+            "general_posts",
+            "past_events",
+            "date_order",
+            "keep_words",
         ):
             if name not in options and getattr(self, name) != defaults[name]:
                 yield f"{where}: {name} does not apply to a {self.type} source"
@@ -769,6 +825,8 @@ class KnowledgeSource:
             parts = Path(path).parts if isinstance(path, str) and path.strip() else ()
             if not parts or Path(str(path)).is_absolute() or ".." in parts:
                 yield f"{where}: path must name a file relative to the configuration"
+        if self.type == "instagram":
+            yield from self._instagram_problems(where)
         for name in ("include", "exclude"):
             value: object = getattr(self, name)
             if not isinstance(value, tuple) or not all(isinstance(v, str) and v for v in value):
@@ -776,6 +834,31 @@ class KnowledgeSource:
         yield from _pattern_problems(f"{where}: exclude_sections", self.exclude_sections)
         if not isinstance(self.link_to_source, bool):
             yield f"{where}: link_to_source must be true or false"
+
+    def _instagram_problems(self, where: str) -> Iterable[str]:
+        account: object = self.account_id
+        if not isinstance(account, str) or not _ACCOUNT_ID.match(account):
+            yield f"{where}: account_id must be the Instagram account's numeric id, as a string"
+        posts: object = self.max_posts
+        if (
+            isinstance(posts, bool)
+            or not isinstance(posts, int)
+            or not 1 <= posts <= MAX_INSTAGRAM_POSTS
+        ):
+            yield f"{where}: max_posts must be a whole number from 1 to {MAX_INSTAGRAM_POSTS}"
+        model: object = self.model
+        if not isinstance(model, str) or model != model.strip() or "\n" in model:
+            yield f"{where}: model must be a LiteLLM model name, or empty for none"
+        for name, choices in (
+            ("general_posts", _GENERAL_POSTS),
+            ("past_events", _PAST_EVENTS),
+            ("date_order", _DATE_ORDERS),
+        ):
+            if getattr(self, name) not in choices:
+                yield f"{where}: {name} must be one of {', '.join(choices)}"
+        words: object = self.keep_words
+        if not isinstance(words, tuple) or not all(isinstance(w, str) and w.strip() for w in words):
+            yield f"{where}: keep_words must be a list of non-empty words or phrases"
 
     @property
     def folder_id(self) -> str:
@@ -1063,7 +1146,7 @@ class _Reader:
         if table is None:
             return None
         values: dict[str, Any] = dict(table)
-        for name in ("include", "exclude", "exclude_sections"):
+        for name in ("include", "exclude", "exclude_sections", "keep_words"):
             if name in values:
                 found = self.strings(values[name], f"{where}.{name}")
                 if found is None:
