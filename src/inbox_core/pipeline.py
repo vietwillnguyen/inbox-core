@@ -174,9 +174,10 @@ class AuditRecord:
 
     ``retrieved`` is every knowledge entry a retrieving handler looked at for
     this message, with its score and whether it was used: given to the
-    generator when answering from retrieved passages, or cited by the answer
-    when answering from the whole knowledge (see
-    :class:`inbox_core.handlers.Retrieved`). ``checks`` is the reply's
+    generator when answering from retrieved passages (it cleared the minimum
+    score or was a phrase match, was current, and was within the handler's
+    limit), or cited by the answer when answering from the whole knowledge
+    (see :class:`inbox_core.handlers.Retrieved`). ``checks`` is the reply's
     post-check outcomes (``payments:none``, ``prices:stated``,
     ``prices:unstated`` and so on; see :mod:`inbox_core.checks`), so a live
     answer or refusal can be traced without running retrieval again. Both are

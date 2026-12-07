@@ -104,10 +104,11 @@ class Retrieved:
 
     For the audit record, so a live answer or refusal can be traced: the
     entry's id, its score, and whether it was ``used``. Answering from
-    retrieved passages, an entry is used when it was given to the generator
-    (it cleared the minimum score and is current). Answering from the whole
-    knowledge, every entry is given to the generator, so an entry is used
-    only when the answer cites it. Ids only, like the audit record's ``sources``: never the
+    retrieved passages, an entry is used when it was given to the generator:
+    it cleared the handler's minimum score or was a phrase match, was current,
+    and was within the handler's limit. Answering from the whole knowledge,
+    every entry is given to the generator, so an entry is used only when the
+    answer cites it. Ids only, like the audit record's ``sources``: never the
     entry's title or text, which a reader looks up in the knowledge file.
     """
 
