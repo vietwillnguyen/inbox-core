@@ -20,6 +20,7 @@ from inbox_core.handlers import (
     HandlerRegistry,
     HandlerRequest,
     HandlerResult,
+    Retrieved,
     Source,
     Template,
 )
@@ -695,6 +696,8 @@ class TestAuditRecord:
             "tags",
             "handoff_failures",
             "notifications",
+            "retrieved",
+            "checks",
         }
         dumped = json.dumps(as_dict)
         assert "opening hours" not in dumped.lower()
@@ -727,6 +730,89 @@ class TestAuditRecord:
             record = h.pipeline.process(message(QUESTION))
         assert record.decision == "answered"
         assert "audit sink failed" in caplog.text
+
+
+class Says:
+    """A handler that answers with the given text, citing the given sources."""
+
+    name = "says"
+
+    def __init__(self, text: str, *sources: Source) -> None:
+        self.text = text
+        self.sources = sources
+
+    def handle(self, request: HandlerRequest) -> HandlerResult:
+        return HandlerResult.reply("grounded_answer", self.text, sources=self.sources)
+
+
+PRICES = Source("KB-05", "Prices", 3.0, passage="Prices\nA tune-up costs $45.")
+
+
+class TestTheTraceInTheAuditRecord:
+    """What retrieval found and what the post-checks said, so a live answer can be traced."""
+
+    def test_an_answer_records_every_entry_retrieved(self) -> None:
+        record = harness().pipeline.process(message(QUESTION))
+        assert record.retrieved[0] == Retrieved("KB-01", record.retrieved[0].score, used=True)
+        assert json.loads(json.dumps(record.to_dict()))["retrieved"][0] == {
+            "id": "KB-01",
+            "score": record.retrieved[0].score,
+            "used": True,
+        }
+
+    def test_a_refusal_records_the_near_misses(self) -> None:
+        strict = GroundedAnswer(InMemoryRetriever(ENTRIES), ExtractiveGenerator(), min_score=50)
+        record = harness(handlers=HandlerRegistry({"faq": strict})).pipeline.process(
+            message(QUESTION)
+        )
+        assert record.decision == "handed_off"
+        assert record.reason == "no knowledge entry scored at least 50.00"
+        assert [r.id for r in record.retrieved][:1] == ["KB-01"]
+        assert not any(r.used for r in record.retrieved)
+        assert record.checks == ()
+
+    def test_an_answer_records_its_post_checks(self) -> None:
+        record = harness().pipeline.process(message(QUESTION))
+        assert record.checks == ("payments:none", "prices:none")
+
+    def test_a_price_the_cited_entry_states(self) -> None:
+        says = Says("A tune-up costs $45.", PRICES)
+        record = harness(handlers=HandlerRegistry({"faq": says})).pipeline.process(
+            message("How much is a tune-up?")
+        )
+        assert record.decision == "answered"
+        assert record.checks == ("payments:none", "prices:stated")
+
+    def test_an_unstated_price_is_recorded_and_handed_off(self) -> None:
+        says = Says("A tune-up costs $60.", PRICES)
+        record = harness(handlers=HandlerRegistry({"faq": says})).pipeline.process(
+            message("How much is a tune-up?")
+        )
+        assert record.tier == "needs_executive"
+        assert record.checks == ("payments:none", "prices:unstated")
+
+    def test_unstated_payment_details_are_recorded_and_handed_off(self) -> None:
+        says = Says("Send it to $ExampleBikes please.", PRICES)
+        record = harness(handlers=HandlerRegistry({"faq": says})).pipeline.process(
+            message("How do I pay?")
+        )
+        assert record.tier == "needs_executive"
+        assert "payments:unstated" in record.checks
+
+    def test_a_message_never_answered_has_no_trace(self) -> None:
+        h = harness(classifier=FakeClassifier(default=signals("refund")))
+        record = h.pipeline.process(message("I want my money back"))
+        assert record.retrieved == ()
+        assert record.checks == ()
+
+    def test_the_jsonl_sink_writes_the_trace(self, tmp_path: Path) -> None:
+        path = tmp_path / "audit.jsonl"
+        JsonlAuditSink(path).emit(harness().pipeline.process(message(QUESTION)))
+        written = json.loads(path.read_text(encoding="utf-8"))
+        assert written["retrieved"][0]["id"] == "KB-01"
+        assert written["checks"] == ["payments:none", "prices:none"]
+        assert "Tuesday" not in path.read_text(encoding="utf-8")
+        assert "Opening hours" not in path.read_text(encoding="utf-8")
 
 
 def test_signals_helper_and_fakes() -> None:

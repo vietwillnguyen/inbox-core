@@ -580,6 +580,11 @@ Failure never changes the reply path: an exception is logged by type, recorded a
 A transport method is `notify_staff`, deliberately not send-shaped: it never reaches the public, and the delivery source-walk test keeps it that way.
 
 The audit record holds the channel, thread and message ids, the conversation id, category, tier, confidence, classifier, decision, reason, handler, mode, delivery outcome, the reason a reply was held, source ids, the guard, the handler's tags, the failed best-effort steps and the notifications attempted (`hand_off:sent`, `draft_held:quiet`, `hand_off:failed`).
+So that a live answer or refusal can be traced without running retrieval again, it also holds `retrieved`, every knowledge entry a retrieving handler looked at (its id, score and whether it was used, near misses included), and `checks`, the reply's post-check outcomes (`payments:none`, `payments:stated`, `prices:unstated` and so on, from `inbox_core.checks`).
+Answering from retrieved passages, an entry is used when it was given to the generator: it cleared the minimum score or was a phrase match, was current, and was within the handler's limit.
+Answering from the whole knowledge, every entry is given to the generator, so an entry is used only when the reply cites it, and a reply that cites none records every entry as unused.
+Both are ids and fixed words only, and both are empty when no handler ran; they were added later, so a reader must accept records without them.
+`python -m inbox_core.evals view` turns audit records into a trace page (see the README's "Evaluating").
 It holds no text, subject or address, and the reasons are built from fixed phrases, category names and numbers.
 
 ### The privacy sweep
