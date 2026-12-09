@@ -27,7 +27,10 @@
 #   signin [sync]   when the dashboard refuses the sign-in in .local/people.env: check
 #                   it against the database and lift Chatwoot's sign-in lock (a few
 #                   wrong tries lock every browser here out for up to 15 minutes);
-#                   sync also sets the administrator's password to the file's
+#                   sync also sets the administrator's password, and its email
+#                   when the file's changed since the seed, to the file's
+#                   (run it before the next up or seed, which would make a
+#                   second administrator with the new email)
 #   smoke           check every public route, one answered question and its audit record
 #   status          what is running
 #   metrics         inbox-core's counters by reason (numbers only)
@@ -580,7 +583,9 @@ or set it to the file's, keeping every conversation and setting: $(rerun) signin
 
 # The dashboard's sign-in (signin.rb): whether people.env's administrator and
 # password are the database's, and whether Chatwoot's throttle refuses
-# sign-ins, which it lifts. With sync, the password becomes the file's.
+# sign-ins, which it lifts. With sync, the password becomes the file's, and so
+# does the email of the administrator the seed made (tokens.env names it) when
+# no user has the file's email.
 signin() {
   local sync=false out state
   case "${1:-}" in
@@ -589,14 +594,24 @@ signin() {
     *) die "signin takes no argument, or sync" ;;
   esac
   set -a; . .local/people.env; set +a
-  out=$("${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e SYNC="$sync" \
-    rails bundle exec rails runner - < signin.rb) || die "could not reach the ${PROJECT} project's Chatwoot: is it up?"
+  CHATWOOT_ADMIN_USER_ID=
+  [ ! -f .local/tokens.env ] || CHATWOOT_ADMIN_USER_ID=$(sed -n 's/^CHATWOOT_ADMIN_USER_ID=//p' .local/tokens.env)
+  export CHATWOOT_ADMIN_USER_ID
+  out=$("${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e CHATWOOT_ADMIN_USER_ID \
+    -e SYNC="$sync" rails bundle exec rails runner - < signin.rb) || die "could not reach the ${PROJECT} project's Chatwoot: is it up?"
   state=$(sed -n 's/^ADMIN=//p' <<<"$out")
   echo "Dashboard sign-in  ${CHAT_ORIGIN}, with ${PWD}/.local/people.env"
   case "$state" in
     matches) echo "  Password         the file's password is the administrator's" ;;
     synced) echo "  Password         set to the file's (open dashboard sessions are signed out)" ;;
+    moved)
+      echo "  Email            set to the file's, ${CHATWOOT_ADMIN_EMAIL}"
+      echo "  Password         set to the file's (open dashboard sessions are signed out)" ;;
     differs) admin_password_differs ;;
+    renamed)
+      echo "  Email            no user has the email ${CHATWOOT_ADMIN_EMAIL}" >&2
+      echo "demo.sh: the ${PROJECT} project's dashboard administrator signs in as $(sed -n 's/^SEEDED_EMAIL=//p' <<<"$out"), not with deploy/demo/.local/people.env's email.
+Sign in with that one, or give it the file's email and password, keeping every conversation and setting: $(rerun) signin sync" >&2 ;;
     missing)
       echo "  Password         no user has the email ${CHATWOOT_ADMIN_EMAIL}" >&2
       die "the email in people.env is not the one the database was seeded with; sign in with that one, or make its administrator from people.env, keeping every conversation and setting: $(rerun) seed" ;;
@@ -607,7 +622,7 @@ signin() {
   else
     echo "  Lock             none: Chatwoot is not refusing sign-ins"
   fi
-  [ "$state" != differs ] || exit 1
+  case "$state" in differs|renamed) exit 1 ;; esac
   echo "Type or paste the password from the file: a browser may fill in one it saved from an earlier bring-up."
 }
 
