@@ -189,6 +189,7 @@ It ends by printing everything you can open (see [Everything you can open](#ever
 
 Your dashboard password is in `deploy/demo/.local/people.env`.
 Sign in at `https://chat.DEMO_DOMAIN` and change it under Profile settings.
+If the dashboard refuses the sign-in, see [When the dashboard refuses your sign-in](#when-the-dashboard-refuses-your-sign-in).
 
 ### 5. Smoke test
 
@@ -245,7 +246,8 @@ One call already in flight when the cap is reached still completes, so the cap c
 | New widget sessions (each one is a Chatwoot contact) | 30 an hour per address, bursts of 10 | Traefik, `DEMO_RATE_CONTACTS_*` |
 | Everything else | 600 a minute per address | Traefik |
 | Replies per conversation, conversations per visitor a day, sends a day | 5, 3, 300 | the shop's `client.toml` |
-| Widget conversations and messages, dashboard sign-ins | Chatwoot's own defaults | Chatwoot's Rack::Attack |
+| Widget conversations and messages | Chatwoot's own defaults | Chatwoot's Rack::Attack |
+| Dashboard sign-ins, right or wrong | 5 in 5 minutes per address, 10 in 15 minutes per email | Chatwoot's Rack::Attack |
 | Draft-tab sign-ins | 10 a minute per address | inbox-core |
 
 A limited request is answered 429 by the proxy, between the visitor and Chatwoot.
@@ -279,6 +281,7 @@ The inboxcore-demo demo:
   Visitor page       http://demo.localhost:3930
   Owner dashboard    http://chat.demo.localhost:3930
   Dashboard sign-in  /path/to/inbox-core/deploy/demo/.local/people.env (CHATWOOT_ADMIN_EMAIL and CHATWOOT_ADMIN_PASSWORD)
+  Sign-in refused    ./deploy/demo/demo.sh signin
   Reports            http://chat.demo.localhost:3930/app/accounts/1/reports/overview (signed in)
   Bot reports        http://chat.demo.localhost:3930/app/accounts/1/reports/bot (signed in)
   Draft tab          http://bot.demo.localhost:3930/tab (opens inside a conversation in the dashboard)
@@ -296,6 +299,7 @@ From /path/to/inbox-core:
 | Visitor page | The made-up shop's page with the chat widget, what a visitor sees |
 | Owner dashboard | Chatwoot, where the owner reads conversations, approves drafts and takes over |
 | Dashboard sign-in | The file that holds the administrator's email and password; the password itself is never printed |
+| Sign-in refused | `demo.sh signin` for this project ([When the dashboard refuses your sign-in](#when-the-dashboard-refuses-your-sign-in)) |
 | Reports, Bot reports | Chatwoot's own statistics: conversations, response and resolution times, and how many conversations the bot resolved or handed to a person |
 | Draft tab | inbox-core's draft tab; it is meant to be opened from a conversation in the dashboard, where it shows the held draft |
 | LiteLLM dashboard | Only with `DEMO_LITELLM_UI=on` in a local run: every model call's spend, latency and errors ([The LiteLLM dashboard](#the-litellm-dashboard)) |
@@ -307,6 +311,24 @@ From /path/to/inbox-core:
 The report links name the account the seed made, read from `deploy/demo/.local/tokens.env`; before the first `up` has seeded it, the list says so instead.
 The commands carry every setting you named in the environment that chooses the stack (`DEMO_ENV_FILE`, `DEMO_PROJECT`, the ports, the host names, `DEMO_CLIENT_DIR` and `DEMO_LITELLM_UI`), so they reach the same stack and never another one on the default port; keys and tokens are never printed.
 
+### When the dashboard refuses your sign-in
+
+Chatwoot counts every sign-in, right or wrong: after 5 in 5 minutes from one address (or 10 in 15 minutes for one email) it refuses the next ones, the right password included, and the sign-in page just stays where it is.
+Every browser on the machine reaches Chatwoot through the proxy with the same address, so a few wrong tries are enough, for example a browser filling in a password it saved for the dashboard from an earlier bring-up (each copy of the repository makes its own).
+The seed also makes the administrator only once: a password changed under Profile settings, or a `people.env` made after the database, is not the one the dashboard takes.
+
+```sh
+./deploy/demo/demo.sh signin        # check people.env against the database, and lift the lock
+./deploy/demo/demo.sh signin sync   # also set the administrator's password to people.env's
+```
+
+`signin` says whether the email and password in `deploy/demo/.local/people.env` are the administrator's, and lifts Chatwoot's lock at once if it was refusing sign-ins, so you need not wait for it to end.
+It never prints the password.
+When the password differs, it says so and exits with status 1; `up` and `seed` say so too.
+`signin sync` then sets the administrator's password to the file's, keeping every conversation, setting and access token; it signs out the dashboard's open sessions.
+Type or paste the password from the file rather than letting the browser fill it in.
+Pass the same `DEMO_PROJECT` and ports as the stack's other commands, as `urls` prints them.
+
 ### Reset, logs, status
 
 ```sh
@@ -316,6 +338,7 @@ The commands carry every setting you named in the environment that chooses the s
 ./deploy/demo/demo.sh memory
 ./deploy/demo/demo.sh metrics      # inbox-core's counters by reason
 ./deploy/demo/demo.sh urls         # every address and command, as up printed them
+./deploy/demo/demo.sh signin       # when the dashboard refuses the sign-in in people.env
 ```
 
 ### Tracing live answers

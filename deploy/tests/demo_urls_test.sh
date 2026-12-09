@@ -42,6 +42,8 @@ says "the visitor page" "$out" "  Visitor page       http://demo.localhost:3930"
 says "the owner dashboard" "$out" "  Owner dashboard    http://chat.demo.localhost:3930"
 says "where the sign-in is kept" "$out" \
   "  Dashboard sign-in  ${local_dir}/people.env (CHATWOOT_ADMIN_EMAIL and CHATWOOT_ADMIN_PASSWORD)"
+says "what to run when the sign-in is refused" "$out" \
+  "  Sign-in refused    DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh signin"
 says "the draft tab" "$out" "  Draft tab          http://bot.demo.localhost:3930/tab (opens inside a conversation in the dashboard)"
 says "no reports before the seed" "$out" "  Reports            in the owner dashboard, once up has seeded it"
 says "the counters" "$out" "  Counters           DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh metrics"

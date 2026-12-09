@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The destroy prompt of demo.sh and stack.sh, and demo.sh smoke before up.
+# The destroy prompt of demo.sh and stack.sh, and demo.sh smoke and signin before up.
 #
 # destroy must delete on y, Y, yes or YES, and on any other answer (or none)
-# delete nothing and say so. smoke on a bundle that was never brought up must
+# delete nothing and say so. smoke and signin on a bundle that was never brought up must
 # say to run up first instead of failing on a missing file, as must stack.sh
 # mode and retention. Each script runs from a copy in a temporary directory
 # with a docker shim that records the commands it is given and runs none, so
@@ -57,6 +57,16 @@ out=$(env PATH="$work/bin:$PATH" "$work/deploy/demo/demo.sh" smoke 2>&1) && fail
 [[ "$out" == *"No such file"* ]] && fail "demo.sh: smoke before up failed with a shell error"
 [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] || fail "demo.sh: smoke before up printed more than one line"
 ok "demo.sh: smoke before up says to run up first"
+
+for args in "signin" "signin sync"; do
+  : > "$work/docker.log"
+  # shellcheck disable=SC2086
+  out=$(env PATH="$work/bin:$PATH" "$work/deploy/demo/demo.sh" $args 2>&1) && fail "demo.sh: $args before up succeeded"
+  [[ "$out" == *"run ./deploy/demo/demo.sh up first"* ]] || fail "demo.sh: $args before up did not say to run up first"
+  [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] || fail "demo.sh: $args before up printed more than one line"
+  [ -s "$work/docker.log" ] && fail "demo.sh: $args before up ran docker"
+  ok "demo.sh: $args before up says to run up first"
+done
 
 for args in "mode draft" "retention 30"; do
   : > "$work/docker.log"
