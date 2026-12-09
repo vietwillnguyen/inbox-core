@@ -24,6 +24,10 @@
 #   seed            run the seed again (after connecting a Messenger inbox)
 #   settings        the mode and public origins this configuration gives
 #   urls            every address and command to open the running demo (up prints it too)
+#   signin [sync]   when the dashboard refuses the sign-in in .local/people.env: check
+#                   it against the database and lift Chatwoot's sign-in lock (a few
+#                   wrong tries lock every browser here out for up to 15 minutes);
+#                   sync also sets the administrator's password to the file's
 #   smoke           check every public route, one answered question and its audit record
 #   status          what is running
 #   metrics         inbox-core's counters by reason (numbers only)
@@ -519,7 +523,7 @@ Or raise the limit, or set DEMO_MAX_STACKS=0 to turn it off, if this machine has
 
 seed() {
   set -a; . .local/people.env; . .local/secrets.env; set +a
-  local names
+  local names out
   names=$(inside postgres "$ACCOUNT_NAMES") || die "could not read the ${PROJECT} project's Chatwoot accounts"
   same_client "$names"
   # Messenger's settings (docs/messenger.md), when the settings file or the
@@ -527,7 +531,7 @@ seed() {
   # the values from this environment, so they never appear on a command line.
   export FB_APP_ID=${FB_APP_ID:-} FB_APP_SECRET=${FB_APP_SECRET:-}
   export FB_VERIFY_TOKEN=${FB_VERIFY_TOKEN:-} FACEBOOK_API_VERSION=${FACEBOOK_API_VERSION:-}
-  "${COMPOSE[@]}" exec -T \
+  out=$("${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e TEST_FIXTURES=false \
     -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" \
     -e WIDGET_TAGLINE="${WIDGET_TAGLINE}" \
@@ -540,9 +544,12 @@ seed() {
     -e BUSINESS_HOURS="${BUSINESS_HOURS}" -e BUSINESS_TIMEZONE="${BUSINESS_TIMEZONE}" \
     -e OUT_OF_OFFICE_TEXT="${OUT_OF_OFFICE_TEXT}" \
     -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
-    rails bundle exec rails runner - < ../chatwoot/seed.rb | grep -E '^CHATWOOT_[A-Z_]+=' > .local/tokens.env.new
+    rails bundle exec rails runner - < ../chatwoot/seed.rb)
+  (umask 077 && grep -E '^CHATWOOT_[A-Z_]+=' <<<"$out" > .local/tokens.env.new)
   mv .local/tokens.env.new .local/tokens.env
   chmod 600 .local/tokens.env
+  # The seed makes the administrator once and never changes its password.
+  if grep -qx 'SEED_ADMIN_PASSWORD=kept' <<<"$out"; then admin_password_differs; fi
   set -a; . .local/tokens.env; set +a
   # Not a secret, and the page server runs as another user: readable by all.
   if [ -n "$CLIENT_TOML" ]; then
@@ -557,16 +564,61 @@ seed() {
   echo "seeded account ${CHATWOOT_ACCOUNT_ID}, inbox ${CHATWOOT_INBOX_ID}"
 }
 
+# What runs a demo.sh command again, from the repository's root, for this same
+# stack: the settings the caller named, then the script.
+rerun() {
+  local setting run=""
+  for setting in "${CALLER_SETTINGS[@]}"; do run+="${setting} "; done
+  printf '%s./deploy/demo/demo.sh' "$run"
+}
+
+admin_password_differs() {
+  echo "demo.sh: the ${PROJECT} project's dashboard administrator (${CHATWOOT_ADMIN_EMAIL}) has another password than deploy/demo/.local/people.env:
+it was changed in Profile settings, or people.env was made after the database. Sign in with the password it was given,
+or set it to the file's, keeping every conversation and setting: $(rerun) signin sync" >&2
+}
+
+# The dashboard's sign-in (signin.rb): whether people.env's administrator and
+# password are the database's, and whether Chatwoot's throttle refuses
+# sign-ins, which it lifts. With sync, the password becomes the file's.
+signin() {
+  local sync=false out state
+  case "${1:-}" in
+    '') ;;
+    sync) sync=true ;;
+    *) die "signin takes no argument, or sync" ;;
+  esac
+  set -a; . .local/people.env; set +a
+  out=$("${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e SYNC="$sync" \
+    rails bundle exec rails runner - < signin.rb) || die "could not reach the ${PROJECT} project's Chatwoot: is it up?"
+  state=$(sed -n 's/^ADMIN=//p' <<<"$out")
+  echo "Dashboard sign-in  ${CHAT_ORIGIN}, with ${PWD}/.local/people.env"
+  case "$state" in
+    matches) echo "  Password         the file's password is the administrator's" ;;
+    synced) echo "  Password         set to the file's (open dashboard sessions are signed out)" ;;
+    differs) admin_password_differs ;;
+    missing)
+      echo "  Password         no user has the email ${CHATWOOT_ADMIN_EMAIL}" >&2
+      die "the email in people.env is not the one the database was seeded with; sign in with that one, or make its administrator from people.env, keeping every conversation and setting: $(rerun) seed" ;;
+    *) die "unexpected answer from Chatwoot: ${out}" ;;
+  esac
+  if grep -qx 'LOCKED=true' <<<"$out"; then
+    echo "  Lock             lifted: Chatwoot was refusing every sign-in after $(sed -n 's/^ATTEMPTS=//p' <<<"$out") tries"
+  else
+    echo "  Lock             none: Chatwoot is not refusing sign-ins"
+  fi
+  [ "$state" != differs ] || exit 1
+  echo "Type or paste the password from the file: a browser may fill in one it saved from an earlier bring-up."
+}
+
 # Everything the person running the demo can open, from this configuration:
 # printed at the end of up, and by urls. Never a secret itself: where the
 # dashboard's sign-in is kept, not the password.
 print_urls() {
-  local here run account="" knowledge setting
+  local here run account="" knowledge
   here=$PWD
   # The commands below run from the repository's root, for this same stack.
-  run=""
-  for setting in "${CALLER_SETTINGS[@]}"; do run+="${setting} "; done
-  run+="./deploy/demo/demo.sh"
+  run=$(rerun)
   # The account the seed made, recorded by the last up of this project.
   if [ -f .local/tokens.env ] && [ -f .local/bundle.env ] \
     && [ "$(sed -n 's/^DEMO_PROJECT=//p' .local/bundle.env)" = "$PROJECT" ]; then
@@ -577,6 +629,7 @@ print_urls() {
   echo "  Visitor page       ${PAGE_ORIGIN}"
   echo "  Owner dashboard    ${CHAT_ORIGIN}"
   echo "  Dashboard sign-in  ${here}/.local/people.env (CHATWOOT_ADMIN_EMAIL and CHATWOOT_ADMIN_PASSWORD)"
+  echo "  Sign-in refused    ${run} signin"
   if [ -n "$account" ]; then
     echo "  Reports            ${CHAT_ORIGIN}/app/accounts/${account}/reports/overview (signed in)"
     echo "  Bot reports        ${CHAT_ORIGIN}/app/accounts/${account}/reports/bot (signed in)"
@@ -639,6 +692,10 @@ case "${1:-help}" in
   urls)
     check_client
     print_urls
+    ;;
+  signin)
+    [ -f .local/people.env ] && [ -f .local/bundle.env ] || die "the demo is not set up: run ./deploy/demo/demo.sh up first"
+    signin "${2:-}"
     ;;
   seed)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
@@ -708,5 +765,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,34p' "$(basename "$0")" ;;
+  *) sed -n '2,38p' "$(basename "$0")" ;;
 esac

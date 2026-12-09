@@ -1,8 +1,10 @@
 # Idempotent setup of one client's Chatwoot, run with `rails runner` inside the
 # rails container by deploy/chatwoot/stack.sh and deploy/demo/demo.sh.
 # Made-up organisation and people only.
-# Prints KEY=VALUE lines on stdout, which the scripts write to their gitignored
-# .local/tokens.env. Nothing here is a real account.
+# Prints KEY=VALUE lines on stdout: the CHATWOOT_ ones, which the scripts write
+# to their gitignored .local/tokens.env, and SEED_ADMIN_PASSWORD=kept when the
+# administrator already had another password than CHATWOOT_ADMIN_PASSWORD.
+# Nothing here is a real account.
 #
 # The organisation's names default to the worked example's. The public demo
 # sets them, turns off the test fixtures (a volunteer agent and a second inbox
@@ -79,6 +81,9 @@ def person(email, password, name, type = nil)
 end
 
 admin = person(admin_email, admin_password, 'Example Admin', 'SuperAdmin')
+# Made once: a password changed since (in Profile settings) or given anew is
+# not set here, so the scripts can say the one given does not sign in.
+admin_password_kept = !admin.valid_password?(admin_password)
 AccountUser.find_or_create_by!(account: account, user: admin) { |au| au.role = :administrator }
 people = [admin]
 if test_fixtures
@@ -279,6 +284,7 @@ puts "CHATWOOT_BOT_TOKEN=#{bot.access_token.token}"
 puts "CHATWOOT_BOT_SECRET=#{bot.secret}"
 puts "CHATWOOT_ADMIN_TOKEN=#{admin.access_token.token}"
 puts "CHATWOOT_ADMIN_USER_ID=#{admin.id}"
+puts 'SEED_ADMIN_PASSWORD=kept' if admin_password_kept
 if test_fixtures
   puts "CHATWOOT_AGENT_TOKEN=#{agent.access_token.token}"
   puts "CHATWOOT_AGENT_USER_ID=#{agent.id}"

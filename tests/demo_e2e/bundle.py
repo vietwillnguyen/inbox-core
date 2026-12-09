@@ -9,6 +9,7 @@ checks of what is stored and logged reach inside, through ``docker compose``.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 import uuid
@@ -60,15 +61,37 @@ def compose(*args: str, timeout: float = 180) -> str:
     return done.stdout
 
 
-def demo(*args: str, timeout: float = 300) -> str:
-    done = subprocess.run(  # noqa: S603 - our own script
+# What the bundle was brought up with, which demo.sh takes from its environment:
+# its project and ports, and the raised limits (seed rewrites bundle.env).
+STACK_SETTINGS = (
+    "DEMO_PROJECT",
+    "DEMO_HTTP_BIND",
+    "DEMO_HTTPS_BIND",
+    "DEMO_RATE_MESSAGES_PER_MINUTE",
+    "DEMO_RATE_MESSAGES_BURST",
+    "DEMO_RATE_CONTACTS_PER_HOUR",
+    "DEMO_RATE_CONTACTS_BURST",
+)
+
+
+def run_demo(
+    *args: str, timeout: float = 300, check: bool = True
+) -> subprocess.CompletedProcess[str]:
+    """``demo.sh`` for the project and ports the bundle was brought up with."""
+    settings = read_env("bundle.env")
+    chosen = {name: settings[name] for name in STACK_SETTINGS}
+    return subprocess.run(  # noqa: S603 - our own script
         [str(DEPLOY / "demo.sh"), *args],
         capture_output=True,
         text=True,
         timeout=timeout,
-        check=True,
+        check=check,
+        env={**os.environ, **chosen},
     )
-    return done.stdout
+
+
+def demo(*args: str, timeout: float = 300) -> str:
+    return run_demo(*args, timeout=timeout).stdout
 
 
 def refill_message_limit(bundle: dict[str, str]) -> None:
