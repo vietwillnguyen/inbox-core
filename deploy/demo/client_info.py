@@ -1,12 +1,15 @@
 """What the demo bundle needs from another client's configuration, for demo.sh.
 
     python3 client_info.py check CLIENT_TOML KNOWLEDGE_MD
-    python3 client_info.py seed-env CLIENT_TOML
-    python3 client_info.py page CLIENT_TOML TEMPLATE CHAT_ORIGIN WEBSITE_TOKEN
+    python3 client_info.py seed-env CLIENT_TOML [RETENTION]
+    python3 client_info.py page CLIENT_TOML TEMPLATE CHAT_ORIGIN WEBSITE_TOKEN [RETENTION]
 
 ``check`` exits 1 with a reason when the configuration cannot run in the bundle.
 ``seed-env`` prints shell assignments (quoted for ``eval``) of the names Chatwoot
-is seeded with. ``page`` prints the visitor's page for that client.
+is seeded with. ``page`` prints the visitor's page for that client. RETENTION is
+the sentence, without its full stop, that the widget's tagline and the page's
+banner say about keeping conversations (demo.sh's, from DEMO_RESET_DAYS); it
+defaults to the one-day reset's.
 
 A page.toml beside client.toml, when there is one, gives the visitor's page the
 client's own look: colours, fonts, a line above the heading and a link to the
@@ -30,7 +33,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-TAGLINE = "A local test of inbox-core. Conversations are deleted within a day."
+RETENTION = "Conversations are deleted within a day"
 PAGE_FILE = "page.toml"
 # Chatwoot's own widget colour (channel_web_widgets.widget_color's default).
 DEFAULT_WIDGET_COLOR = "#1f93ff"
@@ -65,6 +68,11 @@ FALLBACK_FONTS = 'system-ui, -apple-system, "Segoe UI", sans-serif'
 _COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 _FONT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 -]{0,63}")
 _URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~:/?#@!$&*+,;=%-]*)?")
+
+
+def tagline(retention: str = RETENTION) -> str:
+    """The widget's tagline, saying how long conversations are kept."""
+    return f"A local test of inbox-core. {retention}."
 
 
 class ClientError(Exception):
@@ -189,7 +197,9 @@ def load_look(config: Path) -> dict[str, Any] | None:
     return look
 
 
-def seed_values(data: dict[str, Any], look: dict[str, Any] | None = None) -> dict[str, str]:
+def seed_values(
+    data: dict[str, Any], look: dict[str, Any] | None = None, *, retention: str = RETENTION
+) -> dict[str, str]:
     """The names, texts and widget colour Chatwoot is seeded with for this client.
 
     The chat bubble takes the brand colour of the client's page.toml, or
@@ -205,7 +215,7 @@ def seed_values(data: dict[str, Any], look: dict[str, Any] | None = None) -> dic
     return {
         "ORG_NAME": name,
         "BOT_NAME": f"{name} assistant",
-        "WIDGET_TAGLINE": TAGLINE,
+        "WIDGET_TAGLINE": tagline(retention),
         "CATEGORY_LABELS": " ".join(
             str(category["name"]).strip() for category in data["triage"]["categories"]
         ),
@@ -317,6 +327,8 @@ def page(
     chat_origin: str,
     website_token: str,
     look: dict[str, Any] | None = None,
+    *,
+    retention: str = RETENTION,
 ) -> str:
     """The visitor's page, with the organisation's name and summary escaped.
 
@@ -335,6 +347,7 @@ def page(
         "SUMMARY": summary[:1].upper() + summary[1:],
         "CHATWOOT_ORIGIN": chat_origin,
         "WEBSITE_TOKEN": website_token,
+        "RETENTION": retention,
     }
     parts = _look_parts(look, name)
 
@@ -352,14 +365,17 @@ def main(argv: list[str]) -> int:
         match argv:
             case ["check", config, knowledge]:
                 check(Path(config), Path(knowledge))
-            case ["seed-env", config]:
-                values = seed_values(load(Path(config)), load_look(Path(config)))
+            case ["seed-env", config, *rest] if len(rest) <= 1:
+                options = {"retention": rest[0]} if rest else {}
+                values = seed_values(load(Path(config)), load_look(Path(config)), **options)
                 for key, value in values.items():
                     print(f"{key}={shlex.quote(value)}")
-            case ["page", config, template, chat_origin, website_token]:
+            case ["page", config, template, chat_origin, website_token, *rest] if len(rest) <= 1:
                 text = Path(template).read_text(encoding="utf-8")
                 look = load_look(Path(config))
-                print(page(load(Path(config)), text, chat_origin, website_token, look), end="")
+                options = {"retention": rest[0]} if rest else {}
+                data = load(Path(config))
+                print(page(data, text, chat_origin, website_token, look, **options), end="")
             case _:
                 print(__doc__, file=sys.stderr)
                 return 2

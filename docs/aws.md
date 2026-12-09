@@ -391,6 +391,13 @@ Without `pause`, the next timer run would move forward to the newest tag again.
   **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first).
   Everything on the old instance is lost: its conversations, its generated secrets and your dashboard password, which you read again from the new instance's `people.env`.
   That is accepted for this demo, which deletes its conversations every day anyway; `terraform plan` says `must be replaced` before it happens.
+  With `DEMO_RESET_DAYS = "off"` the conversations are not deleted, so export what you need to keep before such an `apply`.
+- How long conversations are kept is `DEMO_RESET_DAYS` in `demo_extra_settings`: a whole number of days (1 unless set) or `"off"`, which deletes nothing and keeps conversations until deleted on request.
+  The visitor's page and the widget's tagline state the period the setting gives ([demo.md](demo.md#keeping-conversations)).
+
+  ```hcl
+  demo_extra_settings = { DEMO_RESET_DAYS = "off" }
+  ```
 - A newer Ubuntu image does not replace the instance (`ami` is ignored); the instance updates itself. To move to a new image on purpose, `terraform apply -replace=aws_instance.demo`.
 
 ### Another client instead of the shop

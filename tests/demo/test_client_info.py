@@ -61,7 +61,7 @@ def test_the_seed_takes_the_clients_names_categories_holding_message_and_timezon
     assert values == {
         "ORG_NAME": "Rosa's <Club> & Co",
         "BOT_NAME": "Rosa's <Club> & Co assistant",
-        "WIDGET_TAGLINE": client_info.TAGLINE,
+        "WIDGET_TAGLINE": "A local test of inbox-core. Conversations are deleted within a day.",
         "CATEGORY_LABELS": "faq donation",
         "FALLBACK_TEXT": "Thanks, a person from the club will reply.",
         "BUSINESS_TIMEZONE": "Asia/Ho_Chi_Minh",
@@ -107,6 +107,42 @@ def test_the_page_escapes_the_clients_text_and_keeps_the_banner_smoke_looks_for(
     assert 'websiteToken: "tok{{ORG_NAME}}"' in page
     assert "{{" not in page.replace("tok{{ORG_NAME}}", "")
     assert "This is a demo" in page
+
+
+KEPT = "Conversations are kept until deleted on request"
+
+
+def test_the_tagline_and_banner_say_what_the_reset_period_does(client: Path) -> None:
+    data = client_info.load(client / "client.toml")
+    template = (DEMO / "page" / "client.html.tmpl").read_text(encoding="utf-8")
+    assert client_info.seed_values(data, retention=KEPT)["WIDGET_TAGLINE"] == (
+        "A local test of inbox-core. Conversations are kept until deleted on request."
+    )
+    kept = client_info.page(data, template, "http://chat.x:1", "tok", retention=KEPT)
+    assert f"{KEPT}; please do not type personal details." in kept
+    assert "deleted within" not in kept
+    # Without one, the one-day reset's, as before.
+    default = client_info.page(data, template, "http://chat.x:1", "tok")
+    assert "Conversations are deleted within a day; please do not type" in default
+
+
+@pytest.mark.parametrize("template", ["client.html.tmpl", "index.html.tmpl"])
+def test_no_page_promises_deletion_in_its_own_words(template: str) -> None:
+    text = (DEMO / "page" / template).read_text(encoding="utf-8")
+    assert "{{RETENTION}}; please do not type personal details." in text
+    assert "deleted" not in text
+
+
+def test_the_commands_take_the_notice_demo_sh_passes(
+    client: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = str(client / "client.toml")
+    template = str(DEMO / "page" / "client.html.tmpl")
+    assert client_info.main(["seed-env", config, KEPT]) == 0
+    assert f"WIDGET_TAGLINE='A local test of inbox-core. {KEPT}.'" in capsys.readouterr().out
+    assert client_info.main(["page", config, template, "http://c", "tok", KEPT]) == 0
+    assert f"{KEPT}; please" in capsys.readouterr().out
+    assert client_info.main(["seed-env", config, KEPT, "extra"]) == 2
 
 
 @pytest.mark.parametrize(

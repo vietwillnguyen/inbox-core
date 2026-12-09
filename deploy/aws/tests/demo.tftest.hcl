@@ -309,6 +309,19 @@ run "cloudflare_managed_needs_ids" {
   expect_failures = [cloudflare_zero_trust_tunnel_cloudflared.demo]
 }
 
+run "conversations_can_be_kept" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { DEMO_RESET_DAYS = "off" }
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "DEMO_RESET_DAYS=off")
+    error_message = "DEMO_RESET_DAYS=off reaches the bundle's settings"
+  }
+}
+
 run "the_litellm_dashboard_is_refused" {
   command = plan
 
