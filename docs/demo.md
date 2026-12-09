@@ -329,6 +329,7 @@ When the password differs, it says so and exits with status 1; `up` and `seed` s
 To change the dashboard's sign-in email, set `CHATWOOT_ADMIN_EMAIL` (and, if you like, `CHATWOOT_ADMIN_PASSWORD`) in `people.env`.
 `signin` then says which email the administrator still signs in with and exits with status 1.
 `signin sync` gives the administrator the seed made (`CHATWOOT_ADMIN_USER_ID` in `deploy/demo/.local/tokens.env`) the file's email and password, keeping every conversation, setting and access token; the new email is not confirmed again, and it signs out the dashboard's open sessions.
+Run `signin sync` while the stack is up, before the next `up` or `seed`: both run the seed, which makes a second administrator with the new email and leaves the conversations with the old one.
 When no user has the email in `people.env` and there is no seeded administrator to give it to, `signin` says so and points to `seed`, which makes that administrator with the file's email and password and keeps every conversation and setting.
 Type or paste the password from the file rather than letting the browser fill it in.
 Pass the same `DEMO_PROJECT` and ports as the stack's other commands, as `urls` prints them.

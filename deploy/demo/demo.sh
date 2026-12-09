@@ -29,6 +29,8 @@
 #                   wrong tries lock every browser here out for up to 15 minutes);
 #                   sync also sets the administrator's password, and its email
 #                   when the file's changed since the seed, to the file's
+#                   (run it before the next up or seed, which would make a
+#                   second administrator with the new email)
 #   smoke           check every public route, one answered question and its audit record
 #   status          what is running
 #   metrics         inbox-core's counters by reason (numbers only)
