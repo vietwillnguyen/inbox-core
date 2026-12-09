@@ -688,6 +688,10 @@ print_urls() {
 }
 
 load_settings
+# With automatic deletion off, reset deletes nothing unless DAYS is named.
+if [ "${1:-help}" = reset ] && [ "$DEMO_RESET_DAYS" = off ] && [ -z "${2:-}" ]; then
+  die "DEMO_RESET_DAYS is off, so conversations are kept: name DAYS to delete those untouched for that long"
+fi
 case "${1:-help}" in status|metrics|memory|reset|logs|down|destroy) complete_local ;; esac
 
 case "${1:-help}" in
@@ -783,9 +787,6 @@ for line in sys.stdin:
 print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
     ;;
   reset)
-    # With automatic deletion off, nothing is deleted unless DAYS is named.
-    [ "$DEMO_RESET_DAYS" != off ] || [ -n "${2:-}" ] \
-      || die "DEMO_RESET_DAYS is off, so conversations are kept: name DAYS to delete those untouched for that long"
     days=${2:-1}
     # shellcheck disable=SC2016 # expanded by the container's shell
     "${COMPOSE[@]}" exec -T -e DEMO_RESET_DAYS="$days" reset \

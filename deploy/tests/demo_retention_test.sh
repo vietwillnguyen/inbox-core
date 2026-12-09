@@ -8,14 +8,25 @@
 #   ./deploy/tests/demo_retention_test.sh
 set -euo pipefail
 
-demo_dir=$(cd "$(dirname "$0")/../demo" && pwd)
-demo=$demo_dir/demo.sh
 passed=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { passed=$((passed + 1)); echo "ok   $*"; }
 
+# A copy of deploy/demo without .local or .env, and a docker that only records
+# its arguments, so no check touches the checkout or a running demo.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+demo_dir=$work/copy/deploy/demo
+mkdir -p "$demo_dir" "$work/fake"
+cp -R "$(cd "$(dirname "$0")/../demo" && pwd)/." "$demo_dir" && rm -rf "$demo_dir/.local" "$demo_dir/.env"
+demo=$demo_dir/demo.sh
+cat > "$work/fake/docker" <<'SH'
+#!/bin/sh
+echo "docker $*" >> "$(dirname "$0")/docker.log"
+exit 1
+SH
+chmod +x "$work/fake/docker"
+PATH="$work/fake:$PATH"
 
 run() { env -i PATH="$PATH" HOME="$HOME" DEMO_ENV_FILE=/nonexistent/demo.env "$@" "$demo" settings 2>&1; }
 
@@ -45,10 +56,12 @@ refuses "a negative period" DEMO_RESET_DAYS=-1
 refuses "a fraction" DEMO_RESET_DAYS=1.5
 
 # `reset` with no DAYS would delete everything untouched for a day: with
-# automatic deletion off it is refused before it reaches Docker.
+# automatic deletion off it is refused before it writes or runs anything.
 out=$(env -i PATH="$PATH" HOME="$HOME" DEMO_ENV_FILE=/nonexistent/demo.env DEMO_RESET_DAYS=off \
   "$demo" reset 2>&1) && fail "reset with no DAYS ran: $out"
 [[ "$out" == *"DEMO_RESET_DAYS is off, so conversations are kept: name DAYS"* ]] || fail "reset with no DAYS said: $out"
+[ ! -e "$demo_dir/.local" ] || fail "reset with no DAYS wrote $(ls "$demo_dir/.local")"
+[ ! -e "$work/fake/docker.log" ] || fail "reset with no DAYS ran: $(cat "$work/fake/docker.log")"
 ok "reset with automatic deletion off needs DAYS"
 
 # The reset service's command, as compose runs it ($$ is compose's escape for
