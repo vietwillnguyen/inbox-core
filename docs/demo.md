@@ -259,7 +259,7 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 
 - Chatwoot keeps the conversation, a randomly named contact with no email or phone, and the browser's name, version, platform, language and the page address (Chatwoot's own conversation attributes).
 - IP lookup is off, so no address or location is stored on the contact; widget uploads are off in the widget and refused at the proxy; the transcript email and the satisfaction survey are off.
-- The core's store keeps each message encrypted until the reset erases it, then a skeleton of ids and decisions.
+- The core's store keeps each message encrypted until the reset erases it (with `DEMO_RESET_DAYS=off`, until it is deleted on request), then a skeleton of ids and decisions.
 - The reset deletes every conversation untouched for a day (`DEMO_RESET_DAYS`), and then every contact left without one, every hour; with `DEMO_RESET_DAYS=off` it deletes nothing.
 - Logs: Chatwoot runs at `warn`, which leaves visitor text out of its logs; inbox-core and the gateway log ids, decisions and counts only (the gateway with `turn_off_message_logging`, and no per-request rows unless a local run turns on [the LiteLLM dashboard](#the-litellm-dashboard)); the proxy keeps no access log.
   Chatwoot's Rack::Attack does log a refused request's address and user agent at `warn`.

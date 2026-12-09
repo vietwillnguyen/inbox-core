@@ -473,7 +473,7 @@ recorded_same_client() {
   local name=$SHOP_NAME
   if grep -qE '^DEMO_CLIENT_TOML_PATH=.' .local/bundle.env; then
     # No readable copy: seed still checks the accounts once the database is up.
-    name=$(eval "$(python3 client_info.py seed-env .local/client/client.toml 2>/dev/null)" \
+    name=$(eval "$(python3 client_info.py seed-env .local/client/client.toml "$RETENTION_NOTICE" 2>/dev/null)" \
       && printf '%s' "$ORG_NAME") || return 0
   fi
   same_client "$name"
@@ -575,8 +575,8 @@ seed() {
     python3 client_info.py page "$CLIENT_TOML" page/client.html.tmpl "$CHAT_ORIGIN" "$CHATWOOT_WEBSITE_TOKEN" \
       "$RETENTION_NOTICE" > .local/page/index.html
   else
-    sed -e "s|{{CHATWOOT_ORIGIN}}|${CHAT_ORIGIN}|" -e "s|{{WEBSITE_TOKEN}}|${CHATWOOT_WEBSITE_TOKEN}|" \
-      -e "s|{{RETENTION}}|${RETENTION_NOTICE}|" page/index.html.tmpl > .local/page/index.html
+    python3 client_info.py page client/client.toml page/index.html.tmpl "$CHAT_ORIGIN" "$CHATWOOT_WEBSITE_TOKEN" \
+      "$RETENTION_NOTICE" > .local/page/index.html
   fi
   chmod 755 .local/page
   chmod 644 .local/page/index.html

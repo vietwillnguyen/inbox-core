@@ -1,15 +1,14 @@
 """What the demo bundle needs from another client's configuration, for demo.sh.
 
     python3 client_info.py check CLIENT_TOML KNOWLEDGE_MD
-    python3 client_info.py seed-env CLIENT_TOML [RETENTION]
-    python3 client_info.py page CLIENT_TOML TEMPLATE CHAT_ORIGIN WEBSITE_TOKEN [RETENTION]
+    python3 client_info.py seed-env CLIENT_TOML RETENTION
+    python3 client_info.py page CLIENT_TOML TEMPLATE CHAT_ORIGIN WEBSITE_TOKEN RETENTION
 
 ``check`` exits 1 with a reason when the configuration cannot run in the bundle.
 ``seed-env`` prints shell assignments (quoted for ``eval``) of the names Chatwoot
 is seeded with. ``page`` prints the visitor's page for that client. RETENTION is
 the sentence, without its full stop, that the widget's tagline and the page's
-banner say about keeping conversations (demo.sh's, from DEMO_RESET_DAYS); it
-defaults to the one-day reset's.
+banner say about keeping conversations (demo.sh's, from DEMO_RESET_DAYS).
 
 A page.toml beside client.toml, when there is one, gives the visitor's page the
 client's own look: colours, fonts, a line above the heading and a link to the
@@ -17,8 +16,8 @@ client's website (docs/demo.md). It is read here alone, never by the service,
 whose configuration refuses keys it does not know. Without it the page keeps
 the demo's own look.
 
-The bundled shop (deploy/demo/client/) does not go through this: its seed values
-and page are written out in demo.sh and page/index.html.tmpl. Standard library
+The bundled shop (deploy/demo/client/) seeds the values written out in demo.sh,
+and its page is page/index.html.tmpl filled in by ``page``. Standard library
 only, like smoke.py, so it runs wherever demo.sh does. It reads only what the
 seed and the page show; the service itself validates the whole configuration.
 """
@@ -33,7 +32,6 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-RETENTION = "Conversations are deleted within a day"
 PAGE_FILE = "page.toml"
 # Chatwoot's own widget colour (channel_web_widgets.widget_color's default).
 DEFAULT_WIDGET_COLOR = "#1f93ff"
@@ -70,7 +68,7 @@ _FONT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 -]{0,63}")
 _URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~:/?#@!$&*+,;=%-]*)?")
 
 
-def tagline(retention: str = RETENTION) -> str:
+def tagline(retention: str) -> str:
     """The widget's tagline, saying how long conversations are kept."""
     return f"A local test of inbox-core. {retention}."
 
@@ -198,7 +196,7 @@ def load_look(config: Path) -> dict[str, Any] | None:
 
 
 def seed_values(
-    data: dict[str, Any], look: dict[str, Any] | None = None, *, retention: str = RETENTION
+    data: dict[str, Any], retention: str, look: dict[str, Any] | None = None
 ) -> dict[str, str]:
     """The names, texts and widget colour Chatwoot is seeded with for this client.
 
@@ -326,9 +324,8 @@ def page(
     template: str,
     chat_origin: str,
     website_token: str,
+    retention: str,
     look: dict[str, Any] | None = None,
-    *,
-    retention: str = RETENTION,
 ) -> str:
     """The visitor's page, with the organisation's name and summary escaped.
 
@@ -365,17 +362,15 @@ def main(argv: list[str]) -> int:
         match argv:
             case ["check", config, knowledge]:
                 check(Path(config), Path(knowledge))
-            case ["seed-env", config, *rest] if len(rest) <= 1:
-                options = {"retention": rest[0]} if rest else {}
-                values = seed_values(load(Path(config)), load_look(Path(config)), **options)
+            case ["seed-env", config, retention]:
+                values = seed_values(load(Path(config)), retention, load_look(Path(config)))
                 for key, value in values.items():
                     print(f"{key}={shlex.quote(value)}")
-            case ["page", config, template, chat_origin, website_token, *rest] if len(rest) <= 1:
+            case ["page", config, template, chat_origin, website_token, retention]:
                 text = Path(template).read_text(encoding="utf-8")
                 look = load_look(Path(config))
-                options = {"retention": rest[0]} if rest else {}
                 data = load(Path(config))
-                print(page(data, text, chat_origin, website_token, look, **options), end="")
+                print(page(data, text, chat_origin, website_token, retention, look), end="")
             case _:
                 print(__doc__, file=sys.stderr)
                 return 2

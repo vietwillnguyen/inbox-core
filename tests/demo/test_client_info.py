@@ -13,6 +13,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 DEMO = ROOT / "deploy" / "demo"
+# The sentences docs/demo.md#keeping-conversations lists for DEMO_RESET_DAYS=1 and off.
+ONE_DAY = "Conversations are deleted within a day"
+KEPT = "Conversations are kept until deleted on request"
 
 
 def _load() -> ModuleType:
@@ -57,7 +60,7 @@ def client(tmp_path: Path) -> Path:
 def test_the_seed_takes_the_clients_names_categories_holding_message_and_timezone(
     client: Path,
 ) -> None:
-    values = client_info.seed_values(client_info.load(client / "client.toml"))
+    values = client_info.seed_values(client_info.load(client / "client.toml"), ONE_DAY)
     assert values == {
         "ORG_NAME": "Rosa's <Club> & Co",
         "BOT_NAME": "Rosa's <Club> & Co assistant",
@@ -74,14 +77,15 @@ def test_without_a_holding_message_the_fallback_names_the_organisation(tmp_path:
     config.write_text(
         '[organisation]\nname = "Club"\n[[triage.categories]]\nname = "faq"\n', encoding="utf-8"
     )
-    values = client_info.seed_values(client_info.load(config))
+    values = client_info.seed_values(client_info.load(config), ONE_DAY)
     assert values["FALLBACK_TEXT"].startswith("Thanks for writing to Club.")
     assert values["BUSINESS_TIMEZONE"] == "UTC"
 
 
 def test_seed_env_round_trips_through_the_shell_demo_sh_evals_it_in(client: Path) -> None:
     script = (
-        f'eval "$({sys.executable} {DEMO / "client_info.py"} seed-env {client / "client.toml"})"; '
+        f'eval "$({sys.executable} {DEMO / "client_info.py"} seed-env '
+        f'{client / "client.toml"} x)"; '
         'printf "%s|%s" "$ORG_NAME" "$CATEGORY_LABELS"'
     )
     out = subprocess.run(  # noqa: S603 - fixed arguments
@@ -98,7 +102,11 @@ def test_the_page_escapes_the_clients_text_and_keeps_the_banner_smoke_looks_for(
 ) -> None:
     template = (DEMO / "page" / "client.html.tmpl").read_text(encoding="utf-8")
     page = client_info.page(
-        client_info.load(client / "client.toml"), template, "http://chat.x:1", "tok{{ORG_NAME}}"
+        client_info.load(client / "client.toml"),
+        template,
+        "http://chat.x:1",
+        "tok{{ORG_NAME}}",
+        ONE_DAY,
     )
     assert "<h1>Rosa&#x27;s &lt;Club&gt; &amp; Co</h1>" in page
     assert "<p>A made-up club that meets on Tuesdays.</p>" in page
@@ -109,28 +117,30 @@ def test_the_page_escapes_the_clients_text_and_keeps_the_banner_smoke_looks_for(
     assert "This is a demo" in page
 
 
-KEPT = "Conversations are kept until deleted on request"
-
-
 def test_the_tagline_and_banner_say_what_the_reset_period_does(client: Path) -> None:
     data = client_info.load(client / "client.toml")
     template = (DEMO / "page" / "client.html.tmpl").read_text(encoding="utf-8")
-    assert client_info.seed_values(data, retention=KEPT)["WIDGET_TAGLINE"] == (
+    assert client_info.seed_values(data, KEPT)["WIDGET_TAGLINE"] == (
         "A local test of inbox-core. Conversations are kept until deleted on request."
     )
-    kept = client_info.page(data, template, "http://chat.x:1", "tok", retention=KEPT)
+    kept = client_info.page(data, template, "http://chat.x:1", "tok", KEPT)
     assert f"{KEPT}; please do not type personal details." in kept
     assert "deleted within" not in kept
-    # Without one, the one-day reset's, as before.
-    default = client_info.page(data, template, "http://chat.x:1", "tok")
-    assert "Conversations are deleted within a day; please do not type" in default
 
 
-@pytest.mark.parametrize("template", ["client.html.tmpl", "index.html.tmpl"])
-def test_no_page_promises_deletion_in_its_own_words(template: str) -> None:
-    text = (DEMO / "page" / template).read_text(encoding="utf-8")
-    assert "{{RETENTION}}; please do not type personal details." in text
-    assert "deleted" not in text
+@pytest.mark.parametrize("notice", [ONE_DAY, KEPT])
+def test_the_bundled_shops_page_says_the_notice_demo_sh_passes(
+    notice: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["page", str(DEMO / "client" / "client.toml"), str(DEMO / "page" / "index.html.tmpl")]
+    assert client_info.main([*args, "http://chat.x:1", "tok", notice]) == 0
+    page = capsys.readouterr().out
+    assert f"{notice}; please do not type personal details." in page
+    assert 'var BASE_URL = "http://chat.x:1";' in page
+    assert 'websiteToken: "tok"' in page
+    assert "{{" not in page
+    if notice == KEPT:
+        assert "deleted within" not in page
 
 
 def test_the_commands_take_the_notice_demo_sh_passes(
@@ -143,6 +153,8 @@ def test_the_commands_take_the_notice_demo_sh_passes(
     assert client_info.main(["page", config, template, "http://c", "tok", KEPT]) == 0
     assert f"{KEPT}; please" in capsys.readouterr().out
     assert client_info.main(["seed-env", config, KEPT, "extra"]) == 2
+    assert client_info.main(["seed-env", config]) == 2
+    assert client_info.main(["page", config, template, "http://c", "tok"]) == 2
 
 
 @pytest.mark.parametrize(
@@ -219,6 +231,7 @@ def _render(client: Path) -> str:
             template,
             "http://chat.x:1",
             "tok",
+            ONE_DAY,
             client_info.load_look(config),
         )
     )
@@ -256,7 +269,9 @@ def test_a_page_toml_gives_the_page_the_clients_colours_fonts_and_links(themed: 
 
 def test_the_chat_bubble_takes_the_brand_colour(themed: Path) -> None:
     config = themed / "client.toml"
-    values = client_info.seed_values(client_info.load(config), client_info.load_look(config))
+    values = client_info.seed_values(
+        client_info.load(config), ONE_DAY, client_info.load_look(config)
+    )
     assert values["WIDGET_COLOR"] == "#4f6a3d"
 
 
