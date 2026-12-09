@@ -65,17 +65,19 @@ for mode in off draft auto; do
 done
 refuses "an unknown delivery mode" "DEMO_MODE must be off, draft or auto" DEMO_MODE=on
 
-# The alert URL: one Apprise URL, shown only as on or off.
+# The alert URL: one Apprise URL, shown only as on or off; anything else turns alerts off.
 says "no alerts by default" "alerts: off"
 hook=https://discord.com/api/webhooks/123/secret-hook-token
 says "alerts with a Discord webhook" "alerts: on" DEMO_ALERT_URL=$hook
-says "alerts with Apprise's discord:// form" "alerts: on" DEMO_ALERT_URL=discord://123/secret-hook-token
 out=$(run DEMO_ALERT_URL=$hook)
 [[ "$out" == *secret-hook-token* ]] && fail "settings printed the alert URL: $out"
 ok "settings never prints the alert URL"
-refuses "two URLs" "DEMO_ALERT_URL must be one Apprise URL" "DEMO_ALERT_URL=json://a json://b"
-refuses "not a URL" "DEMO_ALERT_URL must be one Apprise URL" DEMO_ALERT_URL=discord
-refuses "a quote in the URL" "DEMO_ALERT_URL must be one Apprise URL" "DEMO_ALERT_URL=json://a'b"
+says "two URLs turn alerts off" "alerts: off" "DEMO_ALERT_URL=json://a json://b"
+says "not a URL turns alerts off" "alerts: off" DEMO_ALERT_URL=discord
+says "a quote in the URL turns alerts off" "alerts: off" "DEMO_ALERT_URL=json://a'b"
+out=$(run DEMO_ALERT_URL=discord)
+[[ "$out" == *"DEMO_ALERT_URL is not one Apprise URL"* ]] || fail "a refused alert URL is not reported: $out"
+ok "a refused alert URL is reported"
 
 # The audit records: a file on the service's data volume, not its log.
 says "the audit records' file" "audit records: /data/audit/audit.jsonl on the inboxcore-demo_service_data volume"

@@ -571,12 +571,6 @@ expect_eq "$(field outcome)" rolled-back "rolled back while the webhook fails"
 rm "$TEST_ALERTS_FAIL"
 ok "an alert that cannot be sent is reported and changes nothing else"
 
-echo "discord://987654/other-token" > "$TEST_ALERT_URL"
-: > "$TEST_ALERTS"
-release demo-v0.18.0 smoke-fails
-run_agent run
-IFS=$'\t' read -r sent_to _ < "$TEST_ALERTS"
-expect_eq "$sent_to" "https://discord.com/api/webhooks/987654/other-token" "Apprise's discord:// form"
 echo "json://alerts.example/hook" > "$TEST_ALERT_URL"
 : > "$TEST_ALERTS"
 release demo-v0.19.0 smoke-fails
@@ -587,7 +581,7 @@ expect_eq "$(alerts)" 0 "alerts to a URL that is not Discord's"
 release demo-v0.20.0 smoke-fails
 run_agent run
 expect_eq "$(alerts)" 0 "alerts without a URL"
-ok "Apprise's discord:// form is sent to Discord; any other URL, or none, sends nothing"
+ok "a URL that is not a Discord webhook, or none, sends nothing"
 
 # --- the Parameter Store step, with a stand-in aws command ---------------------
 mkdir -p "$work/bin"

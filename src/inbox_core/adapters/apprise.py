@@ -17,6 +17,7 @@ never logged, and errors name a URL by its position, never by its value.
 from __future__ import annotations
 
 import importlib
+import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -47,11 +48,18 @@ class AppriseTransport:
             raise ConfigError(["notifications.urls names no URL"])
         self._apprise = module.Apprise()
         self._text = module.NotifyFormat.TEXT
-        problems = [
-            f"notifications.urls[{index}] is not a URL Apprise accepts"
-            for index, url in enumerate(urls)
-            if not self._apprise.add(url)
-        ]
+        # Apprise logs a URL it refuses, secrets and all.
+        apprise_logger = logging.getLogger("apprise")
+        was_disabled = apprise_logger.disabled
+        apprise_logger.disabled = True
+        try:
+            problems = [
+                f"notifications.urls[{index}] is not a URL Apprise accepts"
+                for index, url in enumerate(urls)
+                if not self._apprise.add(url)
+            ]
+        finally:
+            apprise_logger.disabled = was_disabled
         if problems:
             raise ConfigError(problems)
 

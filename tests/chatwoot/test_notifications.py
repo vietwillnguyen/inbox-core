@@ -183,11 +183,19 @@ class TestTheOperatorsAlertUrl:
         assert RECEIVED == []
         stack.parts.store.close()
 
-    def test_a_url_apprise_refuses_stops_the_service_from_starting(self, tmp_path: Path) -> None:
-        from inbox_core.config import ConfigError
-
-        with pytest.raises(ConfigError):
-            build_stack(tmp_path, env={"INBOX_CORE_ALERT_URL": "not a url"})
+    def test_a_url_apprise_refuses_turns_alerts_off_and_the_service_still_starts(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING", logger="inbox_core.chatwoot"):
+            stack = build_stack(
+                tmp_path, mode="draft", env={"INBOX_CORE_ALERT_URL": "no-scheme-secret-token"}
+            )
+        assert "INBOX_CORE_ALERT_URL is not a URL Apprise accepts" in caplog.text
+        assert "secret-token" not in caplog.text
+        stack.visitor_says(10, 200, QUESTION)
+        assert stack.audit.records[-1].notifications == ()
+        assert RECEIVED == []
+        stack.parts.store.close()
 
 
 class TestTheRemindCommand:

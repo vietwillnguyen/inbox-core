@@ -12,10 +12,11 @@ Exit code 0 means every check passed. It prints no message text but its own.
 
 With --other-client (demo.sh passes it when the bundle runs another client's
 configuration, DEMO_CLIENT_DIR) the shop's own question and source ids mean
-nothing, so it asks a general question and checks that the visitor got a reply
-exactly when the service's audit record says one was sent (an answer or the
-holding message, which draft mode sends too); an answer held for a person, as
-in draft mode, reaches nobody yet.
+nothing, so it asks a general question instead. With it, or with --mode draft
+or off (the bundle's DEMO_MODE, which holds answers for a person), it checks
+that the visitor got a reply exactly when the service's audit record says one
+was sent (an answer or the holding message, which draft mode sends too); an
+answer held for a person reaches nobody yet.
 """
 
 from __future__ import annotations
@@ -177,10 +178,13 @@ def audit_sources(project: str, env_file: str, conversation_id: int | None) -> l
     return [source for record in records for source in record.get("sources") or []]
 
 
-def other_client_checks(args: argparse.Namespace) -> list[bool]:
-    """Ask a general question and check the visitor got what the service decided."""
+def decision_checks(args: argparse.Namespace, question: str, source_prefix: str) -> list[bool]:
+    """Ask ``question`` and check the visitor got what the service decided.
+
+    An answer, sent or held, must keep sources starting with ``source_prefix``.
+    """
     visitor = Visitor(args.chat, args.website_token)
-    conversation_id = visitor.ask(OTHER_QUESTION)
+    conversation_id = visitor.ask(question)
     results = [check("a visitor's question is taken", conversation_id is not None)]
     # The audit record is written once the reply, if any, has been delivered.
     deadline = time.monotonic() + args.timeout
@@ -215,7 +219,12 @@ def other_client_checks(args: argparse.Namespace) -> list[bool]:
         )
     )
     if decision in ("answered", "answer_held"):
-        results.append(check("the audit record keeps the answer's sources", bool(sources)))
+        results.append(
+            check(
+                "the audit record keeps the answer's sources",
+                any(source.startswith(source_prefix) for source in sources),
+            )
+        )
     else:
         print("skip the audit record keeps the answer's sources: the question was not answered")
     return results
@@ -236,6 +245,12 @@ def main() -> int:
         action="store_true",
         help="the bundle runs another client's configuration, not the bundled shop's",
     )
+    parser.add_argument(
+        "--mode",
+        choices=("", "off", "draft", "auto"),
+        default="",
+        help="the bundle's delivery mode (DEMO_MODE); empty for the client's own",
+    )
     args = parser.parse_args()
 
     results = []
@@ -250,7 +265,10 @@ def main() -> int:
     admin = fetch("GET", f"{args.chat}/super_admin")[0]
     results.append(check("Chatwoot's super admin is not public", admin == 404))
     if args.other_client:
-        results.extend(other_client_checks(args))
+        results.extend(decision_checks(args, OTHER_QUESTION, ""))
+        return 0 if all(results) else 1
+    if args.mode in ("off", "draft"):
+        results.extend(decision_checks(args, QUESTION, "QCW-"))
         return 0 if all(results) else 1
     conversation_id, reply = ask(args.chat, args.website_token, args.timeout)
     results.append(check("a visitor's question gets an answer", bool(reply)))

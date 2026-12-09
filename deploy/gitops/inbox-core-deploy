@@ -43,7 +43,7 @@
 # the setting is only kept, for it. "default" drops the setting.
 #
 # With DEMO_ALERT_URL among the settings or secrets (a Discord webhook URL,
-# https://discord.com/api/webhooks/... or Apprise's discord://ID/TOKEN), every
+# https://discord.com/api/webhooks/<id>/<token>), every
 # failed, rolled-back or reverted deploy is announced there, once while it
 # repeats, and so is the next deploy that works. The URL is read from the last
 # settings file written and is never logged.
@@ -178,17 +178,6 @@ discord_webhook() {
     https://discord.com/api/webhooks/*|https://discordapp.com/api/webhooks/*|\
     https://ptb.discord.com/api/webhooks/*|https://canary.discord.com/api/webhooks/*)
       printf '%s' "$url" ;;
-    discord://*)
-      # Apprise's form: discord://[name@]ID/TOKEN[/...][?...]
-      local rest=${url#discord://} id token
-      rest=${rest%%\?*}
-      rest=${rest#*@}
-      IFS=/ read -r id token _ <<<"$rest"
-      if [[ "$id" =~ ^[0-9]+$ ]] && [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]]; then
-        printf 'https://discord.com/api/webhooks/%s/%s' "$id" "$token"
-      else
-        log "DEMO_ALERT_URL is a discord:// URL without a webhook id and token; no alert is sent" >&2
-      fi ;;
     *) log "DEMO_ALERT_URL is not a Discord webhook; the deploy agent sends its alerts to Discord only" >&2 ;;
   esac
 }

@@ -141,7 +141,8 @@ load_settings() {
   # One plain URL: it is written into the service's settings file as it is.
   local plain_url='^[a-z][a-z0-9+.-]*://[^[:space:]"'"'"'$]+$'
   if [ -n "$DEMO_ALERT_URL" ] && ! [[ "$DEMO_ALERT_URL" =~ $plain_url ]]; then
-    die "DEMO_ALERT_URL must be one Apprise URL, such as https://discord.com/api/webhooks/<id>/<token>"
+    echo "demo.sh: DEMO_ALERT_URL is not one Apprise URL, such as https://discord.com/api/webhooks/<id>/<token>; alerts are off" >&2
+    DEMO_ALERT_URL=
   fi
   case "$DEMO_MODEL" in
     stand-in) ;;
@@ -790,8 +791,10 @@ case "${1:-help}" in
     # The client the bundle was brought up with, whatever this command was given.
     smoke_client=()
     if grep -qE '^DEMO_CLIENT_TOML_PATH=.' .local/bundle.env; then smoke_client=(--other-client); fi
+    # And the delivery mode the service runs with: draft and off hold answers.
+    smoke_mode=$(sed -n 's/^INBOX_CORE_MODE=//p' .local/service.env 2>/dev/null | tail -n 1 || true)
     python3 smoke.py --page "$PAGE_ORIGIN" --chat "$CHAT_ORIGIN" --bot "$BOT_ORIGIN" \
-      --website-token "$CHATWOOT_WEBSITE_TOKEN" \
+      --website-token "$CHATWOOT_WEBSITE_TOKEN" --mode "$smoke_mode" \
       --compose-project "$PROJECT" --compose-env-file .local/bundle.env "${smoke_client[@]}"
     ;;
   status) "${COMPOSE[@]}" ps ;;

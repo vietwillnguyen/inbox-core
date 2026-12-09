@@ -279,8 +279,10 @@ aws ssm put-parameter --region ap-southeast-2 --name /inbox-core/demo/alert-url 
 unset value
 ```
 
-It needs no `terraform apply`: the instance may already read the parameter, and the agent reads it at every deploy, so run `sudo inbox-core-deploy redeploy` to start using it now.
+On an instance made from a tag that has `set-mode` ([older instances](#an-instance-made-before-set-mode)), it needs no `terraform apply`: the instance already reads the parameter, and the agent reads it at every deploy, so run `sudo inbox-core-deploy redeploy` to start using it now.
 Until it exists, deploys go ahead without alerts.
+The deploy agent posts only to a `https://discord.com/api/webhooks/...` URL (or its `discordapp.com`, `ptb.` and `canary.` hosts).
+A value that is not one URL, or that Apprise refuses, turns alerts off with a warning in the log; the service and the deploy go ahead.
 [Alerts and uptime](#alerts-and-uptime) says what is sent.
 
 The uptime check runs from GitHub, not AWS, and needs a repository variable and secret: in the repository's Settings, Secrets and variables, Actions, add the variable `UPTIME_URLS` with the three addresses and the secret `UPTIME_DISCORD_WEBHOOK_URL` with a Discord webhook URL (the same one, or another channel's):
@@ -435,6 +437,21 @@ The settings live on the instance only: replacing the instance (any `terraform a
 
 The Messenger live test asks for `auto` for an hour ([messenger.md](messenger.md)): `set-mode auto`, then `set-mode draft` (or `default`) afterwards.
 
+### An instance made before set-mode
+
+The agent, its secrets fetcher and the parameter names are written to the instance at first boot only, and later tags never refresh them.
+So an instance made from a tag without `set-mode` has no `set-mode` or `set-client`, sends no deploy alerts, cannot read `/inbox-core/demo/alert-url`, and keeps its audit records in the service's container log only.
+On such an instance `grep -q set-mode /usr/local/sbin/inbox-core-deploy` fails.
+
+It takes one replacement to move on, after which every change above is in place:
+
+1. Export what you want to keep, in a shell on the old instance: the audit records, which are in its container log (`sudo docker logs $(sudo docker ps -q --filter label=com.docker.compose.service=inbox-core) > /tmp/old-service.log 2>&1`, then copy the file off), and anything else from its conversations.
+2. Set `initial_tag` in `terraform.tfvars` to a release tag that has the change (`git show <tag>:deploy/gitops/inbox-core-deploy | grep -q set-mode` succeeds).
+3. `terraform plan`, which says `must be replaced` for the instance (the user data now names the optional parameters); then `terraform apply`.
+4. Read the new dashboard password from the new instance's `people.env` ([Watch the first boot](#3-watch-the-first-boot)).
+
+The conversations, the generated secrets and the dashboard password of the old instance are lost, once.
+
 ### Settings and secrets
 
 - A new model key: put it into Parameter Store as above, then `sudo inbox-core-deploy redeploy` on the instance (the secrets are read again before every deploy).
@@ -522,6 +539,7 @@ With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-
 The service's alerts carry fixed phrases, category and tier names and the link; never what a visitor wrote, their name or their address.
 The agent's carry the outcome, the tag, the client's commit and the mode.
 An alert that cannot be sent is logged and changes nothing else; the webhook URL is never logged.
+A URL that cannot be used at all turns alerts off with a warning, never the service or a deploy ([step 8](#8-alerts-to-discord-optional-any-time)).
 Chatwoot's own notifications (the bell, browser push) still work beside them, and Chatwoot itself sends no email: the bundle sets up no mail server.
 
 The uptime check (`.github/workflows/uptime.yml`, `deploy/uptime/check.sh`) asks the three addresses in `UPTIME_URLS` every ten minutes from GitHub's runners, so it sees what a visitor sees, Cloudflare and the tunnel included; an address is up when it answers 2xx or 3xx within 20 seconds, after two retries.

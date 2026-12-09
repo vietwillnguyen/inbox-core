@@ -200,6 +200,7 @@ If the dashboard refuses the sign-in, see [When the dashboard refuses your sign-
 
 It checks that the page, Chatwoot and the draft tab are served, that inbox-core's internals and Chatwoot's super-admin pages are not, and asks one question as a new visitor and waits for the grounded answer.
 It then checks that the answer names no knowledge source to the visitor, and that the service's audit record, read from its file on the service's data volume, keeps the answer's sources.
+With `DEMO_MODE` set to `draft` or `off`, where the answer waits for a person, it checks instead that the visitor got a reply exactly when the audit record says one was sent, and that a held answer keeps its sources.
 On a bundle whose `up` never reached seeding Chatwoot, it stops at once and says to run `up` first.
 Then open `https://DEMO_DOMAIN` in a browser and try the questions the page suggests.
 
@@ -256,7 +257,7 @@ With it set, the service sends there, from fixed phrases and with a link to the 
 - once a day, that the model stopped answering: `the daily model budget is used up` when the gateway refuses because of [the spend cap](#the-spend-cap), or `the model cannot be reached` for any other failure, such as OpenRouter running out of credit; until then every visitor gets the holding message.
 
 A notification that cannot be sent is recorded in the audit record and changes nothing else.
-An address Apprise cannot read stops the service from starting, so `up` and the smoke test fail rather than run without alerts.
+Alerts are best effort: a value that is not one URL, or that Apprise cannot read, turns them off with a warning in `up`'s output or the service's log, and the demo runs without them.
 On AWS the deploy agent sends its own alerts (a failed, rolled-back or reverted deploy) to the same webhook ([aws.md](aws.md#alerts-and-uptime)).
 
 ### Rate limits

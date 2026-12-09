@@ -22,7 +22,9 @@ Classifiers by ``INBOX_CORE_CLASSIFIER``:
 ``INBOX_CORE_ALERT_URL``, an Apprise URL such as a Discord webhook, is the
 operator's: hand-offs and held drafts are notified there as well as to the
 client's own ``[notifications]``, and so is a model that stops answering, at
-most once a day (:mod:`inbox_core.alerts`).
+most once a day (:mod:`inbox_core.alerts`). Alerts are best effort: a URL
+Apprise refuses is logged and alerts are off (:func:`operator_alert_env`); the
+service still starts.
 """
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ from inbox_core.chatwoot.api import ChatwootApi
 from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
 from inbox_core.chatwoot.sink import ChatwootHandOff, ChatwootReplySink
-from inbox_core.config import ClientConfig, load_config
+from inbox_core.config import ClientConfig, ConfigError, load_config
 from inbox_core.crypto import parse_keys
 from inbox_core.delivery import Delivery, DeliveryMode, InMemorySendCaps, parse_mode
 from inbox_core.handlers import (
@@ -67,6 +69,7 @@ __all__ = [
     "chatwoot_link",
     "chatwoot_notifications",
     "default_handlers",
+    "operator_alert_env",
     "operator_alerts",
 ]
 
@@ -109,6 +112,26 @@ def chatwoot_notifications(
     config = with_operator_alerts(config, env)
     link = None if config.notifications.link else chatwoot_link(settings)
     return build_notifications(config, env=env, link=link)
+
+
+def operator_alert_env(env: Mapping[str, str]) -> Mapping[str, str]:
+    """``env``, without ``INBOX_CORE_ALERT_URL`` if Apprise refuses it, with a warning.
+
+    Operator alerts are best effort: a mistyped URL turns them off, never the service.
+    """
+    url = env.get(ALERT_URL_SETTING, "").strip()
+    if not url:
+        return env
+    from inbox_core.adapters.apprise import AppriseTransport
+
+    try:
+        AppriseTransport([url])
+    except ConfigError:
+        logger.warning(
+            "%s is not a URL Apprise accepts: operator alerts are off", ALERT_URL_SETTING
+        )
+        return {key: value for key, value in env.items() if key != ALERT_URL_SETTING}
+    return env
 
 
 def operator_alerts(
@@ -193,7 +216,7 @@ def build_service(
     clock: Callable[[], float] | None = None,
 ) -> ServiceParts:
     """Every part of the service, from settings and the ``INBOX_CORE_*`` environment."""
-    source = os.environ if env is None else env
+    source = operator_alert_env(os.environ if env is None else env)
     cipher = parse_keys(settings.encryption_keys, setting="INBOX_CORE_ENCRYPTION_KEYS")
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     create_schema(engine)

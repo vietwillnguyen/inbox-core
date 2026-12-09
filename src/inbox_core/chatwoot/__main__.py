@@ -89,17 +89,18 @@ def _remind(settings: ChatwootSettings, parser: argparse.ArgumentParser) -> int:
     from sqlalchemy import create_engine
 
     from inbox_core.alerts import with_operator_alerts
-    from inbox_core.chatwoot.app import chatwoot_notifications
+    from inbox_core.chatwoot.app import chatwoot_notifications, operator_alert_env
     from inbox_core.config import load_config
     from inbox_core.examples.demo import EXAMPLE_DIR
     from inbox_core.notify import run_reminders
     from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
 
-    config_path = os.environ.get("INBOX_CORE_CONFIG", "").strip()
+    env = operator_alert_env(os.environ)
+    config_path = env.get("INBOX_CORE_CONFIG", "").strip()
     config = with_operator_alerts(
-        load_config(Path(config_path or EXAMPLE_DIR / "client.toml")), os.environ
+        load_config(Path(config_path or EXAMPLE_DIR / "client.toml")), env
     )
-    notifications = chatwoot_notifications(settings, config, os.environ)
+    notifications = chatwoot_notifications(settings, config, env)
     if notifications is None or not config.notifications.notifies("reminder"):
         parser.error("the configuration's [notifications] has no 'reminder' event")
     engine = create_engine(settings.database_url)
