@@ -194,7 +194,6 @@ def test_without_a_page_toml_the_page_keeps_the_default_look(client: Path) -> No
     assert "<h1>Rosa&#x27;s &lt;Club&gt; &amp; Co</h1>" in page
     for part in ("top-bar", "eyebrow", "data-open-chat>", "<footer", "--heading-font", "<link"):
         assert part not in page
-    assert client_info.main(["look", str(client / "client.toml")]) == 0
 
 
 def test_a_page_toml_gives_the_page_the_clients_colours_fonts_and_links(themed: Path) -> None:
@@ -223,13 +222,6 @@ def test_the_chat_bubble_takes_the_brand_colour(themed: Path) -> None:
     config = themed / "client.toml"
     values = client_info.seed_values(client_info.load(config), client_info.load_look(config))
     assert values["WIDGET_COLOR"] == "#4f6a3d"
-
-
-def test_look_names_the_page_toml_it_reads(
-    themed: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert client_info.main(["look", str(themed / "client.toml")]) == 0
-    assert capsys.readouterr().out.strip() == str(themed / "page.toml")
 
 
 def test_a_look_without_fonts_or_links_uses_the_systems_fonts(client: Path) -> None:

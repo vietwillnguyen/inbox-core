@@ -720,9 +720,6 @@ case "${1:-help}" in
     if [ "$DEMO_MODEL" = openrouter ]; then echo "openrouter:      ${DEMO_OPENROUTER_MODEL}"; fi
     echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
     echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
-    look="the bundled shop's"
-    [ -z "$CLIENT_TOML" ] || look=$(python3 client_info.py look "$CLIENT_TOML")
-    echo "page look:       ${look}"
     echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
     echo "litellm ui:      ${LLM_ORIGIN:-off}${LLM_ORIGIN:+/ui}"
     ;;

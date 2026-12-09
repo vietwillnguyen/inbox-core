@@ -3,12 +3,10 @@
     python3 client_info.py check CLIENT_TOML KNOWLEDGE_MD
     python3 client_info.py seed-env CLIENT_TOML
     python3 client_info.py page CLIENT_TOML TEMPLATE CHAT_ORIGIN WEBSITE_TOKEN
-    python3 client_info.py look CLIENT_TOML
 
 ``check`` exits 1 with a reason when the configuration cannot run in the bundle.
 ``seed-env`` prints shell assignments (quoted for ``eval``) of the names Chatwoot
-is seeded with. ``page`` prints the visitor's page for that client. ``look``
-prints which look the page takes: the client's page.toml, or the default.
+is seeded with. ``page`` prints the visitor's page for that client.
 
 A page.toml beside client.toml, when there is one, gives the visitor's page the
 client's own look: colours, fonts, a line above the heading and a link to the
@@ -362,9 +360,6 @@ def main(argv: list[str]) -> int:
                 text = Path(template).read_text(encoding="utf-8")
                 look = load_look(Path(config))
                 print(page(load(Path(config)), text, chat_origin, website_token, look), end="")
-            case ["look", config]:
-                path = Path(config).parent / PAGE_FILE
-                print(path if load_look(Path(config)) is not None else "the default")
             case _:
                 print(__doc__, file=sys.stderr)
                 return 2

@@ -501,7 +501,7 @@ The settings in `deploy/demo/.local/` belong to this copy of the repository, wha
 
 A `page.toml` beside `client.toml` gives the visitor's page the client's own look: its colours and fonts, a line above the heading, a heading of its own in place of the name, and a link to its website.
 Without one the page keeps the demo's own look.
-The service never reads it (its configuration refuses keys it does not know), so it is a file of its own; `up` checks it with the configuration and stops with the reason if it is not usable, and `demo.sh settings` prints which look the page takes.
+The service never reads it (its configuration refuses keys it does not know), so it is a file of its own; `up` checks it with the configuration and stops with the reason if it is not usable.
 The AWS demo reads it from the same directory of the client's repository (`demo_client.directory`).
 
 ```toml
