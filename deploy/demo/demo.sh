@@ -599,7 +599,7 @@ signin() {
     differs) admin_password_differs ;;
     missing)
       echo "  Password         no user has the email ${CHATWOOT_ADMIN_EMAIL}" >&2
-      die "the email in people.env is not the one the database was seeded with; sign in with that one, or delete this project's data with: $(rerun) destroy" ;;
+      die "the email in people.env is not the one the database was seeded with; sign in with that one, or make its administrator from people.env, keeping every conversation and setting: $(rerun) seed" ;;
     *) die "unexpected answer from Chatwoot: ${out}" ;;
   esac
   if grep -qx 'LOCKED=true' <<<"$out"; then

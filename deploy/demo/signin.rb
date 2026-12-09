@@ -7,7 +7,8 @@
 #   ADMIN=differs   the administrator exists with another password (changed in
 #                   Profile settings, or people.env was made after the database)
 #   ADMIN=synced    as differs, and SYNC=true set it to the one given
-#   ADMIN=missing   no user has that email (DEMO_ADMIN_EMAIL changed since the seed)
+#   ADMIN=missing   no user has that email (DEMO_ADMIN_EMAIL changed since the seed);
+#                   the seed makes it again
 #   LOCKED=true|false  whether Chatwoot's sign-in throttle refuses sign-ins now
 #   ATTEMPTS=N      the most sign-ins it has counted in a window still open
 #
@@ -37,7 +38,10 @@ state =
   end
 puts "ADMIN=#{state}"
 
-limits = { 'login/ip' => 5, 'login/email' => 10 }
+limits = { 'login/ip' => 5, 'login/email' => 10 }.to_h do |name, fallback|
+  limit = Rack::Attack.throttles[name]&.limit
+  [name, limit.is_a?(Integer) ? limit : fallback]
+end
 pattern = "#{Rack::Attack.cache.prefix}:*:login/*"
 counts = $velma.with do |redis|
   redis.scan_each(match: pattern).filter_map do |key|
@@ -45,7 +49,7 @@ counts = $velma.with do |redis|
     [key, name, redis.get(key).to_i] if name
   end
 end
-locked = counts.any? { |_, name, count| count >= limits[name] }
+locked = counts.any? { |_, name, count| count > limits[name] }
 puts "LOCKED=#{locked}"
 puts "ATTEMPTS=#{counts.map(&:last).max || 0}"
 $velma.with { |redis| counts.each { |key, _, _| redis.del(key) } }

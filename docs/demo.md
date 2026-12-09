@@ -326,6 +326,7 @@ The seed also makes the administrator only once: a password changed under Profil
 It never prints the password.
 When the password differs, it says so and exits with status 1; `up` and `seed` say so too.
 `signin sync` then sets the administrator's password to the file's, keeping every conversation, setting and access token; it signs out the dashboard's open sessions.
+When no user has the email in `people.env` (its `DEMO_ADMIN_EMAIL` changed after the seed), `signin` says so and points to `seed`, which makes that administrator with the file's email and password and keeps every conversation and setting.
 Type or paste the password from the file rather than letting the browser fill it in.
 Pass the same `DEMO_PROJECT` and ports as the stack's other commands, as `urls` prints them.
 
