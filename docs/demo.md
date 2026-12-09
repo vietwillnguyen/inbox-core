@@ -138,7 +138,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 Allow inbound TCP 80 and 443 from anywhere: in the hosting provider's firewall or security group, and in a firewall on the server itself if it has one.
 
-Install Docker Engine with the compose plugin, git and Python 3 (Docker's own apt repository has arm64 packages), and add your user to the `docker` group.
+Install Docker Engine with the compose plugin, git and Python 3.11 or later (Docker's own apt repository has arm64 packages), and add your user to the `docker` group.
 If Redis exits with a warning about `ARM64-COW-BUG`, the kernel is too old for it to save safely: update the kernel rather than silencing the warning (Ubuntu 24.04's is fine).
 
 ### 2. DNS
@@ -413,7 +413,7 @@ Revoke the model's key if it was made for the demo.
 ## Running it locally
 
 With no `deploy/demo/.env`, the same command runs the bundle on `127.0.0.1:3930` over plain HTTP, with the stand-in model, no key and no network beyond pulling images.
-It needs Docker with the compose plugin, and Python 3 for the generated secrets.
+It needs Docker with the compose plugin, and Python 3.11 or later for the generated secrets and the visitor's page.
 
 ```sh
 ./deploy/demo/demo.sh up
