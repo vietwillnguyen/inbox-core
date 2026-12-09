@@ -158,6 +158,25 @@ class TestCommand:
         assert report["core"]["messages_erased"] == 0
         assert fake.conversations == {}
 
+    def test_retention_keeps_the_audit_records_on_the_data_volume(
+        self,
+        fake: FakeChatwoot,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        # The demo bundle's reset job runs with the service's settings, so it
+        # is given the audit file's path; it deletes conversations, never that.
+        audit = tmp_path / "audit" / "audit.jsonl"
+        audit.parent.mkdir()
+        old = '{"at": "2020-01-01T00:00:00", "decision": "answered", "thread_key": "1"}\n'
+        audit.write_text(old)
+        monkeypatch.setenv("INBOX_CORE_AUDIT_PATH", str(audit))
+        fake.conversation(1)
+        assert command.main(["retention", "--days", "1"]) == 0
+        assert json.loads(capsys.readouterr().out)["chatwoot"]["conversations_deleted"] == 1
+        assert audit.read_text() == old
+
     def test_retention_needs_an_admin_token_and_positive_days(
         self, fake: FakeChatwoot, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -1,0 +1,135 @@
+"""Operator alerts: telling whoever runs the service that it cannot do its job.
+
+A client's ``[notifications]`` (:mod:`inbox_core.notify`) tell its staff about
+conversations. An operator, the person who deploys the service, needs to hear
+about the service itself, from one place for every client it runs:
+``INBOX_CORE_ALERT_URL``, an Apprise URL such as a Discord webhook, read from
+the environment and never written in a client's configuration.
+
+With it set:
+
+- Hand-offs and held drafts are notified there too
+  (:func:`with_operator_alerts` adds it to the client's notification URLs,
+  keeping the client's own events, quiet hours and link; a client without
+  ``[notifications]`` gets ``hand_off`` and ``draft_held``).
+- The pipeline calls :meth:`OperatorAlerts.model_unavailable` when the
+  classifier cannot be reached. The model gateway's refusal once the daily
+  budget is spent (LiteLLM's "No deployments available - crossed budget") is
+  ``model_budget``; any other failure is ``model_unavailable``. Either way
+  every message then goes to a person with the holding message, which is what
+  the alert says.
+
+An alert is sent at most once a UTC day for each kind: the day's key is
+claimed in the store (:meth:`inbox_core.store.ConversationStore.claim_reminder`)
+before sending, so a restart or a second worker does not repeat it, and a
+failed send gives the claim back for the next message to try. It is built from
+fixed phrases and the organisation's name only: no text from the provider's
+error, which can echo the prompt or a key, and nothing about any message.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Literal
+
+from inbox_core.config import ClientConfig, NotificationPolicy
+from inbox_core.notify import NotificationTransport
+
+__all__ = [
+    "ALERT_URL_SETTING",
+    "AlertKind",
+    "AlertOutcome",
+    "OperatorAlerts",
+    "model_failure_kind",
+    "with_operator_alerts",
+]
+
+ALERT_URL_SETTING = "INBOX_CORE_ALERT_URL"
+"""The environment variable holding the operator's Apprise URL."""
+
+AlertKind = Literal["model_budget", "model_unavailable"]
+"""What an operator alert is about."""
+
+AlertOutcome = Literal["sent", "already"]
+"""What :meth:`OperatorAlerts.model_unavailable` did: sent it, or it was sent today."""
+
+_HEADLINES: dict[AlertKind, str] = {
+    "model_budget": "the daily model budget is used up",
+    "model_unavailable": "the model cannot be reached",
+}
+
+_EFFECTS: dict[AlertKind, str] = {
+    "model_budget": (
+        "Every message gets the holding message and goes to a person "
+        "until the budget's 24-hour window renews."
+    ),
+    "model_unavailable": (
+        "Every message gets the holding message and goes to a person until the model answers again."
+    ),
+}
+
+
+def model_failure_kind(error: BaseException) -> AlertKind:
+    """``model_budget`` for the gateway's spent-budget refusal, else ``model_unavailable``."""
+    return "model_budget" if "budget" in str(error).lower() else "model_unavailable"
+
+
+def with_operator_alerts(config: ClientConfig, env: Mapping[str, str]) -> ClientConfig:
+    """``config`` with the operator's alert URL among its notification URLs, if one is set.
+
+    The URL itself stays in the environment: the policy holds the
+    ``${INBOX_CORE_ALERT_URL}`` placeholder, which the notifier fills in.
+    """
+    if not env.get(ALERT_URL_SETTING, "").strip():
+        return config
+    placeholder = f"${{{ALERT_URL_SETTING}}}"
+    policy = config.notifications
+    if placeholder in policy.urls:
+        return config
+    if policy.enabled:
+        policy = dataclasses.replace(policy, urls=(*policy.urls, placeholder))
+    else:
+        policy = NotificationPolicy(urls=(placeholder,))
+    return dataclasses.replace(config, notifications=policy)
+
+
+class OperatorAlerts:
+    """Sends operator alerts, each kind at most once a UTC day.
+
+    ``claim`` takes a key and returns False if it was already taken;
+    ``release`` gives it back. A store's ``claim_reminder`` and
+    ``release_reminder`` make the once-a-day hold across restarts.
+    """
+
+    def __init__(
+        self,
+        transport: NotificationTransport,
+        *,
+        organisation: str,
+        claim: Callable[[str], bool],
+        release: Callable[[str], None],
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._transport = transport
+        self._organisation = organisation
+        self._claim = claim
+        self._release = release
+        self._clock = clock
+
+    def model_unavailable(self, error: BaseException) -> AlertOutcome:
+        """Alert that the model failed, unless this kind was alerted today. Raises on failure."""
+        kind = model_failure_kind(error)
+        day = self._clock().astimezone(UTC).date().isoformat()
+        key = f"alert:{kind}:{day}"
+        if not self._claim(key):
+            return "already"
+        title = f"{self._organisation}: {_HEADLINES[kind]}"
+        body = f"Alert: {kind}\n{_EFFECTS[kind]}"
+        try:
+            self._transport.notify_staff(title, body)
+        except BaseException:
+            self._release(key)
+            raise
+        return "sent"

@@ -17,7 +17,11 @@
 # only, DEMO_LITELLM_UI=on adds the LiteLLM gateway's dashboard at
 # llm.demo.localhost, with metadata about every model call and never its text;
 # it is refused with TLS, the tunnel or any address beyond loopback, so it never
-# runs on a server. See docs/demo.md.
+# runs on a server. DEMO_MODE (off, draft or auto) replaces the client's
+# delivery mode, and DEMO_ALERT_URL (an Apprise URL such as a Discord webhook)
+# is told of hand-offs, held drafts and a model that stops answering. The
+# service keeps its audit records in a file on its data volume, which outlives
+# every redeploy and restart. See docs/demo.md.
 #
 #   up              write secrets if missing, start everything, seed, wait
 #                   (first waits while DEMO_MAX_STACKS other demo stacks run, default 2)
@@ -34,6 +38,7 @@
 #   smoke           check every public route, one answered question and its audit record
 #   status          what is running
 #   metrics         inbox-core's counters by reason (numbers only)
+#   audit           the audit records, one JSON object a line (no message text)
 #   memory          each container's memory use now, and the total
 #   reset [DAYS]    delete conversations older than DAYS (default 1) right now
 #                   (DAYS is required when DEMO_RESET_DAYS is off)
@@ -129,6 +134,15 @@ load_settings() {
         RETENTION_NOTICE="Conversations are deleted within ${DEMO_RESET_DAYS} days"
       fi ;;
   esac
+  # Empty: the client's own [delivery] mode.
+  DEMO_MODE=${DEMO_MODE:-}
+  case "$DEMO_MODE" in ''|off|draft|auto) ;; *) die "DEMO_MODE must be off, draft or auto (or empty for the client's own)" ;; esac
+  DEMO_ALERT_URL=${DEMO_ALERT_URL:-}
+  # One plain URL: it is written into the service's settings file as it is.
+  local plain_url='^[a-z][a-z0-9+.-]*://[^[:space:]"'"'"'$]+$'
+  if [ -n "$DEMO_ALERT_URL" ] && ! [[ "$DEMO_ALERT_URL" =~ $plain_url ]]; then
+    die "DEMO_ALERT_URL must be one Apprise URL, such as https://discord.com/api/webhooks/<id>/<token>"
+  fi
   case "$DEMO_MODEL" in
     stand-in) ;;
     gemini) [ -n "${GEMINI_API_KEY:-}" ] || die "DEMO_MODEL=gemini needs GEMINI_API_KEY, in ${ENV_FILE} or in this command's environment" ;;
@@ -358,6 +372,9 @@ INBOX_CORE_MODEL_API_BASE=http://litellm:4000
 INBOX_CORE_MODEL_API_KEY=${LITELLM_MASTER_KEY}
 INBOX_CORE_CONFIG=/config/client.toml
 INBOX_CORE_KNOWLEDGE=/config/knowledge.md
+INBOX_CORE_MODE=${DEMO_MODE}
+INBOX_CORE_ALERT_URL=${DEMO_ALERT_URL}
+INBOX_CORE_AUDIT_PATH=${AUDIT_PATH}
 LITELLM_LOCAL_MODEL_COST_MAP=True
 ENV
   cat > .local/reset.env <<ENV
@@ -423,6 +440,9 @@ gateway_up() {
 }
 
 SHOP_NAME="Quillmoor Cycle Works"
+# On the service's data volume (service_data), so the records outlive every
+# up, redeploy and restart. The reset job deletes conversations, never this.
+AUDIT_PATH=/data/audit/audit.jsonl
 
 # The names Chatwoot shows for the client: the other client's, from its
 # configuration, or the bundled shop's.
@@ -675,11 +695,11 @@ print_urls() {
   if [ -n "$CLIENT_TOML" ]; then echo "  Client             ${CLIENT_TOML}"; fi
   echo "From $(cd ../.. && pwd):"
   echo "  Counters           ${run} metrics"
-  echo "  Audit records      ${run} logs | grep ' inbox_core.audit '"
+  echo "  Audit records      ${run} audit"
   # The trace viewer, in a checkout that has it.
   if [ -f ../../src/inbox_core/evals/trace.py ]; then
-    echo "  Live trace page    ${run} logs | grep ' inbox_core.audit ' > audit.log"
-    echo "                     uv run python -m inbox_core.evals view audit.log --knowledge $(printf '%q' "$knowledge") --out live.html"
+    echo "  Live trace page    ${run} audit > audit.jsonl"
+    echo "                     uv run python -m inbox_core.evals view audit.jsonl --knowledge $(printf '%q' "$knowledge") --out live.html"
     echo "  Eval trace page    uv run python -m inbox_core.evals view triage.jsonl grounded.jsonl --out traces.html (files from evals --records)"
   fi
   echo "  Smoke test         ${run} smoke"
@@ -692,7 +712,7 @@ load_settings
 if [ "${1:-help}" = reset ] && [ "$DEMO_RESET_DAYS" = off ] && [ -z "${2:-}" ]; then
   die "DEMO_RESET_DAYS is off, so conversations are kept: name DAYS to delete those untouched for that long"
 fi
-case "${1:-help}" in status|metrics|memory|reset|logs|down|destroy) complete_local ;; esac
+case "${1:-help}" in status|metrics|audit|memory|reset|logs|down|destroy) complete_local ;; esac
 
 case "${1:-help}" in
   up)
@@ -757,6 +777,12 @@ case "${1:-help}" in
     echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
     echo "retention:       ${RETENTION_NOTICE}"
     echo "litellm ui:      ${LLM_ORIGIN:-off}${LLM_ORIGIN:+/ui}"
+    mode_shown=${DEMO_MODE:-"the client's own"}
+    echo "delivery mode:   ${mode_shown}"
+    alerts=off
+    [ -n "$DEMO_ALERT_URL" ] && alerts=on
+    echo "alerts:          ${alerts}"
+    echo "audit records:   ${AUDIT_PATH} on the ${PROJECT}_service_data volume"
     ;;
   smoke)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
@@ -771,6 +797,12 @@ case "${1:-help}" in
   status) "${COMPOSE[@]}" ps ;;
   metrics)
     inside inbox-core "/app/.venv/bin/python -c \"import sys, urllib.request; sys.stdout.write(urllib.request.urlopen('http://127.0.0.1:8000/metrics', timeout=5).read().decode() + chr(10))\""
+    ;;
+  audit)
+    # shellcheck disable=SC2016 # expanded by the container's shell
+    "${COMPOSE[@]}" exec -T -e AUDIT_PATH="$AUDIT_PATH" inbox-core \
+      sh -c 'if [ -f "$AUDIT_PATH" ]; then cat "$AUDIT_PATH"; fi' \
+      || die "could not read the audit records: is the ${PROJECT} project up?"
     ;;
   memory)
     mapfile -t containers < <("${COMPOSE[@]}" ps -q)
@@ -801,5 +833,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,42p' "$(basename "$0")" ;;
+  *) sed -n '2,47p' "$(basename "$0")" ;;
 esac

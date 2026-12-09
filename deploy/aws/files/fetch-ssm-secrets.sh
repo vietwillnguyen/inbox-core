@@ -9,9 +9,12 @@
 #
 #   AWS_REGION=ap-southeast-2
 #   SECRET_PARAMETERS="OPENROUTER_API_KEY=/inbox-core/demo/openrouter-api-key DEMO_TUNNEL_TOKEN=/inbox-core/demo/cloudflare-tunnel-token"
+#   OPTIONAL_PARAMETERS="DEMO_ALERT_URL=/inbox-core/demo/alert-url"
 #
-# It fails, printing nothing, if any parameter is missing or empty, so a deploy
-# never starts with half its secrets.
+# It fails, printing nothing, if any of SECRET_PARAMETERS is missing or empty,
+# so a deploy never starts with half its secrets. One of OPTIONAL_PARAMETERS
+# that is missing, empty or still REPLACE_ME is left out instead, with a note
+# on stderr: the deploy goes ahead without it.
 set -euo pipefail
 
 CONF=${INBOX_CORE_SSM_SECRETS_CONF:-/etc/inbox-core/ssm-secrets.conf}
@@ -21,9 +24,11 @@ CONF=${INBOX_CORE_SSM_SECRETS_CONF:-/etc/inbox-core/ssm-secrets.conf}
 : "${AWS_REGION:?set AWS_REGION in $CONF}"
 : "${SECRET_PARAMETERS:?set SECRET_PARAMETERS in $CONF}"
 
+OPTIONAL_PARAMETERS=${OPTIONAL_PARAMETERS:-}
 read -r -a pairs <<< "$SECRET_PARAMETERS"
+read -r -a optional <<< "$OPTIONAL_PARAMETERS"
 names=()
-for pair in "${pairs[@]}"; do names+=("${pair#*=}"); done
+for pair in "${pairs[@]}" "${optional[@]}"; do names+=("${pair#*=}"); done
 
 # The values travel on a pipe, never on a command line other processes can read.
 aws ssm get-parameters --region "$AWS_REGION" --with-decryption \
@@ -31,20 +36,28 @@ aws ssm get-parameters --region "$AWS_REGION" --with-decryption \
 import json, re, shlex, sys
 
 response = json.load(sys.stdin)
-pairs = [pair.split("=", 1) for pair in sys.argv[1:]]
-invalid = response.get("InvalidParameters") or []
+# Required pairs, then "--optional", then optional ones.
+args = sys.argv[1:]
+cut = args.index("--optional")
+required = [pair.split("=", 1) for pair in args[:cut]]
+optional = [pair.split("=", 1) for pair in args[cut + 1 :]]
+optional_names = {name for _, name in optional}
+invalid = [name for name in response.get("InvalidParameters") or [] if name not in optional_names]
 if invalid:
     sys.exit("fetch-ssm-secrets: missing parameters: " + " ".join(invalid))
 values = {p["Name"]: p["Value"] for p in response.get("Parameters", [])}
 lines = []
-for key, name in pairs:
+for (key, name), needed in [(pair, True) for pair in required] + [(pair, False) for pair in optional]:
     if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", key):
         sys.exit(f"fetch-ssm-secrets: {key!r} is not a variable name")
     value = values.get(name, "")
     if not value.strip() or value.startswith("REPLACE_ME"):
-        sys.exit(f"fetch-ssm-secrets: {name} is empty or still a placeholder")
+        if needed:
+            sys.exit(f"fetch-ssm-secrets: {name} is empty or still a placeholder")
+        print(f"fetch-ssm-secrets: {name} is not set; going on without {key}", file=sys.stderr)
+        continue
     if "\n" in value:
         sys.exit(f"fetch-ssm-secrets: {name} holds more than one line")
     lines.append(f"{key}={shlex.quote(value)}")
 print("\n".join(lines))
-' "${pairs[@]}"
+' "${pairs[@]}" --optional "${optional[@]}"

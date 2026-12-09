@@ -166,6 +166,7 @@ Only a real message settles it, which is step 6.
 You need a Facebook account with **no role on the app** (not an admin, developer or tester) and **no role on the Page**: a friend's, or a family member's.
 
 Before the test, set the deployment's delivery mode to `auto` if it is in `draft`, so answers go out at once; put it back afterwards if you want drafts.
+On the AWS demo that is `sudo inbox-core-deploy set-mode auto` on the instance, and `set-mode draft` afterwards, each a redeploy on the same instance ([aws.md](aws.md#switch-draft-and-auto-or-update-the-knowledge-in-place)).
 
 One Messenger thread is one Chatwoot conversation until someone resolves it; the next message after that starts a new one.
 From that account, in Messenger:

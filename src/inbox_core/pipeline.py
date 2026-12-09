@@ -57,6 +57,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
+from inbox_core.alerts import OperatorAlerts, model_failure_kind
 from inbox_core.checks import check_reply
 from inbox_core.config import ClientConfig
 from inbox_core.delivery import (
@@ -378,7 +379,11 @@ class Pipeline:
     ``notifications`` (see :mod:`inbox_core.notify`, usually from
     :func:`inbox_core.notify.build_notifications`) announces finished
     hand-offs and held drafts, best effort; unlike ``notifier``, its failure
-    never leaves a message unhandled.
+    never leaves a message unhandled. ``alerts`` (see :mod:`inbox_core.alerts`)
+    tells the operator, once a day, that the classifier could not be reached,
+    as when the model's daily budget is spent; best effort as well, recorded
+    as ``<kind>:sent`` or ``<kind>:failed`` in the audit record's
+    ``notifications``.
 
     Concurrency: each call takes the conversation's lease in the store before
     it reads or changes anything in that conversation, waiting up to
@@ -406,6 +411,7 @@ class Pipeline:
         mode_override: DeliveryMode | None = None,
         handoff_actions: HandOffActions | None = None,
         notifications: Notifications | None = None,
+        alerts: OperatorAlerts | None = None,
         lease_ttl: timedelta = timedelta(seconds=120),
         lease_wait: float = 10.0,
         lease_poll: float = 0.05,
@@ -428,6 +434,7 @@ class Pipeline:
         self._guards = tuple(guards) if guards is not None else default_guards()
         self._actions = handoff_actions if handoff_actions is not None else NoHandOffActions()
         self._notifications = notifications
+        self._alerts = alerts
         if lease_ttl <= timedelta(0) or lease_wait < 0 or lease_poll <= 0:
             raise ValueError("lease_ttl and lease_poll must be positive, lease_wait not negative")
         self._lease_ttl = lease_ttl
@@ -563,7 +570,7 @@ class Pipeline:
             self._hand_off(message, conversation, row, unclassified, draft)
             return
 
-        decision, shadow = self._triage(message)
+        decision, shadow = self._triage(message, draft)
         store.record_triage(row.id, decision, shadow)
         draft.take(decision)
 
@@ -598,14 +605,38 @@ class Pipeline:
             tier="needs_admin",
         )
 
-    def _triage(self, message: IncomingMessage) -> tuple[TriageDecision, TriageSignals | None]:
+    def _triage(
+        self, message: IncomingMessage, draft: _Draft
+    ) -> tuple[TriageDecision, TriageSignals | None]:
         try:
             found = self._retrying.classify(message)
         except TriageUnavailable as exc:
             logger.warning("message %s: %s", message.provider_message_id, type(exc).__name__)
+            self._alert_model_unavailable(message, exc, draft)
             return self._fallback(classifier=UNAVAILABLE), None
         shadow = getattr(self._classifier, "last_shadow", None)
         return decide(found, self._config.triage), shadow
+
+    def _alert_model_unavailable(
+        self, message: IncomingMessage, error: TriageUnavailable, draft: _Draft
+    ) -> None:
+        """Tell the operator the model failed, once a day; never changes the message's outcome."""
+        if self._alerts is None:
+            return
+        kind = model_failure_kind(error)
+        try:
+            outcome = self._alerts.model_unavailable(error)
+        except Exception as exc:
+            logger.warning(
+                "message %s: %s alert failed: %s",
+                message.provider_message_id,
+                kind,
+                type(exc).__name__,
+            )
+            draft.notifications.append(f"{kind}:failed")
+            return
+        if outcome == "sent":
+            draft.notifications.append(f"{kind}:sent")
 
     def _answer(
         self,

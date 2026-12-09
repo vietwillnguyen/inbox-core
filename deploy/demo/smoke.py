@@ -5,8 +5,9 @@
 Standard library only, so it runs on the server without installing anything.
 It asks one question as a new visitor through the widget's own API and waits
 for the grounded answer, checks that the answer names no knowledge source to
-the visitor and that the service's audit record (read from its container log)
-keeps the sources, then checks that what must not be public is not.
+the visitor and that the service's audit record (read from its file on the
+service's data volume, /data/audit/audit.jsonl) keeps the sources, then checks
+that what must not be public is not.
 Exit code 0 means every check passed. It prints no message text but its own.
 
 With --other-client (demo.sh passes it when the bundle runs another client's
@@ -131,11 +132,15 @@ def ask(chat: str, website_token: str, timeout: float) -> tuple[int | None, str]
     return conversation_id, ""
 
 
+AUDIT_PATH = "/data/audit/audit.jsonl"
+"""Where demo.sh has the service keep its audit records (INBOX_CORE_AUDIT_PATH)."""
+
+
 def audit_records(project: str, env_file: str, conversation_id: int | None) -> list[dict[str, Any]]:
-    """The service's audit records for one conversation, from its log."""
+    """The service's audit records for one conversation, from its file on the data volume."""
     if conversation_id is None:
         return []
-    logs = subprocess.run(  # noqa: S603 - fixed arguments
+    lines = subprocess.run(  # noqa: S603 - fixed arguments
         [  # noqa: S607
             "docker",
             "compose",
@@ -145,10 +150,12 @@ def audit_records(project: str, env_file: str, conversation_id: int | None) -> l
             str(HERE / "compose.yaml"),
             "--env-file",
             env_file,
-            "logs",
-            "--no-color",
-            "--no-log-prefix",
+            "exec",
+            "-T",
             "inbox-core",
+            "sh",
+            "-c",
+            f"if [ -f {AUDIT_PATH} ]; then cat {AUDIT_PATH}; fi",
         ],
         capture_output=True,
         text=True,
@@ -156,16 +163,16 @@ def audit_records(project: str, env_file: str, conversation_id: int | None) -> l
         check=False,
     ).stdout
     records: list[dict[str, Any]] = []
-    for line in logs.splitlines():
-        if " inbox_core.audit " in line and "{" in line:
-            record = json.loads(line[line.index("{") :])
+    for line in lines.splitlines():
+        if line.startswith("{"):
+            record = json.loads(line)
             if record.get("thread_key") == str(conversation_id):
                 records.append(record)
     return records
 
 
 def audit_sources(project: str, env_file: str, conversation_id: int | None) -> list[str]:
-    """The sources in the service's audit records for one conversation, from its log."""
+    """The sources in the service's audit records for one conversation."""
     records = audit_records(project, env_file, conversation_id)
     return [source for record in records for source in record.get("sources") or []]
 

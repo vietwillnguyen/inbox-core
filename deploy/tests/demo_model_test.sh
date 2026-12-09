@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # demo.sh's model guard: which DEMO_MODEL and DEMO_OPENROUTER_MODEL settings it
-# starts with and which it refuses. Runs `demo.sh settings`, which reads the
-# settings and starts nothing: no Docker, no network, no key (a dummy is given).
+# starts with and which it refuses; the same for the delivery mode (DEMO_MODE)
+# and the alert URL (DEMO_ALERT_URL); and where the audit records go. Runs
+# `demo.sh settings`, which reads the settings and starts nothing: no Docker,
+# no network, no key (a dummy is given).
 #
 #   ./deploy/tests/demo_model_test.sh
 set -euo pipefail
@@ -55,5 +57,27 @@ refuses "a listed slug with a suffix" "must be a free OpenRouter model" \
 refuses "a model outside OpenRouter on the OpenRouter route" "must be a free OpenRouter model" \
   DEMO_MODEL=openrouter OPENROUTER_API_KEY=dummy DEMO_OPENROUTER_MODEL=gemini/gemini-3.5-flash-lite
 refuses "an unknown model group" "DEMO_MODEL must be" DEMO_MODEL=gpt
+
+# The delivery mode: the client's own unless DEMO_MODE names one.
+says "the client's own mode by default" "delivery mode: the client's own"
+for mode in off draft auto; do
+  says "delivery mode ${mode}" "delivery mode: ${mode}" DEMO_MODE=$mode
+done
+refuses "an unknown delivery mode" "DEMO_MODE must be off, draft or auto" DEMO_MODE=on
+
+# The alert URL: one Apprise URL, shown only as on or off.
+says "no alerts by default" "alerts: off"
+hook=https://discord.com/api/webhooks/123/secret-hook-token
+says "alerts with a Discord webhook" "alerts: on" DEMO_ALERT_URL=$hook
+says "alerts with Apprise's discord:// form" "alerts: on" DEMO_ALERT_URL=discord://123/secret-hook-token
+out=$(run DEMO_ALERT_URL=$hook)
+[[ "$out" == *secret-hook-token* ]] && fail "settings printed the alert URL: $out"
+ok "settings never prints the alert URL"
+refuses "two URLs" "DEMO_ALERT_URL must be one Apprise URL" "DEMO_ALERT_URL=json://a json://b"
+refuses "not a URL" "DEMO_ALERT_URL must be one Apprise URL" DEMO_ALERT_URL=discord
+refuses "a quote in the URL" "DEMO_ALERT_URL must be one Apprise URL" "DEMO_ALERT_URL=json://a'b"
+
+# The audit records: a file on the service's data volume, not its log.
+says "the audit records' file" "audit records: /data/audit/audit.jsonl on the inboxcore-demo_service_data volume"
 
 echo "all ${passed} checks passed"

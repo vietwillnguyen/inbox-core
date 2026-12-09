@@ -23,18 +23,21 @@ locals {
 
   secret_parameters = join(" ", [for key in sort(keys(var.secret_parameters)) :
   "${key}=${var.parameter_prefix}/${var.secret_parameters[key]}"])
+  optional_parameters = join(" ", [for key in sort(keys(var.optional_secret_parameters)) :
+  "${key}=${var.parameter_prefix}/${var.optional_secret_parameters[key]}"])
 
   user_data = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
-    region            = var.region
-    repository_url    = var.repository_url
-    initial_tag       = var.initial_tag
-    tag_pattern       = var.tag_pattern
-    deploy_interval   = var.deploy_interval
-    auto_reboot_time  = var.auto_reboot_time
-    demo_settings     = join("\n", [for key in sort(keys(local.demo_settings)) : "${key}=${local.demo_settings[key]}"])
-    secret_parameters = local.secret_parameters
-    fetch_secrets_b64 = filebase64("${path.module}/files/fetch-ssm-secrets.sh")
-    client            = var.demo_client
+    region              = var.region
+    repository_url      = var.repository_url
+    initial_tag         = var.initial_tag
+    tag_pattern         = var.tag_pattern
+    deploy_interval     = var.deploy_interval
+    auto_reboot_time    = var.auto_reboot_time
+    demo_settings       = join("\n", [for key in sort(keys(local.demo_settings)) : "${key}=${local.demo_settings[key]}"])
+    secret_parameters   = local.secret_parameters
+    optional_parameters = local.optional_parameters
+    fetch_secrets_b64   = filebase64("${path.module}/files/fetch-ssm-secrets.sh")
+    client              = var.demo_client
   })
 }
 

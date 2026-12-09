@@ -29,6 +29,11 @@ output "parameters_to_create" {
   if !(var.manage_cloudflare && key == "DEMO_TUNNEL_TOKEN") }
 }
 
+output "optional_parameters" {
+  description = "The SecureString parameters the instance reads when they exist (DEMO_ALERT_URL: the Discord webhook for alerts). Create them by hand whenever you like; no apply is needed."
+  value       = { for key, name in var.optional_secret_parameters : key => "${var.parameter_prefix}/${name}" }
+}
+
 output "tunnel_id" {
   description = "The Cloudflare tunnel (manage_cloudflare only)."
   value       = var.manage_cloudflare ? cloudflare_zero_trust_tunnel_cloudflared.demo[0].id : null

@@ -18,6 +18,11 @@ Classifiers by ``INBOX_CORE_CLASSIFIER``:
 - ``example-keywords``: the worked example's deterministic keyword stand-in
   and an extractive generator. Not a model and not accurate; for local runs
   and the end-to-end suite, which need no network beyond Chatwoot.
+
+``INBOX_CORE_ALERT_URL``, an Apprise URL such as a Discord webhook, is the
+operator's: hand-offs and held drafts are notified there as well as to the
+client's own ``[notifications]``, and so is a model that stops answering, at
+most once a day (:mod:`inbox_core.alerts`).
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from pathlib import Path
 import httpx
 from sqlalchemy import create_engine
 
+from inbox_core.alerts import ALERT_URL_SETTING, OperatorAlerts, with_operator_alerts
 from inbox_core.chatwoot.api import ChatwootApi
 from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
@@ -61,6 +67,7 @@ __all__ = [
     "chatwoot_link",
     "chatwoot_notifications",
     "default_handlers",
+    "operator_alerts",
 ]
 
 logger = logging.getLogger("inbox_core.chatwoot")
@@ -94,9 +101,31 @@ def chatwoot_link(settings: ChatwootSettings) -> LinkBuilder:
 def chatwoot_notifications(
     settings: ChatwootSettings, config: ClientConfig, env: Mapping[str, str]
 ) -> Notifications | None:
-    """The client's notifier, linking to Chatwoot unless ``notifications.link`` is set."""
+    """The client's notifier, linking to Chatwoot unless ``notifications.link`` is set.
+
+    With ``INBOX_CORE_ALERT_URL`` in ``env`` the operator's URL is notified too
+    (:func:`inbox_core.alerts.with_operator_alerts`).
+    """
+    config = with_operator_alerts(config, env)
     link = None if config.notifications.link else chatwoot_link(settings)
     return build_notifications(config, env=env, link=link)
+
+
+def operator_alerts(
+    config: ClientConfig, env: Mapping[str, str], store: SqlAlchemyConversationStore
+) -> OperatorAlerts | None:
+    """Alerts to ``INBOX_CORE_ALERT_URL`` about the service itself, or None without one."""
+    url = env.get(ALERT_URL_SETTING, "").strip()
+    if not url:
+        return None
+    from inbox_core.adapters.apprise import AppriseTransport
+
+    return OperatorAlerts(
+        AppriseTransport([url]),
+        organisation=config.organisation.name,
+        claim=store.claim_reminder,
+        release=store.release_reminder,
+    )
 
 
 @dataclass(frozen=True)
@@ -230,6 +259,7 @@ def build_service(
             audit=audit,
             handoff_actions=handoff,
             notifications=notifications,
+            alerts=operator_alerts(config, source, store),
             mode_override=mode,
         )
         effective = mode if mode is not None else config.delivery.mode

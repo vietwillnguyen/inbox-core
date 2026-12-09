@@ -5,7 +5,7 @@ data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 
 locals {
-  parameter_arns = sort([for name in values(var.secret_parameters) :
+  parameter_arns = sort([for name in concat(values(var.secret_parameters), values(var.optional_secret_parameters)) :
     "arn:${data.aws_partition.current.partition}:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter${var.parameter_prefix}/${name}"
   ])
 }
