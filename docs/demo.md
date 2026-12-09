@@ -501,6 +501,42 @@ Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed
 `up` refuses a project already brought up for another organisation, and says how to start afresh.
 The settings in `deploy/demo/.local/` belong to this copy of the repository, whatever the project, so run one bundle at a time from one copy: `down` or `destroy` the other first.
 
+#### The page's look
+
+A `page.toml` beside `client.toml` gives the visitor's page the client's own look: its colours and fonts, a line above the heading, a heading of its own in place of the name, and a link to its website.
+Without one the page keeps the demo's own look.
+The service never reads it (its configuration refuses keys it does not know), so it is a file of its own; `up` checks it with the configuration and stops with the reason if it is not usable.
+The AWS demo reads it from the same directory of the client's repository (`demo_client.directory`).
+
+```toml
+[page]
+eyebrow = "Free classes every week"         # optional: the line above the heading
+headline = "Every child deserves to learn." # optional: in place of the name
+website = "https://example.org"             # optional: https only
+
+[page.colors]       # all nine, as #rrggbb
+background = "#fffdf7"   # the page
+surface = "#f8f1dc"      # the top bar, the cards and the footer
+text = "#3b4736"         # body text
+muted = "#5e6a57"        # secondary text
+line = "#e3d8bb"         # borders
+brand = "#4f6a3d"        # the heading band, links, and the chat bubble
+on_brand = "#fffdf7"     # text on brand
+accent = "#e4b158"       # the line above the heading and the chat button
+on_accent = "#3b4736"    # text on accent
+
+[page.fonts]        # optional; the system's fonts follow the named ones
+heading = ["League Spartan", "DM Sans"]
+body = ["DM Sans"]
+stylesheet = "https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=League+Spartan:wght@600;700&display=swap"
+```
+
+Every pair of colours that text is set in must be readable (WCAG AA): 4.5:1 for text, body and muted, on background and surface, for brand on both, for on_brand on brand and on_accent on accent, and 3:1 for accent on brand, where the line above the heading is large bold text.
+`up` names the first pair that falls short.
+The page is light only, as most brand sites are; the default look follows the visitor's dark mode.
+A font stylesheet is fetched by the visitor's browser from its host, so a third party (Google, for Google Fonts) learns of each visit; leave it out to use the visitor's own fonts.
+The seed sets the chat bubble to the brand colour, or back to Chatwoot's own blue without a `page.toml`.
+
 ### The LiteLLM dashboard
 
 To see how the gateway ties the demo together (its model groups and routing, the daily budgets, its keys, and every model call's spend, latency and errors), run a local bundle with `DEMO_LITELLM_UI=on`, on every `demo.sh` command:

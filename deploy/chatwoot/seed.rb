@@ -61,6 +61,8 @@ handoff_assignee_email = ENV.fetch('HANDOFF_ASSIGNEE_EMAIL', '')
 business_hours = ENV.fetch('BUSINESS_HOURS', '')
 business_timezone = ENV.fetch('BUSINESS_TIMEZONE', 'UTC')
 out_of_office_text = ENV.fetch('OUT_OF_OFFICE_TEXT', '')
+# The chat bubble's colour, as #rrggbb; empty leaves whatever the inbox has.
+widget_color = ENV.fetch('WIDGET_COLOR', '')
 fb_app_id = ENV.fetch('FB_APP_ID', '')
 
 Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
@@ -104,6 +106,7 @@ inbox.update!(name: org_name)
 # transcript emails, no satisfaction survey, and (in the demo) no file uploads.
 inbox.channel.update!(welcome_title: org_name, welcome_tagline: tagline, continuity_via_email: false,
                       attachments: attachments, allowed_domains: allowed_domains)
+inbox.channel.update!(widget_color: widget_color) unless widget_color.empty?
 inbox.update!(csat_survey_enabled: false)
 people.each { |user| InboxMember.find_or_create_by!(user: user, inbox: inbox) }
 # The email-collect prompt posts two template messages with a new conversation,

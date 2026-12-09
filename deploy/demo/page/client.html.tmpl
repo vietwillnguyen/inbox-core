@@ -30,14 +30,14 @@
   h2 { margin: 0 0 8px; font-size: 18px; }
   .muted { color: var(--muted); font-size: 14px; }
 </style>
-</head>
+{{LOOK_HEAD}}</head>
 <body>
 <div class="demo-banner" role="note"><strong>This is a demo.</strong> The assistant answers only from the organisation's own knowledge base, on this machine. Conversations are deleted within a day; please do not type personal details.</div>
-<header>
+{{TOP_BAR}}<header>
   <div class="inner">
-    <h1>{{ORG_NAME}}</h1>
+{{EYEBROW}}    <h1>{{HEADING}}</h1>
     <p>{{SUMMARY}}</p>
-  </div>
+{{ACTIONS}}  </div>
 </header>
 <main>
   <section>
@@ -51,7 +51,7 @@
     <p class="muted">Built on inbox-core, an open-source inbox assistant core, with Chatwoot for the chat.</p>
   </section>
 </main>
-<script>
+{{FOOTER}}<script>
   (function (d, t) {
     var BASE_URL = "{{CHATWOOT_ORIGIN}}";
     var g = d.createElement(t), s = d.getElementsByTagName(t)[0];
@@ -61,6 +61,10 @@
     g.onload = function () {
       window.chatwootSDK.run({ websiteToken: "{{WEBSITE_TOKEN}}", baseUrl: BASE_URL });
     };
+    d.addEventListener("click", function (event) {
+      var button = event.target.closest && event.target.closest("[data-open-chat]");
+      if (button && window.$chatwoot) window.$chatwoot.toggle("open");
+    });
   })(document, "script");
 </script>
 </body>

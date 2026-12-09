@@ -426,6 +426,7 @@ client_values() {
     ORG_NAME=$SHOP_NAME
     BOT_NAME="Quillmoor assistant"
     WIDGET_TAGLINE="A demo of a made-up bike shop. Conversations are deleted within a day."
+    WIDGET_COLOR="#1f93ff"
     CATEGORY_LABELS="faq repair_advice booking repair_status refund complaint safety press other"
     FALLBACK_TEXT="Thanks for writing to Quillmoor Cycle Works. Our assistant is unavailable right now; a person from the shop will read your message. (This is a demo of a made-up shop.)"
     BUSINESS_HOURS="tue-fri 08:00-18:00, sat 09:00-16:00"
@@ -537,7 +538,7 @@ seed() {
   out=$("${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e TEST_FIXTURES=false \
     -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" \
-    -e WIDGET_TAGLINE="${WIDGET_TAGLINE}" \
+    -e WIDGET_TAGLINE="${WIDGET_TAGLINE}" -e WIDGET_COLOR="${WIDGET_COLOR}" \
     -e CATEGORY_LABELS="${CATEGORY_LABELS}" \
     -e WIDGET_ATTACHMENTS=false -e WIDGET_ALLOWED_DOMAINS="${PAGE_HOST}" \
     -e BOT_OUTGOING_URL="http://inbox-core:8000/chatwoot/webhook/${INBOX_CORE_WEBHOOK_PATH_TOKEN}" \

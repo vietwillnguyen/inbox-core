@@ -80,6 +80,28 @@ says "another client is open every day all day" 'hours: sun-sat all-day \(UTC\)'
 mkdir -p "$work/with space" && cp "$work/other/"* "$work/with space/"
 says "a path with a space in it" "client: $work/with space/client.toml" DEMO_CLIENT_DIR="with space"
 
+# A page.toml beside client.toml is checked like the configuration.
+mkdir -p "$work/bad-look"
+cp "$work/other/"* "$work/bad-look/"
+cat > "$work/bad-look/page.toml" <<'TOML'
+[page]
+eyebrow = "Choose love"
+website = "https://example.org"
+
+[page.colors]
+background = "#fffdf7"
+surface = "#f8f1dc"
+text = "#3b4736"
+muted = "#c0c0c0"
+line = "#e3d8bb"
+brand = "#4f6a3d"
+on_brand = "#fffdf7"
+accent = "#e4b158"
+on_accent = "#3b4736"
+TOML
+refuses "a page.toml with unreadable colours" "muted on background has a contrast of" \
+  DEMO_CLIENT_DIR=bad-look
+
 # `up` in a project that is running for another client: refused before it
 # writes .local/ or touches a container. A copy of deploy/demo runs against a
 # stand-in docker that answers only the two questions the check asks (is the
