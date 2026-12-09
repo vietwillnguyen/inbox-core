@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -64,6 +65,7 @@ def test_the_seed_takes_the_clients_names_categories_holding_message_and_timezon
         "CATEGORY_LABELS": "faq donation",
         "FALLBACK_TEXT": "Thanks, a person from the club will reply.",
         "BUSINESS_TIMEZONE": "Asia/Ho_Chi_Minh",
+        "WIDGET_COLOR": "#1f93ff",
     }
 
 
@@ -140,3 +142,148 @@ def test_the_bundled_shop_would_pass_the_check_too() -> None:
     client_info.check(DEMO / "client" / "client.toml", DEMO / "client" / "knowledge.md")
     assert client_info.main(["check", str(DEMO / "client" / "client.toml"), "/nope"]) == 1
     assert client_info.main(["unknown"]) == 2
+
+
+LOOK = """
+[page]
+eyebrow = "Choose <love>"
+headline = "Every child deserves to learn."
+website = "https://www.example.org/about"
+
+[page.colors]
+background = "#fffdf7"
+surface = "#f8f1dc"
+text = "#3b4736"
+muted = "#5e6a57"
+line = "#e3d8bb"
+brand = "#4F6A3D"
+on_brand = "#fffdf7"
+accent = "#e4b158"
+on_accent = "#3b4736"
+
+[page.fonts]
+heading = ["League Spartan", "DM Sans"]
+body = ["DM Sans"]
+stylesheet = "https://fonts.example.com/css2?family=DM+Sans&display=swap"
+"""
+
+
+@pytest.fixture
+def themed(client: Path) -> Path:
+    (client / "page.toml").write_text(LOOK, encoding="utf-8")
+    return client
+
+
+def _render(client: Path) -> str:
+    config = client / "client.toml"
+    template = (DEMO / "page" / "client.html.tmpl").read_text(encoding="utf-8")
+    return str(
+        client_info.page(
+            client_info.load(config),
+            template,
+            "http://chat.x:1",
+            "tok",
+            client_info.load_look(config),
+        )
+    )
+
+
+def test_without_a_page_toml_the_page_keeps_the_default_look(client: Path) -> None:
+    assert client_info.load_look(client / "client.toml") is None
+    page = _render(client)
+    assert "<h1>Rosa&#x27;s &lt;Club&gt; &amp; Co</h1>" in page
+    for part in ("top-bar", "eyebrow", "data-open-chat>", "<footer", "--heading-font", "<link"):
+        assert part not in page
+    assert client_info.main(["look", str(client / "client.toml")]) == 0
+
+
+def test_a_page_toml_gives_the_page_the_clients_colours_fonts_and_links(themed: Path) -> None:
+    page = _render(themed)
+    # Colours as custom properties, the background as the default look's --bg.
+    assert "--bg: #fffdf7;" in page
+    assert "--brand: #4f6a3d;" in page
+    assert "--on-accent: #3b4736;" in page
+    assert '--heading-font: "League Spartan", "DM Sans", system-ui' in page
+    assert (
+        '<link rel="stylesheet" href="https://fonts.example.com/css2?family=DM+Sans&amp;display=swap">'
+        in page
+    )
+    assert '<p class="eyebrow">Choose &lt;love&gt;</p>' in page
+    assert "<h1>Every child deserves to learn.</h1>" in page
+    # The name as a word mark, in the top bar and the footer, escaped.
+    assert page.count('<span class="wordmark">Rosa&#x27;s &lt;Club&gt; &amp; Co</span>') == 2
+    assert '<a class="pill brand" href="https://www.example.org/about">example.org</a>' in page
+    assert "Visit example.org</a>" in page
+    assert '<button type="button" class="pill accent" data-open-chat>Open the chat</button>' in page
+    assert "This is a demo" in page
+    assert "{{" not in page
+
+
+def test_the_chat_bubble_takes_the_brand_colour(themed: Path) -> None:
+    config = themed / "client.toml"
+    values = client_info.seed_values(client_info.load(config), client_info.load_look(config))
+    assert values["WIDGET_COLOR"] == "#4f6a3d"
+
+
+def test_look_names_the_page_toml_it_reads(
+    themed: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert client_info.main(["look", str(themed / "client.toml")]) == 0
+    assert capsys.readouterr().out.strip() == str(themed / "page.toml")
+
+
+def test_a_look_without_fonts_or_links_uses_the_systems_fonts(client: Path) -> None:
+    colors = LOOK[LOOK.index("[page.colors]") : LOOK.index("[page.fonts]")]
+    (client / "page.toml").write_text(colors, encoding="utf-8")
+    look = client_info.load_look(client / "client.toml")
+    assert look is not None
+    assert look["body_font"] == client_info.FALLBACK_FONTS
+    page = _render(client)
+    assert "<link" not in page
+    assert "<h1>Rosa&#x27;s &lt;Club&gt; &amp; Co</h1>" in page
+    assert "pill brand" not in page
+    assert "pill outline" not in page
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("[page]", "[page]\ntheme = 1", "unknown key 'theme'"),
+        ('body = ["DM Sans"]', 'body = ["DM Sans"]\nsize = 3', "unknown key 'size'"),
+        ('brand = "#4F6A3D"', 'brand = "green"', "page.colors.brand must be a colour"),
+        ('accent = "#e4b158"\n', "", "page.colors.accent must be a colour"),
+        ('muted = "#5e6a57"', 'muted = "#a0a0a0"', "muted on background has a contrast of"),
+        (
+            'accent = "#e4b158"\non_accent = "#3b4736"',
+            'accent = "#d9a24a"\non_accent = "#2f3a2b"',
+            "accent on brand has a contrast of 2.66:1, under the 3.0:1",
+        ),
+        ("https://www.example.org/about", "http://example.org", "website must be an https://"),
+        ('"https://www.example.org/about"', "'https://x.org/\"><script>'", "must be an https://"),
+        ('body = ["DM Sans"]', 'body = ["DM Sans\\"; }"]', "must be a list of font family names"),
+        ('body = ["DM Sans"]', 'body = "DM Sans"', "must be a list of font family names"),
+        ("https://fonts.example.com", "javascript://fonts.example.com", "stylesheet must be"),
+        ('eyebrow = "Choose <love>"', 'eyebrow = "a\\nb"', "must be one line of text"),
+        ("[page]", "[page", "is not valid TOML"),
+    ],
+)
+def test_check_refuses_a_page_toml_the_page_cannot_use(
+    client: Path, old: str, new: str, reason: str
+) -> None:
+    assert old in LOOK
+    (client / "page.toml").write_text(LOOK.replace(old, new, 1), encoding="utf-8")
+    with pytest.raises(client_info.ClientError, match=re.escape(reason)):
+        client_info.check(client / "client.toml", client / "knowledge.md")
+
+
+def test_contrast_matches_wcag() -> None:
+    assert client_info.contrast("#000000", "#ffffff") == pytest.approx(21)
+    assert client_info.contrast("#777777", "#777777") == pytest.approx(1)
+    assert client_info.contrast("#3b4736", "#fffdf7") == pytest.approx(9.64, abs=0.01)
+
+
+@pytest.mark.parametrize("text", ["page = 1\n", "[other]\n"])
+def test_check_refuses_a_page_toml_without_a_page_table(client: Path, text: str) -> None:
+    (client / "page.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(client_info.ClientError, match=re.escape("page.toml")):
+        client_info.check(client / "client.toml", client / "knowledge.md")
