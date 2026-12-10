@@ -20,6 +20,8 @@ SECRETS_FILE=/etc/inbox-core/secrets.env
 # client's directory in that repository. The deploy takes client.toml and the
 # knowledge file (CLIENT_KNOWLEDGE, relative to the directory) from exactly that
 # commit; if it cannot, it changes nothing. All three empty: the bundled shop.
+# This is the first boot's pin: inbox-core-deploy set-client moves a running host
+# to another commit without editing this file.
 CLIENT_REPOSITORY=
 CLIENT_COMMIT=
 CLIENT_DIRECTORY=
@@ -28,7 +30,9 @@ CLIENT_KNOWLEDGE=knowledge.md
 CLIENT_FETCH_TIMEOUT=300
 # Settings plus secrets, written mode 600 before every deploy; demo.sh reads it.
 ENV_FILE=/etc/inbox-core/demo.env
-# Where the current tag, the failed tags, the status and the history are kept.
+# Where the current tag, the failed tags, the status and the history are kept,
+# and the settings set-mode and set-client keep (mode and client-commit), which
+# win over this file's client and the settings' mode.
 STATE_DIR=/var/lib/inbox-core-deploy
 # The smoke test is the gate; a fresh stack can need a moment behind a tunnel.
 SMOKE_ATTEMPTS=3

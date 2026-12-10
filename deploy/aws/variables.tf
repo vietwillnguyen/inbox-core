@@ -130,7 +130,7 @@ variable "auto_reboot_time" {
 }
 
 variable "demo_client" {
-  description = "Another client to run instead of the bundled shop: a public https git repository, the full commit id to take it from (never a branch: a new commit is a deliberate change), the client's directory in it (holding client.toml), and its knowledge file relative to that directory. null: the bundled shop. Like every host setting, a change replaces the instance (docs/aws.md)."
+  description = "Another client to run instead of the bundled shop: a public https git repository, the full commit id to take it from (never a branch: a new commit is a deliberate change), the client's directory in it (holding client.toml), and its knowledge file relative to that directory. null: the bundled shop. This is the first boot's pin: move a running host to another commit with inbox-core-deploy set-client, which keeps the server; changing it here replaces the instance (docs/aws.md)."
   type = object({
     repository = string
     commit     = string
@@ -235,15 +235,15 @@ variable "demo_admin_email" {
 }
 
 variable "demo_extra_settings" {
-  description = "Further bundle settings from deploy/demo/.env.example (rate limits, reset period), as NAME = value. Never secrets, and never DEMO_LITELLM_UI: the LiteLLM dashboard is for a local run only."
+  description = "Further bundle settings from deploy/demo/.env.example (rate limits, reset period, DEMO_MODE for the first boot), as NAME = value. Never secrets, and never DEMO_LITELLM_UI: the LiteLLM dashboard is for a local run only. Read at first boot only: later, change the mode with inbox-core-deploy set-mode on the host (docs/aws.md)."
   type        = map(string)
   default     = {}
 
   validation {
     condition = alltrue([for k, v in var.demo_extra_settings :
-      can(regex("^DEMO_[A-Z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/@-]*$", v)) && !contains(["DEMO_TUNNEL_TOKEN", "DEMO_ENV_FILE", "DEMO_CLIENT_DIR", "DEMO_KNOWLEDGE"], k)
+      can(regex("^DEMO_[A-Z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/@-]*$", v)) && !contains(["DEMO_TUNNEL_TOKEN", "DEMO_ALERT_URL", "DEMO_ENV_FILE", "DEMO_CLIENT_DIR", "DEMO_KNOWLEDGE"], k)
     ])
-    error_message = "demo_extra_settings keys must be DEMO_* names (not DEMO_TUNNEL_TOKEN, nor DEMO_CLIENT_DIR or DEMO_KNOWLEDGE: name a client with demo_client) and values plain words."
+    error_message = "demo_extra_settings keys must be DEMO_* names (not the secrets DEMO_TUNNEL_TOKEN and DEMO_ALERT_URL, which come from Parameter Store, nor DEMO_CLIENT_DIR or DEMO_KNOWLEDGE: name a client with demo_client) and values plain words."
   }
 
   # demo.sh refuses it behind the tunnel as well; this stops it before an
@@ -285,6 +285,26 @@ variable "secret_parameters" {
   validation {
     condition     = contains(keys(var.secret_parameters), "DEMO_TUNNEL_TOKEN")
     error_message = "secret_parameters must include DEMO_TUNNEL_TOKEN: the instance is reachable only through the tunnel."
+  }
+}
+
+variable "optional_secret_parameters" {
+  description = "Secrets the bundle uses only when they exist, named as in secret_parameters. A parameter that is missing, empty or still REPLACE_ME is skipped, so a deploy never waits for one; create it whenever you like and it is read at the next deploy. DEMO_ALERT_URL is the Discord webhook URL that alerts go to (docs/aws.md)."
+  type        = map(string)
+  default = {
+    DEMO_ALERT_URL = "alert-url"
+  }
+
+  validation {
+    condition = alltrue([for k, v in var.optional_secret_parameters :
+      can(regex("^[A-Z_][A-Z0-9_]*$", k)) && can(regex("^[A-Za-z0-9_.-]+$", v))
+    ])
+    error_message = "optional_secret_parameters keys must be variable names and values plain parameter names."
+  }
+
+  validation {
+    condition     = length(setintersection(keys(var.optional_secret_parameters), keys(var.secret_parameters))) == 0
+    error_message = "optional_secret_parameters must not name a variable that secret_parameters already requires."
   }
 }
 

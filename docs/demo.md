@@ -199,7 +199,9 @@ If the dashboard refuses the sign-in, see [When the dashboard refuses your sign-
 ```
 
 It checks that the page, Chatwoot and the draft tab are served, that inbox-core's internals and Chatwoot's super-admin pages are not, and asks one question as a new visitor and waits for the grounded answer.
-It then checks that the answer names no knowledge source to the visitor, and that the service's audit record, read from the inbox-core container's log, keeps the answer's sources.
+It then checks that the answer names no knowledge source to the visitor, and that the service's audit record, read from its file on the service's data volume, keeps the answer's sources.
+With `DEMO_MODE` set to `draft` or `off`, where no answer reaches the visitor, it checks instead that the visitor got a reply exactly when the audit record says one was sent, and that a held answer keeps its sources.
+In `draft` the question must be answered and held with the shop's sources, so a hand-off fails the check.
 On a bundle whose `up` never reached seeding Chatwoot, it stops at once and says to run `up` first.
 Then open `https://DEMO_DOMAIN` in a browser and try the questions the page suggests.
 
@@ -238,6 +240,26 @@ inbox-core then cannot classify, fails closed, and every visitor gets the holdin
 The prices it counts with are set in `deploy/demo/litellm/config.yaml` and are deliberately pessimistic; check them against Google's current price list.
 Changing the budget or a price starts a fresh count, because the gateway keys the count on the deployment's settings.
 One call already in flight when the cap is reached still completes, so the cap can be passed by at most a call or two.
+With `DEMO_ALERT_URL` set, the first refusal of the day is announced there ([Alerts](#alerts)).
+
+### Delivery mode
+
+The client's own `[delivery] mode` applies unless `DEMO_MODE` names another: `off` (nothing is sent or drafted), `draft` (every answer waits in the draft tab) or `auto`.
+Set it in the settings file and run `up` again; the service is recreated with the new mode, and conversations, drafts and the dashboard sign-in are kept.
+On AWS, `sudo inbox-core-deploy set-mode` does this for you ([aws.md](aws.md#switch-draft-and-auto-or-update-the-knowledge-in-place)).
+
+### Alerts
+
+`DEMO_ALERT_URL` is one [Apprise](https://github.com/caronc/apprise) URL, such as a Discord channel's webhook (`https://discord.com/api/webhooks/<id>/<token>`, which Apprise reads as it is).
+It is a secret: keep it in the settings file, never in a repository.
+With it set, the service sends there, from fixed phrases and with a link to the conversation in the dashboard, never anything the visitor wrote:
+
+- every hand-off and every held draft, as the client's own `[notifications]` would (and to the client's own URLs as well, if it has any);
+- once a day, that the model stopped answering: `the daily model budget is used up` when the gateway refuses because of [the spend cap](#the-spend-cap), or `the model cannot be reached` for any other failure, such as OpenRouter running out of credit; until then every visitor gets the holding message.
+
+A notification that cannot be sent is recorded in the audit record and changes nothing else.
+Alerts are best effort: a value that is not one URL, or that Apprise cannot read, turns them off with a warning in `up`'s output or the service's log, and the demo runs without them.
+On AWS the deploy agent sends its own alerts (a failed, rolled-back or reverted deploy) to the same webhook ([aws.md](aws.md#alerts-and-uptime)).
 
 ### Rate limits
 
@@ -289,7 +311,7 @@ The inboxcore-demo demo:
   Model              stand-in, at most 1.00 US dollars a day
 From /path/to/inbox-core:
   Counters           ./deploy/demo/demo.sh metrics
-  Audit records      ./deploy/demo/demo.sh logs | grep ' inbox_core.audit '
+  Audit records      ./deploy/demo/demo.sh audit
   Smoke test         ./deploy/demo/demo.sh smoke
   Memory             ./deploy/demo/demo.sh memory
   Containers         ./deploy/demo/demo.sh status
@@ -305,7 +327,7 @@ From /path/to/inbox-core:
 | Draft tab | inbox-core's draft tab; it is meant to be opened from a conversation in the dashboard, where it shows the held draft |
 | LiteLLM dashboard | Only with `DEMO_LITELLM_UI=on` in a local run: every model call's spend, latency and errors ([The LiteLLM dashboard](#the-litellm-dashboard)) |
 | Counters | inbox-core's own counters, numbers only: webhooks accepted, ignored and rejected by reason, and messages processed by outcome |
-| Audit records | One line per message the service handled: what triage decided and what was delivered; they last only as long as the container's log, so export them |
+| Audit records | One line per message the service handled: what triage decided and what was delivered, from a file on the service's data volume that outlives restarts and upgrades ([Tracing live answers](#tracing-live-answers)) |
 | Live trace page, Eval trace page | Only in a checkout with the trace viewer (`python -m inbox_core.evals view`): the commands that turn the exported audit records, or the records files of an eval run (`--records`), into one HTML page to read in a browser |
 | Smoke test, Memory, Containers | `demo.sh smoke`, `memory` and `status` for this project |
 
@@ -357,27 +379,30 @@ With `off`, delete a conversation someone asks about in the dashboard, or delete
 ./deploy/demo/demo.sh logs
 ./deploy/demo/demo.sh memory
 ./deploy/demo/demo.sh metrics      # inbox-core's counters by reason
+./deploy/demo/demo.sh audit        # the audit records, one JSON object a line
 ./deploy/demo/demo.sh urls         # every address and command, as up printed them
 ./deploy/demo/demo.sh signin       # when the dashboard refuses the sign-in in people.env
 ```
 
 ### Tracing live answers
 
-Every message the service handles writes one audit record to the inbox-core container's log: what triage decided, every knowledge entry retrieval returned with its score and whether it was used, the payment and price post-checks, and what was delivered.
-It holds ids and decisions only, never what the visitor wrote.
-To read them as a trace page, export the log and give it to the viewer:
+Every message the service handles writes one audit record to `/data/audit/audit.jsonl` (`INBOX_CORE_AUDIT_PATH`), on the service's data volume: what triage decided, every knowledge entry retrieval returned with its score and whether it was used, the payment and price post-checks, and what was delivered.
+It holds ids and decisions only, never what the visitor wrote: the conversation's and message's numbers in Chatwoot, the category, tier, confidence, decision and its reason (a fixed phrase, category names and numbers), the delivery mode and outcome, knowledge entry ids with their scores, guard and post-check names, and which notifications were sent.
+No text, name, email address or phone number has a field in it.
+`demo.sh audit` prints the records, one JSON object a line; to read them as a trace page, give them to the viewer:
 
 ```sh
-./deploy/demo/demo.sh logs | grep ' inbox_core.audit ' > audit.log
-uv run python -m inbox_core.evals view audit.log --knowledge deploy/demo/client/knowledge.md --out live.html
+./deploy/demo/demo.sh audit > audit.jsonl
+uv run python -m inbox_core.evals view audit.jsonl --knowledge deploy/demo/client/knowledge.md --out live.html
 ```
 
 Each conversation's messages are grouped together, and each message expands into its tree; `--knowledge` (the bundle's own knowledge file, or another client's) shows each entry's title beside its id.
-The viewer also reads a file written with `INBOX_CORE_AUDIT_PATH` (one JSON record per line), and the eval records of the same client, so a live page and an eval run can sit side by side in one file.
+The viewer also reads audit lines exported from a container log by an older bundle, and the eval records of the same client, so a live page and an eval run can sit side by side in one file.
 Records written before retrieval was recorded show their retrieval and post-checks as "not recorded".
 
-The audit records are kept only as long as the container's log: Docker rotates it at 10 MB, keeping three files, and drops it when the container is recreated, as `up` does after an upgrade, so export first.
-`reset` deletes conversations, not the log.
+The file is kept on the `service_data` volume, so it outlives every `up`, upgrade, redeploy and container restart; `reset` (and the hourly reset job) deletes conversations, never the records.
+Only `destroy`, which deletes the volumes, removes it, and so does replacing the server it lives on.
+It grows by about a kilobyte per message and is never trimmed; how long to keep it is a decision for whoever runs the demo.
 
 ### Switching the model
 
@@ -657,4 +682,4 @@ It is not accurate; it classifies the shop's golden set correctly, which the uni
   Those runs called OpenRouter directly, without the demo's provider preferences.
   Through the gateway, with `data_collection: deny` and `zdr: true` (served by Vertex), all 47 cases scored 100% category accuracy, 100% language accuracy and 100% executive recall, with no errors, for a few US cents.
 - **The "what it decided" panel and a bot check** from the plan's phase 3 are not built. The panel needs a way to tie the widget's conversation to its audit records without exposing other visitors' decisions; a bot check (such as Turnstile) needs a site key and cannot stop a script calling the widget's API directly.
-- **Notifications outside Chatwoot.** The core's Apprise notifier (`[notifications]`, see [design.md](design.md)) is not turned on in the demo, because the demo has nowhere real to send to; Chatwoot's own notifications cover the owner.
+- **Notifications outside Chatwoot** are off unless `DEMO_ALERT_URL` names somewhere to send them ([Alerts](#alerts)); Chatwoot's own notifications cover the owner either way.

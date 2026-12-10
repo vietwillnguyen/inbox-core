@@ -7,6 +7,15 @@
 #   inbox-core-deploy status       the last outcome, the current tag, the failed tags
 #   inbox-core-deploy pause        stop deploying new tags until resume
 #   inbox-core-deploy resume
+#   inbox-core-deploy set-mode MODE
+#                                  deliver off, draft or auto from now on (default:
+#                                  the host's first-boot DEMO_MODE in the user
+#                                  data, else the client's own [delivery] mode),
+#                                  redeploying the current tag in place
+#   inbox-core-deploy set-client COMMIT
+#                                  run the client at another full commit id, with
+#                                  that commit's knowledge file (default:
+#                                  deploy.conf's commit), redeploying in place
 #
 # A deploy checks the tag out in the clone, writes the bundle's settings file
 # (the host's settings plus the secrets), runs demo.sh up and then demo.sh smoke
@@ -15,8 +24,8 @@
 #
 # With CLIENT_REPOSITORY, CLIENT_COMMIT and CLIENT_DIRECTORY set, the bundle
 # runs that client instead of the bundled shop (demo.sh's DEMO_CLIENT_DIR):
-# before anything else, a deploy takes the client's client.toml and knowledge
-# file from exactly that commit, never a branch. If they cannot be had, the
+# before bringing anything up, a deploy takes the client's client.toml and
+# knowledge file from exactly that commit, never a branch. If they cannot be had, the
 # deploy stops there, as for the secrets: the running release and its settings
 # are left alone, and the tag is tried again on the next run.
 #
@@ -24,6 +33,20 @@
 # remotes, and the secrets come from a command the host's installer configures
 # (on AWS, one that reads Parameter Store) or from a file. Nothing here knows
 # which cloud, if any, it runs on.
+#
+# set-mode and set-client keep their value in $STATE_DIR (files mode and
+# client-commit), which outlives redeploys, new tags and reboots, so a mode switch or a knowledge update needs no new host: deploy.conf
+# (written from the host's first-boot user data) is only the default. Each
+# redeploys the current tag with the same smoke test as the gate; if that fails
+# the setting is put back and the current tag brought up again as it was
+# (outcome reverted), and the tag is not marked failed. Before the first deploy
+# the setting is only kept, for it. "default" drops the setting.
+#
+# With DEMO_ALERT_URL among the settings or secrets (a Discord webhook URL,
+# https://discord.com/api/webhooks/<id>/<token>), every
+# failed, rolled-back or reverted deploy is announced there, once while it
+# repeats, and so is the next deploy that works. The URL is read from the last
+# settings file written and is never logged.
 #
 # Configuration: /etc/inbox-core/deploy.conf (INBOX_CORE_DEPLOY_CONF overrides),
 # a shell file of KEY=value lines; see deploy/gitops/deploy.conf.example.
@@ -63,10 +86,13 @@ plain_path() {
   [[ "$1" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]
 }
 
+full_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+delivery_mode() { case "$1" in off|draft|auto) return 0 ;; *) return 1 ;; esac; }
+
 if [ -n "$CLIENT_REPOSITORY$CLIENT_COMMIT$CLIENT_DIRECTORY" ]; then
   [ -n "$CLIENT_REPOSITORY" ] && [ -n "$CLIENT_COMMIT" ] && [ -n "$CLIENT_DIRECTORY" ] \
     || misconfigured "set CLIENT_REPOSITORY, CLIENT_COMMIT and CLIENT_DIRECTORY together, or none of them"
-  [[ "$CLIENT_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
+  full_commit "$CLIENT_COMMIT" \
     || misconfigured "CLIENT_COMMIT must be a full commit id (40 lowercase hex digits), not a branch or tag"
   plain_path "$CLIENT_DIRECTORY" || misconfigured "CLIENT_DIRECTORY must be a relative path of plain names"
   plain_path "$CLIENT_KNOWLEDGE" || misconfigured "CLIENT_KNOWLEDGE must be a relative path of plain names"
@@ -75,6 +101,27 @@ fi
 mkdir -p "$STATE_DIR"
 CURRENT_FILE=$STATE_DIR/current
 FAILED_FILE=$STATE_DIR/failed
+# The settings set-mode and set-client keep, and the last alert sent.
+MODE_FILE=$STATE_DIR/mode
+COMMIT_FILE=$STATE_DIR/client-commit
+ALERTED_FILE=$STATE_DIR/alerted
+CONF_CLIENT_COMMIT=$CLIENT_COMMIT
+MODE=""
+
+# What the host runs: deploy.conf's client, unless set-client pinned another
+# commit, and the host's mode unless set-mode chose one. A setting file edited into something unusable stops the agent.
+load_settings() {
+  CLIENT_COMMIT=$CONF_CLIENT_COMMIT MODE=""
+  if [ -s "$MODE_FILE" ]; then
+    MODE=$(cat "$MODE_FILE")
+    delivery_mode "$MODE" || { echo "inbox-core-deploy: ${MODE_FILE} must hold off, draft or auto" >&2; exit 2; }
+  fi
+  if [ -s "$COMMIT_FILE" ]; then
+    CLIENT_COMMIT=$(cat "$COMMIT_FILE")
+    full_commit "$CLIENT_COMMIT" || { echo "inbox-core-deploy: ${COMMIT_FILE} must hold a full commit id" >&2; exit 2; }
+  fi
+}
+load_settings
 # The client's commits, fetched once and kept, and the two files the bundle reads.
 CLIENT_GIT=$STATE_DIR/client.git
 CLIENT_OUT=$STATE_DIR/client
@@ -96,10 +143,60 @@ tag=${tag}
 previous=${previous}
 current=$(current_tag)
 client=$(client_label)
+mode=${MODE}
 detail=${detail}
 STATUS
   mv "$STATE_DIR/status.new" "$STATE_DIR/status"
   log "outcome=${outcome} tag=${tag:--} previous=${previous:--} ${detail}"
+  case "$outcome" in
+    failed|rolled-back|rollback-failed|reverted|revert-failed)
+      alert "$outcome" "$tag" "$detail" ;;
+    deployed|reconfigured)
+      # Back to normal after an alert: say so, once.
+      if [ -s "$ALERTED_FILE" ] && alert "$outcome" "$tag" "$detail"; then rm -f "$ALERTED_FILE"; fi ;;
+  esac
+}
+
+# The alert URL from the last settings file written (settings, then secrets),
+# as the Discord webhook URL to post to; empty when there is none to use. Its
+# own messages go to stderr: stdout is the URL.
+discord_webhook() {
+  local url
+  [ -f "$ENV_FILE" ] || return 0
+  # shellcheck source=/dev/null
+  url=$( set +eu; set -a; . "$ENV_FILE" >/dev/null 2>&1; printf '%s' "${DEMO_ALERT_URL:-}" )
+  [ -n "$url" ] || return 0
+  case "$url" in
+    https://discord.com/api/webhooks/*|https://discordapp.com/api/webhooks/*|\
+    https://ptb.discord.com/api/webhooks/*|https://canary.discord.com/api/webhooks/*)
+      printf '%s' "$url" ;;
+    *) log "DEMO_ALERT_URL is not a Discord webhook; the deploy agent sends its alerts to Discord only" >&2 ;;
+  esac
+}
+
+# alert OUTCOME TAG DETAIL: one message to the Discord webhook, unless it is the
+# one sent last. Best effort: a failure is logged and changes nothing else.
+alert() {
+  local outcome=$1 tag=$2 detail=$3 key webhook text body
+  key="${outcome} ${tag} ${detail}"
+  [ "$(cat "$ALERTED_FILE" 2>/dev/null)" != "$key" ] || return 0
+  webhook=$(discord_webhook)
+  [ -n "$webhook" ] || return 0
+  text="inbox-core deploy on $(uname -n): ${outcome}, tag ${tag:--}"
+  [ -z "$(client_label)" ] || text+=", client commit ${CLIENT_COMMIT:0:12}"
+  [ -z "$MODE" ] || text+=", mode ${MODE}"
+  text+=". ${detail}. Check with: sudo inbox-core-deploy status"
+  # No @mention in the text ever pings anyone.
+  body=$(python3 -I -c 'import json, sys; print(json.dumps({"content": sys.argv[1][:1900], "allowed_mentions": {"parse": []}}))' "$text")
+  # The URL goes on stdin, so it is on no command line other processes can read.
+  if printf 'url = "%s"\n' "$webhook" | curl -K - --silent --show-error --fail \
+    --max-time 15 --retry 2 --retry-delay 5 -H 'Content-Type: application/json' \
+    --data-binary "$body" -o /dev/null 2>/dev/null; then
+    printf '%s\n' "$key" > "$ALERTED_FILE"
+    return 0
+  fi
+  log "could not send the alert for outcome=${outcome} tag=${tag:--}"
+  return 1
 }
 
 git_c() { git -C "$CHECKOUT_DIR" "$@"; }
@@ -187,6 +284,8 @@ settings_and_secrets() {
     echo "DEMO_CLIENT_DIR=${CLIENT_OUT}"
     echo "DEMO_KNOWLEDGE=${CLIENT_OUT}/knowledge.md"
   fi
+  # After the host's settings, so set-mode wins over a DEMO_MODE in them.
+  if [ -n "$MODE" ]; then echo "DEMO_MODE=${MODE}"; fi
   if [ -n "$SECRETS_COMMAND" ]; then
     # Split on purpose: the command may carry its own arguments.
     # shellcheck disable=SC2086
@@ -237,12 +336,12 @@ deploy() {
   local tag=$1 previous
   previous=$(current_tag)
   git_c rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null || die "no tag ${tag} in ${CHECKOUT_DIR}"
-  if [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; then
-    record failed "$tag" "$previous" "the client at ${CLIENT_COMMIT} could not be fetched, or lacks its files; nothing was changed"
-    return 1
-  fi
   if ! write_env; then
     record failed "$tag" "$previous" "the secrets could not be fetched; nothing was changed"
+    return 1
+  fi
+  if [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; then
+    record failed "$tag" "$previous" "the client at ${CLIENT_COMMIT} could not be fetched, or lacks its files; nothing was changed"
     return 1
   fi
   if bring_up "$tag"; then
@@ -265,6 +364,68 @@ deploy() {
   fi
   return 1
 }
+
+# The settings the host runs as it is now, to put back if a change fails.
+SAVED_SETTINGS=""
+save_settings() {
+  local file
+  SAVED_SETTINGS=$(mktemp -d "${STATE_DIR}/settings.XXXXXX")
+  for file in "$MODE_FILE" "$COMMIT_FILE"; do
+    if [ -e "$file" ]; then cp -p "$file" "$SAVED_SETTINGS/"; fi
+  done
+}
+restore_settings() {
+  local file
+  for file in "$MODE_FILE" "$COMMIT_FILE"; do
+    if [ -e "$SAVED_SETTINGS/$(basename "$file")" ]; then
+      cp -p "$SAVED_SETTINGS/$(basename "$file")" "$file"
+    else
+      rm -f "$file"
+    fi
+  done
+  load_settings
+}
+# set_setting FILE VALUE: keeps VALUE in FILE, or drops the setting when empty.
+set_setting() {
+  if [ -n "$2" ]; then printf '%s\n' "$2" > "$1.new" && mv "$1.new" "$1"; else rm -f "$1"; fi
+}
+
+# Bring the current tag up again with the settings just changed (described by
+# $1). If the new client cannot be had, nothing was started: put the settings
+# back. If it does not pass the gate, put them back and bring the tag up as it
+# was. Before any deploy, the setting is only kept.
+reconfigure() {
+  local what=$1 tag
+  load_settings
+  tag=$(current_tag)
+  if [ -z "$tag" ]; then
+    log "${what}: nothing is deployed yet; the first deploy uses it"
+    rm -rf "$SAVED_SETTINGS"
+    return 0
+  fi
+  if ! write_env || { [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; }; then
+    restore_settings
+    rm -rf "$SAVED_SETTINGS"
+    record failed "$tag" "$tag" "${what}: the client or the secrets could not be fetched; nothing was changed"
+    return 1
+  fi
+  if bring_up "$tag"; then
+    rm -rf "$SAVED_SETTINGS"
+    record reconfigured "$tag" "$tag" "${what}: up and smoke test passed"
+    return 0
+  fi
+  log "putting the settings back after ${what}"
+  restore_settings
+  rm -rf "$SAVED_SETTINGS"
+  if { [ -z "$CLIENT_REPOSITORY" ] || prepare_client; } && write_env && bring_up "$tag"; then
+    record reverted "$tag" "$tag" "${what} failed the smoke test; the settings before it are back up and passed"
+  else
+    record revert-failed "$tag" "$tag" "${what} failed the smoke test, and the settings before it did not pass either"
+  fi
+  return 1
+}
+
+usage() { echo "inbox-core-deploy: usage: inbox-core-deploy $*" >&2; exit 2; }
 
 main() {
   local command=${1:-run}
@@ -293,13 +454,47 @@ main() {
       ;;
     status)
       if [ -f "$STATE_DIR/status" ]; then cat "$STATE_DIR/status"; else echo "no deploy yet"; fi
+      # What the next deploy uses, as set-mode and set-client left it.
+      echo "set_mode=${MODE:-default}"
+      if [ -n "$CLIENT_REPOSITORY" ]; then
+        echo "set_client=$(cat "$COMMIT_FILE" 2>/dev/null || echo default)"
+      fi
       [ -e "$STATE_DIR/paused" ] && echo "paused=yes"
       [ -s "$FAILED_FILE" ] && echo "failed_tags=$(paste -sd ' ' "$FAILED_FILE")"
       return 0
       ;;
     pause) touch "$STATE_DIR/paused"; log "paused: new tags are not deployed until resume" ;;
     resume) rm -f "$STATE_DIR/paused"; log "resumed" ;;
-    *) sed -n '2,31p' "$0"; return 2 ;;
+    set-mode)
+      local mode=${2:-}
+      [ $# -eq 2 ] || usage "set-mode off|draft|auto|default"
+      [ "$mode" = default ] || delivery_mode "$mode" || usage "set-mode off|draft|auto|default"
+      save_settings
+      if [ "$mode" = default ]; then
+        set_setting "$MODE_FILE" ""
+        reconfigure "mode back to the host's first-boot setting, else the client's own"
+      else
+        set_setting "$MODE_FILE" "$mode"
+        reconfigure "mode ${mode}"
+      fi
+      ;;
+    set-client)
+      local commit=${2:-}
+      [ $# -eq 2 ] || usage "set-client COMMIT | set-client default"
+      [ -n "$CLIENT_REPOSITORY" ] \
+        || misconfigured "set-client needs a client: no CLIENT_REPOSITORY (demo_client on AWS)"
+      if [ "$commit" = default ]; then
+        save_settings
+        set_setting "$COMMIT_FILE" ""
+        reconfigure "client back to ${CONF_CLIENT_COMMIT}"
+        return
+      fi
+      full_commit "$commit" || usage "set-client COMMIT: COMMIT must be a full commit id (40 lowercase hex digits)"
+      save_settings
+      set_setting "$COMMIT_FILE" "$commit"
+      reconfigure "client ${commit}"
+      ;;
+    *) sed -n '2,54p' "$0"; return 2 ;;
   esac
 }
 
@@ -307,6 +502,12 @@ main() {
 # status needs no lock.
 if [ "${1:-run}" != status ]; then
   exec 9>"$STATE_DIR/lock"
-  if ! flock -n 9; then log "another deploy is running; skipping"; exit 0; fi
+  if ! flock -n 9; then
+    case "${1:-run}" in
+      # A person asked for a change: say it was not made.
+      set-mode|set-client) log "another deploy is running; nothing was changed: try again when it is done"; exit 1 ;;
+      *) log "another deploy is running; skipping"; exit 0 ;;
+    esac
+  fi
 fi
 main "$@"

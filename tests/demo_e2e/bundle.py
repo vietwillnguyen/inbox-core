@@ -258,12 +258,23 @@ def service_log() -> list[str]:
     return compose("logs", "--no-color", "--no-log-prefix", "inbox-core").splitlines()
 
 
+AUDIT_PATH = "/data/audit/audit.jsonl"
+"""Where demo.sh has the service keep its audit records, on its data volume."""
+
+
+def audit_lines() -> list[str]:
+    """Every line of the service's audit file."""
+    found = compose(
+        "exec", "-T", "inbox-core", "sh", "-c", f"if [ -f {AUDIT_PATH} ]; then cat {AUDIT_PATH}; fi"
+    )
+    return [line for line in found.splitlines() if line.strip()]
+
+
 def audit_for(conversation_id: int) -> list[dict[str, Any]]:
-    """The service's audit records for one conversation, from its log."""
+    """The service's audit records for one conversation, from its file."""
     records = []
-    for line in compose("logs", "--no-color", "--no-log-prefix", "inbox-core").splitlines():
-        if " inbox_core.audit " in line and "{" in line:
-            record = json.loads(line[line.index("{") :])
-            if record["thread_key"] == str(conversation_id):
-                records.append(record)
+    for line in audit_lines():
+        record = json.loads(line)
+        if record["thread_key"] == str(conversation_id):
+            records.append(record)
     return records

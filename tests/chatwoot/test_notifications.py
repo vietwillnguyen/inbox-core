@@ -101,6 +101,103 @@ class TestTheService:
         stack.parts.store.close()
 
 
+class TestTheOperatorsAlertUrl:
+    """``INBOX_CORE_ALERT_URL``: the operator hears of hand-offs, held drafts, a failing model."""
+
+    def test_a_client_without_notifications_still_alerts_the_operator(self, tmp_path: Path) -> None:
+        stack = build_stack(tmp_path, env={"INBOX_CORE_ALERT_URL": "inboxcoretest://ops/"})
+        stack.visitor_says(11, 201, DAMAGE)
+        assert stack.audit.records[-1].notifications == ("hand_off:sent",)
+        (sent,) = RECEIVED
+        assert sent["url"].startswith("inboxcoretest://ops")
+        assert f"Open: {CHATWOOT_ORIGIN}/app/accounts/1/conversations/11" in sent["body"]
+        assert "drill" not in json.dumps(RECEIVED)
+        stack.parts.store.close()
+
+    def test_a_held_draft_reaches_the_operator(self, tmp_path: Path) -> None:
+        stack = build_stack(
+            tmp_path, mode="draft", env={"INBOX_CORE_ALERT_URL": "inboxcoretest://ops/"}
+        )
+        stack.visitor_says(10, 200, QUESTION)
+        assert stack.audit.records[-1].notifications == ("draft_held:sent",)
+        assert "Event: draft_held" in RECEIVED[0]["body"]
+        stack.parts.store.close()
+
+    def test_the_clients_own_urls_are_notified_as_well(self, tmp_path: Path) -> None:
+        stack = build_stack(
+            tmp_path,
+            env={
+                "INBOX_CORE_CONFIG": str(notifying(tmp_path)),
+                "CW_NOTIFY": "staff",
+                "INBOX_CORE_ALERT_URL": "inboxcoretest://ops/",
+            },
+        )
+        stack.visitor_says(11, 201, DAMAGE)
+        assert sorted(item["url"].split("/")[2] for item in RECEIVED) == ["ops", "staff"]
+        stack.parts.store.close()
+
+    def test_a_spent_model_budget_is_alerted_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typing import Any
+
+        def completion(**kwargs: Any) -> Any:
+            # The gateway's refusal once DEMO_DAILY_BUDGET_USD is spent.
+            raise RuntimeError(
+                "litellm.BadRequestError: No deployments available - crossed budget: "
+                "deployment openrouter is over its max_budget"
+            )
+
+        monkeypatch.setattr("inbox_core.adapters.litellm.load_completion", lambda: completion)
+        stack = build_stack(
+            tmp_path,
+            env={
+                "INBOX_CORE_CLASSIFIER": "litellm",
+                "INBOX_CORE_ALERT_URL": "inboxcoretest://ops/",
+            },
+        )
+        stack.visitor_says(41, 1, "When are you open?")
+        stack.visitor_says(42, 2, "And on Sunday?")
+        first, second = stack.audit.records[-2:]
+        assert first.classifier == second.classifier == "unavailable"
+        assert "model_budget:sent" in first.notifications
+        assert not any(n.startswith("model_") for n in second.notifications)
+        alerts = [item for item in RECEIVED if "Alert: model_budget" in item["body"]]
+        assert len(alerts) == 1
+        assert "daily model budget is used up" in alerts[0]["title"]
+        assert "When are you open" not in json.dumps(RECEIVED)
+        stack.parts.store.close()
+
+    def test_without_it_no_model_alert_is_built(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typing import Any
+
+        def completion(**kwargs: Any) -> Any:
+            raise RuntimeError("No deployments available - crossed budget")
+
+        monkeypatch.setattr("inbox_core.adapters.litellm.load_completion", lambda: completion)
+        stack = build_stack(tmp_path, env={"INBOX_CORE_CLASSIFIER": "litellm"})
+        stack.visitor_says(41, 1, "When are you open?")
+        assert stack.audit.records[-1].notifications == ()
+        assert RECEIVED == []
+        stack.parts.store.close()
+
+    def test_a_url_apprise_refuses_turns_alerts_off_and_the_service_still_starts(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING", logger="inbox_core.chatwoot"):
+            stack = build_stack(
+                tmp_path, mode="draft", env={"INBOX_CORE_ALERT_URL": "no-scheme-secret-token"}
+            )
+        assert "INBOX_CORE_ALERT_URL is not a URL Apprise accepts" in caplog.text
+        assert "secret-token" not in caplog.text
+        stack.visitor_says(10, 200, QUESTION)
+        assert stack.audit.records[-1].notifications == ()
+        assert RECEIVED == []
+        stack.parts.store.close()
+
+
 class TestTheRemindCommand:
     def test_it_reminds_once_about_a_hand_off_left_waiting(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

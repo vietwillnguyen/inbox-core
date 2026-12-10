@@ -42,15 +42,16 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 echo "$(cat "$here/VERSION") $1" >> "$TEST_CALLS"
 [ -f "$DEMO_ENV_FILE" ] || exit 9
-# The client up was given: its two files, or "shop".
+# The client up was given: its two files, or "shop"; and the delivery mode.
 if [ "$1" = up ]; then
   ( set -a; . "$DEMO_ENV_FILE"
     if [ -n "${DEMO_CLIENT_DIR:-}" ]; then cat "$DEMO_CLIENT_DIR/client.toml" "$DEMO_KNOWLEDGE"; else echo shop; fi
   ) > "$TEST_CLIENT_SEEN"
+  ( set -a; . "$DEMO_ENV_FILE"; echo "${DEMO_MODE:-client}" ) > "$TEST_MODE_SEEN"
 fi
 case "$1" in
   up) [ ! -f "$here/UP_FAILS" ] ;;
-  smoke) [ ! -f "$here/SMOKE_FAILS" ] && [ ! -f "$TEST_BREAK_ALL" ] ;;
+  smoke) [ ! -f "$here/SMOKE_FAILS" ] && [ ! -f "$TEST_BREAK_ALL" ] && ! grep -qx "$(cat "$TEST_MODE_SEEN")" "$TEST_BAD_MODES" ;;
 esac
 STUB
 chmod +x "$work/dev/deploy/demo/demo.sh"
@@ -85,11 +86,35 @@ cat > "$work/secrets.sh" <<'SECRETS'
 [ -f "$TEST_SECRETS_FAIL" ] && { echo "secret store unreachable" >&2; exit 1; }
 echo "GEMINI_API_KEY='test-key'"
 echo "DEMO_TUNNEL_TOKEN='test-token'"
+[ ! -s "$TEST_ALERT_URL" ] || echo "DEMO_ALERT_URL='$(cat "$TEST_ALERT_URL")'"
 SECRETS
 chmod +x "$work/secrets.sh"
 
 export TEST_CALLS=$work/calls TEST_BREAK_ALL=$work/break-all TEST_SECRETS_FAIL=$work/secrets-fail
-export TEST_CLIENT_SEEN=$work/client-seen
+export TEST_CLIENT_SEEN=$work/client-seen TEST_MODE_SEEN=$work/mode-seen
+# Modes whose smoke test fails, one a line; the alert URL the secrets carry.
+export TEST_BAD_MODES=$work/bad-modes TEST_ALERT_URL=$work/alert-url
+: > "$TEST_BAD_MODES"
+: > "$TEST_MODE_SEEN"
+: > "$TEST_ALERT_URL"
+
+# A stand-in curl, first on PATH: records where each alert went and what it said.
+mkdir -p "$work/bin"
+cat > "$work/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+# The URL comes on stdin (curl -K -), never on the command line.
+config=$(cat)
+url=$(sed -n 's/^url = "\(.*\)"$/\1/p' <<<"$config")
+data=""
+while [ $# -gt 0 ]; do
+  case "$1" in --data-binary|-d) data=$2; shift 2 ;; *) shift ;; esac
+done
+printf '%s\t%s\t%s\n' "$url" "$data" "$*" >> "$TEST_ALERTS"
+[ ! -f "$TEST_ALERTS_FAIL" ]
+CURL
+chmod +x "$work/bin/curl"
+export PATH="$work/bin:$PATH" TEST_ALERTS=$work/alerts TEST_ALERTS_FAIL=$work/alerts-fail
+: > "$TEST_ALERTS"
 
 # configure NAME [INITIAL_TAG]: a host with its own state directory.
 configure() {
@@ -363,6 +388,210 @@ misconfigured CLIENT_KNOWLEDGE ../answers.md "a knowledge file outside the direc
 misconfigured CLIENT_DIRECTORY "" "a repository and commit without a directory"
 ok "a client named by branch, by short id, or by a path outside the repository is refused"
 
+
+# --- settings changed on the host, without replacing it ------------------------
+# set-client and set-mode keep their value in the state directory, which a
+# redeploy, a new tag and a reboot keep; deploy.conf (from the user data) is the
+# default until then.
+configure runtime demo-v0.13.0
+set_conf CLIENT_REPOSITORY "$client_url"
+set_conf CLIENT_COMMIT "$c1"
+set_conf CLIENT_DIRECTORY inbox
+set_conf CLIENT_KNOWLEDGE answers.md
+run_agent run
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v1"
+## v1 answers' "the first deploy's client"
+expect_eq "$(cat "$TEST_MODE_SEEN")" client "the first deploy's mode"
+expect_eq "$(field mode)" "" "status mode before any set-mode"
+
+run_agent set-mode auto
+expect_eq "$status" 0 "set-mode exit status"
+expect_eq "$calls" "demo-v0.13.0 up,demo-v0.13.0 smoke" "set-mode brings the current tag up again"
+expect_eq "$(cat "$TEST_MODE_SEEN")" auto "the mode up was given"
+expect_eq "$(field outcome)" reconfigured "status after set-mode"
+expect_eq "$(field mode)" auto "status mode after set-mode"
+expect_eq "$(cat "$STATE/current")" demo-v0.13.0 "current after set-mode"
+grep -qx "DEMO_MODE=auto" "$work/etc/demo.env" || fail "demo.env does not carry the mode"
+ok "set-mode switches the delivery mode and redeploys the current tag in place"
+
+release demo-v0.14.1
+run_agent run
+expect_eq "$calls" "demo-v0.14.1 up,demo-v0.14.1 smoke" "the next tag"
+expect_eq "$(cat "$TEST_MODE_SEEN")" auto "the mode a new tag is given"
+run_agent redeploy
+expect_eq "$(cat "$TEST_MODE_SEEN")" auto "the mode after a redeploy"
+ok "the mode holds for new tags and redeploys"
+
+run_agent set-client "$c2"
+expect_eq "$status" 0 "set-client exit status"
+expect_eq "$calls" "demo-v0.14.1 up,demo-v0.14.1 smoke" "set-client brings the current tag up again"
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v2"
+## v2 answers' "the client after set-client"
+expect_eq "$(field client)" "$client_url@$c2:inbox" "status client after set-client"
+expect_eq "$(cat "$TEST_MODE_SEEN")" auto "set-client keeps the mode"
+run_agent redeploy
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v2"
+## v2 answers' "the client after a redeploy"
+ok "set-client pins another commit of the client and redeploys in place; it holds"
+
+rm "$work/client-dev/inbox/client.toml"
+echo 'name = "v5"' > "$work/client-dev/inbox/client.toml"
+echo '## v5 answers, updated' > "$work/client-dev/inbox/answers.md"
+c5=$(client_commit "updated knowledge")
+run_agent set-client "$c5"
+expect_eq "$status" 0 "set-client to a commit with new knowledge"
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v5"
+## v5 answers, updated' "the knowledge after set-client"
+ok "a knowledge update is a new commit of the client, taken in place by set-client"
+
+cp "$work/etc/demo.env" "$work/demo.env.before"
+run_agent set-client 0123456789abcdef0123456789abcdef01234567
+expect_eq "$status" 1 "set-client to a commit the remote lacks"
+expect_eq "$calls" "" "a client that cannot be fetched calls demo.sh"
+expect_eq "$(field outcome)" failed "status when the new client cannot be fetched"
+[[ "$(field detail)" == *"nothing was changed"* ]] || fail "detail: $(field detail)"
+cmp -s "$work/etc/demo.env" "$work/demo.env.before" || fail "a refused set-client changed demo.env"
+touch "$TEST_SECRETS_FAIL"
+run_agent set-client "$c2"
+rm "$TEST_SECRETS_FAIL"
+expect_eq "$status" 1 "set-client when the secrets cannot be fetched"
+expect_eq "$calls" "" "a change without its secrets calls demo.sh"
+expect_eq "$(field outcome)" failed "status when the secrets cannot be fetched"
+[[ "$(field detail)" == *"nothing was changed"* ]] || fail "detail: $(field detail)"
+expect_eq "$(cat "$STATE/client/client.toml")" 'name = "v5"' "the client files after a change without its secrets"
+cmp -s "$work/etc/demo.env" "$work/demo.env.before" || fail "a set-client without its secrets changed demo.env"
+run_agent redeploy
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v5"
+## v5 answers, updated' "the client after a refused set-client"
+ok "set-client to a commit that cannot be had, or without its secrets, changes nothing, and is not kept"
+
+echo draft > "$TEST_BAD_MODES"
+run_agent set-mode draft
+expect_eq "$status" 1 "set-mode whose smoke test fails"
+expect_eq "$calls" "demo-v0.14.1 up,demo-v0.14.1 smoke,demo-v0.14.1 smoke,demo-v0.14.1 up,demo-v0.14.1 smoke" "a failed change is reverted"
+expect_eq "$(field outcome)" reverted "status after a reverted change"
+expect_eq "$(field mode)" auto "the mode after a reverted change"
+expect_eq "$(cat "$TEST_MODE_SEEN")" auto "the mode brought back up"
+grep -qx demo-v0.14.1 "$STATE/failed" && fail "a reverted change marked the tag failed"
+expect_eq "$(cat "$STATE/current")" demo-v0.14.1 "current after a reverted change"
+: > "$TEST_BAD_MODES"
+ok "a change whose smoke test fails is reverted to the settings before it, and the tag is not blamed"
+
+run_agent set-mode default
+expect_eq "$status" 0 "set-mode default"
+expect_eq "$(cat "$TEST_MODE_SEEN")" client "the client's own mode again"
+grep -q '^DEMO_MODE=' "$work/etc/demo.env" && fail "demo.env still names a mode"
+run_agent set-client default
+expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v1"
+## v1 answers' "the client from deploy.conf again"
+ok "default drops a setting: the client's own mode, and the user data's client pin"
+
+(
+  exec 9>"$STATE/lock"
+  flock -n 9
+  run_agent set-mode draft
+  expect_eq "$status" 1 "set-mode while a deploy runs"
+  [[ "$out" == *"try again"* ]] || fail "set-mode while locked: $out"
+  [ -e "$STATE/mode" ] && fail "set-mode while locked kept the setting"
+  true
+)
+ok "set-mode while a deploy runs fails and says so, rather than skipping quietly"
+
+run_agent status
+[[ "$out" == *"outcome="* ]] || fail "status: $out"
+run_agent set-mode sometimes
+expect_eq "$status" 2 "an unknown mode"
+run_agent set-client main
+expect_eq "$status" 2 "a branch for set-client"
+run_agent set-client "$c1" answers.md
+expect_eq "$status" 2 "set-client with a knowledge file"
+run_agent set-mode
+expect_eq "$status" 2 "set-mode without a mode"
+ok "set-mode and set-client refuse what they cannot use, before changing anything"
+
+echo auto > "$STATE/mode"
+cat > "$STATE/client-commit" <<<"not-a-commit"
+run_agent run
+expect_eq "$status" 2 "a hand-edited client-commit"
+[[ "$out" == *"client-commit"* ]] || fail "the message does not name the file: $out"
+rm "$STATE/client-commit" "$STATE/mode"
+ok "a setting file edited into something unusable stops the agent and names the file"
+
+configure fresh demo-v0.13.0
+run_agent set-mode draft
+expect_eq "$status" 0 "set-mode before the first deploy"
+expect_eq "$calls" "" "set-mode before the first deploy brings anything up"
+run_agent run
+expect_eq "$(cat "$TEST_MODE_SEEN")" draft "the first deploy's mode"
+run_agent set-client "$c1"
+expect_eq "$status" 2 "set-client on a host with no client"
+[[ "$out" == *"CLIENT_REPOSITORY"* ]] || fail "set-client without a client: $out"
+ok "before the first deploy a setting is kept for it; set-client needs a client in deploy.conf"
+
+# --- alerts to a Discord webhook -------------------------------------------------
+hook=https://discord.com/api/webhooks/123456/secret-token-abc
+alerts() { grep -c . "$TEST_ALERTS" || true; }
+configure alerting demo-v0.13.0
+echo "$hook" > "$TEST_ALERT_URL"
+: > "$TEST_ALERTS"
+run_agent run
+expect_eq "$(alerts)" 0 "alerts after a good deploy"
+release demo-v0.15.0 smoke-fails
+run_agent run
+expect_eq "$(field outcome)" rolled-back "the broken tag is rolled back"
+expect_eq "$(alerts)" 1 "alerts after a rollback"
+IFS=$'\t' read -r sent_to sent_data _ < "$TEST_ALERTS"
+expect_eq "$sent_to" "$hook" "where the alert went"
+[[ "$sent_data" == *'"content"'* && "$sent_data" == *"rolled-back"* && "$sent_data" == *"demo-v0.15.0"* ]] \
+  || fail "the alert says: $sent_data"
+[[ "$sent_data" == *'"allowed_mentions": {"parse": []}'* ]] || fail "the alert may mention people: $sent_data"
+for place in "$STATE/history.log" "$STATE/status"; do
+  grep -q secret-token-abc "$place" && fail "the webhook's token is in $place"
+done
+[[ "$out" == *secret-token-abc* ]] && fail "the webhook's token is in the agent's output"
+ok "a rolled-back deploy is announced on the Discord webhook; its token is never logged"
+
+touch "$TEST_SECRETS_FAIL"
+release demo-v0.16.0
+run_agent run
+run_agent run
+expect_eq "$(alerts)" 2 "one alert for a failure repeated every run"
+rm "$TEST_SECRETS_FAIL"
+run_agent run
+expect_eq "$(field outcome)" deployed "the deploy once the secrets are back"
+expect_eq "$(alerts)" 3 "an alert that it is back"
+[[ "$(tail -n 1 "$TEST_ALERTS")" == *"deployed"* ]] || fail "the recovery alert: $(tail -n 1 "$TEST_ALERTS")"
+run_agent redeploy
+expect_eq "$(alerts)" 3 "alerts for an ordinary redeploy"
+ok "a failure repeated by the timer is announced once, and so is the recovery"
+
+echo draft > "$TEST_BAD_MODES"
+run_agent set-mode draft
+expect_eq "$(field outcome)" reverted "a reverted change"
+expect_eq "$(alerts)" 4 "an alert for a reverted change"
+: > "$TEST_BAD_MODES"
+ok "a change that had to be reverted is announced"
+
+touch "$TEST_ALERTS_FAIL"
+release demo-v0.17.0 up-fails
+run_agent run
+expect_eq "$(field outcome)" rolled-back "rolled back while the webhook fails"
+[[ "$out" == *"could not send the alert"* ]] || fail "a failed alert is not reported: $out"
+rm "$TEST_ALERTS_FAIL"
+ok "an alert that cannot be sent is reported and changes nothing else"
+
+echo "json://alerts.example/hook" > "$TEST_ALERT_URL"
+: > "$TEST_ALERTS"
+release demo-v0.19.0 smoke-fails
+run_agent run
+expect_eq "$(alerts)" 0 "alerts to a URL that is not Discord's"
+[[ "$out" == *"not a Discord webhook"* ]] || fail "a non-Discord URL is not reported: $out"
+: > "$TEST_ALERT_URL"
+release demo-v0.20.0 smoke-fails
+run_agent run
+expect_eq "$(alerts)" 0 "alerts without a URL"
+ok "a URL that is not a Discord webhook, or none, sends nothing"
+
 # --- the Parameter Store step, with a stand-in aws command ---------------------
 mkdir -p "$work/bin"
 cat > "$work/bin/aws" <<'AWS'
@@ -411,5 +640,34 @@ cat > "$work/ssm.json" <<'JSON'
 JSON
 if PATH="$work/bin:$PATH" "$fetch" >/dev/null 2>&1; then fail "a placeholder value passed"; fi
 ok "a placeholder value fails"
+
+# Optional parameters (the alert webhook): used when there, skipped when not.
+cat > "$work/ssm.conf" <<'CONF'
+AWS_REGION=eu-west-1
+SECRET_PARAMETERS="DEMO_TUNNEL_TOKEN=/inbox-core/demo/cloudflare-tunnel-token"
+OPTIONAL_PARAMETERS="DEMO_ALERT_URL=/inbox-core/demo/alert-url"
+CONF
+cat > "$work/ssm.json" <<'JSON'
+{"Parameters": [
+  {"Name": "/inbox-core/demo/cloudflare-tunnel-token", "Value": "t"},
+  {"Name": "/inbox-core/demo/alert-url", "Value": "https://discord.com/api/webhooks/1/abc"}
+], "InvalidParameters": []}
+JSON
+got=$(PATH="$work/bin:$PATH" "$fetch")
+expect_eq "$got" "DEMO_TUNNEL_TOKEN=t
+DEMO_ALERT_URL=https://discord.com/api/webhooks/1/abc" "fetched with an optional parameter"
+[[ "$(cat "$TEST_AWS_ARGS")" == *"/inbox-core/demo/cloudflare-tunnel-token /inbox-core/demo/alert-url"* ]] \
+  || fail "aws names: $(cat "$TEST_AWS_ARGS")"
+for missing in \
+  '"InvalidParameters": ["/inbox-core/demo/alert-url"]' \
+  '"InvalidParameters": [], "X": 0' ; do
+  if [[ "$missing" == *alert-url* ]]; then value=""; else value=', {"Name": "/inbox-core/demo/alert-url", "Value": "REPLACE_ME"}'; fi
+  printf '{"Parameters": [{"Name": "/inbox-core/demo/cloudflare-tunnel-token", "Value": "t"}%s], %s}\n' "$value" "$missing" > "$work/ssm.json"
+  got=$(PATH="$work/bin:$PATH" "$fetch" 2>/dev/null)
+  expect_eq "$got" "DEMO_TUNNEL_TOKEN=t" "an optional parameter that is missing or a placeholder"
+done
+printf '{"Parameters": [], "InvalidParameters": ["/inbox-core/demo/cloudflare-tunnel-token", "/inbox-core/demo/alert-url"]}\n' > "$work/ssm.json"
+if PATH="$work/bin:$PATH" "$fetch" >/dev/null 2>&1; then fail "a missing required parameter passed beside an optional one"; fi
+ok "an optional parameter is used when it is there and skipped when not; a required one still fails"
 
 echo "all ${passed} agent and secrets checks passed"

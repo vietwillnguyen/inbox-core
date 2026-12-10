@@ -10,7 +10,7 @@ It is written for the owner: the steps only you can do come first, then the orde
 | State bucket | `deploy/aws/state-bucket/` | An S3 bucket for Terraform's state: versioned, encrypted, never public, TLS only, with S3's own state locking |
 | Network | `deploy/aws/network.tf` | A small VPC of its own with one public subnet; the instance's security group has no inbound rule at all, and outbound only to ports 80, 443 and 7844 (the tunnel) |
 | Instance | `deploy/aws/main.tf` | One `t4g.medium` (2 Graviton vCPU, 4 GB) running Ubuntu 24.04, IMDSv2 required, an encrypted 30 GB gp3 root volume, no SSH key |
-| Role | `deploy/aws/iam.tf` | Session Manager (`AmazonSSMManagedInstanceCore`) and read access to the demo's named parameters; every other parameter is explicitly denied |
+| Role | `deploy/aws/iam.tf` | Session Manager (`AmazonSSMManagedInstanceCore`) and read access to the demo's named parameters (the optional alert webhook's included); every other parameter is explicitly denied |
 | Budget | `deploy/aws/budget.tf` | A 50 USD monthly budget that mails you at 80% and 100% of actual spend and at 100% forecast |
 | Tunnel and DNS | `deploy/aws/cloudflare.tf` | With `manage_cloudflare = true` (the path this runbook follows): the tunnel, its three public hostnames, the DNS records, and the tunnel's token in Parameter Store |
 | First boot | `deploy/aws/templates/cloud-init.yaml.tftpl` | Writes the settings and the parameter names, installs the AWS CLI, clones the repository at `initial_tag` and runs the bootstrap |
@@ -267,6 +267,33 @@ It should show `enforcement: "active"`, `include: ["refs/tags/demo-v*"]`, the ru
 A staging pattern such as `staging-v*` needs a ruleset of its own.
 The agent does not check tag signatures today; requiring signed tags and verifying them on the host (`git verify-tag` against a pinned key) is a possible later hardening.
 
+### 8. Alerts to Discord (optional, any time)
+
+Alerts go to a Discord channel through a webhook: in Discord, the channel's settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.
+The URL is a secret (anyone with it can post to the channel), so it goes into Parameter Store at the optional parameter `/inbox-core/demo/alert-url` (the `optional_parameters` output):
+
+```sh
+read -rsp 'Discord webhook URL: ' value && echo
+aws ssm put-parameter --region ap-southeast-2 --name /inbox-core/demo/alert-url \
+  --type SecureString --value "$value" --overwrite
+unset value
+```
+
+On an instance made from a tag that has `set-mode` ([older instances](#an-instance-made-before-set-mode)), it needs no `terraform apply`: the instance already reads the parameter, and the agent reads it at every deploy, so run `sudo inbox-core-deploy redeploy` to start using it now.
+Until it exists, deploys go ahead without alerts.
+The deploy agent posts only to a `https://discord.com/api/webhooks/...` URL (or its `discordapp.com`, `ptb.` and `canary.` hosts).
+A value that is not one URL, or that Apprise refuses, turns alerts off with a warning in the log; the service and the deploy go ahead.
+[Alerts and uptime](#alerts-and-uptime) says what is sent.
+
+The uptime check runs from GitHub, not AWS, and needs a repository variable and secret: in the repository's Settings, Secrets and variables, Actions, add the variable `UPTIME_URLS` with the three addresses and the secret `UPTIME_DISCORD_WEBHOOK_URL` with a Discord webhook URL (the same one, or another channel's):
+
+```sh
+gh variable set UPTIME_URLS --body 'https://inbox-core.vnlabs.dev/ https://inbox-core-chat.vnlabs.dev/api https://inbox-core-bot.vnlabs.dev/tab'
+gh secret set UPTIME_DISCORD_WEBHOOK_URL   # paste the URL at the prompt
+```
+
+Set it once the first deploy is up: before that the addresses answer Cloudflare's error 1033, and the check would report them down.
+
 ## Bring it up
 
 ### 1. The state bucket (once)
@@ -340,7 +367,7 @@ cd /opt/inbox-core && sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env ./deploy/demo/
 ```
 
 The LiteLLM dashboard is never served here: the bundle refuses it with the tunnel ([docs/demo.md](demo.md#the-litellm-dashboard)).
-To read the audit records as a trace page, export them on the instance with the `Audit records` command `urls` prints, and run the viewer in a checkout on your own machine ([docs/demo.md](demo.md#everything-you-can-open)).
+To read the audit records as a trace page, export them on the instance with the `Audit records` command `urls` prints, and run the viewer in a checkout on your own machine ([Audit records](#audit-records)).
 
 ## Releases
 
@@ -380,6 +407,50 @@ sudo inbox-core-deploy resume
 
 Without `pause`, the next timer run would move forward to the newest tag again.
 
+### Switch draft and auto, or update the knowledge, in place
+
+The delivery mode and the client's commit are host settings the agent keeps in `/var/lib/inbox-core-deploy/`, so changing them redeploys the current tag on the same instance: conversations, drafts, the dashboard password and the audit records stay.
+The user data (`demo_client`, and a `DEMO_MODE` in `demo_extra_settings`) is only what a new instance starts with.
+In a shell on the instance ([Shell access](#shell-access)):
+
+```sh
+sudo inbox-core-deploy set-mode auto       # or draft, or off; default: the user data's DEMO_MODE, else the client's own [delivery] mode
+sudo inbox-core-deploy set-client <full commit id>  # the client's files at that commit, its knowledge file included
+sudo inbox-core-deploy set-client default  # back to the user data's commit
+sudo inbox-core-deploy status              # set_mode and set_client say what is set
+```
+
+A knowledge update is a new commit in the client's repository, reviewed and merged there, then `set-client` with that commit's id: the agent fetches exactly that commit, as for `demo_client` ([Another client](#another-client-instead-of-the-shop)).
+`off` is the kill switch: nothing is sent or drafted, and every message waits for a person.
+
+Each command takes the deploy lock, brings the current tag up again with the smoke test as the gate (about two minutes), and records the outcome:
+
+- `reconfigured`: up and passed; the setting holds for every later redeploy and tag, and across reboots.
+- `failed`: the new commit could not be fetched or lacks its files, or the secrets could not be fetched; nothing was started, and the setting is not kept.
+- `reverted`: it did not pass the smoke test; the setting before it is put back and brought up again, and the tag is not marked failed.
+- `revert-failed`: the setting before it did not pass either; open a shell and look.
+
+Before the first deploy, the command only keeps the setting for it.
+`set-client` needs a client in the user data (`demo_client`); it cannot turn the shop into a client.
+The settings live on the instance only: replacing the instance (any `terraform apply` that says `must be replaced`) starts again from the user data, so put the commit you settled on into `demo_client` before the next replacement.
+
+The Messenger live test asks for `auto` for an hour ([messenger.md](messenger.md)): `set-mode auto`, then `set-mode draft` (or `default`) afterwards.
+
+### An instance made before set-mode
+
+The agent, its secrets fetcher and the parameter names are written to the instance at first boot only, and later tags never refresh them.
+So an instance made from a tag without `set-mode` has no `set-mode` or `set-client`, sends no deploy alerts, cannot read `/inbox-core/demo/alert-url`, and keeps its audit records in the service's container log only.
+On such an instance `grep -q set-mode /usr/local/sbin/inbox-core-deploy` fails.
+
+It takes one replacement to move on, after which every change above is in place:
+
+1. Export what you want to keep, in a shell on the old instance: the audit records, which are in its container log (`sudo docker logs $(sudo docker ps -q --filter label=com.docker.compose.service=inbox-core) > /tmp/old-service.log 2>&1`, then copy the file off), and anything else from its conversations.
+2. Set `initial_tag` in `terraform.tfvars` to a release tag that has the change (`git show <tag>:deploy/gitops/inbox-core-deploy | grep -q set-mode` succeeds).
+3. `terraform plan`, which says `must be replaced` for the instance (the user data now names the optional parameters); then `terraform apply`.
+4. Read the new dashboard password from the new instance's `people.env` ([Watch the first boot](#3-watch-the-first-boot)).
+
+The conversations, the generated secrets and the dashboard password of the old instance are lost, once.
+
 ### Settings and secrets
 
 - A new model key: put it into Parameter Store as above, then `sudo inbox-core-deploy redeploy` on the instance (the secrets are read again before every deploy).
@@ -387,7 +458,9 @@ Without `pause`, the next timer run would move forward to the newest tag again.
   An instance made before the default became `openrouter` moves from Gemini-direct to OpenRouter this way; afterwards the old `/inbox-core/demo/gemini-api-key` parameter is unused and can be deleted.
 - A new tunnel token: with `manage_cloudflare = true`, `terraform apply -replace='cloudflare_zero_trust_tunnel_cloudflared.demo[0]'` makes a new tunnel, points the records at it and writes its token to Parameter Store (the parameter is replaced with the tunnel); then `sudo inbox-core-deploy redeploy`.
   With the dashboard tunnel, put the new token into Parameter Store as above, then redeploy.
-- A bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, `demo_client`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
+- The delivery mode and the client's commit are changed on the instance, without a new one ([above](#switch-draft-and-auto-or-update-the-knowledge-in-place)).
+- An alert webhook: create or change `/inbox-core/demo/alert-url` ([step 8](#8-alerts-to-discord-optional-any-time)), then `sudo inbox-core-deploy redeploy`.
+- Any other bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, `demo_client`, `optional_secret_parameters`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
   **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first).
   Everything on the old instance is lost: its conversations, its generated secrets and your dashboard password, which you read again from the new instance's `people.env`.
   That is accepted for this demo, which deletes its conversations every day anyway; `terraform plan` says `must be replaced` before it happens.
@@ -423,11 +496,11 @@ It takes `client.toml` and the knowledge file (regular files only, never a symli
 If the commit cannot be fetched or lacks either file, the deploy stops before anything changes: the running release keeps running with its settings, the status says `failed` (the journal has the reason), and the tag is tried again on the next run.
 `sudo inbox-core-deploy status` names the client the host deploys.
 
-The client's own configuration applies, its delivery mode included: Vietnam Hearts is in `draft` mode, so every answer waits in the draft tab for you to send.
+The client's own configuration applies, its delivery mode included, unless `set-mode` chose another: Vietnam Hearts is in `draft` mode, so every answer waits in the draft tab for you to send.
 The service checks the rest of the configuration as it starts, against the inbox-core version of the tag being deployed; a configuration it refuses fails the deploy like a failing release.
 Give it a real model (`openrouter` or `gemini`): the stand-in's keyword rules are the shop's, so it would hand every message to a person.
 
-Setting or changing `demo_client` **replaces the instance**, as for every bundle setting above.
+Setting or changing `demo_client` **replaces the instance**, as for every bundle setting above; to move a running instance to a newer commit of the same client, use `sudo inbox-core-deploy set-client` instead ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)).
 The new instance boots at `initial_tag`, so that tag must have this option: its `deploy/gitops/bootstrap.sh --help` lists `--client-repository`.
 An older tag's bootstrap stops on the unknown option and deploys nothing.
 Without `demo_client`, the user data is the same as before this option existed, so adding it to the code changes nothing on an instance that runs the shop.
@@ -451,6 +524,49 @@ There is no SSH key and no port 22.
 - Containers cannot reach the instance's credentials: the metadata service answers one network hop only (IMDSv2 with a hop limit of 1).
 - The proxy listens on the instance's loopback only; cloudflared reaches it on the compose network.
 
+### Alerts and uptime
+
+With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-time)), these reach the Discord channel:
+
+| Alert | From | When |
+|---|---|---|
+| A conversation was handed to a person; a drafted reply is waiting for approval | The service (Apprise), with a link to the conversation in the dashboard | Every hand-off and every held draft |
+| The daily model budget is used up, or the model cannot be reached | The service | The first message of the UTC day that the model refuses; until it answers again every visitor gets the holding message |
+| A deploy `failed`, was `rolled-back`, `rollback-failed`, `reverted` or `revert-failed` | The deploy agent, on the host | Once for each outcome, also while the timer repeats it; and once more when a deploy succeeds again |
+| An address is down, or back up | The uptime workflow on GitHub | When the state changes between two checks |
+
+The service's alerts carry fixed phrases, category and tier names and the link; never what a visitor wrote, their name or their address.
+The agent's carry the outcome, the tag, the client's commit and the mode.
+An alert that cannot be sent is logged and changes nothing else; the webhook URL is never logged.
+A URL that cannot be used at all turns alerts off with a warning, never the service or a deploy ([step 8](#8-alerts-to-discord-optional-any-time)).
+Chatwoot's own notifications (the bell, browser push) still work beside them, and Chatwoot itself sends no email: the bundle sets up no mail server.
+
+The uptime check (`.github/workflows/uptime.yml`, `deploy/uptime/check.sh`) asks the three addresses in `UPTIME_URLS` every ten minutes from GitHub's runners, so it sees what a visitor sees, Cloudflare and the tunnel included; an address is up when it answers 2xx or 3xx within 20 seconds, after two retries.
+A run fails while anything is down, so the Actions page shows it too.
+It was chosen because it needs no new account, costs nothing for a public repository, and is tested here; the trade-offs:
+
+- GitHub starts scheduled runs on a best-effort basis: a run can start some minutes late or, under heavy load, be dropped, so an outage can take 10 to 30 minutes to be reported.
+- In a public repository GitHub turns the schedule off after 60 days without a commit, and mails the owner first; any commit, or enabling the workflow again, restarts it.
+- Cloudflare's Bot Fight Mode may challenge GitHub's runners with a 403; turn it off for the zone, as the smoke test needs too.
+- A run learns the last state only from how the last run ended, so the "down" message is posted once, when the outage starts, and tried three times; if all three posts fail, that outage is never announced, and only its "back up" message reaches Discord.
+
+A dedicated monitor such as UptimeRobot's free plan checks every five minutes from several places and has its own Discord integration, if a faster report is ever needed; it takes an account, made once by the owner.
+
+### Audit records
+
+The service writes one audit record per message to `/data/audit/audit.jsonl` on its data volume (`inboxcore-demo_service_data`, on the instance's disk), so the records outlive every redeploy, `set-mode`, `set-client`, new tag and container restart.
+The hourly reset job deletes conversations, never the records; nothing trims the file, which grows by about a kilobyte per message.
+They are lost with the instance itself: a replacement starts with an empty volume, so export them first.
+
+A record holds ids and decisions only: the conversation's and message's numbers in Chatwoot, the category, tier, confidence, decision and its reason (fixed phrases, category names and numbers), the delivery mode and outcome, knowledge entry ids with their scores, guard and post-check names, and which notifications were sent.
+It has no field for what a visitor wrote, their name, email address or phone number; that has not changed by keeping them in a file.
+
+```sh
+cd /opt/inbox-core && sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env ./deploy/demo/demo.sh audit > /tmp/audit.jsonl
+```
+
+To read them as a trace page, copy the file to your machine and run the viewer in a checkout ([docs/demo.md](demo.md#tracing-live-answers)).
+
 ### Files on the instance
 
 | Path | What |
@@ -460,7 +576,8 @@ There is no SSH key and no port 22.
 | `/etc/inbox-core/demo.env` | Settings plus secrets, mode 600, rewritten before every deploy |
 | `/etc/inbox-core/deploy.conf` | The agent's configuration (`deploy/gitops/deploy.conf.example`) |
 | `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets |
-| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
+| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode` and `client-commit` when `set-mode` or `set-client` set them; `alerted`, the last alert sent; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
+| `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
 
 ## Staging on another machine
 
@@ -505,7 +622,8 @@ aws ssm delete-parameters --region ap-southeast-2 --names /inbox-core/demo/openr
 ```
 
 With the dashboard tunnel, also delete `/inbox-core/demo/cloudflare-tunnel-token` the same way and the tunnel in the Cloudflare dashboard.
-Delete `/inbox-core/demo/gemini-api-key` the same way if you made it.
+Delete `/inbox-core/demo/gemini-api-key` and `/inbox-core/demo/alert-url` the same way if you made them, and the webhook in Discord.
+Turn the uptime check off by deleting the `UPTIME_URLS` repository variable.
 Revoke the model's key if it was made for the demo, and the Cloudflare API token once nothing else needs it.
 The state bucket stays (`prevent_destroy`); to remove it too, delete every object version in it, take `prevent_destroy` out of `deploy/aws/state-bucket/main.tf` and run `terraform destroy` there.
 
@@ -522,6 +640,9 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
 - `shellcheck` on every script.
 - `deploy/tests/agent_test.sh`: the agent against a local git remote, in an Ubuntu container: a new tag is deployed, a failing one rolled back, nothing happens without a new tag, and the secrets step fails closed.
   A pinned client is taken from exactly its commit, also once its branch has moved on and with its remote gone, and a client that cannot be fetched, lacks a file or has a symlink for one stops the deploy with nothing changed.
+  `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
+  An optional parameter is used when it exists and skipped when it does not.
+- `deploy/tests/uptime_test.sh`: the uptime check against local servers: which answers are up, and that it posts only when the state changes.
 - `deploy/tests/bootstrap_test.sh`: the bootstrap on a fresh Ubuntu 24.04 container, packages included.
 - `deploy/tests/proxy_tunnel_test.sh`: the bundle's proxy in tunnel mode.
 - `deploy/tests/tunnel_e2e.sh`: the agent deploys the real bundle in tunnel mode behind a local TLS edge that stands in for Cloudflare, the smoke test passes over https through it, and a release whose smoke test fails is rolled back.

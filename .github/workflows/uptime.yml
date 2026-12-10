@@ -1,0 +1,64 @@
+name: uptime
+
+# An external uptime check of the public demo, every ten minutes, from GitHub's
+# runners: deploy/uptime/check.sh asks each address in UPTIME_URLS and posts to
+# a Discord webhook when one goes down and when all are back. A run fails while
+# anything is down, so the failure shows in Actions as well. See docs/aws.md.
+#
+# Off until configured. Set the repository variable
+#   UPTIME_URLS  the addresses, separated by spaces, such as
+#                https://inbox-core.example.com/ https://inbox-core-chat.example.com/api https://inbox-core-bot.example.com/tab
+# and the secret UPTIME_DISCORD_WEBHOOK_URL (a Discord channel's webhook URL).
+#
+# GitHub runs scheduled workflows on a best-effort basis: a run can start late
+# or, under heavy load, be dropped, and in a public repository the schedule is
+# turned off after 60 days without a commit (GitHub mails the owner first).
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: the demo's public addresses answer
+    if: vars.UPTIME_URLS != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # Pinned by commit: this job holds a secret.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: How the last check ended
+        id: previous
+        # The newest finished run of this workflow before this one; it failed
+        # if and only if something was down. Anything else is unknown.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow uptime.yml --status completed \
+            --limit 20 --json databaseId,conclusion \
+            --jq "[.[] | select(.databaseId != ${GITHUB_RUN_ID}) | select(.conclusion == \"success\" or .conclusion == \"failure\")][0].conclusion // \"unknown\"" \
+            || echo unknown)
+          echo "conclusion=${previous:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: Check every address
+        env:
+          UPTIME_URLS: ${{ vars.UPTIME_URLS }}
+          UPTIME_WEBHOOK_URL: ${{ secrets.UPTIME_DISCORD_WEBHOOK_URL }}
+          PREVIOUS: ${{ steps.previous.outputs.conclusion }}
+        run: |
+          set -euo pipefail
+          read -r -a urls <<< "$UPTIME_URLS"
+          ./deploy/uptime/check.sh --previous "$PREVIOUS" "${urls[@]}"

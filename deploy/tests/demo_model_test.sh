@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # demo.sh's model guard: which DEMO_MODEL and DEMO_OPENROUTER_MODEL settings it
-# starts with and which it refuses. Runs `demo.sh settings`, which reads the
-# settings and starts nothing: no Docker, no network, no key (a dummy is given).
+# starts with and which it refuses; the same for the delivery mode (DEMO_MODE)
+# and the alert URL (DEMO_ALERT_URL); and where the audit records go. Runs
+# `demo.sh settings`, which reads the settings and starts nothing: no Docker,
+# no network, no key (a dummy is given).
 #
 #   ./deploy/tests/demo_model_test.sh
 set -euo pipefail
@@ -55,5 +57,29 @@ refuses "a listed slug with a suffix" "must be a free OpenRouter model" \
 refuses "a model outside OpenRouter on the OpenRouter route" "must be a free OpenRouter model" \
   DEMO_MODEL=openrouter OPENROUTER_API_KEY=dummy DEMO_OPENROUTER_MODEL=gemini/gemini-3.5-flash-lite
 refuses "an unknown model group" "DEMO_MODEL must be" DEMO_MODEL=gpt
+
+# The delivery mode: the client's own unless DEMO_MODE names one.
+says "the client's own mode by default" "delivery mode: the client's own"
+for mode in off draft auto; do
+  says "delivery mode ${mode}" "delivery mode: ${mode}" DEMO_MODE=$mode
+done
+refuses "an unknown delivery mode" "DEMO_MODE must be off, draft or auto" DEMO_MODE=on
+
+# The alert URL: one Apprise URL, shown only as on or off; anything else turns alerts off.
+says "no alerts by default" "alerts: off"
+hook=https://discord.com/api/webhooks/123/secret-hook-token
+says "alerts with a Discord webhook" "alerts: on" DEMO_ALERT_URL=$hook
+out=$(run DEMO_ALERT_URL=$hook)
+[[ "$out" == *secret-hook-token* ]] && fail "settings printed the alert URL: $out"
+ok "settings never prints the alert URL"
+says "two URLs turn alerts off" "alerts: off" "DEMO_ALERT_URL=json://a json://b"
+says "not a URL turns alerts off" "alerts: off" DEMO_ALERT_URL=discord
+says "a quote in the URL turns alerts off" "alerts: off" "DEMO_ALERT_URL=json://a'b"
+out=$(run DEMO_ALERT_URL=discord)
+[[ "$out" == *"DEMO_ALERT_URL is not one Apprise URL"* ]] || fail "a refused alert URL is not reported: $out"
+ok "a refused alert URL is reported"
+
+# The audit records: a file on the service's data volume, not its log.
+says "the audit records' file" "audit records: /data/audit/audit.jsonl on the inboxcore-demo_service_data volume"
 
 echo "all ${passed} checks passed"

@@ -93,11 +93,12 @@ run "defaults" {
       Effect = "Allow"
       Action = ["ssm:GetParameter", "ssm:GetParameters"]
       Resource = [
+        "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/alert-url",
         "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/cloudflare-tunnel-token",
         "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/openrouter-api-key",
       ]
     }
-    error_message = "the role may read exactly the two named parameters"
+    error_message = "the role may read exactly the two named parameters and the optional alert URL"
   }
   assert {
     condition = (
@@ -139,6 +140,14 @@ run "defaults" {
   assert {
     condition     = !strcontains(aws_instance.demo.user_data, "--client-")
     error_message = "without demo_client the host runs the bundled shop"
+  }
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url\"")
+    error_message = "the alert webhook is read when its parameter exists, and skipped when not"
+  }
+  assert {
+    condition     = output.optional_parameters == { DEMO_ALERT_URL = "/inbox-core/demo/alert-url" }
+    error_message = "the optional parameters are an output, apart from the ones to create"
   }
 
   # --- the cost guard ------------------------------------------------------------
@@ -276,6 +285,7 @@ run "cloudflare_managed_follows_the_parameter_names" {
       GEMINI_API_KEY    = "gemini"
       DEMO_TUNNEL_TOKEN = "tunnel"
     }
+    optional_secret_parameters = {}
   }
 
   assert {
@@ -287,7 +297,11 @@ run "cloudflare_managed_follows_the_parameter_names" {
       "arn:aws:ssm:ap-southeast-2:123456789012:parameter/demo/sydney/gemini",
       "arn:aws:ssm:ap-southeast-2:123456789012:parameter/demo/sydney/tunnel",
     ]
-    error_message = "the role reads exactly the renamed parameters"
+    error_message = "the role reads exactly the renamed parameters, and no optional one when there is none"
+  }
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"\"")
+    error_message = "no optional parameter is read when none is named"
   }
   assert {
     condition     = strcontains(aws_instance.demo.user_data, "DEMO_TUNNEL_TOKEN=/demo/sydney/tunnel") && strcontains(aws_instance.demo.user_data, "GEMINI_API_KEY=/demo/sydney/gemini")
@@ -521,4 +535,37 @@ run "a_client_is_not_named_through_extra_settings" {
   }
 
   expect_failures = [var.demo_extra_settings]
+}
+
+run "the_alert_webhook_is_not_written_into_the_user_data" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { DEMO_ALERT_URL = "https://discord.com/api/webhooks/1/token" }
+  }
+
+  expect_failures = [var.demo_extra_settings]
+}
+
+run "a_delivery_mode_is_a_first_boot_setting" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { DEMO_MODE = "draft" }
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "DEMO_MODE=draft")
+    error_message = "DEMO_MODE is the first boot's mode; set-mode changes it later"
+  }
+}
+
+run "an_optional_parameter_may_not_also_be_required" {
+  command = plan
+
+  variables {
+    optional_secret_parameters = { DEMO_TUNNEL_TOKEN = "another-tunnel-token" }
+  }
+
+  expect_failures = [var.optional_secret_parameters]
 }

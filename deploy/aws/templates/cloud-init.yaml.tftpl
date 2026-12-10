@@ -15,6 +15,7 @@ write_files:
     content: |
       AWS_REGION=${region}
       SECRET_PARAMETERS="${secret_parameters}"
+      OPTIONAL_PARAMETERS="${optional_parameters}"
   - path: /usr/local/libexec/inbox-core/fetch-secrets
     owner: root:root
     permissions: "0755"

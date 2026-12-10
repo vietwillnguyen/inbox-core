@@ -48,7 +48,7 @@ says "the draft tab" "$out" "  Draft tab          http://bot.demo.localhost:3930
 says "no reports before the seed" "$out" "  Reports            in the owner dashboard, once up has seeded it"
 says "the counters" "$out" "  Counters           DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh metrics"
 says "the audit records" "$out" \
-  "  Audit records      DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh logs | grep ' inbox_core.audit '"
+  "  Audit records      DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh audit"
 says "run from the repository's root" "$out" "From ${work}/repo:"
 lacks "no LiteLLM dashboard unless asked for" "$out" "LiteLLM"
 lacks "no trace page without the viewer" "$out" "trace page"
@@ -83,8 +83,10 @@ says "not another project's account" "$out" "  Reports            in the owner d
 mkdir -p "$work/repo/src/inbox_core/evals"
 : > "$work/repo/src/inbox_core/evals/trace.py"
 out=$(urls "$none")
+says "the audit records for the live trace page" "$out" \
+  "  Live trace page    DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh audit > audit.jsonl"
 says "the live trace page" "$out" \
-  "                     uv run python -m inbox_core.evals view audit.log --knowledge ${work}/repo/deploy/demo/client/knowledge.md --out live.html"
+  "                     uv run python -m inbox_core.evals view audit.jsonl --knowledge ${work}/repo/deploy/demo/client/knowledge.md --out live.html"
 says "the eval trace page" "$out" \
   "  Eval trace page    uv run python -m inbox_core.evals view triage.jsonl grounded.jsonl --out traces.html (files from evals --records)"
 
