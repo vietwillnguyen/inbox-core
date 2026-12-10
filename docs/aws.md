@@ -265,6 +265,7 @@ gh api repos/vietwillnguyen/inbox-core/rulesets/28135642 \
 ```
 
 It should show `enforcement: "active"`, `include: ["refs/tags/demo-v*"]`, the rules `creation`, `update` and `deletion`, and only the admin role (`RepositoryRole` 5) allowed to bypass.
+When an admin pushes a `demo-v*` tag, GitHub answers with *Bypassed rule violations for refs/tags/demo-v...*: that is expected, and it means the ruleset is working.
 A staging pattern such as `staging-v*` needs a ruleset of its own.
 The agent does not check tag signatures today; requiring signed tags and verifying them on the host (`git verify-tag` against a pinned key) is a possible later hardening.
 
@@ -332,13 +333,14 @@ The outputs include the instance ID, the tunnel ID, the exact `shell` command, t
 The first boot takes ten to twenty minutes: packages, Docker, the images, building the inbox-core image, Chatwoot's database.
 
 ```sh
-aws ssm start-session --region ap-southeast-2 --target <instance id>    # the shell output
+aws ssm start-session --profile vnlabs --region ap-southeast-2 --target <instance id>    # the shell output
 sudo tail -f /var/log/cloud-init-output.log                               # packages and the bootstrap
 sudo journalctl -u inbox-core-deploy -f                                   # the first deploy
 sudo inbox-core-deploy status                                             # outcome=deployed when done
 ```
 
 Session Manager needs a minute or two after boot before the instance shows up.
+`start-session` needs the Session Manager plugin on your machine ([Shell access](#shell-access)); without it, it drops straight back to your own shell.
 When the status says `deployed`, open `https://inbox-core.vnlabs.dev`.
 The smoke test goes out through Cloudflare and back through the tunnel, so it checks what a visitor gets.
 It sends its own User-Agent, because Cloudflare's *Browser Integrity Check* (on for every zone by default) refuses Python's default one, `Python-urllib`, with 403 and error 1010.
@@ -376,6 +378,17 @@ To read the audit records as a trace page, export them on the instance with the 
 ## Releases
 
 ### Cut a release that deploys
+
+Releases are manual tags; pushing to `main` deploys nothing.
+On an up-to-date `main` with a clean tree:
+
+```sh
+deploy/release.sh          # tags main with the next patch version, such as demo-v0.1.5, and pushes it
+deploy/release.sh 0.2.0    # an explicit version
+```
+
+It fetches the tags, refuses unless it is on `main`, the tree is clean and `main` matches `origin/main`, shows the tag and commit, and asks before it creates the annotated tag and pushes it (`-y` skips the question).
+By hand, the same is:
 
 ```sh
 git tag -a demo-v0.2.0 -m "demo v0.2.0" <commit>
@@ -516,10 +529,36 @@ Without `demo_client`, the user data is the same as before this option existed, 
 ### Shell access
 
 ```sh
-aws ssm start-session --region ap-southeast-2 --target <instance id>
+aws ssm start-session --profile vnlabs --region ap-southeast-2 --target <instance id>
 ```
 
 There is no SSH key and no port 22.
+`start-session` needs the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI; without it the command returns to your own shell without a session.
+On Ubuntu or Debian (WSL included), on x86_64:
+
+```sh
+curl -fsSLo /tmp/session-manager-plugin.deb \
+  https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb
+sudo dpkg -i /tmp/session-manager-plugin.deb
+session-manager-plugin --version
+```
+
+Use `ubuntu_arm64` in the path on Arm; the AWS page above covers macOS, Windows and other Linux.
+
+To check the deploy without a shell, run the command through Run Command and read its output:
+
+```sh
+id=$(aws ssm send-command --profile vnlabs --region ap-southeast-2 \
+  --instance-ids <instance id> --document-name AWS-RunShellScript \
+  --parameters 'commands=["inbox-core-deploy status"]' \
+  --query Command.CommandId --output text)
+sleep 5
+aws ssm get-command-invocation --profile vnlabs --region ap-southeast-2 \
+  --command-id "$id" --instance-id <instance id> \
+  --query '[Status, StandardOutputContent, StandardErrorContent]' --output text
+```
+
+Run Command runs as root, so no `sudo` is needed.
 `sudo -i` gives root; `cd /opt/inbox-core && sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env ./deploy/demo/demo.sh status` (or `memory`, `logs`, `reset`) runs the bundle's own commands.
 
 ### What runs on the host
@@ -650,6 +689,7 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
   An optional parameter is used when it exists and skipped when it does not.
 - `deploy/tests/uptime_test.sh`: the uptime check against local servers: which answers are up, and that it posts only when the state changes.
+- `deploy/tests/release_test.sh`: the release script against a local remote: the next version in version order, and refusals off `main`, on a dirty tree, ahead of the remote, or on an existing or older tag.
 - `deploy/tests/bootstrap_test.sh`: the bootstrap on a fresh Ubuntu 24.04 container, packages included.
 - `deploy/tests/proxy_tunnel_test.sh`: the bundle's proxy in tunnel mode.
 - `deploy/tests/tunnel_e2e.sh`: the agent deploys the real bundle in tunnel mode behind a local TLS edge that stands in for Cloudflare, the smoke test passes over https through it, and a release whose smoke test fails is rolled back.

@@ -173,6 +173,8 @@ jobs:
         run: ./deploy/tests/demo_urls_test.sh
       - name: The external uptime check, against local servers
         run: ./deploy/tests/uptime_test.sh
+      - name: The release script, against a local remote
+        run: ./deploy/tests/release_test.sh
 
   tunnel-e2e:
     name: tunnel mode end to end (deploy agent, smoke test through a stand-in edge, rollback)
