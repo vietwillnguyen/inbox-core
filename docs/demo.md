@@ -200,7 +200,8 @@ If the dashboard refuses the sign-in, see [When the dashboard refuses your sign-
 
 It checks that the page, Chatwoot and the draft tab are served, that inbox-core's internals and Chatwoot's super-admin pages are not, and asks one question as a new visitor and waits for the grounded answer.
 It then checks that the answer names no knowledge source to the visitor, and that the service's audit record, read from its file on the service's data volume, keeps the answer's sources.
-With `DEMO_MODE` set to `draft` or `off`, where the answer waits for a person, it checks instead that the visitor got a reply exactly when the audit record says one was sent, and that a held answer keeps its sources.
+With `DEMO_MODE` set to `draft` or `off`, where no answer reaches the visitor, it checks instead that the visitor got a reply exactly when the audit record says one was sent, and that a held answer keeps its sources.
+In `draft` the question must be answered and held with the shop's sources, so a hand-off fails the check.
 On a bundle whose `up` never reached seeding Chatwoot, it stops at once and says to run `up` first.
 Then open `https://DEMO_DOMAIN` in a browser and try the questions the page suggests.
 
