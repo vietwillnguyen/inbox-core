@@ -13,8 +13,10 @@
 # --previous is how the last check ended: success, failure, or unknown. A
 # Discord message goes to UPTIME_WEBHOOK_URL when this check finds something
 # down and the last one did not (or is unknown), and when everything is back up
-# after a failure; nothing is posted while the state holds. Without the URL
-# nothing is posted, and the exit status still tells. The URL is never printed.
+# after a failure; nothing is posted while the state holds. A post that fails
+# is tried three times in all, UPTIME_RETRY_DELAY and then twice that apart.
+# Without the URL nothing is posted, and the exit status still tells. The URL is
+# never printed.
 set -euo pipefail
 
 TIMEOUT=${UPTIME_TIMEOUT:-20}
@@ -59,11 +61,17 @@ if [ -n "$message" ] && [ -n "${UPTIME_WEBHOOK_URL:-}" ]; then
   # No @mention in the text ever pings anyone.
   body=$(python3 -I -c 'import json, sys; print(json.dumps({"content": sys.argv[1][:1900], "allowed_mentions": {"parse": []}}))' "$message")
   # The URL goes on stdin, so it is on no command line and in no log.
-  if ! printf 'url = "%s"\n' "$UPTIME_WEBHOOK_URL" | curl -K - --silent --show-error --fail \
-    --max-time 15 --retry 2 --retry-delay 5 --output /dev/null \
-    -H 'Content-Type: application/json' --data-binary "$body" 2>/dev/null; then
-    echo "could not post the alert to the webhook" >&2
-  fi
+  attempt=1
+  until printf 'url = "%s"\n' "$UPTIME_WEBHOOK_URL" | curl -K - --silent --show-error --fail \
+    --max-time 15 --output /dev/null \
+    -H 'Content-Type: application/json' --data-binary "$body" 2>/dev/null; do
+    if [ "$attempt" -ge 3 ]; then
+      echo "could not post the alert to the webhook after ${attempt} attempts" >&2
+      break
+    fi
+    sleep $((RETRY_DELAY * attempt))
+    attempt=$((attempt + 1))
+  done
 fi
 
 [ ${#down[@]} -eq 0 ]

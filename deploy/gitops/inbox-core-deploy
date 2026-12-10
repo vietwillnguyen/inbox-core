@@ -9,12 +9,13 @@
 #   inbox-core-deploy resume
 #   inbox-core-deploy set-mode MODE
 #                                  deliver off, draft or auto from now on (default:
-#                                  the client's own [delivery] mode), redeploying
-#                                  the current tag in place
-#   inbox-core-deploy set-client COMMIT [KNOWLEDGE]
+#                                  the host's first-boot DEMO_MODE in the user
+#                                  data, else the client's own [delivery] mode),
+#                                  redeploying the current tag in place
+#   inbox-core-deploy set-client COMMIT
 #                                  run the client at another full commit id, with
-#                                  another knowledge file in its directory if named
-#                                  (default: deploy.conf's), redeploying in place
+#                                  that commit's knowledge file (default:
+#                                  deploy.conf's commit), redeploying in place
 #
 # A deploy checks the tag out in the clone, writes the bundle's settings file
 # (the host's settings plus the secrets), runs demo.sh up and then demo.sh smoke
@@ -23,8 +24,8 @@
 #
 # With CLIENT_REPOSITORY, CLIENT_COMMIT and CLIENT_DIRECTORY set, the bundle
 # runs that client instead of the bundled shop (demo.sh's DEMO_CLIENT_DIR):
-# before anything else, a deploy takes the client's client.toml and knowledge
-# file from exactly that commit, never a branch. If they cannot be had, the
+# before bringing anything up, a deploy takes the client's client.toml and
+# knowledge file from exactly that commit, never a branch. If they cannot be had, the
 # deploy stops there, as for the secrets: the running release and its settings
 # are left alone, and the tag is tried again on the next run.
 #
@@ -33,9 +34,8 @@
 # (on AWS, one that reads Parameter Store) or from a file. Nothing here knows
 # which cloud, if any, it runs on.
 #
-# set-mode and set-client keep their value in $STATE_DIR (files mode,
-# client-commit and client-knowledge), which outlives redeploys, new tags and
-# reboots, so a mode switch or a knowledge update needs no new host: deploy.conf
+# set-mode and set-client keep their value in $STATE_DIR (files mode and
+# client-commit), which outlives redeploys, new tags and reboots, so a mode switch or a knowledge update needs no new host: deploy.conf
 # (written from the host's first-boot user data) is only the default. Each
 # redeploys the current tag with the same smoke test as the gate; if that fails
 # the setting is put back and the current tag brought up again as it was
@@ -104,17 +104,14 @@ FAILED_FILE=$STATE_DIR/failed
 # The settings set-mode and set-client keep, and the last alert sent.
 MODE_FILE=$STATE_DIR/mode
 COMMIT_FILE=$STATE_DIR/client-commit
-KNOWLEDGE_FILE=$STATE_DIR/client-knowledge
 ALERTED_FILE=$STATE_DIR/alerted
 CONF_CLIENT_COMMIT=$CLIENT_COMMIT
-CONF_CLIENT_KNOWLEDGE=$CLIENT_KNOWLEDGE
 MODE=""
 
 # What the host runs: deploy.conf's client, unless set-client pinned another
-# commit (and knowledge file), and the client's own mode unless set-mode chose
-# one. A setting file edited into something unusable stops the agent.
+# commit, and the host's mode unless set-mode chose one. A setting file edited into something unusable stops the agent.
 load_settings() {
-  CLIENT_COMMIT=$CONF_CLIENT_COMMIT CLIENT_KNOWLEDGE=$CONF_CLIENT_KNOWLEDGE MODE=""
+  CLIENT_COMMIT=$CONF_CLIENT_COMMIT MODE=""
   if [ -s "$MODE_FILE" ]; then
     MODE=$(cat "$MODE_FILE")
     delivery_mode "$MODE" || { echo "inbox-core-deploy: ${MODE_FILE} must hold off, draft or auto" >&2; exit 2; }
@@ -122,11 +119,6 @@ load_settings() {
   if [ -s "$COMMIT_FILE" ]; then
     CLIENT_COMMIT=$(cat "$COMMIT_FILE")
     full_commit "$CLIENT_COMMIT" || { echo "inbox-core-deploy: ${COMMIT_FILE} must hold a full commit id" >&2; exit 2; }
-  fi
-  if [ -s "$KNOWLEDGE_FILE" ]; then
-    CLIENT_KNOWLEDGE=$(cat "$KNOWLEDGE_FILE")
-    plain_path "$CLIENT_KNOWLEDGE" \
-      || { echo "inbox-core-deploy: ${KNOWLEDGE_FILE} must hold a relative path of plain names" >&2; exit 2; }
   fi
 }
 load_settings
@@ -344,12 +336,12 @@ deploy() {
   local tag=$1 previous
   previous=$(current_tag)
   git_c rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null || die "no tag ${tag} in ${CHECKOUT_DIR}"
-  if [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; then
-    record failed "$tag" "$previous" "the client at ${CLIENT_COMMIT} could not be fetched, or lacks its files; nothing was changed"
-    return 1
-  fi
   if ! write_env; then
     record failed "$tag" "$previous" "the secrets could not be fetched; nothing was changed"
+    return 1
+  fi
+  if [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; then
+    record failed "$tag" "$previous" "the client at ${CLIENT_COMMIT} could not be fetched, or lacks its files; nothing was changed"
     return 1
   fi
   if bring_up "$tag"; then
@@ -378,13 +370,13 @@ SAVED_SETTINGS=""
 save_settings() {
   local file
   SAVED_SETTINGS=$(mktemp -d "${STATE_DIR}/settings.XXXXXX")
-  for file in "$MODE_FILE" "$COMMIT_FILE" "$KNOWLEDGE_FILE"; do
+  for file in "$MODE_FILE" "$COMMIT_FILE"; do
     if [ -e "$file" ]; then cp -p "$file" "$SAVED_SETTINGS/"; fi
   done
 }
 restore_settings() {
   local file
-  for file in "$MODE_FILE" "$COMMIT_FILE" "$KNOWLEDGE_FILE"; do
+  for file in "$MODE_FILE" "$COMMIT_FILE"; do
     if [ -e "$SAVED_SETTINGS/$(basename "$file")" ]; then
       cp -p "$SAVED_SETTINGS/$(basename "$file")" "$file"
     else
@@ -411,7 +403,7 @@ reconfigure() {
     rm -rf "$SAVED_SETTINGS"
     return 0
   fi
-  if { [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; } || ! write_env; then
+  if ! write_env || { [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; }; then
     restore_settings
     rm -rf "$SAVED_SETTINGS"
     record failed "$tag" "$tag" "${what}: the client or the secrets could not be fetched; nothing was changed"
@@ -480,32 +472,27 @@ main() {
       save_settings
       if [ "$mode" = default ]; then
         set_setting "$MODE_FILE" ""
-        reconfigure "mode back to the client's own"
+        reconfigure "mode back to the host's first-boot setting, else the client's own"
       else
         set_setting "$MODE_FILE" "$mode"
         reconfigure "mode ${mode}"
       fi
       ;;
     set-client)
-      local commit=${2:-} knowledge=${3:-}
-      [ $# -ge 2 ] && [ $# -le 3 ] || usage "set-client COMMIT [KNOWLEDGE] | set-client default"
+      local commit=${2:-}
+      [ $# -eq 2 ] || usage "set-client COMMIT | set-client default"
       [ -n "$CLIENT_REPOSITORY" ] \
         || misconfigured "set-client needs a client: no CLIENT_REPOSITORY (demo_client on AWS)"
       if [ "$commit" = default ]; then
-        [ $# -eq 2 ] || usage "set-client default"
         save_settings
         set_setting "$COMMIT_FILE" ""
-        set_setting "$KNOWLEDGE_FILE" ""
         reconfigure "client back to ${CONF_CLIENT_COMMIT}"
         return
       fi
-      full_commit "$commit" || usage "set-client COMMIT [KNOWLEDGE]: COMMIT must be a full commit id (40 lowercase hex digits)"
-      [ -z "$knowledge" ] || plain_path "$knowledge" \
-        || usage "set-client COMMIT [KNOWLEDGE]: KNOWLEDGE must be a relative path of plain names"
+      full_commit "$commit" || usage "set-client COMMIT: COMMIT must be a full commit id (40 lowercase hex digits)"
       save_settings
       set_setting "$COMMIT_FILE" "$commit"
-      set_setting "$KNOWLEDGE_FILE" "$knowledge"
-      reconfigure "client ${commit}${knowledge:+ with ${knowledge}}"
+      reconfigure "client ${commit}"
       ;;
     *) sed -n '2,54p' "$0"; return 2 ;;
   esac

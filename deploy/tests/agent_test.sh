@@ -436,13 +436,13 @@ ok "set-client pins another commit of the client and redeploys in place; it hold
 
 rm "$work/client-dev/inbox/client.toml"
 echo 'name = "v5"' > "$work/client-dev/inbox/client.toml"
-echo '## v5 answers, synced' > "$work/client-dev/inbox/synced.md"
-c5=$(client_commit "a synced knowledge file")
-run_agent set-client "$c5" synced.md
-expect_eq "$status" 0 "set-client with a knowledge file"
+echo '## v5 answers, updated' > "$work/client-dev/inbox/answers.md"
+c5=$(client_commit "updated knowledge")
+run_agent set-client "$c5"
+expect_eq "$status" 0 "set-client to a commit with new knowledge"
 expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v5"
-## v5 answers, synced' "the client with another knowledge file"
-ok "set-client can name another knowledge file in the client's directory"
+## v5 answers, updated' "the knowledge after set-client"
+ok "a knowledge update is a new commit of the client, taken in place by set-client"
 
 cp "$work/etc/demo.env" "$work/demo.env.before"
 run_agent set-client 0123456789abcdef0123456789abcdef01234567
@@ -451,10 +451,19 @@ expect_eq "$calls" "" "a client that cannot be fetched calls demo.sh"
 expect_eq "$(field outcome)" failed "status when the new client cannot be fetched"
 [[ "$(field detail)" == *"nothing was changed"* ]] || fail "detail: $(field detail)"
 cmp -s "$work/etc/demo.env" "$work/demo.env.before" || fail "a refused set-client changed demo.env"
+touch "$TEST_SECRETS_FAIL"
+run_agent set-client "$c2"
+rm "$TEST_SECRETS_FAIL"
+expect_eq "$status" 1 "set-client when the secrets cannot be fetched"
+expect_eq "$calls" "" "a change without its secrets calls demo.sh"
+expect_eq "$(field outcome)" failed "status when the secrets cannot be fetched"
+[[ "$(field detail)" == *"nothing was changed"* ]] || fail "detail: $(field detail)"
+expect_eq "$(cat "$STATE/client/client.toml")" 'name = "v5"' "the client files after a change without its secrets"
+cmp -s "$work/etc/demo.env" "$work/demo.env.before" || fail "a set-client without its secrets changed demo.env"
 run_agent redeploy
 expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v5"
-## v5 answers, synced' "the client after a refused set-client"
-ok "set-client to a commit that cannot be had changes nothing, and is not kept"
+## v5 answers, updated' "the client after a refused set-client"
+ok "set-client to a commit that cannot be had, or without its secrets, changes nothing, and is not kept"
 
 echo draft > "$TEST_BAD_MODES"
 run_agent set-mode draft
@@ -494,8 +503,8 @@ run_agent set-mode sometimes
 expect_eq "$status" 2 "an unknown mode"
 run_agent set-client main
 expect_eq "$status" 2 "a branch for set-client"
-run_agent set-client "$c1" ../answers.md
-expect_eq "$status" 2 "a knowledge file outside the client's directory"
+run_agent set-client "$c1" answers.md
+expect_eq "$status" 2 "set-client with a knowledge file"
 run_agent set-mode
 expect_eq "$status" 2 "set-mode without a mode"
 ok "set-mode and set-client refuse what they cannot use, before changing anything"

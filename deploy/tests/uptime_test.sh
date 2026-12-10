@@ -54,7 +54,8 @@ cat > "$work/bin/curl" <<CURL
 if [[ " \$* " == *" -K - "* ]]; then
   config=\$(cat)
   printf '%s\t%s\n' "\$(sed -n 's/^url = "\\(.*\\)"\$/\\1/p' <<<"\$config")" "\${@: -1}" >> "$work/posts"
-  [ ! -f "$work/post-fails" ]
+  [ ! -f "$work/post-fails" ] || exit 22
+  [ ! -f "$work/post-fails-once" ] || { rm "$work/post-fails-once"; exit 22; }
 else
   exec "$real_curl" "\$@"
 fi
@@ -105,18 +106,25 @@ run unknown "$broken"
 expect_eq "$(posts)" 3 "posts when down with no earlier run"
 ok "the recovery is posted once, and a first run that finds it down alerts"
 
+touch "$work/post-fails-once"
+run success "$broken"
+expect_eq "$status" 1 "down with a webhook that fails once"
+[[ "$out" == *"could not post the alert"* ]] && fail "a post that worked on a retry is reported failed: $out"
+expect_eq "$(posts)" 5 "a failed post is tried again"
+ok "a post that fails once is tried again, so the outage still reaches Discord"
+
 touch "$work/post-fails"
 run success "$broken"
 expect_eq "$status" 1 "down with a failing webhook"
-[[ "$out" == *"could not post the alert"* ]] || fail "a failed post is not reported: $out"
+[[ "$out" == *"could not post the alert to the webhook after 3 attempts"* ]] || fail "a failed post is not reported: $out"
 rm "$work/post-fails"
-expect_eq "$(posts)" 4 "the failed post was tried"
+expect_eq "$(posts)" 8 "the failed post was tried three times"
 set +e
 out=$(PATH="$work/bin:$PATH" UPTIME_RETRY_DELAY=1 UPTIME_TIMEOUT=5 "$check" --previous success "$broken" 2>&1)
 status=$?
 set -e
 expect_eq "$status" 1 "down without a webhook"
-expect_eq "$(posts)" 4 "posts without a webhook"
+expect_eq "$(posts)" 8 "posts without a webhook"
 ok "a failed post is reported, and without a webhook the check still fails the run"
 
 set +e

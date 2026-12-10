@@ -414,10 +414,9 @@ The user data (`demo_client`, and a `DEMO_MODE` in `demo_extra_settings`) is onl
 In a shell on the instance ([Shell access](#shell-access)):
 
 ```sh
-sudo inbox-core-deploy set-mode auto       # or draft, or off; default: the client's own [delivery] mode
-sudo inbox-core-deploy set-client <full commit id>                 # the client's files at that commit
-sudo inbox-core-deploy set-client <full commit id> knowledge.md    # and another knowledge file in its directory
-sudo inbox-core-deploy set-client default  # back to the user data's commit and knowledge file
+sudo inbox-core-deploy set-mode auto       # or draft, or off; default: the user data's DEMO_MODE, else the client's own [delivery] mode
+sudo inbox-core-deploy set-client <full commit id>  # the client's files at that commit, its knowledge file included
+sudo inbox-core-deploy set-client default  # back to the user data's commit
 sudo inbox-core-deploy status              # set_mode and set_client say what is set
 ```
 
@@ -427,7 +426,7 @@ A knowledge update is a new commit in the client's repository, reviewed and merg
 Each command takes the deploy lock, brings the current tag up again with the smoke test as the gate (about two minutes), and records the outcome:
 
 - `reconfigured`: up and passed; the setting holds for every later redeploy and tag, and across reboots.
-- `failed`: the new commit could not be fetched or lacks its files; nothing was started, and the setting is not kept.
+- `failed`: the new commit could not be fetched or lacks its files, or the secrets could not be fetched; nothing was started, and the setting is not kept.
 - `reverted`: it did not pass the smoke test; the setting before it is put back and brought up again, and the tag is not marked failed.
 - `revert-failed`: the setting before it did not pass either; open a shell and look.
 
@@ -549,6 +548,7 @@ It was chosen because it needs no new account, costs nothing for a public reposi
 - GitHub starts scheduled runs on a best-effort basis: a run can start some minutes late or, under heavy load, be dropped, so an outage can take 10 to 30 minutes to be reported.
 - In a public repository GitHub turns the schedule off after 60 days without a commit, and mails the owner first; any commit, or enabling the workflow again, restarts it.
 - Cloudflare's Bot Fight Mode may challenge GitHub's runners with a 403; turn it off for the zone, as the smoke test needs too.
+- A run learns the last state only from how the last run ended, so the "down" message is posted once, when the outage starts, and tried three times; if all three posts fail, that outage is never announced, and only its "back up" message reaches Discord.
 
 A dedicated monitor such as UptimeRobot's free plan checks every five minutes from several places and has its own Discord integration, if a faster report is ever needed; it takes an account, made once by the owner.
 
@@ -576,7 +576,7 @@ To read them as a trace page, copy the file to your machine and run the viewer i
 | `/etc/inbox-core/demo.env` | Settings plus secrets, mode 600, rewritten before every deploy |
 | `/etc/inbox-core/deploy.conf` | The agent's configuration (`deploy/gitops/deploy.conf.example`) |
 | `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets |
-| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `client-commit` and `client-knowledge` when `set-mode` or `set-client` set them; `alerted`, the last alert sent; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
+| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode` and `client-commit` when `set-mode` or `set-client` set them; `alerted`, the last alert sent; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
 | `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
 
 ## Staging on another machine
