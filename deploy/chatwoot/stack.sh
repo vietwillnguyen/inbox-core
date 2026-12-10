@@ -39,6 +39,18 @@ require_up() {
   [ -f .local/tokens.env ] || { echo "stack.sh: the stack is not running: run ./deploy/chatwoot/stack.sh up first" >&2; exit 1; }
 }
 
+# Chatwoot's Active Record encryption keys (config/application.rb), which
+# Instagram's Unified Login needs (docs/instagram.md). Each is added to the
+# file once, when it is missing, and never replaced: once Chatwoot has
+# encrypted a token with them, other keys cannot read it.
+add_encryption_keys() {
+  local file=$1 name
+  for name in ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY \
+    ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT; do
+    grep -q "^${name}=" "$file" || printf '%s=%s\n' "$name" "$(hex 32)" >> "$file"
+  done
+}
+
 write_secrets() {
   mkdir -p .local/demo
   umask 077
@@ -71,6 +83,7 @@ ENV
   # address from it.
   sed "s|^FRONTEND_URL=.*|FRONTEND_URL=${CHATWOOT_ORIGIN}|" .local/chatwoot.env > .local/chatwoot.env.new
   mv .local/chatwoot.env.new .local/chatwoot.env
+  add_encryption_keys .local/chatwoot.env
   if [ ! -f .local/people.env ]; then
     cat > .local/people.env <<ENV
 CHATWOOT_ADMIN_EMAIL=admin@brambleford.example
@@ -151,6 +164,8 @@ seed() {
   export FB_VERIFY_TOKEN=${FB_VERIFY_TOKEN:-} FACEBOOK_API_VERSION=${FACEBOOK_API_VERSION:-}
   export INSTAGRAM_APP_ID=${INSTAGRAM_APP_ID:-} INSTAGRAM_APP_SECRET=${INSTAGRAM_APP_SECRET:-}
   export INSTAGRAM_VERIFY_TOKEN=${INSTAGRAM_VERIFY_TOKEN:-} INSTAGRAM_API_VERSION=${INSTAGRAM_API_VERSION:-}
+  export INSTAGRAM_CONFIGURATION_ID=${INSTAGRAM_CONFIGURATION_ID:-}
+  export INSTAGRAM_UNIFIED_APP_ID=${INSTAGRAM_UNIFIED_APP_ID:-} INSTAGRAM_UNIFIED_APP_SECRET=${INSTAGRAM_UNIFIED_APP_SECRET:-}
   local fallback="Thanks for writing to the Brambleford Tool Library. Our assistant is unavailable right now; a volunteer will read your message and reply here."
   "${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e CHATWOOT_AGENT_EMAIL -e CHATWOOT_AGENT_PASSWORD \
@@ -160,6 +175,7 @@ seed() {
     -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" \
     -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
     -e INSTAGRAM_APP_ID -e INSTAGRAM_APP_SECRET -e INSTAGRAM_VERIFY_TOKEN -e INSTAGRAM_API_VERSION \
+    -e INSTAGRAM_CONFIGURATION_ID -e INSTAGRAM_UNIFIED_APP_ID -e INSTAGRAM_UNIFIED_APP_SECRET \
     rails bundle exec rails runner - < seed.rb | grep -E '^CHATWOOT_[A-Z_]+=' > .local/tokens.env.new
   mv .local/tokens.env.new .local/tokens.env
   write_service_env

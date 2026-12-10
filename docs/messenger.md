@@ -1,7 +1,7 @@
 # Facebook Messenger
 
 This is how to put inbox-core on a Facebook Page's Messenger, written for the Vietnam Hearts Page.
-Chatwoot (v4.19.1, the version the stack pins) does the talking to Meta: it receives the Page's messages, sends the replies, and hands each message to the inbox-core bot exactly as it does for the website chat.
+Chatwoot (v4.20.3, the version the stack pins) does the talking to Meta: it receives the Page's messages, sends the replies, and hands each message to the inbox-core bot exactly as it does for the website chat.
 inbox-core needs no Meta credentials of its own.
 Instagram direct messages use the same Meta app and are set up and live-tested alongside Messenger: see [instagram.md](instagram.md).
 
@@ -42,8 +42,9 @@ Where a label below does not match what you see, look for the nearest equivalent
 2. **My Apps > Create App.**
    Give it a name visitors will not see, such as "Vietnam Hearts inbox", and a contact email you read.
 3. **Use case:** choose **"Engage with customers on Messenger from Meta"**.
-4. **Business portfolio:** you may skip connecting one for now.
-   Business Verification is only needed if the live test in step 6 fails.
+4. **Business portfolio:** connect the app to Vietnam Hearts' business portfolio, making one in Meta Business Suite if there is none (it needs no documents).
+   Instagram's setup for new apps ("API setup with Unified login", [instagram.md](instagram.md)) only appears for an app a business portfolio owns.
+   Business Verification is a different thing, and only needed if the live test in step 6 fails.
 5. Finish creating the app.
    Its mode starts as **Development**.
 6. In **App settings > Basic**, fill in:
@@ -62,7 +63,7 @@ Where a label below does not match what you see, look for the nearest equivalent
 
 ## 2. Give Chatwoot the app's settings
 
-Chatwoot v4.19.1 ignores the `FB_*` environment variables once its database exists: it reads its own installation config, which `db:chatwoot_prepare` fills with empty values.
+Chatwoot v4.20.3 ignores the `FB_*` environment variables once its database exists: it reads its own installation config, which `db:chatwoot_prepare` fills with empty values.
 So the seed (`deploy/chatwoot/seed.rb`) writes them there, on every run, from four variables:
 
 | Variable | Value |
@@ -131,7 +132,9 @@ In the app dashboard: **Use cases > "Engage with customers on Messenger from Met
 **Check:** the "Test" button beside the `messages` field returns success.
 If it fails, a firewall rule (Cloudflare, see [Before you start](#before-you-start)) is the usual cause.
 
-Chatwoot v4.19.1 accepts any verify token at this step (its check only asks whether one is configured), so a wrong token does not stop step 3; Meta's signature on every message, checked with the App Secret, is what protects the webhook.
+Chatwoot v4.20.3 answers Meta's check only when the token is exactly `FB_VERIFY_TOKEN`, so a wrong one fails here.
+Meta checks the token only when the callback URL is saved: changing it later does not stop a webhook that was already accepted.
+Meta's signature on every message, checked with the App Secret, is what protects the webhook; Chatwoot refuses every event while no App Secret is set.
 
 ## 4. Connect the Page in Chatwoot
 
@@ -237,7 +240,7 @@ When someone leaves, remove them from the account in **Settings > Agents**.
 
 ## What inbox-core does on Messenger
 
-Everything the website chat does, plus three things that only come up on Meta channels, each tested over a stand-in Chatwoot in `tests/chatwoot/test_messenger.py` and against a real Chatwoot v4.19.1 in `tests/e2e/test_5_messenger.py` (with no call to Meta):
+Everything the website chat does, plus three things that only come up on Meta channels, each tested over a stand-in Chatwoot in `tests/chatwoot/test_messenger.py` and against a real Chatwoot v4.20.3 in `tests/e2e/test_5_messenger.py` (with no call to Meta):
 
 - **Staff replies from outside Chatwoot.**
   A reply typed in Meta Business Suite or the Facebook app reaches Chatwoot as an outgoing message with no sender, marked as an echo; Chatwoot skips echoes of what it sent itself.

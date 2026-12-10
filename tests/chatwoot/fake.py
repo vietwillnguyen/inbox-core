@@ -19,7 +19,7 @@ import httpx
 
 ACCOUNT = 1
 DAY = 24 * 3600
-# Conversations::MessageWindowService at v4.19.1, with Meta's Human Agent
+# Conversations::MessageWindowService at v4.20.3, with Meta's Human Agent
 # feature off: how long after the visitor's last message an inbox of each
 # channel type may be answered. A type not listed (the website widget) has no
 # window.
@@ -308,7 +308,7 @@ class FakeChatwoot:
             self.writes.append(("delete conversation", conversation_id, None))
             return httpx.Response(200)
         if rest == "/messages" and request.method == "GET" and is_bot:
-            # Not in BOT_ACCESSIBLE_ENDPOINTS at v4.19.1.
+            # Not in BOT_ACCESSIBLE_ENDPOINTS at v4.20.3.
             return httpx.Response(401, json={"error": "Invalid Access Token"})
         if rest == "/messages" and request.method == "GET":
             after = int(request.url.params.get("after", "0"))

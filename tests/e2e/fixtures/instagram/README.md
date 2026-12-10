@@ -1,7 +1,7 @@
 # Instagram webhook fixtures
 
 What Meta sends to Chatwoot's `/webhooks/instagram` for a direct message to an Instagram professional account connected with Instagram Business Login, and what the Graph API returns for a visitor's profile.
-They follow the shapes in Meta's Instagram Platform webhook and messaging API documentation, limited to the fields Chatwoot v4.19.1 reads (`Webhooks::InstagramEventsJob`, `Instagram::MessageText`, `Messages::Instagram::MessageBuilder`).
+They follow the shapes in Meta's Instagram Platform webhook and messaging API documentation, limited to the fields Chatwoot v4.20.3 reads (`Webhooks::InstagramEventsJob`, `Instagram::MessageText`, `Messages::Instagram::MessageBuilder`).
 They are not captured from a live account: no Meta account is used by the test suite.
 The live test in [docs/instagram.md](../../../../docs/instagram.md#6-the-one-hour-live-test) is what checks them against real traffic.
 

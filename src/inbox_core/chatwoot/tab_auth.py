@@ -1,7 +1,7 @@
 """Signing in to the draft tab, and binding every action to the signed-in agent.
 
 Chatwoot frames the tab and posts it the conversation and the "current agent"
-with ``postMessage(..., '*')``, unsigned (``Frame.vue`` at v4.19.1). Anything
+with ``postMessage(..., '*')``, unsigned (``Frame.vue`` at v4.20.3). Anything
 running in the agent's browser, or any page that frames the tab, could post a
 different identity. So the tab never trusts it. Instead:
 

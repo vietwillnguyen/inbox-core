@@ -47,6 +47,7 @@ class ConversationListDataPayloadItem:
         inbox_id (float | Unset): ID of the inbox
         labels (list[str] | Unset): The labels of the conversation
         last_activity_at (float | Unset): The last activity at of the conversation
+        last_message_at (float | None | Unset): Unix timestamp of the most recent public, non-activity message.
         last_non_activity_message (Message | None | Unset): The last non activity message
         messages (list[Message] | Unset):
         muted (bool | Unset): Whether the conversation is muted
@@ -77,6 +78,7 @@ class ConversationListDataPayloadItem:
     inbox_id: float | Unset = UNSET
     labels: list[str] | Unset = UNSET
     last_activity_at: float | Unset = UNSET
+    last_message_at: float | None | Unset = UNSET
     last_non_activity_message: Message | None | Unset = UNSET
     messages: list[Message] | Unset = UNSET
     muted: bool | Unset = UNSET
@@ -142,6 +144,12 @@ class ConversationListDataPayloadItem:
             labels = self.labels
 
         last_activity_at = self.last_activity_at
+
+        last_message_at: float | None | Unset
+        if isinstance(self.last_message_at, Unset):
+            last_message_at = UNSET
+        else:
+            last_message_at = self.last_message_at
 
         last_non_activity_message: dict[str, Any] | None | Unset
         if isinstance(self.last_non_activity_message, Unset):
@@ -238,6 +246,8 @@ class ConversationListDataPayloadItem:
             field_dict["labels"] = labels
         if last_activity_at is not UNSET:
             field_dict["last_activity_at"] = last_activity_at
+        if last_message_at is not UNSET:
+            field_dict["last_message_at"] = last_message_at
         if last_non_activity_message is not UNSET:
             field_dict["last_non_activity_message"] = last_non_activity_message
         if messages is not UNSET:
@@ -334,6 +344,15 @@ class ConversationListDataPayloadItem:
         labels = cast(list[str], d.pop("labels", UNSET))
 
         last_activity_at = d.pop("last_activity_at", UNSET)
+
+        def _parse_last_message_at(data: object) -> float | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(float | None | Unset, data)
+
+        last_message_at = _parse_last_message_at(d.pop("last_message_at", UNSET))
 
         def _parse_last_non_activity_message(data: object) -> Message | None | Unset:
             if data is None:
@@ -447,6 +466,7 @@ class ConversationListDataPayloadItem:
             inbox_id=inbox_id,
             labels=labels,
             last_activity_at=last_activity_at,
+            last_message_at=last_message_at,
             last_non_activity_message=last_non_activity_message,
             messages=messages,
             muted=muted,

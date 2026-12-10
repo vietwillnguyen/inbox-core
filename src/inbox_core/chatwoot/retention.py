@@ -1,7 +1,7 @@
 """Transcript retention for Chatwoot's own database, through Chatwoot's API.
 
 Chatwoot Community Edition keeps every transcript forever: its scheduled jobs
-(``config/schedule.yml`` at v4.19.1) resolve conversations but never delete
+(``config/schedule.yml`` at v4.20.3) resolve conversations but never delete
 them. :func:`run_chatwoot_retention` deletes every conversation whose last
 activity is older than N days, then every contact of those conversations that
 has none left, so a visitor's name and email do not outlive their messages.

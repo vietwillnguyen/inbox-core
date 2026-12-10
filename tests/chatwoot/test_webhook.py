@@ -1,4 +1,4 @@
-"""Webhook authenticity and event sorting, against Chatwoot v4.19.1's own scheme."""
+"""Webhook authenticity and event sorting, against Chatwoot v4.20.3's own scheme."""
 
 from __future__ import annotations
 

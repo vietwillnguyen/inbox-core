@@ -20,7 +20,7 @@ To run it on AWS with no inbound port at all, behind a Cloudflare Tunnel, and de
 |---|---|---|
 | `tunnel` | `cloudflare/cloudflared:2026.10.7` | Only with `DEMO_TUNNEL=on`: connects out to a Cloudflare Tunnel, so nothing is published (see [Behind a Cloudflare Tunnel instead](#behind-a-cloudflare-tunnel-instead)) |
 | `proxy` | `traefik:v3.6.2` | The only published ports (80, 443). Certificates from Let's Encrypt, per-address rate limits, and routing; everything not listed below answers 404 |
-| `rails`, `sidekiq` | `chatwoot/chatwoot:v4.19.1-ce` | Chatwoot Community Edition: the widget's API and the owner's dashboard |
+| `rails`, `sidekiq` | `chatwoot/chatwoot:v4.20.3-ce` | Chatwoot Community Edition: the widget's API and the owner's dashboard |
 | `postgres`, `redis` | `pgvector/pgvector:pg16`, `redis:7-alpine` | Chatwoot's database and queue; Redis also keeps the model spend counter |
 | `inbox-core` | built from this repository | The Chatwoot connection ([chatwoot.md](chatwoot.md)) with the shop's configuration, reaching the model through the gateway |
 | `litellm` | `ghcr.io/berriai/litellm:v1.103.2` | The model gateway, with the daily spend cap. Never published, except its dashboard in a local run ([The LiteLLM dashboard](#the-litellm-dashboard)) |
@@ -422,7 +422,7 @@ flowchart LR
 
 Every image is pinned.
 Upgrade one on purpose: change its tag in `compose.yaml`, run the end-to-end suite locally, then `git pull` and `demo.sh up` on the server.
-Chatwoot in particular is pinned because the connection was checked against v4.19.1's source ([chatwoot.md](chatwoot.md)).
+Chatwoot in particular is pinned because the connection was checked against v4.20.3's source ([chatwoot.md](chatwoot.md)).
 
 ### Teardown
 

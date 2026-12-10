@@ -1,6 +1,6 @@
 """Instagram direct messages against the real local stack, with a stand-in for Meta.
 
-Meta's side is the only part replaced. Each test sends Chatwoot v4.19.1's own
+Meta's side is the only part replaced. Each test sends Chatwoot v4.20.3's own
 ``/webhooks/instagram`` endpoint a signed webhook body in Meta's format
 (``tests/e2e/fixtures/instagram``), exactly as Meta would. Chatwoot checks the
 signature and queues its Instagram job; with the stack's Sidekiq stopped,

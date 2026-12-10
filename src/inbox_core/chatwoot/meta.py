@@ -1,4 +1,4 @@
-"""What Meta's channels need from the connection, as Chatwoot v4.19.1 relays them.
+"""What Meta's channels need from the connection, as Chatwoot v4.20.3 relays them.
 
 Chatwoot does all the talking to Meta for Messenger (``Channel::FacebookPage``)
 and Instagram (``Channel::Instagram``): the connection reads what Chatwoot

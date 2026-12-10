@@ -192,7 +192,7 @@ A scheduled workflow opens a pull request with the change, so nothing reaches th
 ## The Chatwoot connection
 
 ```sh
-./deploy/chatwoot/stack.sh up       # Chatwoot CE v4.19.1, the service, a widget page; all on 127.0.0.1
+./deploy/chatwoot/stack.sh up       # Chatwoot CE v4.20.3, the service, a widget page; all on 127.0.0.1
 uv run pytest -m e2e tests/e2e      # the end-to-end suite against it
 ```
 

@@ -303,6 +303,15 @@ INBOX_CORE_TAB_SECRET=$(rand 48)
 INBOX_CORE_ENCRYPTION_KEYS=k1:$(python3 -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())")
 ENV
   fi
+  # Chatwoot's Active Record encryption keys (config/application.rb), which
+  # Instagram's Unified Login needs (docs/instagram.md). Each is added once,
+  # also to a secrets file made before they existed, and never replaced: once
+  # Chatwoot has encrypted a token with them, other keys cannot read it.
+  local name
+  for name in ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY \
+    ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT; do
+    grep -q "^${name}=" .local/secrets.env || printf '%s=%s\n' "$name" "$(hex 32)" >> .local/secrets.env
+  done
   if [ ! -f .local/people.env ]; then
     cat > .local/people.env <<ENV
 CHATWOOT_ADMIN_EMAIL=${DEMO_ADMIN_EMAIL}
@@ -312,6 +321,9 @@ ENV
   set -a; . .local/secrets.env; set +a
   cat > .local/chatwoot.env <<ENV
 SECRET_KEY_BASE=${SECRET_KEY_BASE}
+ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY=${ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY}
+ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY=${ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY}
+ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT=${ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT}
 FRONTEND_URL=${CHAT_ORIGIN}
 # TLS ends at the proxy; inbox-core calls rails over plain HTTP inside the network.
 FORCE_SSL=false
@@ -574,6 +586,8 @@ seed() {
   export FB_VERIFY_TOKEN=${FB_VERIFY_TOKEN:-} FACEBOOK_API_VERSION=${FACEBOOK_API_VERSION:-}
   export INSTAGRAM_APP_ID=${INSTAGRAM_APP_ID:-} INSTAGRAM_APP_SECRET=${INSTAGRAM_APP_SECRET:-}
   export INSTAGRAM_VERIFY_TOKEN=${INSTAGRAM_VERIFY_TOKEN:-} INSTAGRAM_API_VERSION=${INSTAGRAM_API_VERSION:-}
+  export INSTAGRAM_CONFIGURATION_ID=${INSTAGRAM_CONFIGURATION_ID:-}
+  export INSTAGRAM_UNIFIED_APP_ID=${INSTAGRAM_UNIFIED_APP_ID:-} INSTAGRAM_UNIFIED_APP_SECRET=${INSTAGRAM_UNIFIED_APP_SECRET:-}
   out=$("${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e TEST_FIXTURES=false \
     -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" \
@@ -588,6 +602,7 @@ seed() {
     -e OUT_OF_OFFICE_TEXT="${OUT_OF_OFFICE_TEXT}" \
     -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
     -e INSTAGRAM_APP_ID -e INSTAGRAM_APP_SECRET -e INSTAGRAM_VERIFY_TOKEN -e INSTAGRAM_API_VERSION \
+    -e INSTAGRAM_CONFIGURATION_ID -e INSTAGRAM_UNIFIED_APP_ID -e INSTAGRAM_UNIFIED_APP_SECRET \
     rails bundle exec rails runner - < ../chatwoot/seed.rb)
   (umask 077 && grep -E '^CHATWOOT_[A-Z_]+=' <<<"$out" > .local/tokens.env.new)
   mv .local/tokens.env.new .local/tokens.env
