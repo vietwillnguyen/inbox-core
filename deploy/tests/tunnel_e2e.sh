@@ -11,7 +11,7 @@
 #
 #   ./deploy/tests/tunnel_e2e.sh
 #
-# Needs Docker, git, openssl, curl and Python 3, and 127.0.0.1:443 free. It
+# Needs Docker, git, openssl, curl and Python 3.11 or later, and 127.0.0.1:443 free. It
 # touches only the compose project inboxcore-tunnele2e and the container
 # inboxcore-tunnele2e-edge, and removes both. Takes several minutes.
 set -euo pipefail
