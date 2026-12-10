@@ -167,6 +167,8 @@ jobs:
         run: ./deploy/tests/openrouter_privacy_test.sh
       - name: demo.sh and stack.sh against a database volume from an earlier bring-up
         run: ./deploy/tests/stale_volume_test.sh
+      - name: Chatwoot's encryption keys are made once and kept
+        run: ./deploy/tests/encryption_keys_test.sh
       - name: The destroy prompt, and smoke before up
         run: ./deploy/tests/destroy_prompt_test.sh
       - name: What demo.sh urls and up print

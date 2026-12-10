@@ -1,6 +1,6 @@
 """Chatwoot agent-bot webhooks: is it really from Chatwoot, and what kind of event is it.
 
-**Authenticity.** Chatwoot v4.19.1 signs every agent-bot webhook
+**Authenticity.** Chatwoot v4.20.3 signs every agent-bot webhook
 (``lib/webhooks/trigger.rb``, ``app/listeners/agent_bot_listener.rb``)::
 
     X-Chatwoot-Timestamp: <unix seconds>

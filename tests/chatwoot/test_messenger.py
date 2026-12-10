@@ -1,7 +1,7 @@
 """A Messenger inbox (Chatwoot's ``Channel::FacebookPage``), over a fake Chatwoot.
 
 Nothing here talks to Meta: Chatwoot does that, and the fake stands in for
-Chatwoot with the shapes v4.19.1 gives a Messenger conversation. Three things
+Chatwoot with the shapes v4.20.3 gives a Messenger conversation. Three things
 differ from the website widget, and each has a test class:
 
 - staff can reply from Meta Business Suite or the Facebook app, which reaches

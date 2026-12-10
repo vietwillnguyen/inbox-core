@@ -11,6 +11,8 @@ from ... import errors
 from ...models.conversation_list import ConversationList
 from ...models.conversation_list_assignee_type import check_conversation_list_assignee_type
 from ...models.conversation_list_assignee_type import ConversationListAssigneeType
+from ...models.conversation_list_sort_by import check_conversation_list_sort_by
+from ...models.conversation_list_sort_by import ConversationListSortBy
 from ...models.conversation_list_status import check_conversation_list_status
 from ...models.conversation_list_status import ConversationListStatus
 from ...models.data import Data
@@ -23,6 +25,7 @@ def _get_kwargs(
     *,
     assignee_type: ConversationListAssigneeType | Unset = "all",
     status: ConversationListStatus | Unset = "open",
+    sort_by: ConversationListSortBy | Unset = "last_activity_at_desc",
     q: str | Unset = UNSET,
     inbox_id: int | Unset = UNSET,
     team_id: int | Unset = UNSET,
@@ -43,6 +46,12 @@ def _get_kwargs(
         json_status = status
 
     params["status"] = json_status
+
+    json_sort_by: str | Unset = UNSET
+    if not isinstance(sort_by, Unset):
+        json_sort_by = sort_by
+
+    params["sort_by"] = json_sort_by
 
     params["q"] = q
 
@@ -107,6 +116,7 @@ def sync_detailed(
     client: AuthenticatedClient,
     assignee_type: ConversationListAssigneeType | Unset = "all",
     status: ConversationListStatus | Unset = "open",
+    sort_by: ConversationListSortBy | Unset = "last_activity_at_desc",
     q: str | Unset = UNSET,
     inbox_id: int | Unset = UNSET,
     team_id: int | Unset = UNSET,
@@ -121,6 +131,7 @@ def sync_detailed(
         account_id (int):
         assignee_type (ConversationListAssigneeType | Unset):  Default: 'all'.
         status (ConversationListStatus | Unset):  Default: 'open'.
+        sort_by (ConversationListSortBy | Unset):  Default: 'last_activity_at_desc'.
         q (str | Unset):
         inbox_id (int | Unset):
         team_id (int | Unset):
@@ -139,6 +150,7 @@ def sync_detailed(
         account_id=account_id,
         assignee_type=assignee_type,
         status=status,
+        sort_by=sort_by,
         q=q,
         inbox_id=inbox_id,
         team_id=team_id,
@@ -159,6 +171,7 @@ def sync(
     client: AuthenticatedClient,
     assignee_type: ConversationListAssigneeType | Unset = "all",
     status: ConversationListStatus | Unset = "open",
+    sort_by: ConversationListSortBy | Unset = "last_activity_at_desc",
     q: str | Unset = UNSET,
     inbox_id: int | Unset = UNSET,
     team_id: int | Unset = UNSET,
@@ -173,6 +186,7 @@ def sync(
         account_id (int):
         assignee_type (ConversationListAssigneeType | Unset):  Default: 'all'.
         status (ConversationListStatus | Unset):  Default: 'open'.
+        sort_by (ConversationListSortBy | Unset):  Default: 'last_activity_at_desc'.
         q (str | Unset):
         inbox_id (int | Unset):
         team_id (int | Unset):
@@ -192,6 +206,7 @@ def sync(
         client=client,
         assignee_type=assignee_type,
         status=status,
+        sort_by=sort_by,
         q=q,
         inbox_id=inbox_id,
         team_id=team_id,
@@ -206,6 +221,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient,
     assignee_type: ConversationListAssigneeType | Unset = "all",
     status: ConversationListStatus | Unset = "open",
+    sort_by: ConversationListSortBy | Unset = "last_activity_at_desc",
     q: str | Unset = UNSET,
     inbox_id: int | Unset = UNSET,
     team_id: int | Unset = UNSET,
@@ -220,6 +236,7 @@ async def asyncio_detailed(
         account_id (int):
         assignee_type (ConversationListAssigneeType | Unset):  Default: 'all'.
         status (ConversationListStatus | Unset):  Default: 'open'.
+        sort_by (ConversationListSortBy | Unset):  Default: 'last_activity_at_desc'.
         q (str | Unset):
         inbox_id (int | Unset):
         team_id (int | Unset):
@@ -238,6 +255,7 @@ async def asyncio_detailed(
         account_id=account_id,
         assignee_type=assignee_type,
         status=status,
+        sort_by=sort_by,
         q=q,
         inbox_id=inbox_id,
         team_id=team_id,
@@ -256,6 +274,7 @@ async def asyncio(
     client: AuthenticatedClient,
     assignee_type: ConversationListAssigneeType | Unset = "all",
     status: ConversationListStatus | Unset = "open",
+    sort_by: ConversationListSortBy | Unset = "last_activity_at_desc",
     q: str | Unset = UNSET,
     inbox_id: int | Unset = UNSET,
     team_id: int | Unset = UNSET,
@@ -270,6 +289,7 @@ async def asyncio(
         account_id (int):
         assignee_type (ConversationListAssigneeType | Unset):  Default: 'all'.
         status (ConversationListStatus | Unset):  Default: 'open'.
+        sort_by (ConversationListSortBy | Unset):  Default: 'last_activity_at_desc'.
         q (str | Unset):
         inbox_id (int | Unset):
         team_id (int | Unset):
@@ -290,6 +310,7 @@ async def asyncio(
             client=client,
             assignee_type=assignee_type,
             status=status,
+            sort_by=sort_by,
             q=q,
             inbox_id=inbox_id,
             team_id=team_id,

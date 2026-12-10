@@ -36,12 +36,12 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-CHATWOOT_TAG = "v4.19.1"
+CHATWOOT_TAG = "v4.20.3"
 CHATWOOT_SPEC_URL = (
     "https://raw.githubusercontent.com/chatwoot/chatwoot/"
     f"{CHATWOOT_TAG}/swagger/tag_groups/application_swagger.json"
 )
-CHATWOOT_SPEC_SHA256 = "a06d30eb160984addc3cd85308f0b47023f2d401c7f266eedf640925756d8d3b"
+CHATWOOT_SPEC_SHA256 = "07e6b8b57fc149919b0061d8007e66bb7ed7ee0c4de9f58dbf41bfee79f87a75"
 OPENAPI_PYTHON_CLIENT = "openapi-python-client==0.29.1"
 FASTAPI_CODE_GENERATOR = "fastapi-code-generator==0.6.0"
 GENERATOR_PINS = (

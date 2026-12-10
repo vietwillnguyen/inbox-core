@@ -8,7 +8,7 @@ create only incoming messages and echoes, which carry Meta's message id and so
 are never sent (``Base::SendOnChannelService#invalid_message?``). What the bot
 does with each message is tested over the fake Chatwoot in
 ``tests/chatwoot/test_messenger.py``; these check the seed and that Chatwoot
-v4.19.1 reports a Messenger conversation the way that fake does.
+v4.20.3 reports a Messenger conversation the way that fake does.
 """
 
 from __future__ import annotations

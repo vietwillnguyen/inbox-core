@@ -104,6 +104,21 @@ def sync_detailed(
       -F "attachments[]=@/path/to/screenshot.png"
     ```
 
+    ### Replying to a message
+
+    Set `content_attributes.in_reply_to` to a Chatwoot message ID in this conversation,
+    or `content_attributes.in_reply_to_external_id` to its `source_id`.
+    Chatwoot resolves the other reference and displays the quoted message.
+
+    ```json
+    {
+      "content": "Yes, that one is in stock",
+      "content_attributes": {
+        "in_reply_to_external_id": "external-message-123"
+      }
+    }
+    ```
+
     ## WhatsApp Template Messages
 
     For WhatsApp channels, you can send structured template messages using the `template_params` field.
@@ -213,6 +228,21 @@ def sync(
       -F "attachments[]=@/path/to/screenshot.png"
     ```
 
+    ### Replying to a message
+
+    Set `content_attributes.in_reply_to` to a Chatwoot message ID in this conversation,
+    or `content_attributes.in_reply_to_external_id` to its `source_id`.
+    Chatwoot resolves the other reference and displays the quoted message.
+
+    ```json
+    {
+      "content": "Yes, that one is in stock",
+      "content_attributes": {
+        "in_reply_to_external_id": "external-message-123"
+      }
+    }
+    ```
+
     ## WhatsApp Template Messages
 
     For WhatsApp channels, you can send structured template messages using the `template_params` field.
@@ -315,6 +345,21 @@ async def asyncio_detailed(
       -F "message_type=outgoing" \\
       -F "private=false" \\
       -F "attachments[]=@/path/to/screenshot.png"
+    ```
+
+    ### Replying to a message
+
+    Set `content_attributes.in_reply_to` to a Chatwoot message ID in this conversation,
+    or `content_attributes.in_reply_to_external_id` to its `source_id`.
+    Chatwoot resolves the other reference and displays the quoted message.
+
+    ```json
+    {
+      "content": "Yes, that one is in stock",
+      "content_attributes": {
+        "in_reply_to_external_id": "external-message-123"
+      }
+    }
     ```
 
     ## WhatsApp Template Messages
@@ -422,6 +467,21 @@ async def asyncio(
       -F "message_type=outgoing" \\
       -F "private=false" \\
       -F "attachments[]=@/path/to/screenshot.png"
+    ```
+
+    ### Replying to a message
+
+    Set `content_attributes.in_reply_to` to a Chatwoot message ID in this conversation,
+    or `content_attributes.in_reply_to_external_id` to its `source_id`.
+    Chatwoot resolves the other reference and displays the quoted message.
+
+    ```json
+    {
+      "content": "Yes, that one is in stock",
+      "content_attributes": {
+        "in_reply_to_external_id": "external-message-123"
+      }
+    }
     ```
 
     ## WhatsApp Template Messages

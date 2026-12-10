@@ -241,8 +241,9 @@ Here Terraform only knows the parameter's name, to scope the instance role; the 
 It is never in git, in the user data or in the state.
 The tunnel token is the one exception: Terraform reads it from Cloudflare, so it is in the state, and writes it to Parameter Store as a write-only value.
 
-Facebook Messenger's four settings and Instagram's three go the same way, as parameters named in `secret_parameters`; [messenger.md](messenger.md#2-give-chatwoot-the-apps-settings) and [instagram.md](instagram.md#2-give-chatwoot-the-instagram-apps-settings) have the commands.
-Add both channels' parameters in one `terraform apply`, since each change to `secret_parameters` replaces the instance.
+Facebook Messenger's four settings go the same way, as parameters named in `secret_parameters`; [messenger.md](messenger.md#2-give-chatwoot-the-apps-settings) has the commands.
+Instagram through Meta's Unified Login reuses them and adds only a configuration ID, which is not a secret ([Settings and secrets](#settings-and-secrets)); Instagram Login's three parameters, for a Meta app that still offers it, go the same way as Messenger's ([instagram.md](instagram.md#2-give-chatwoot-the-settings)).
+Add every channel's parameters in one `terraform apply`, since each change to `secret_parameters` replaces the instance.
 
 ### 7. The first release tag
 
@@ -479,6 +480,17 @@ The conversations, the generated secrets and the dashboard password of the old i
   With the dashboard tunnel, put the new token into Parameter Store as above, then redeploy.
 - The delivery mode and the client's commit are changed on the instance, without a new one ([above](#switch-draft-and-auto-or-update-the-knowledge-in-place)).
 - An alert webhook: create or change `/inbox-core/demo/alert-url` ([step 8](#8-alerts-to-discord-optional-any-time)), then `sudo inbox-core-deploy redeploy`.
+- Instagram's Unified Login configuration ID ([instagram.md](instagram.md#2-give-chatwoot-the-settings)) is not a secret, so it is a host setting rather than a parameter.
+  On a running instance, add it to `/etc/inbox-core/demo.settings`, which the agent reads before every deploy, and redeploy, in a shell on the instance ([Shell access](#shell-access)):
+
+  ```sh
+  echo 'INSTAGRAM_CONFIGURATION_ID=<the configuration ID>' | sudo tee -a /etc/inbox-core/demo.settings
+  sudo inbox-core-deploy redeploy
+  ```
+
+  Like the delivery mode, the line lives on this instance only: add `INSTAGRAM_CONFIGURATION_ID` to `demo_extra_settings` at the next replacement, not before, since changing that map replaces the instance.
+  The Meta app ID, secret and verify token it uses are Messenger's `FB_*` parameters, so an instance that already has those needs no new parameter.
+  The Chatwoot encryption keys Unified Login needs are generated on the instance with the other generated secrets, on the first `up` of a tag that has them, and kept across later tags; they are lost with the instance, as the rest of Chatwoot's data is.
 - Any other bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, `demo_client`, `optional_secret_parameters`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
   **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first).
   Everything on the old instance is lost: its conversations, its generated secrets and your dashboard password, which you read again from the new instance's `people.env`.

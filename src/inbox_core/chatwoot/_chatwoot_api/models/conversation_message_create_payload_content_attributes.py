@@ -18,6 +18,9 @@ class ConversationMessageCreatePayloadContentAttributes:
     `title`, `value`, and optional `description`. WhatsApp list messages use `description`
     as the row subtitle when present.
 
+    For replies, set `in_reply_to` to a Chatwoot message ID in this conversation,
+    or `in_reply_to_external_id` to its `source_id`.
+
         Example:
             {'items': [{'description': 'Optional WhatsApp list row subtitle', 'title': 'Option 1', 'value': 'option_1'}]}
 

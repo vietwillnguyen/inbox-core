@@ -20,6 +20,12 @@ from ..models.conversation_message_create_payload_message_type import (
 from ..models.conversation_message_create_payload_message_type import (
     ConversationMessageCreatePayloadMessageType,
 )
+from ..models.conversation_message_create_payload_sender_type import (
+    check_conversation_message_create_payload_sender_type,
+)
+from ..models.conversation_message_create_payload_sender_type import (
+    ConversationMessageCreatePayloadSenderType,
+)
 from ..types import UNSET, Unset
 from typing import cast
 
@@ -45,11 +51,24 @@ class ConversationMessageCreatePayload:
             type. For `input_select`, provide an `items` array with
             `title`, `value`, and optional `description`. WhatsApp list messages use `description`
             as the row subtitle when present.
+
+            For replies, set `in_reply_to` to a Chatwoot message ID in this conversation,
+            or `in_reply_to_external_id` to its `source_id`.
              Example: {'items': [{'description': 'Optional WhatsApp list row subtitle', 'title': 'Option 1', 'value':
             'option_1'}]}.
         content_type (ConversationMessageCreatePayloadContentType | Unset): Content type of the message Example: text.
+        echo_id (str | Unset): Client-generated ID returned in the response and real-time event to match an optimistic
+            message.
+             Example: client-message-123.
         message_type (ConversationMessageCreatePayloadMessageType | Unset): The type of the message Example: outgoing.
         private (bool | Unset): Flag to identify if it is a private note Example: False.
+        sender_id (int | Unset): Agent bot ID when `sender_type` is `AgentBot`. Example: 1.
+        sender_type (ConversationMessageCreatePayloadSenderType | Unset): Use `AgentBot` with `sender_id` to send an
+            outgoing message as that bot.
+             Example: AgentBot.
+        source_id (str | Unset): External message ID, returned as `source_id`. Use it with
+            `content_attributes.in_reply_to_external_id` to reference this message in a reply.
+             Example: external-message-123.
         template_params (ConversationMessageCreatePayloadTemplateParams | Unset): WhatsApp template parameters for
             sending structured messages
     """
@@ -58,8 +77,12 @@ class ConversationMessageCreatePayload:
     campaign_id: int | Unset = UNSET
     content_attributes: ConversationMessageCreatePayloadContentAttributes | Unset = UNSET
     content_type: ConversationMessageCreatePayloadContentType | Unset = UNSET
+    echo_id: str | Unset = UNSET
     message_type: ConversationMessageCreatePayloadMessageType | Unset = UNSET
     private: bool | Unset = UNSET
+    sender_id: int | Unset = UNSET
+    sender_type: ConversationMessageCreatePayloadSenderType | Unset = UNSET
+    source_id: str | Unset = UNSET
     template_params: ConversationMessageCreatePayloadTemplateParams | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -83,11 +106,21 @@ class ConversationMessageCreatePayload:
         if not isinstance(self.content_type, Unset):
             content_type = self.content_type
 
+        echo_id = self.echo_id
+
         message_type: str | Unset = UNSET
         if not isinstance(self.message_type, Unset):
             message_type = self.message_type
 
         private = self.private
+
+        sender_id = self.sender_id
+
+        sender_type: str | Unset = UNSET
+        if not isinstance(self.sender_type, Unset):
+            sender_type = self.sender_type
+
+        source_id = self.source_id
 
         template_params: dict[str, Any] | Unset = UNSET
         if not isinstance(self.template_params, Unset):
@@ -106,10 +139,18 @@ class ConversationMessageCreatePayload:
             field_dict["content_attributes"] = content_attributes
         if content_type is not UNSET:
             field_dict["content_type"] = content_type
+        if echo_id is not UNSET:
+            field_dict["echo_id"] = echo_id
         if message_type is not UNSET:
             field_dict["message_type"] = message_type
         if private is not UNSET:
             field_dict["private"] = private
+        if sender_id is not UNSET:
+            field_dict["sender_id"] = sender_id
+        if sender_type is not UNSET:
+            field_dict["sender_type"] = sender_type
+        if source_id is not UNSET:
+            field_dict["source_id"] = source_id
         if template_params is not UNSET:
             field_dict["template_params"] = template_params
 
@@ -145,6 +186,8 @@ class ConversationMessageCreatePayload:
         else:
             content_type = check_conversation_message_create_payload_content_type(_content_type)
 
+        echo_id = d.pop("echo_id", UNSET)
+
         _message_type = d.pop("message_type", UNSET)
         message_type: ConversationMessageCreatePayloadMessageType | Unset
         if isinstance(_message_type, Unset):
@@ -153,6 +196,17 @@ class ConversationMessageCreatePayload:
             message_type = check_conversation_message_create_payload_message_type(_message_type)
 
         private = d.pop("private", UNSET)
+
+        sender_id = d.pop("sender_id", UNSET)
+
+        _sender_type = d.pop("sender_type", UNSET)
+        sender_type: ConversationMessageCreatePayloadSenderType | Unset
+        if isinstance(_sender_type, Unset):
+            sender_type = UNSET
+        else:
+            sender_type = check_conversation_message_create_payload_sender_type(_sender_type)
+
+        source_id = d.pop("source_id", UNSET)
 
         _template_params = d.pop("template_params", UNSET)
         template_params: ConversationMessageCreatePayloadTemplateParams | Unset
@@ -168,8 +222,12 @@ class ConversationMessageCreatePayload:
             campaign_id=campaign_id,
             content_attributes=content_attributes,
             content_type=content_type,
+            echo_id=echo_id,
             message_type=message_type,
             private=private,
+            sender_id=sender_id,
+            sender_type=sender_type,
+            source_id=source_id,
             template_params=template_params,
         )
 

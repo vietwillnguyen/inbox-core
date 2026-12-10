@@ -1,5 +1,5 @@
 # A stand-in for Meta, for the end-to-end suite's Instagram tests: loaded into
-# a `rails runner` process of the real Chatwoot v4.19.1, it answers every call
+# a `rails runner` process of the real Chatwoot v4.20.3, it answers every call
 # Chatwoot makes to Meta's hosts with a recorded response and remembers it,
 # and refuses any other connection to Meta, so nothing reaches Meta.
 #
@@ -22,6 +22,9 @@ module MetaStandIn
   # Graph API answers by Instagram-scoped id (a profile) or by message id (a story).
   PROFILES = {}
   STORIES = {}
+  # Unified Login: the Instagram accounts the signed-in person shares with the
+  # app, as { 'id' => ..., 'username' => ... }.
+  ASSIGNED = []
 
   module_function
 
@@ -46,8 +49,12 @@ module MetaStandIn
     id = uri.path.split('/').reject(&:empty?)[1]
     return [200, { 'success' => true }] if uri.path.end_with?('/subscribed_apps')
 
-    if method == :post && uri.path.end_with?('/messages')
-      [200, { 'recipient_id' => body.dig('recipient', 'id'), 'message_id' => "standin-mid-#{SecureRandom.hex(8)}" }]
+    if method == :get && uri.path.end_with?('/oauth/access_token')
+      [200, { 'access_token' => "standin-system-user-token-#{SecureRandom.hex(4)}", 'token_type' => 'bearer' }]
+    elsif method == :get && uri.path.end_with?('/me/assigned_instagram_accounts')
+      [200, { 'data' => ASSIGNED }]
+    elsif method == :post && uri.path.end_with?('/messages')
+      [200, { 'recipient_id' => body.dig('recipient', 'id'), 'message_id' => message_id(uri, id) }]
     elsif method == :get && PROFILES.key?(id)
       [200, PROFILES[id]]
     elsif method == :get && STORIES.key?(id)
@@ -55,6 +62,18 @@ module MetaStandIn
     else
       [400, { 'error' => { 'message' => 'Unsupported get request (stand-in)', 'type' => 'IGApiException', 'code' => 100 } }]
     end
+  end
+
+  # Instagram Login's send API answers with an opaque id. Unified Login's
+  # (graph.facebook.com) answers in the encoding Meta was seen to use, a
+  # base64 of new_ig_dm_item:1:IGMessageID:<account>:<thread>:<message> with
+  # Z, /, + and = written ZA, ZB, ZC and ZD; its echo of the same message comes
+  # as ig_dm_item. Chatwoot v4.20.0 and later treat the two as one message.
+  def message_id(uri, account)
+    return "standin-mid-#{SecureRandom.hex(8)}" unless uri.host == 'graph.facebook.com'
+
+    raw = "new_ig_dm_item:1:IGMessageID:#{account}:#{rand(10**15)}:#{rand(10**18)}"
+    Base64.strict_encode64(raw).gsub(%r{[Z/+=]}) { |c| "Z#{{ 'Z' => 'A', '/' => 'B', '+' => 'C', '=' => 'D' }[c]}" }
   end
 
   def picture

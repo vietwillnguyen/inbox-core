@@ -35,19 +35,34 @@
 #   FB_APP_ID, FB_APP_SECRET, FB_VERIFY_TOKEN, FACEBOOK_API_VERSION
 #                           the Meta app's ID and secret, the webhook verify
 #                           token you chose, and the Graph API version (such as
-#                           v24.0). Chatwoot v4.19.1 reads these from its
+#                           v24.0). Chatwoot v4.20.3 reads these from its
 #                           installation config, not the environment, once the
 #                           database is prepared (lib/global_config_service.rb),
 #                           so the seed writes them there on every run. It also
 #                           attaches the bot to every Messenger inbox, which the
 #                           owner connects in the dashboard first.
 #
-# Instagram direct messages (docs/instagram.md); off unless INSTAGRAM_APP_ID is set:
+# Instagram direct messages (docs/instagram.md), through Meta's Unified Login
+# when INSTAGRAM_CONFIGURATION_ID is set, else through Instagram Login when
+# INSTAGRAM_APP_ID is set, else off:
+#   INSTAGRAM_CONFIGURATION_ID
+#                           the configuration ID the Meta app's "API setup with
+#                           Unified login" shows. Unified Login also uses the
+#                           Meta app's ID and secret, FB_APP_ID and FB_APP_SECRET
+#                           unless INSTAGRAM_UNIFIED_APP_ID and
+#                           INSTAGRAM_UNIFIED_APP_SECRET name another app's, and
+#                           the webhook verify token INSTAGRAM_VERIFY_TOKEN, or
+#                           FB_VERIFY_TOKEN when that is not set. It needs
+#                           Chatwoot's Active Record encryption keys, which
+#                           stack.sh and demo.sh make. Any INSTAGRAM_APP_ID is
+#                           then left unused.
 #   INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET, INSTAGRAM_VERIFY_TOKEN
-#                           the Instagram app ID and secret the Meta app's
-#                           Instagram use case shows (not the Meta App ID), and
-#                           the webhook verify token you chose; written to the
-#                           installation config the same way.
+#                           Instagram Login, for a Meta app that still offers
+#                           it: the Instagram app ID and secret its Instagram
+#                           use case shows (not the Meta App ID), and the
+#                           webhook verify token you chose.
+#                           Both are written to the installation config the
+#                           same way.
 #   INSTAGRAM_API_VERSION   optional; Chatwoot uses v22.0 unless it is set.
 #                           The bot is attached to every Instagram inbox too.
 admin_email = ENV.fetch('CHATWOOT_ADMIN_EMAIL')
@@ -74,6 +89,68 @@ out_of_office_text = ENV.fetch('OUT_OF_OFFICE_TEXT', '')
 widget_color = ENV.fetch('WIDGET_COLOR', '')
 fb_app_id = ENV.fetch('FB_APP_ID', '')
 instagram_app_id = ENV.fetch('INSTAGRAM_APP_ID', '')
+instagram_configuration_id = ENV.fetch('INSTAGRAM_CONFIGURATION_ID', '')
+
+# Instagram's settings, checked before anything is changed. Chatwoot reads
+# them from its installation config, like Messenger's (below). Its own Human
+# Agent window stays off for Messenger's reason. INSTAGRAM_LOGIN_METHOD picks
+# how Super Admin's "Add Inbox > Instagram" signs in; inboxes made before keep
+# theirs. INSTAGRAM_API_VERSION is locked in Super Admin and defaults to v22.0;
+# it is written only when given.
+instagram = nil
+if instagram_configuration_id.present?
+  # Meta's Unified Login (Facebook Login for Business), the only way a Meta app
+  # made since Instagram Login closed to new apps can connect an Instagram
+  # account (app/controllers/instagram/callbacks_controller.rb).
+  instagram = {
+    'INSTAGRAM_LOGIN_METHOD' => 'unified_login',
+    'INSTAGRAM_UNIFIED_APP_ID' => ENV.fetch('INSTAGRAM_UNIFIED_APP_ID', '').presence || fb_app_id,
+    'INSTAGRAM_UNIFIED_APP_SECRET' => ENV.fetch('INSTAGRAM_UNIFIED_APP_SECRET', '').presence ||
+                                      ENV.fetch('FB_APP_SECRET', ''),
+    'INSTAGRAM_CONFIGURATION_ID' => instagram_configuration_id,
+    'INSTAGRAM_VERIFY_TOKEN' => ENV.fetch('INSTAGRAM_VERIFY_TOKEN', '').presence || ENV.fetch('FB_VERIFY_TOKEN', ''),
+    'ENABLE_INSTAGRAM_CHANNEL_HUMAN_AGENT' => false
+  }
+  unless instagram_configuration_id.match?(/\A\d+\z/)
+    raise 'INSTAGRAM_CONFIGURATION_ID must be the Unified Login configuration ID, digits only'
+  end
+  unless instagram['INSTAGRAM_UNIFIED_APP_ID'].match?(/\A\d+\z/)
+    raise "Instagram's Unified Login needs the Meta app ID, digits only: set FB_APP_ID (or INSTAGRAM_UNIFIED_APP_ID)"
+  end
+  if instagram['INSTAGRAM_UNIFIED_APP_SECRET'].empty?
+    raise "Instagram's Unified Login needs the Meta app secret: set FB_APP_SECRET (or INSTAGRAM_UNIFIED_APP_SECRET)"
+  end
+  if instagram['INSTAGRAM_VERIFY_TOKEN'].empty?
+    raise "Instagram's Unified Login needs a webhook verify token: set INSTAGRAM_VERIFY_TOKEN (or FB_VERIFY_TOKEN)"
+  end
+  # Chatwoot keeps the sign-in it is finishing encrypted and refuses to start
+  # one without these (app/services/instagram/unified_login_service.rb).
+  unless Chatwoot.encryption_configured?
+    raise "Instagram's Unified Login needs Chatwoot's Active Record encryption keys " \
+          '(ACTIVE_RECORD_ENCRYPTION_*), which stack.sh up and demo.sh up add to their secrets'
+  end
+elsif instagram_app_id.present?
+  # Instagram Login (Instagram Business Login), for a Meta app that still has it.
+  instagram = {
+    'INSTAGRAM_LOGIN_METHOD' => 'instagram_login',
+    'INSTAGRAM_APP_ID' => instagram_app_id,
+    'INSTAGRAM_APP_SECRET' => ENV.fetch('INSTAGRAM_APP_SECRET', ''),
+    'INSTAGRAM_VERIFY_TOKEN' => ENV.fetch('INSTAGRAM_VERIFY_TOKEN', ''),
+    'ENABLE_INSTAGRAM_CHANNEL_HUMAN_AGENT' => false
+  }
+  raise 'INSTAGRAM_APP_ID must be the Instagram app ID, digits only' unless instagram_app_id.match?(/\A\d+\z/)
+  if instagram.values_at('INSTAGRAM_APP_SECRET', 'INSTAGRAM_VERIFY_TOKEN').any?(&:empty?)
+    raise 'INSTAGRAM_APP_SECRET and INSTAGRAM_VERIFY_TOKEN must be set'
+  end
+end
+if instagram
+  instagram_version = ENV.fetch('INSTAGRAM_API_VERSION', '')
+  unless instagram_version.empty?
+    raise 'INSTAGRAM_API_VERSION must look like v24.0' unless instagram_version.match?(/\Av\d+\.\d+\z/)
+
+    instagram['INSTAGRAM_API_VERSION'] = instagram_version
+  end
+end
 
 Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
 
@@ -178,36 +255,13 @@ unless fb_app_id.empty?
   install_settings(messenger)
 end
 
-# Instagram direct messages, through Chatwoot's Instagram inbox (Instagram
-# Business Login, app/controllers/instagram/callbacks_controller.rb). Its
-# settings live in the installation config like Messenger's. Its own Human
-# Agent window stays off for the same reason. INSTAGRAM_API_VERSION is locked
-# in Super Admin and defaults to v22.0; it is written only when given.
-unless instagram_app_id.empty?
-  instagram = {
-    'INSTAGRAM_APP_ID' => instagram_app_id,
-    'INSTAGRAM_APP_SECRET' => ENV.fetch('INSTAGRAM_APP_SECRET', ''),
-    'INSTAGRAM_VERIFY_TOKEN' => ENV.fetch('INSTAGRAM_VERIFY_TOKEN', ''),
-    'ENABLE_INSTAGRAM_CHANNEL_HUMAN_AGENT' => false
-  }
-  raise 'INSTAGRAM_APP_ID must be the Instagram app ID, digits only' unless instagram_app_id.match?(/\A\d+\z/)
-  if instagram.values_at('INSTAGRAM_APP_SECRET', 'INSTAGRAM_VERIFY_TOKEN').any?(&:empty?)
-    raise 'INSTAGRAM_APP_SECRET and INSTAGRAM_VERIFY_TOKEN must be set'
-  end
-
-  version = ENV.fetch('INSTAGRAM_API_VERSION', '')
-  unless version.empty?
-    raise 'INSTAGRAM_API_VERSION must look like v24.0' unless version.match?(/\Av\d+\.\d+\z/)
-
-    instagram['INSTAGRAM_API_VERSION'] = version
-  end
-
-  install_settings(instagram)
-end
+# Instagram direct messages, through Chatwoot's Instagram inbox; checked at
+# the top.
+install_settings(instagram) if instagram
 
 # Every Messenger and Instagram inbox the owner has connected is answered by
-# the bot too. Chatwoot creates one through Facebook Login or Instagram
-# Business Login in the dashboard, so this takes effect on the first seed run
+# the bot too. Chatwoot creates one through Facebook Login, or Unified Login or
+# Instagram Login, in the dashboard, so this takes effect on the first seed run
 # after that.
 page_inboxes = account.inboxes.where(channel_type: 'Channel::FacebookPage').to_a
 instagram_inboxes = account.inboxes.where(channel_type: 'Channel::Instagram').to_a

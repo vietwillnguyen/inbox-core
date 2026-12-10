@@ -45,7 +45,7 @@ paths:
       summary: An agent-bot event from Chatwoot
       description: >-
         Verified before anything else: the unguessable path token, then
-        X-Chatwoot-Signature, which Chatwoot v4.19.1 computes as
+        X-Chatwoot-Signature, which Chatwoot v4.20.3 computes as
         sha256=HMAC-SHA256(bot secret, "{X-Chatwoot-Timestamp}.{raw body}")
         (lib/webhooks/trigger.rb), within a five-minute window, and the
         X-Chatwoot-Delivery id is not reused. Anything unverified is answered

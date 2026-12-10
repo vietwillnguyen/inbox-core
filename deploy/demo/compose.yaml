@@ -21,7 +21,7 @@ x-logging: &logging
 
 x-chatwoot: &chatwoot
   # The -ce image is built with enterprise/ deleted: MIT only. Pinned; upgrade on purpose.
-  image: chatwoot/chatwoot:v4.19.1-ce
+  image: chatwoot/chatwoot:v4.20.3-ce
   env_file: .local/chatwoot.env
   environment:
     NODE_ENV: production

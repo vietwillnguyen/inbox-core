@@ -36,6 +36,7 @@ from .conversation_list_data_payload_item_meta_sender_additional_attributes impo
 from .conversation_list_data_payload_item_meta_sender_custom_attributes import (
     ConversationListDataPayloadItemMetaSenderCustomAttributes,
 )
+from .conversation_list_sort_by import ConversationListSortBy
 from .conversation_list_status import ConversationListStatus
 from .conversation_message_create_payload import ConversationMessageCreatePayload
 from .conversation_message_create_payload_content_attributes import (
@@ -46,6 +47,9 @@ from .conversation_message_create_payload_content_type import (
 )
 from .conversation_message_create_payload_message_type import (
     ConversationMessageCreatePayloadMessageType,
+)
+from .conversation_message_create_payload_sender_type import (
+    ConversationMessageCreatePayloadSenderType,
 )
 from .conversation_message_create_payload_template_params import (
     ConversationMessageCreatePayloadTemplateParams,
@@ -156,11 +160,13 @@ __all__ = (
     "ConversationListDataPayloadItemMetaSender",
     "ConversationListDataPayloadItemMetaSenderAdditionalAttributes",
     "ConversationListDataPayloadItemMetaSenderCustomAttributes",
+    "ConversationListSortBy",
     "ConversationListStatus",
     "ConversationMessageCreatePayload",
     "ConversationMessageCreatePayloadContentAttributes",
     "ConversationMessageCreatePayloadContentType",
     "ConversationMessageCreatePayloadMessageType",
+    "ConversationMessageCreatePayloadSenderType",
     "ConversationMessageCreatePayloadTemplateParams",
     "ConversationMessageCreatePayloadTemplateParamsCategory",
     "ConversationMessageCreatePayloadTemplateParamsContentMode",

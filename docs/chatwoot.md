@@ -4,7 +4,7 @@
 A visitor writes in Chatwoot's website widget (or any inbox the bot is connected to), Chatwoot sends the bot a webhook, and the service takes the message through the core: guard, triage, handle, deliver, hand off.
 Held drafts are reviewed in a tab inside the Chatwoot conversation.
 
-It is pinned to Chatwoot Community Edition **v4.19.1** (`chatwoot/chatwoot:v4.19.1-ce`).
+It is pinned to Chatwoot Community Edition **v4.20.3** (`chatwoot/chatwoot:v4.20.3-ce`).
 Everything below about Chatwoot's behaviour was read from that release's source and checked against a running instance; upgrade on purpose and re-run the end-to-end suite when you do.
 
 ## Run it locally
@@ -60,7 +60,7 @@ Chatwoot itself needs `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` when the service i
 
 ## Webhook authenticity
 
-Chatwoot v4.19.1 signs every agent-bot webhook (`lib/webhooks/trigger.rb`): `X-Chatwoot-Signature: sha256=` HMAC-SHA256 of `"{X-Chatwoot-Timestamp}.{raw body}"` under the bot's secret, plus a random `X-Chatwoot-Delivery` id per job.
+Chatwoot v4.20.3 signs every agent-bot webhook (`lib/webhooks/trigger.rb`): `X-Chatwoot-Signature: sha256=` HMAC-SHA256 of `"{X-Chatwoot-Timestamp}.{raw body}"` under the bot's secret, plus a random `X-Chatwoot-Delivery` id per job.
 The webhook guide documents the scheme for account webhooks; that agent bots use it is from the source and was confirmed live.
 A unit test checks the service's computation against a value computed inside the pinned image with Chatwoot's own Ruby expression.
 
@@ -152,7 +152,7 @@ The service builds it at start-up when the section is there, linking each notifi
 The image includes the `notify` extra.
 With the `reminder` event, `python -m inbox_core.chatwoot remind` sends one reminder for each hand-off and held draft still waiting after `remind_after_minutes`, and prints a JSON report of counts; run it every few minutes from cron or a scheduler.
 
-**What was verified, against Chatwoot v4.19.1.**
+**What was verified, against Chatwoot v4.20.3.**
 In the local stack's end-to-end suite (`tests/e2e/test_6_assignment_alerts.py` and `test_2_draft.py`), with both ways configured to different people:
 
 - a hand-off and a held draft are each assigned to the service's assignee (the volunteer), who has exactly one `conversation_assignment` notification for it, and the administrator the rule would have chosen has none;
