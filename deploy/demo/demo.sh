@@ -36,6 +36,7 @@
 #   metrics         inbox-core's counters by reason (numbers only)
 #   memory          each container's memory use now, and the total
 #   reset [DAYS]    delete conversations older than DAYS (default 1) right now
+#                   (DAYS is required when DEMO_RESET_DAYS is off)
 #   logs            every container's logs
 #   down            stop everything, keep the data
 #   destroy         stop and delete this project's containers and volumes (asks first)
@@ -114,6 +115,20 @@ load_settings() {
   DEMO_RATE_CONTACTS_BURST=${DEMO_RATE_CONTACTS_BURST:-10}
   DEMO_RESET_DAYS=${DEMO_RESET_DAYS:-1}
   DEMO_RESET_EVERY_SECONDS=${DEMO_RESET_EVERY_SECONDS:-3600}
+  # What the visitor's page and the widget say about keeping conversations,
+  # from the reset period: off keeps them until someone deletes them.
+  case "$DEMO_RESET_DAYS" in
+    off) RETENTION_NOTICE="Conversations are kept until deleted on request" ;;
+    *[!0-9]*|'') die "DEMO_RESET_DAYS must be a whole number of days, at least 1, or off" ;;
+    *)
+      [ "$((10#$DEMO_RESET_DAYS))" -ge 1 ] || die "DEMO_RESET_DAYS must be a whole number of days, at least 1, or off"
+      DEMO_RESET_DAYS=$((10#$DEMO_RESET_DAYS))
+      if [ "$DEMO_RESET_DAYS" -eq 1 ]; then
+        RETENTION_NOTICE="Conversations are deleted within a day"
+      else
+        RETENTION_NOTICE="Conversations are deleted within ${DEMO_RESET_DAYS} days"
+      fi ;;
+  esac
   case "$DEMO_MODEL" in
     stand-in) ;;
     gemini) [ -n "${GEMINI_API_KEY:-}" ] || die "DEMO_MODEL=gemini needs GEMINI_API_KEY, in ${ENV_FILE} or in this command's environment" ;;
@@ -416,7 +431,7 @@ client_values() {
   if [ -n "$CLIENT_TOML" ]; then
     # The other client's names, categories, holding message and timezone.
     local values
-    values=$(python3 client_info.py seed-env "$CLIENT_TOML") || die "DEMO_CLIENT_DIR: could not read ${CLIENT_TOML}"
+    values=$(python3 client_info.py seed-env "$CLIENT_TOML" "$RETENTION_NOTICE") || die "DEMO_CLIENT_DIR: could not read ${CLIENT_TOML}"
     eval "$values"
     # Open every day all day: outside an inbox's hours, with nobody signed in,
     # Chatwoot's widget says "We will be back as soon as possible", which is
@@ -425,7 +440,7 @@ client_values() {
   else
     ORG_NAME=$SHOP_NAME
     BOT_NAME="Quillmoor assistant"
-    WIDGET_TAGLINE="A demo of a made-up bike shop. Conversations are deleted within a day."
+    WIDGET_TAGLINE="A demo of a made-up bike shop. ${RETENTION_NOTICE}."
     WIDGET_COLOR="#1f93ff"
     CATEGORY_LABELS="faq repair_advice booking repair_status refund complaint safety press other"
     FALLBACK_TEXT="Thanks for writing to Quillmoor Cycle Works. Our assistant is unavailable right now; a person from the shop will read your message. (This is a demo of a made-up shop.)"
@@ -458,7 +473,7 @@ recorded_same_client() {
   local name=$SHOP_NAME
   if grep -qE '^DEMO_CLIENT_TOML_PATH=.' .local/bundle.env; then
     # No readable copy: seed still checks the accounts once the database is up.
-    name=$(eval "$(python3 client_info.py seed-env .local/client/client.toml 2>/dev/null)" \
+    name=$(eval "$(python3 client_info.py seed-env .local/client/client.toml "$RETENTION_NOTICE" 2>/dev/null)" \
       && printf '%s' "$ORG_NAME") || return 0
   fi
   same_client "$name"
@@ -558,10 +573,10 @@ seed() {
   # Not a secret, and the page server runs as another user: readable by all.
   if [ -n "$CLIENT_TOML" ]; then
     python3 client_info.py page "$CLIENT_TOML" page/client.html.tmpl "$CHAT_ORIGIN" "$CHATWOOT_WEBSITE_TOKEN" \
-      > .local/page/index.html
+      "$RETENTION_NOTICE" > .local/page/index.html
   else
-    sed -e "s|{{CHATWOOT_ORIGIN}}|${CHAT_ORIGIN}|" -e "s|{{WEBSITE_TOKEN}}|${CHATWOOT_WEBSITE_TOKEN}|" \
-      page/index.html.tmpl > .local/page/index.html
+    python3 client_info.py page client/client.toml page/index.html.tmpl "$CHAT_ORIGIN" "$CHATWOOT_WEBSITE_TOKEN" \
+      "$RETENTION_NOTICE" > .local/page/index.html
   fi
   chmod 755 .local/page
   chmod 644 .local/page/index.html
@@ -673,6 +688,10 @@ print_urls() {
 }
 
 load_settings
+# With automatic deletion off, reset deletes nothing unless DAYS is named.
+if [ "${1:-help}" = reset ] && [ "$DEMO_RESET_DAYS" = off ] && [ -z "${2:-}" ]; then
+  die "DEMO_RESET_DAYS is off, so conversations are kept: name DAYS to delete those untouched for that long"
+fi
 case "${1:-help}" in status|metrics|memory|reset|logs|down|destroy) complete_local ;; esac
 
 case "${1:-help}" in
@@ -736,6 +755,7 @@ case "${1:-help}" in
     echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
     echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
     echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
+    echo "retention:       ${RETENTION_NOTICE}"
     echo "litellm ui:      ${LLM_ORIGIN:-off}${LLM_ORIGIN:+/ui}"
     ;;
   smoke)
@@ -781,5 +801,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,38p' "$(basename "$0")" ;;
+  *) sed -n '2,42p' "$(basename "$0")" ;;
 esac

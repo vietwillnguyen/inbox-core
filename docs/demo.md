@@ -25,7 +25,7 @@ To run it on AWS with no inbound port at all, behind a Cloudflare Tunnel, and de
 | `inbox-core` | built from this repository | The Chatwoot connection ([chatwoot.md](chatwoot.md)) with the shop's configuration, reaching the model through the gateway |
 | `litellm` | `ghcr.io/berriai/litellm:v1.103.2` | The model gateway, with the daily spend cap. Never published, except its dashboard in a local run ([The LiteLLM dashboard](#the-litellm-dashboard)) |
 | `page` | `busybox:1.37` | The visitor's page with the widget, and the 404 for everything else |
-| `reset` | the inbox-core image | Deletes conversations and contacts older than a day, every hour |
+| `reset` | the inbox-core image | Deletes conversations and contacts older than a day (`DEMO_RESET_DAYS`), every hour; with `DEMO_RESET_DAYS=off`, nothing |
 
 Every image is published for `linux/arm64` as well as `linux/amd64`.
 
@@ -138,7 +138,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 Allow inbound TCP 80 and 443 from anywhere: in the hosting provider's firewall or security group, and in a firewall on the server itself if it has one.
 
-Install Docker Engine with the compose plugin, git and Python 3 (Docker's own apt repository has arm64 packages), and add your user to the `docker` group.
+Install Docker Engine with the compose plugin, git and Python 3.11 or later (Docker's own apt repository has arm64 packages), and add your user to the `docker` group.
 If Redis exits with a warning about `ARM64-COW-BUG`, the kernel is too old for it to save safely: update the kernel rather than silencing the warning (Ubuntu 24.04's is fine).
 
 ### 2. DNS
@@ -174,6 +174,7 @@ Fill in `deploy/demo/.env`:
 
 To call Gemini straight from Google instead, set `DEMO_MODEL=gemini` and `GEMINI_API_KEY` (in Google AI Studio or Cloud, set a quota or budget alert on that key).
 The rate limits and the reset period have sensible defaults, listed in the file.
+`DEMO_RESET_DAYS` is a whole number of days, at least 1 (the default), or `off`; see [Keeping conversations](#keeping-conversations).
 `deploy/demo/.env` and everything in `deploy/demo/.local/` are gitignored; never commit either.
 
 ### 4. Bring-up
@@ -258,8 +259,8 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 
 - Chatwoot keeps the conversation, a randomly named contact with no email or phone, and the browser's name, version, platform, language and the page address (Chatwoot's own conversation attributes).
 - IP lookup is off, so no address or location is stored on the contact; widget uploads are off in the widget and refused at the proxy; the transcript email and the satisfaction survey are off.
-- The core's store keeps each message encrypted until the reset erases it, then a skeleton of ids and decisions.
-- The reset deletes every conversation untouched for a day, and then every contact left without one, every hour.
+- The core's store keeps each message encrypted until the reset erases it (with `DEMO_RESET_DAYS=off`, until it is deleted on request), then a skeleton of ids and decisions.
+- The reset deletes every conversation untouched for a day (`DEMO_RESET_DAYS`), and then every contact left without one, every hour; with `DEMO_RESET_DAYS=off` it deletes nothing.
 - Logs: Chatwoot runs at `warn`, which leaves visitor text out of its logs; inbox-core and the gateway log ids, decisions and counts only (the gateway with `turn_off_message_logging`, and no per-request rows unless a local run turns on [the LiteLLM dashboard](#the-litellm-dashboard)); the proxy keeps no access log.
   Chatwoot's Rack::Attack does log a refused request's address and user agent at `warn`.
   Every log is rotated at 10 MB, three files per container.
@@ -334,10 +335,24 @@ When no user has the email in `people.env` and there is no seeded administrator 
 Type or paste the password from the file rather than letting the browser fill it in.
 Pass the same `DEMO_PROJECT` and ports as the stack's other commands, as `urls` prints them.
 
+### Keeping conversations
+
+`DEMO_RESET_DAYS` sets how long conversations are kept, and the visitor's page and the widget's tagline say the same thing:
+
+| `DEMO_RESET_DAYS` | The reset | The page and the widget say |
+|---|---|---|
+| `1` (the default) | deletes conversations untouched for a day, every hour | "Conversations are deleted within a day" |
+| `N`, a whole number above 1 | deletes those untouched for `N` days, every hour | "Conversations are deleted within N days" |
+| `off` | deletes nothing; the `reset` container only waits | "Conversations are kept until deleted on request" |
+
+Any other value is refused before anything starts; `demo.sh settings` shows the sentence a configuration gives.
+The page and the tagline are written when the seed runs, so after changing `DEMO_RESET_DAYS` run `demo.sh up` again.
+With `off`, delete a conversation someone asks about in the dashboard, or delete old ones with `demo.sh reset DAYS`, which then needs DAYS.
+
 ### Reset, logs, status
 
 ```sh
-./deploy/demo/demo.sh reset        # delete conversations untouched for a day, now
+./deploy/demo/demo.sh reset        # delete conversations untouched for a day, now (reset DAYS for another period)
 ./deploy/demo/demo.sh status
 ./deploy/demo/demo.sh logs
 ./deploy/demo/demo.sh memory
@@ -398,7 +413,7 @@ Revoke the model's key if it was made for the demo.
 ## Running it locally
 
 With no `deploy/demo/.env`, the same command runs the bundle on `127.0.0.1:3930` over plain HTTP, with the stand-in model, no key and no network beyond pulling images.
-It needs Docker with the compose plugin, and Python 3 for the generated secrets.
+It needs Docker with the compose plugin, and Python 3.11 or later for the generated secrets and the visitor's page.
 
 ```sh
 ./deploy/demo/demo.sh up

@@ -157,6 +157,10 @@ jobs:
           ./deploy/tests/litellm_ui_test.sh
       - name: demo.sh with another client's configuration
         run: ./deploy/tests/demo_client_test.sh
+      - name: demo.sh's reset period, and what the page says about it
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q python3-yaml; }
+          ./deploy/tests/demo_retention_test.sh
       - name: demo.sh's limit on demo stacks running at once
         run: ./deploy/tests/demo_stack_cap_test.sh
       - name: What the gateway asks of OpenRouter

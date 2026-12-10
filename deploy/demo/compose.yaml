@@ -150,9 +150,11 @@ services:
     mem_limit: 512m
     logging: *logging
 
-  # Deletes every conversation, contact and stored message older than a day,
-  # once an hour (python -m inbox_core.chatwoot retention). It holds the
-  # administrator's token; the service never does.
+  # Deletes every conversation, contact and stored message untouched for
+  # DEMO_RESET_DAYS (default 1), once an hour (python -m inbox_core.chatwoot
+  # retention). With DEMO_RESET_DAYS=off it deletes nothing and only waits, so
+  # `demo.sh reset DAYS` can still run here. It holds the administrator's
+  # token; the service never does.
   reset:
     image: inboxcore/inbox-core:demo
     pull_policy: never
@@ -160,6 +162,10 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        if [ "$${DEMO_RESET_DAYS:-1}" = off ]; then
+          echo "automatic deletion is off (DEMO_RESET_DAYS=off): conversations are kept"
+          exec sleep infinity
+        fi
         while true; do
           /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$${DEMO_RESET_DAYS:-1}" || echo "reset failed; retrying next hour"
           sleep "$${DEMO_RESET_EVERY_SECONDS:-3600}"
