@@ -341,7 +341,10 @@ sudo inbox-core-deploy status                                             # outc
 Session Manager needs a minute or two after boot before the instance shows up.
 When the status says `deployed`, open `https://inbox-core.vnlabs.dev`.
 The smoke test goes out through Cloudflare and back through the tunnel, so it checks what a visitor gets.
-If it keeps failing with 403 from Cloudflare, a bot rule is refusing it: turn off *Bot Fight Mode* (*Security, Bots*) for the zone, or add a rule that skips it for the instance's address.
+It sends its own User-Agent, because Cloudflare's *Browser Integrity Check* (on for every zone by default) refuses Python's default one, `Python-urllib`, with 403 and error 1010.
+A failed check says why, such as `FAIL the visitor's page loads (HTTP 403 from cloudflare, error 1010)`.
+If it keeps failing with 403 from Cloudflare, that error code names what refused it: 1010 is the Browser Integrity Check refusing a User-Agent, and 1020 is a WAF rule.
+A 403 with no error code is most likely a challenge from *Bot Fight Mode* (*Security, Bots*); turn it off for the zone.
 
 Your dashboard sign-in is on the instance: `sudo cat /opt/inbox-core/deploy/demo/.local/people.env`; change the password after signing in at `https://inbox-core-chat.vnlabs.dev`.
 
@@ -387,6 +390,8 @@ Tags are compared in version order (`demo-v0.10.0` comes after `demo-v0.9.0`); o
 If `up` or the smoke test fails, the agent records the tag as failed, checks out the previous tag and brings it back up, and the status says `rolled-back`.
 A failed tag is never retried by the timer; fix the problem and push a newer tag.
 If the previous tag fails its smoke test too, the status says `rollback-failed`: open a shell and look.
+If the first deploy fails, there is no previous tag: the status says `failed`, the stack is left as it is, and the timer tries no other tag (its log says so).
+Push a fixed tag, then deploy it once by hand with `sudo inbox-core-deploy deploy <tag>`; the timer takes over from there.
 
 ```sh
 sudo inbox-core-deploy status                    # outcome, tag, previous, current, failed tags
@@ -548,7 +553,8 @@ It was chosen because it needs no new account, costs nothing for a public reposi
 
 - GitHub starts scheduled runs on a best-effort basis: a run can start some minutes late or, under heavy load, be dropped, so an outage can take 10 to 30 minutes to be reported.
 - In a public repository GitHub turns the schedule off after 60 days without a commit, and mails the owner first; any commit, or enabling the workflow again, restarts it.
-- Cloudflare's Bot Fight Mode may challenge GitHub's runners with a 403; turn it off for the zone, as the smoke test needs too.
+- Cloudflare's Bot Fight Mode may challenge GitHub's runners with a 403; turn it off for the zone if it does.
+  The Browser Integrity Check lets the check through: it sends curl's User-Agent, not Python's default.
 - A run learns the last state only from how the last run ended, so the "down" message is posted once, when the outage starts, and tried three times; if all three posts fail, that outage is never announced, and only its "back up" message reaches Discord.
 
 A dedicated monitor such as UptimeRobot's free plan checks every five minutes from several places and has its own Discord integration, if a faster report is ever needed; it takes an account, made once by the owner.
