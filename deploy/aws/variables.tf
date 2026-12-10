@@ -235,15 +235,15 @@ variable "demo_admin_email" {
 }
 
 variable "demo_extra_settings" {
-  description = "Further bundle settings from deploy/demo/.env.example (rate limits, reset period, DEMO_MODE for the first boot), as NAME = value. Never secrets, and never DEMO_LITELLM_UI: the LiteLLM dashboard is for a local run only. Read at first boot only: later, change the mode with inbox-core-deploy set-mode on the host (docs/aws.md)."
+  description = "Further bundle settings from deploy/demo/.env.example (rate limits, reset period, DEMO_MODE for the first boot), as NAME = value, plus INSTAGRAM_CONFIGURATION_ID (digits only) for Instagram through Meta's Unified Login (docs/instagram.md). Never secrets, and never DEMO_LITELLM_UI: the LiteLLM dashboard is for a local run only. Read at first boot only: later, change the mode with inbox-core-deploy set-mode on the host (docs/aws.md)."
   type        = map(string)
   default     = {}
 
   validation {
     condition = alltrue([for k, v in var.demo_extra_settings :
-      can(regex("^DEMO_[A-Z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/@-]*$", v)) && !contains(["DEMO_TUNNEL_TOKEN", "DEMO_ALERT_URL", "DEMO_ENV_FILE", "DEMO_CLIENT_DIR", "DEMO_KNOWLEDGE"], k)
+      k == "INSTAGRAM_CONFIGURATION_ID" ? can(regex("^[0-9]+$", v)) : (can(regex("^DEMO_[A-Z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/@-]*$", v)) && !contains(["DEMO_TUNNEL_TOKEN", "DEMO_ALERT_URL", "DEMO_ENV_FILE", "DEMO_CLIENT_DIR", "DEMO_KNOWLEDGE"], k))
     ])
-    error_message = "demo_extra_settings keys must be DEMO_* names (not the secrets DEMO_TUNNEL_TOKEN and DEMO_ALERT_URL, which come from Parameter Store, nor DEMO_CLIENT_DIR or DEMO_KNOWLEDGE: name a client with demo_client) and values plain words."
+    error_message = "demo_extra_settings keys must be DEMO_* names, or INSTAGRAM_CONFIGURATION_ID with a digits-only value (not the secrets DEMO_TUNNEL_TOKEN and DEMO_ALERT_URL, which come from Parameter Store, nor DEMO_CLIENT_DIR or DEMO_KNOWLEDGE: name a client with demo_client) and values plain words."
   }
 
   # demo.sh refuses it behind the tunnel as well; this stops it before an

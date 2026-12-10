@@ -336,6 +336,29 @@ run "conversations_can_be_kept" {
   }
 }
 
+run "instagram_configuration_id_reaches_the_settings" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { INSTAGRAM_CONFIGURATION_ID = "2538373903324580" }
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "INSTAGRAM_CONFIGURATION_ID=2538373903324580")
+    error_message = "the Unified Login configuration ID reaches the bundle's settings"
+  }
+}
+
+run "instagram_configuration_id_must_be_digits" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { INSTAGRAM_CONFIGURATION_ID = "abc-123" }
+  }
+
+  expect_failures = [var.demo_extra_settings]
+}
+
 run "the_litellm_dashboard_is_refused" {
   command = plan
 
