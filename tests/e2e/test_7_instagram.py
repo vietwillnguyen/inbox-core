@@ -506,6 +506,9 @@ def test_a_draft_approved_after_24_hours_is_refused_before_anything_is_sent(
     )
     report = instagram.run("true")
     assert sends(report) == []
+    # Draft mode's private note stays; nothing public was recorded as sent.
     assert [
-        m for m in instagram.conversation(report, visitor)["messages"] if m["type"] == "outgoing"
+        m
+        for m in instagram.conversation(report, visitor)["messages"]
+        if m["type"] == "outgoing" and not m["private"]
     ] == []
