@@ -23,7 +23,7 @@ a leaked secret cannot make the service act on a message that does not exist.
 - ``agent_reply``: ``message_created``, ``outgoing``, not private, sent by a
   ``user`` (a person, not the bot itself), or with no sender and
   ``content_attributes.external_echo`` set: a reply staff typed outside
-  Chatwoot, in Meta Business Suite or the Facebook app, which Chatwoot
+  Chatwoot, in Meta Business Suite or the Facebook or Instagram app, which Chatwoot
   records from Meta's echo (it skips echoes of what it sent itself,
   ``lib/integrations/facebook/message_creator.rb``). The core treats it as
   "a person replied" and the bot stays silent there.
@@ -52,6 +52,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
+
+from inbox_core.chatwoot.meta import read_message
 
 __all__ = [
     "MAX_SKEW_SECONDS",
@@ -184,7 +186,11 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
     conversation_id = _int(conversation.get("id"))
     message_id = _int(payload.get("id")) if event == "message_created" else None
     files = payload.get("attachments")
-    attachments = len(files) if isinstance(files, list) else 0
+    _, attachments = read_message(
+        payload.get("content"),
+        _mapping(payload.get("content_attributes")),
+        len(files) if isinstance(files, list) else 0,
+    )
 
     def made(kind: EventKind, why: str = "") -> WebhookEvent:
         return WebhookEvent(kind, event, account_id, conversation_id, message_id, why, attachments)

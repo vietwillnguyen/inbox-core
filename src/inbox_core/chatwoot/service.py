@@ -81,6 +81,7 @@ from starlette.concurrency import run_in_threadpool
 
 from inbox_core.chatwoot._service_api.routes import build_router
 from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, ConversationFacts, MessageFacts
+from inbox_core.chatwoot.meta import read_message
 from inbox_core.chatwoot.settings import ChatwootSettings
 from inbox_core.chatwoot.tab_auth import (
     AttemptLimiter,
@@ -241,8 +242,10 @@ class ChatwootService:
                 self._count("ignored", event.why_ignored)
                 return {"status": "ignored"}
             self._count("accepted", event.kind)
-            content = payload.get("content")
-            text = content if isinstance(content, str) else ""
+            attributes = payload.get("content_attributes")
+            text, _ = read_message(
+                payload.get("content"), attributes if isinstance(attributes, dict) else {}, 0
+            )
             self._submit(lambda: self._handle(event, text))
             return {"status": "accepted"}
         except Exception as exc:

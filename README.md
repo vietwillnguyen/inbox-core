@@ -199,6 +199,7 @@ uv run pytest -m e2e tests/e2e      # the end-to-end suite against it
 Webhooks are checked against Chatwoot's signature, held drafts are reviewed in a tab inside the conversation whose agent is verified with Chatwoot, Chatwoot is set to log without visitor text (proved by the suite), a retention job deletes old transcripts, and hand-offs reach a person through Chatwoot's own assignment notifications and business hours.
 [`docs/chatwoot.md`](docs/chatwoot.md) has the details and the residual risks.
 [`docs/messenger.md`](docs/messenger.md) puts it on a Facebook Page's Messenger through Chatwoot.
+[`docs/instagram.md`](docs/instagram.md) puts it on an Instagram professional account's direct messages the same way.
 
 ## The public demo
 

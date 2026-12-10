@@ -8,7 +8,7 @@
 # here touches any other container, volume or network.
 #
 #   up                 write local secrets if missing, start everything, seed, wait
-#   seed               run the seed again (after connecting a Messenger inbox)
+#   seed               run the seed again (after connecting a Messenger or Instagram inbox)
 #   mode off|draft|auto   restart the service in that delivery mode
 #   sources on|off     restart the service with delivery.show_sources on or off
 #   stop-service       stop only the inbox-core service (to see Chatwoot's fallback)
@@ -66,6 +66,11 @@ SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true
 DISABLE_TELEMETRY=true
 ENV
   fi
+  # Chatwoot's own address follows CHATWOOT_PORT, which may have changed since
+  # the file was written: Chatwoot builds links and Instagram's sign-in return
+  # address from it.
+  sed "s|^FRONTEND_URL=.*|FRONTEND_URL=${CHATWOOT_ORIGIN}|" .local/chatwoot.env > .local/chatwoot.env.new
+  mv .local/chatwoot.env.new .local/chatwoot.env
   if [ ! -f .local/people.env ]; then
     cat > .local/people.env <<ENV
 CHATWOOT_ADMIN_EMAIL=admin@brambleford.example
@@ -139,10 +144,13 @@ To keep it and run a separate copy, set STACK_PROJECT and the three ports for ev
 
 seed() {
   set -a; . .local/people.env; . .local/secrets.env; set +a
-  # Messenger's settings (docs/messenger.md), from this command's environment
-  # when set, passed by name so their values stay off the command line.
+  # Messenger's and Instagram's settings (docs/messenger.md, docs/instagram.md),
+  # from this command's environment when set, passed by name so their values
+  # stay off the command line.
   export FB_APP_ID=${FB_APP_ID:-} FB_APP_SECRET=${FB_APP_SECRET:-}
   export FB_VERIFY_TOKEN=${FB_VERIFY_TOKEN:-} FACEBOOK_API_VERSION=${FACEBOOK_API_VERSION:-}
+  export INSTAGRAM_APP_ID=${INSTAGRAM_APP_ID:-} INSTAGRAM_APP_SECRET=${INSTAGRAM_APP_SECRET:-}
+  export INSTAGRAM_VERIFY_TOKEN=${INSTAGRAM_VERIFY_TOKEN:-} INSTAGRAM_API_VERSION=${INSTAGRAM_API_VERSION:-}
   local fallback="Thanks for writing to the Brambleford Tool Library. Our assistant is unavailable right now; a volunteer will read your message and reply here."
   "${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e CHATWOOT_AGENT_EMAIL -e CHATWOOT_AGENT_PASSWORD \
@@ -151,6 +159,7 @@ seed() {
     -e WIDGET_ORIGIN="${WIDGET_ORIGIN}" -e FALLBACK_TEXT="${fallback}" \
     -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" \
     -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
+    -e INSTAGRAM_APP_ID -e INSTAGRAM_APP_SECRET -e INSTAGRAM_VERIFY_TOKEN -e INSTAGRAM_API_VERSION \
     rails bundle exec rails runner - < seed.rb | grep -E '^CHATWOOT_[A-Z_]+=' > .local/tokens.env.new
   mv .local/tokens.env.new .local/tokens.env
   write_service_env

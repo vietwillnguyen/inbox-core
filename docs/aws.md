@@ -241,7 +241,8 @@ Here Terraform only knows the parameter's name, to scope the instance role; the 
 It is never in git, in the user data or in the state.
 The tunnel token is the one exception: Terraform reads it from Cloudflare, so it is in the state, and writes it to Parameter Store as a write-only value.
 
-Facebook Messenger's four settings go the same way, as parameters named in `secret_parameters`; [messenger.md](messenger.md#2-give-chatwoot-the-apps-settings) has the commands.
+Facebook Messenger's four settings and Instagram's three go the same way, as parameters named in `secret_parameters`; [messenger.md](messenger.md#2-give-chatwoot-the-apps-settings) and [instagram.md](instagram.md#2-give-chatwoot-the-instagram-apps-settings) have the commands.
+Add both channels' parameters in one `terraform apply`, since each change to `secret_parameters` replaces the instance.
 
 ### 7. The first release tag
 

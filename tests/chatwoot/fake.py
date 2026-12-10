@@ -57,6 +57,13 @@ class FakeChatwoot:
     deleting: dict[int, int] = field(default_factory=dict)
     next_id: int = 100
     clock: Callable[[], float] = time.time
+    # Off unless a test turns it on: public replies are kept as messages, and
+    # in a Meta channel's conversation Chatwoot's send to Meta is done at once
+    # (Meta's message id stored), or refused for the replies numbered here
+    # (1 is the first reply posted).
+    records_sends: bool = False
+    meta_refuses: set[int] = field(default_factory=set)
+    sends: int = 0
 
     def __post_init__(self) -> None:
         self.users.setdefault(
@@ -102,8 +109,13 @@ class FakeChatwoot:
         attachments: int = 0,
         echo: bool = False,
         created_at: int | None = None,
+        attributes: dict[str, Any] | None = None,
     ) -> None:
-        """Add a message. ``echo`` is a reply typed outside Chatwoot (no sender)."""
+        """Add a message. ``echo`` is a reply typed outside Chatwoot (no sender).
+
+        ``attributes`` are more ``content_attributes``, such as the
+        ``image_type`` Chatwoot puts on an Instagram story mention.
+        """
         found: dict[str, Any] = {
             "id": message_id,
             "conversation_id": conversation_id,
@@ -112,7 +124,10 @@ class FakeChatwoot:
             "private": private,
             "sender_type": None if echo else sender_type,
             "sender_id": None if echo else 50,
-            "content_attributes": {"external_echo": True} if echo else {},
+            "content_attributes": {
+                **({"external_echo": True} if echo else {}),
+                **(attributes or {}),
+            },
             "created_at": int(self.clock()) if created_at is None else created_at,
         }
         if attachments:
@@ -198,6 +213,24 @@ class FakeChatwoot:
                 self.writes.append(("delete contact", contact, None))
                 return httpx.Response(200, json={})
         return httpx.Response(404, json={"error": "not found"})
+
+    def _record_send(self, conversation: dict[str, Any], message_id: int, content: str) -> None:
+        self.sends += 1
+        refused = self.sends in self.meta_refuses
+        meta = conversation["channel"] in WINDOWS
+        self.messages[message_id] = {
+            "id": message_id,
+            "conversation_id": conversation["id"],
+            "content": content,
+            "message_type": 1,
+            "private": False,
+            "sender_type": "AgentBot",
+            "sender_id": 1,
+            "content_attributes": {},
+            "created_at": int(self.clock()),
+            "status": "failed" if refused else "sent",
+            "source_id": f"meta-{message_id}" if meta and not refused else None,
+        }
 
     def _can_reply(self, conversation: dict[str, Any], mine: list[dict[str, Any]]) -> bool:
         channel = conversation["channel"]
@@ -290,6 +323,10 @@ class FakeChatwoot:
                 return httpx.Response(422, json={"error": "could not create"})
             self.next_id += 1
             self.writes.append(("message", conversation_id, body))
+            if self.records_sends and not body.get("private"):
+                # Newer than every message, as Chatwoot's ids are.
+                self.next_id = max([self.next_id, *self.messages]) + 1
+                self._record_send(conversation, self.next_id, body["content"])
             return httpx.Response(200, json={"id": self.next_id, "content": body["content"]})
         if rest == "/toggle_status":
             conversation["status"] = body["status"]

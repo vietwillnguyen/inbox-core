@@ -54,6 +54,7 @@ from inbox_core.chatwoot._chatwoot_api.models.toggle_status_of_a_conversation_bo
 )
 from inbox_core.chatwoot._chatwoot_api.models.user import User
 from inbox_core.chatwoot._chatwoot_api.types import UNSET, Response, Unset
+from inbox_core.chatwoot.meta import read_message
 
 __all__ = [
     "AgentProfile",
@@ -81,10 +82,16 @@ class ChatwootError(RuntimeError):
 class MessageFacts:
     """One message as Chatwoot's API reports it. ``content`` is hidden from ``repr``.
 
-    ``attachments`` counts its files. ``external_echo`` marks a reply typed
-    outside Chatwoot, in Meta Business Suite or the Facebook app, which
-    Chatwoot records as outgoing with no sender
-    (``app/builders/messages/facebook/message_builder.rb``).
+    ``content`` is the sender's own words and ``attachments`` counts what
+    only a person can look at, both as :func:`inbox_core.chatwoot.meta.read_message`
+    reads them: text Chatwoot wrote for an Instagram story mention or share is
+    not the visitor's, and such a message counts as an attachment.
+    ``external_echo`` marks a reply typed outside Chatwoot, in Meta Business
+    Suite or the Facebook or Instagram app, which Chatwoot records as outgoing
+    with no sender (``app/builders/messages/facebook/message_builder.rb``).
+    ``status`` and ``source_id`` say whether Chatwoot has passed an outgoing
+    message on to Meta: it stores Meta's message id as ``source_id`` once Meta
+    takes it, and sets ``status`` to ``failed`` when Meta refuses it.
     """
 
     id: int
@@ -94,6 +101,8 @@ class MessageFacts:
     content: str = field(repr=False)
     attachments: int = 0
     external_echo: bool = False
+    status: str = ""
+    source_id: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -168,15 +177,20 @@ def _message_facts(message: Message) -> MessageFacts | None:
     # extra property.
     files = message.additional_properties.get("attachments")
     extra = message.content_attributes
-    echo = False if isinstance(extra, Unset) else extra.additional_properties.get("external_echo")
+    attributes = {} if isinstance(extra, Unset) else extra.additional_properties
+    content, attachments = read_message(
+        _str(message.content), attributes, len(files) if isinstance(files, list) else 0
+    )
     return MessageFacts(
         id=found,
         message_type=MESSAGE_TYPES.get(kind, "") if isinstance(kind, int) else "",
         private=message.private is True,
         sender_type=_str(message.sender_type),
-        content=_str(message.content),
-        attachments=len(files) if isinstance(files, list) else 0,
-        external_echo=echo is True,
+        content=content,
+        attachments=attachments,
+        external_echo=attributes.get("external_echo") is True,
+        status=_str(message.status),
+        source_id=_str(message.source_id),
     )
 
 

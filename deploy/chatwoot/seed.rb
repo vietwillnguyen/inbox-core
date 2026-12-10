@@ -20,7 +20,7 @@
 #                           alternative to the service's INBOX_CORE_ASSIGNEE_ID;
 #                           when both are set, the service's assignee wins.
 #                           The seed makes this person a member of the website
-#                           inbox and every Messenger inbox, since Chatwoot only
+#                           inbox and every Messenger and Instagram inbox, since Chatwoot only
 #                           assigns a member of the conversation's inbox.
 #   BUSINESS_HOURS          the inbox's working hours, such as
 #                           "tue-fri 08:00-18:00, sat 09:00-16:00", or
@@ -41,6 +41,15 @@
 #                           so the seed writes them there on every run. It also
 #                           attaches the bot to every Messenger inbox, which the
 #                           owner connects in the dashboard first.
+#
+# Instagram direct messages (docs/instagram.md); off unless INSTAGRAM_APP_ID is set:
+#   INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET, INSTAGRAM_VERIFY_TOKEN
+#                           the Instagram app ID and secret the Meta app's
+#                           Instagram use case shows (not the Meta App ID), and
+#                           the webhook verify token you chose; written to the
+#                           installation config the same way.
+#   INSTAGRAM_API_VERSION   optional; Chatwoot uses v22.0 unless it is set.
+#                           The bot is attached to every Instagram inbox too.
 admin_email = ENV.fetch('CHATWOOT_ADMIN_EMAIL')
 admin_password = ENV.fetch('CHATWOOT_ADMIN_PASSWORD')
 test_fixtures = ENV.fetch('TEST_FIXTURES', 'true') == 'true'
@@ -64,6 +73,7 @@ out_of_office_text = ENV.fetch('OUT_OF_OFFICE_TEXT', '')
 # The chat bubble's colour, as #rrggbb; empty leaves whatever the inbox has.
 widget_color = ENV.fetch('WIDGET_COLOR', '')
 fb_app_id = ENV.fetch('FB_APP_ID', '')
+instagram_app_id = ENV.fetch('INSTAGRAM_APP_ID', '')
 
 Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
 
@@ -80,6 +90,19 @@ def person(email, password, name, type = nil)
   user.skip_confirmation!
   user.save!
   user
+end
+
+# Writes installation settings where GlobalConfigService.load reads them, as
+# Super Admin > Settings would. Whether Super Admin may edit one (locked) is
+# left as Chatwoot made it.
+def install_settings(values)
+  values.each do |name, value|
+    config = InstallationConfig.find_or_initialize_by(name: name)
+    config.value = value
+    config.locked = false if config.new_record?
+    config.save!
+  end
+  GlobalConfig.clear_cache
 end
 
 admin = person(admin_email, admin_password, 'Example Admin', 'SuperAdmin')
@@ -152,21 +175,44 @@ unless fb_app_id.empty?
   raise 'FB_APP_SECRET and FB_VERIFY_TOKEN must be set' if messenger.values_at('FB_APP_SECRET', 'FB_VERIFY_TOKEN').any?(&:empty?)
   raise 'FACEBOOK_API_VERSION must look like v24.0' unless messenger['FACEBOOK_API_VERSION'].match?(/\Av\d+\.\d+\z/)
 
-  messenger.each do |name, value|
-    config = InstallationConfig.find_or_initialize_by(name: name)
-    config.value = value
-    config.locked = false
-    config.save!
-  end
-  GlobalConfig.clear_cache
+  install_settings(messenger)
 end
 
-# Every Messenger inbox the owner has connected is answered by the bot too.
-# Chatwoot creates one through Facebook Login in the dashboard, so this takes
-# effect on the first seed run after that.
+# Instagram direct messages, through Chatwoot's Instagram inbox (Instagram
+# Business Login, app/controllers/instagram/callbacks_controller.rb). Its
+# settings live in the installation config like Messenger's. Its own Human
+# Agent window stays off for the same reason. INSTAGRAM_API_VERSION is locked
+# in Super Admin and defaults to v22.0; it is written only when given.
+unless instagram_app_id.empty?
+  instagram = {
+    'INSTAGRAM_APP_ID' => instagram_app_id,
+    'INSTAGRAM_APP_SECRET' => ENV.fetch('INSTAGRAM_APP_SECRET', ''),
+    'INSTAGRAM_VERIFY_TOKEN' => ENV.fetch('INSTAGRAM_VERIFY_TOKEN', ''),
+    'ENABLE_INSTAGRAM_CHANNEL_HUMAN_AGENT' => false
+  }
+  raise 'INSTAGRAM_APP_ID must be the Instagram app ID, digits only' unless instagram_app_id.match?(/\A\d+\z/)
+  if instagram.values_at('INSTAGRAM_APP_SECRET', 'INSTAGRAM_VERIFY_TOKEN').any?(&:empty?)
+    raise 'INSTAGRAM_APP_SECRET and INSTAGRAM_VERIFY_TOKEN must be set'
+  end
+
+  version = ENV.fetch('INSTAGRAM_API_VERSION', '')
+  unless version.empty?
+    raise 'INSTAGRAM_API_VERSION must look like v24.0' unless version.match?(/\Av\d+\.\d+\z/)
+
+    instagram['INSTAGRAM_API_VERSION'] = version
+  end
+
+  install_settings(instagram)
+end
+
+# Every Messenger and Instagram inbox the owner has connected is answered by
+# the bot too. Chatwoot creates one through Facebook Login or Instagram
+# Business Login in the dashboard, so this takes effect on the first seed run
+# after that.
 page_inboxes = account.inboxes.where(channel_type: 'Channel::FacebookPage').to_a
-page_inboxes.each do |page_inbox|
-  AgentBotInbox.find_or_initialize_by(inbox: page_inbox).update!(account: account, agent_bot: bot, status: :active)
+instagram_inboxes = account.inboxes.where(channel_type: 'Channel::Instagram').to_a
+(page_inboxes + instagram_inboxes).each do |meta_inbox|
+  AgentBotInbox.find_or_initialize_by(inbox: meta_inbox).update!(account: account, agent_bot: bot, status: :active)
 end
 
 (%w[inbox-core handoff draft-pending classifier-unavailable inbox-core-unavailable inbox-core-assigns] +
@@ -215,7 +261,7 @@ if handoff_assignee_email.empty?
   handoff_rule.destroy if handoff_rule.persisted?
 else
   on_call = User.find_by!(email: handoff_assignee_email)
-  ([inbox] + page_inboxes).each { |member_of| InboxMember.find_or_create_by!(user: on_call, inbox: member_of) }
+  ([inbox] + page_inboxes + instagram_inboxes).each { |member_of| InboxMember.find_or_create_by!(user: on_call, inbox: member_of) }
   handoff_rule.update!(
     description: 'Assign a hand-off or a held draft nobody has to the person on call, so Chatwoot notifies them',
     event_name: 'conversation_opened',
@@ -283,6 +329,7 @@ puts "CHATWOOT_INBOX_ID=#{inbox.id}"
 puts "CHATWOOT_OTHER_INBOX_ID=#{other.id}" if test_fixtures
 puts "CHATWOOT_WEBSITE_TOKEN=#{inbox.channel.website_token}"
 puts "CHATWOOT_MESSENGER_INBOX_IDS=#{page_inboxes.map(&:id).join(',')}"
+puts "CHATWOOT_INSTAGRAM_INBOX_IDS=#{instagram_inboxes.map(&:id).join(',')}"
 puts "CHATWOOT_BOT_TOKEN=#{bot.access_token.token}"
 puts "CHATWOOT_BOT_SECRET=#{bot.secret}"
 puts "CHATWOOT_ADMIN_TOKEN=#{admin.access_token.token}"
