@@ -6,8 +6,10 @@
 # Cloudflare is the one part that cannot run here, so a stand-in edge takes its
 # place: a Traefik container that ends TLS for the demo's host names (with a
 # certificate made for the test), adds Cf-Connecting-Ip, and hands every request
-# to http://proxy:80 on the bundle's network, as cloudflared does. The bundle's
-# own cloudflared container runs with a token that is not real and is ignored.
+# to http://proxy:80 on the bundle's network, as cloudflared does. Like
+# Cloudflare's Browser Integrity Check, it refuses Python's default User-Agent
+# (Python-urllib/3.x) with 403 first. The bundle's own cloudflared container
+# runs with a token that is not real and is ignored.
 #
 #   ./deploy/tests/tunnel_e2e.sh
 #
@@ -47,7 +49,9 @@ passed=0
 ok() { passed=$((passed + 1)); echo "ok   $*"; }
 
 # --- releases: this checkout as demo-v0.0.1, and a demo-v0.0.2 whose smoke test fails
-git clone --quiet --no-local "$src" "$work/dev"
+# Without the repository's own tags: a real demo-v* release would be newer than
+# both, and the agent would deploy it instead.
+git clone --quiet --no-local --no-tags "$src" "$work/dev"
 (cd "$work/dev" && git tag demo-v0.0.1)
 (cd "$work/dev" && sed -i '1i raise SystemExit("this release fails its smoke test on purpose")' deploy/demo/smoke.py \
   && git commit --quiet -am "a release whose smoke test fails" && git tag demo-v0.0.2)
@@ -97,11 +101,23 @@ http:
       tls: {}
       middlewares: [cloudflare]
       service: proxy
+    # Cloudflare's Browser Integrity Check refuses Python's default User-Agent
+    # with 403 before the tunnel; an address no request comes from refuses it here.
+    python-urllib:
+      rule: "HeaderRegexp(`User-Agent`, `Python-urllib`)"
+      priority: 1000
+      entryPoints: [websecure]
+      tls: {}
+      middlewares: [refuse]
+      service: proxy
   middlewares:
     cloudflare:
       headers:
         customRequestHeaders:
           Cf-Connecting-Ip: "192.0.2.10"
+    refuse:
+      ipAllowList:
+        sourceRange: ["192.0.2.255/32"]
   services:
     proxy:
       loadBalancer:
@@ -130,6 +146,10 @@ curl() { command curl -s --cacert "$work/edge/cert.pem" --resolve "$1:443:127.0.
 grep -qi '^strict-transport-security' < <(curl demo.localhost -D - -o /dev/null https://demo.localhost/) || fail "no HSTS"
 [ "$(curl bot.demo.localhost -o /dev/null -w '%{http_code}' https://bot.demo.localhost/healthz)" = 404 ] || fail "the bot's health check is public"
 ok "visitors get the page over https with HSTS, and the bot's internals stay private"
+
+[ "$(curl demo.localhost -A 'Python-urllib/3.12' -o /dev/null -w '%{http_code}' https://demo.localhost/)" = 403 ] \
+  || fail "the edge lets Python's default User-Agent through, which Cloudflare refuses"
+ok "the edge refuses Python's default User-Agent as Cloudflare does, and the smoke test still passed"
 
 ports=$(docker ps --filter "label=com.docker.compose.project=${project}" --format '{{.Label "com.docker.compose.service"}} {{.Ports}}' | grep -- '->' || true)
 [ "$(echo "$ports" | cut -d' ' -f1 | sort -u)" = proxy ] || fail "something other than the proxy publishes a port: $ports"

@@ -286,6 +286,15 @@ expect_eq "$(field outcome)" failed "status of a failed first deploy"
 [ -s "$STATE/current" ] && fail "a failed first deploy set a current tag"
 ok "a failed first deploy has nothing to return to and says so"
 
+# Newer tags exist, but run never tries one in place of the failed initial tag.
+run_agent run
+expect_eq "$status" 0 "run after a failed first deploy exit status"
+expect_eq "$calls" "" "run after a failed first deploy"
+[[ "$out" == *"the initial tag demo-v0.3.0 failed and nothing is deployed"*"inbox-core-deploy deploy TAG"* ]] \
+  || fail "run after a failed first deploy does not say to deploy a tag by hand: $out"
+[[ "$out" != *"no new tag"* ]] || fail "run after a failed first deploy says there is no new tag: $out"
+ok "after a failed first deploy, run deploys nothing and says to deploy a tag by hand"
+
 # --- a client pinned to a commit ------------------------------------------------
 git init --quiet --bare "$work/client.git"
 git clone --quiet "$work/client.git" "$work/client-dev" 2>/dev/null

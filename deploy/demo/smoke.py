@@ -18,24 +18,34 @@ that the visitor got a reply exactly when the service's audit record says one
 was sent (an answer or the holding message, which draft mode sends too); an
 answer held for a person reaches nobody yet. For the shop in draft mode the
 question must be answered and held, with the shop's sources: a hand-off fails.
+
+Every request carries the smoke test's own User-Agent. Cloudflare's Browser
+Integrity Check refuses Python's default one (Python-urllib/3.x) with 403 and
+its error 1010 before the request reaches the tunnel, which would fail every
+check on the AWS demo while visitors are served. A failed check says why: the
+HTTP status, and Cloudflare's error code when Cloudflare refused the request.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import socket
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
 QUESTION = "What are your opening hours?"
 OTHER_QUESTION = "What does your organisation do?"
+USER_AGENT = "inbox-core-smoke/1.0 (+https://github.com/vietwillnguyen/inbox-core)"
+"""Sent on every request in place of Python's default, which Cloudflare refuses."""
 
 
 _getaddrinfo = socket.getaddrinfo
@@ -55,10 +65,29 @@ def _loopback_for_localhost(host: Any, *args: Any, **kwargs: Any) -> Any:
 socket.getaddrinfo = _loopback_for_localhost
 
 
-def fetch(method: str, url: str, body: Any = None, headers: dict[str, str] | None = None) -> Any:
-    """The status and the parsed JSON (or text) of one request."""
+@dataclass(frozen=True)
+class Reply:
+    """One response: its status, its parsed JSON (or text), and its Server header."""
+
+    status: int
+    body: Any
+    server: str = ""
+
+    def why(self) -> str:
+        """The status, and Cloudflare's error code when Cloudflare itself refused."""
+        reason = f"HTTP {self.status}"
+        if self.server.lower() == "cloudflare" and isinstance(self.body, str):
+            code = re.search(r"error code:?\s*(\d{3,4})", self.body, re.IGNORECASE)
+            if code:
+                reason += f" from cloudflare, error {code.group(1)}"
+        return reason
+
+
+def fetch(method: str, url: str, body: Any = None, headers: dict[str, str] | None = None) -> Reply:
+    """One request, with the smoke test's own User-Agent."""
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, method=method)  # noqa: S310 - our own URLs
+    request.add_header("User-Agent", USER_AGENT)
     request.add_header("Content-Type", "application/json")
     for key, value in (headers or {}).items():
         request.add_header(key, value)
@@ -66,18 +95,27 @@ def fetch(method: str, url: str, body: Any = None, headers: dict[str, str] | Non
         with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310
             raw = response.read().decode()
             status = response.status
+            server = response.headers.get("Server", "")
     except urllib.error.HTTPError as error:
-        return error.code, error.read().decode(errors="replace")
+        return Reply(
+            error.code, error.read().decode(errors="replace"), error.headers.get("Server", "")
+        )
     try:
-        return status, json.loads(raw)
+        return Reply(status, json.loads(raw), server)
     except json.JSONDecodeError:
-        return status, raw
+        return Reply(status, raw, server)
 
 
-def check(name: str, ok: bool) -> bool:
-    """Print one result line."""
-    print(f"{'ok  ' if ok else 'FAIL'} {name}")
+def check(name: str, ok: bool, why: str = "") -> bool:
+    """Print one result line; a failure says why, when that is known."""
+    print(f"{'ok  ' if ok else 'FAIL'} {name}{f' ({why})' if why and not ok else ''}")
     return ok
+
+
+def route(name: str, url: str, want: int) -> bool:
+    """Check that a GET of ``url`` answers ``want``."""
+    reply = fetch("GET", url)
+    return check(name, reply.status == want, reply.why())
 
 
 class Visitor:
@@ -87,15 +125,18 @@ class Visitor:
         self.chat = chat
         self.query = f"?website_token={website_token}"
         self.auth: dict[str, str] = {}
+        self.refused = ""
+        """Why the question was not taken, once ``ask`` has returned None."""
 
     def ask(self, question: str) -> int | None:
         """Start a conversation with ``question``: its id, or None if refused."""
-        status, config = fetch("POST", f"{self.chat}/api/v1/widget/config{self.query}")
-        if status != 200:
+        config = fetch("POST", f"{self.chat}/api/v1/widget/config{self.query}")
+        if config.status != 200:
+            self.refused = config.why()
             return None
-        self.auth = {"X-Auth-Token": config["website_channel_config"]["auth_token"]}
+        self.auth = {"X-Auth-Token": config.body["website_channel_config"]["auth_token"]}
         stamp = time.strftime("%a %b %d %Y")
-        status, created = fetch(
+        created = fetch(
             "POST",
             f"{self.chat}/api/v1/widget/conversations{self.query}",
             {
@@ -104,24 +145,27 @@ class Visitor:
             },
             self.auth,
         )
-        if status != 200:
+        if created.status != 200:
+            self.refused = created.why()
             return None
-        return created.get("id") if isinstance(created, dict) else None
+        conversation_id = created.body.get("id") if isinstance(created.body, dict) else None
+        if conversation_id is None:
+            self.refused = "no conversation id in the reply"
+        return conversation_id
 
     def replies(self) -> list[str]:
         """Every reply the visitor has been sent so far."""
         if not self.auth:
             return []
-        _, found = fetch(
+        found = fetch(
             "GET", f"{self.chat}/api/v1/widget/messages{self.query}", headers=self.auth
-        )
+        ).body
         messages = found if isinstance(found, list) else (found or {}).get("payload", [])
         return [str(m.get("content") or "") for m in messages if m.get("message_type") == 1]
 
 
-def ask(chat: str, website_token: str, timeout: float) -> tuple[int | None, str]:
-    """Ask the question as a new visitor: the conversation id and first reply, or ''."""
-    visitor = Visitor(chat, website_token)
+def ask(visitor: Visitor, timeout: float) -> tuple[int | None, str]:
+    """Ask the question as ``visitor``: the conversation id and first reply, or ''."""
     conversation_id = visitor.ask(QUESTION)
     if conversation_id is None:
         return None, ""
@@ -185,7 +229,7 @@ def decision_checks(
     """Ask ``question`` and check the visitor got what the service decided."""
     visitor = Visitor(args.chat, args.website_token)
     conversation_id = visitor.ask(question)
-    results = [check("a visitor's question is taken", conversation_id is not None)]
+    results = [check("a visitor's question is taken", conversation_id is not None, visitor.refused)]
     # The audit record is written once the reply, if any, has been delivered.
     deadline = time.monotonic() + args.timeout
     records: list[dict[str, Any]] = []
@@ -194,7 +238,15 @@ def decision_checks(
         if records:
             break
         time.sleep(2)
-    results.append(check("the service decided what to do with it", bool(records)))
+    results.append(
+        check(
+            "the service decided what to do with it",
+            bool(records),
+            "no question was taken"
+            if conversation_id is None
+            else f"no audit record within {args.timeout:g} s",
+        )
+    )
     if not records:
         return results
     return results + judge_decision(records[-1], visitor.replies(), source_prefix, held=held)
@@ -266,24 +318,34 @@ def main() -> int:
     args = parser.parse_args()
 
     results: list[bool] = []
-    status, page = fetch("GET", args.page)
-    results.append(check("the visitor's page loads", status == 200 and "This is a demo" in page))
-    results.append(check("Chatwoot answers", fetch("GET", f"{args.chat}/api")[0] == 200))
-    results.append(check("the draft tab is served", fetch("GET", f"{args.bot}/tab")[0] == 200))
-    for path in ("/healthz", "/metrics", "/chatwoot/webhook/anything"):
-        results.append(
-            check(f"inbox-core {path} is not public", fetch("GET", f"{args.bot}{path}")[0] == 404)
+    page = fetch("GET", args.page)
+    results.append(
+        check(
+            "the visitor's page loads",
+            page.status == 200 and isinstance(page.body, str) and "This is a demo" in page.body,
+            page.why() if page.status != 200 else "HTTP 200, but not the demo's page",
         )
-    admin = fetch("GET", f"{args.chat}/super_admin")[0]
-    results.append(check("Chatwoot's super admin is not public", admin == 404))
+    )
+    results.append(route("Chatwoot answers", f"{args.chat}/api", 200))
+    results.append(route("the draft tab is served", f"{args.bot}/tab", 200))
+    for path in ("/healthz", "/metrics", "/chatwoot/webhook/anything"):
+        results.append(route(f"inbox-core {path} is not public", f"{args.bot}{path}", 404))
+    results.append(route("Chatwoot's super admin is not public", f"{args.chat}/super_admin", 404))
     if args.other_client:
         results.extend(decision_checks(args, OTHER_QUESTION, ""))
         return 0 if all(results) else 1
     if args.mode in ("off", "draft"):
         results.extend(decision_checks(args, QUESTION, "QCW-", held=args.mode == "draft"))
         return 0 if all(results) else 1
-    conversation_id, reply = ask(args.chat, args.website_token, args.timeout)
-    results.append(check("a visitor's question gets an answer", bool(reply)))
+    visitor = Visitor(args.chat, args.website_token)
+    conversation_id, reply = ask(visitor, args.timeout)
+    results.append(
+        check(
+            "a visitor's question gets an answer",
+            bool(reply),
+            visitor.refused or f"no reply within {args.timeout:g} s",
+        )
+    )
     results.append(
         check(
             "the answer names no source to the visitor",
