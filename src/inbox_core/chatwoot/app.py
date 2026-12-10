@@ -217,7 +217,7 @@ def build_service(
         audit_path = source.get("INBOX_CORE_AUDIT_PATH", "").strip()
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
 
-        sink = ChatwootReplySink(api)
+        sink = ChatwootReplySink(api, sleep=sleep or time.sleep)
         handoff = ChatwootHandOff(api, assignee_id=settings.assignee_id)
         notifications = chatwoot_notifications(settings, config, source)
         pipeline = Pipeline(

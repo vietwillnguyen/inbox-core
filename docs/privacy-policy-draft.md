@@ -1,8 +1,9 @@
-# DRAFT: Vietnam Hearts privacy policy (Messenger)
+# DRAFT: Vietnam Hearts privacy policy (Messenger and Instagram)
 
 **This is a draft for Vietnam Hearts to review. It is not published, and it is not legal advice.**
 
-Meta requires a privacy policy, with a way to ask for deletion, before a Messenger app can go Live ([messenger.md](messenger.md#before-you-start)).
+Meta requires a privacy policy, with a way to ask for deletion, before a Messenger or Instagram app can go Live ([messenger.md](messenger.md#before-you-start), [instagram.md](instagram.md#before-you-start)).
+One policy covers both, since they share one Meta app.
 Below the line is a template written from what this setup actually stores: Chatwoot, the inbox-core assistant, and the AI model provider.
 Before publishing it:
 
@@ -20,19 +21,20 @@ Before publishing it:
 
 Last updated: [DATE]
 
-This policy explains what happens to your information when you send a message to the **Vietnam Hearts** Facebook Page on Messenger.
-Vietnam Hearts ("we", "us") is [ONE-LINE DESCRIPTION, e.g. "a volunteer organisation in ..."], and you can reach us at [CONTACT EMAIL] or by messaging our Page.
+This policy explains what happens to your information when you send a message to the **Vietnam Hearts** Facebook Page on Messenger, or a direct message to the **Vietnam Hearts** Instagram account.
+Vietnam Hearts ("we", "us") is [ONE-LINE DESCRIPTION, e.g. "a volunteer organisation in ..."], and you can reach us at [CONTACT EMAIL] or by messaging our Page or Instagram account.
 
 ## What we collect
 
-When you message our Page, Meta passes us:
+When you message us on Messenger or Instagram, Meta passes us:
 
 - **Your messages**, and any photos, voice notes, stickers or files you send.
-- **Your public Facebook name and profile picture.**
-- **An ID that Meta creates for you for our Page only** (a "Page-scoped ID"), which lets us reply to you.
-  It is not your Facebook profile ID.
+- **Your public Facebook name and profile picture**, or on Instagram **your name, username and profile picture**.
+- **An ID that Meta creates for you for our Page or our Instagram account only** (a "Page-scoped" or "Instagram-scoped" ID), which lets us reply to you.
+  It is not your Facebook or Instagram profile ID.
+- **On Instagram, a link to your story or a shared post** if you mention us in your story or share a post or story with us.
 
-We do not ask for, and do not collect, your phone number, email address, location or anything else from your Facebook account.
+We do not ask for, and do not collect, your phone number, email address, location or anything else from your Facebook or Instagram account.
 
 ## How we use it
 
@@ -50,12 +52,12 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
 ## Where it is stored
 
 - **Our message system.**
-  Your messages, attachments, name, profile picture and Page-scoped ID are stored in our own installation of Chatwoot, open-source customer messaging software, on a server we run at [HOSTING PROVIDER AND REGION, e.g. "Amazon Web Services in Sydney, Australia"].
+  Your messages, attachments, name, username, profile picture and Meta ID are stored in our own installation of Chatwoot, open-source customer messaging software, on a server we run at [HOSTING PROVIDER AND REGION, e.g. "Amazon Web Services in Sydney, Australia"].
 - **The assistant's records.**
   The assistant keeps an encrypted copy of your message text while it may be needed for our team to review a reply, and a record of what it decided (for example "answered" or "passed to a person") and when.
   That record holds no message text and no name: it identifies the conversation only by a number and a one-way code.
 - **Meta.**
-  Messenger itself keeps its own copy of the conversation, under [Meta's Privacy Policy](https://www.facebook.com/privacy/policy/).
+  Messenger and Instagram keep their own copy of the conversation, under [Meta's Privacy Policy](https://www.facebook.com/privacy/policy/).
   Deleting our copy does not delete Meta's.
 - **Logs.**
   Our system logs record when messages arrive and what was done with them, not what they say.
@@ -72,12 +74,12 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
 
 You can ask us at any time to delete everything we hold about you.
 
-1. Send a message to the Vietnam Hearts Page saying **"Please delete my data"**, or email **[CONTACT EMAIL]** with the name on your Facebook account.
-2. Within **[NUMBER] days** we delete your conversations, attachments, name, picture and Page-scoped ID from our message system, and tell you when it is done (on Messenger, or by email if you wrote to us there).
+1. Send a message to the Vietnam Hearts Page or Instagram account saying **"Please delete my data"**, or email **[CONTACT EMAIL]** with the name on your Facebook account or your Instagram username.
+2. Within **[NUMBER] days** we delete your conversations, attachments, name, username, picture and Meta ID from our message system, and tell you when it is done (where you asked: on Messenger, on Instagram, or by email).
 3. The assistant's encrypted copy of your messages is deleted automatically within [N] days of your last message.
 
-We cannot delete the copy Meta keeps in Messenger.
-You can delete the conversation from your own Messenger, and manage what Meta holds about you in your Facebook settings.
+We cannot delete the copy Meta keeps in Messenger or Instagram.
+You can delete the conversation from your own Messenger or Instagram, and manage what Meta holds about you in your Facebook or Instagram settings.
 
 You can also ask us what we hold about you, or to correct it, the same way.
 

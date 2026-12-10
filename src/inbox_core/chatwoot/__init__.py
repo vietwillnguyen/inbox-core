@@ -6,6 +6,8 @@ Installed with ``inbox-core[chatwoot]``; the core never imports it. The parts:
 - :mod:`inbox_core.chatwoot.api`: the Chatwoot calls, over a client generated
   from Chatwoot's own OpenAPI spec (``scripts/generate.py``).
 - :mod:`inbox_core.chatwoot.sink`: the reply sink and hand-off actions.
+- :mod:`inbox_core.chatwoot.meta`: what Messenger and Instagram need: text
+  Chatwoot wrote itself, messages Meta does not pass on, reply length.
 - :mod:`inbox_core.chatwoot.tab_auth`: signing an agent in to the draft tab.
 - :mod:`inbox_core.chatwoot.service`: the service, implementing the routes
   generated from ``openapi.yaml``.

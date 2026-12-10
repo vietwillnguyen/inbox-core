@@ -3,7 +3,7 @@
 This is how to put inbox-core on a Facebook Page's Messenger, written for the Vietnam Hearts Page.
 Chatwoot (v4.19.1, the version the stack pins) does the talking to Meta: it receives the Page's messages, sends the replies, and hands each message to the inbox-core bot exactly as it does for the website chat.
 inbox-core needs no Meta credentials of its own.
-Instagram is not covered yet.
+Instagram direct messages use the same Meta app and are set up and live-tested alongside Messenger: see [instagram.md](instagram.md).
 
 The steps are in order, and each says what to check before going on:
 
@@ -245,7 +245,7 @@ Everything the website chat does, plus three things that only come up on Meta ch
   A photo that comes with text is answered from the text.
 - **The 24-hour window** for approved drafts, above.
 
-The bot reads which kind of inbox a conversation is in from Chatwoot, so the same code serves any Page, and Instagram, which Chatwoot also gives a reply window, gets the same refusal with its own name.
+The bot reads which kind of inbox a conversation is in from Chatwoot, so the same code serves any Page, and Instagram ([instagram.md](instagram.md)), which Chatwoot also gives a reply window, gets the same refusal with its own name.
 
 ## Limits to know
 
@@ -254,7 +254,9 @@ The bot reads which kind of inbox a conversation is in from Chatwoot, so the sam
 - **Downtime.**
   If Chatwoot does not answer Meta's webhook for about an hour, Meta may unsubscribe the app, and messages stop until the webhook is saved again (step 3).
 - **Long answers.**
-  Messenger takes at most 2,000 characters per message; inbox-core does not split longer answers, so keep knowledge entries short.
+  Messenger takes at most 2,000 characters per message.
+  inbox-core sends a longer answer in parts, cut at a paragraph, line, sentence or word, each after Chatwoot reports that Meta took the one before, so they arrive in order; if Meta refuses a part, the rest are not sent and a staff note says the answer was cut short ([instagram.md](instagram.md#what-inbox-core-does-on-instagram)).
+  Short knowledge entries still read better than an answer in several messages.
 - **Saying it is a bot.**
   On Messenger the bot's answers appear as the Page itself.
   Meta asks for automated chat to say so where the law requires it, and recommends it everywhere; put it in the client configuration's wording if it applies.
