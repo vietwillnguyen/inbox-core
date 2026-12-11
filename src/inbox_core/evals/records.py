@@ -262,10 +262,11 @@ def groundedness_record(
     if config is not None:
         checks["checks"] = []
         if result.outcome == "reply":
-            # The groundedness eval answers as if triage were right, as the runner does.
+            # The groundedness eval answers as if triage were right, as the runner does,
+            # and the pipeline checks the reply with its sign-off.
             decision = TriageDecision(**vars(case.expected_signals()), tier="auto_answer")
             checks["checks"] = list(
-                check_reply(result.text, result.sources, decision, config).outcomes
+                check_reply(result.signed_text, result.sources, decision, config).outcomes
             )
     return {
         **_case_fields(case),

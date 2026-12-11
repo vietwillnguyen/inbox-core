@@ -25,6 +25,7 @@ from types import MappingProxyType
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from inbox_core.acceptance import states_acceptance
 from inbox_core.delivery import DeliveryMode
 from inbox_core.knowledge import is_public_url
 
@@ -38,8 +39,13 @@ __all__ = [
     "MAX_INSTAGRAM_POSTS",
     "MAX_LINKS_LABEL",
     "MAX_PUBLISHED_MONEY_TOPICS",
+    "MAX_SIGN_OFF",
+    "MAX_VOICE_TONE",
     "NOTIFY_EVENTS",
     "PRICE_POLICIES",
+    "VOICE_EMOJI",
+    "VOICE_FORMALITY",
+    "VOICE_WARMTH",
     "CategoryRule",
     "ClientConfig",
     "ConfigError",
@@ -55,7 +61,13 @@ __all__ = [
     "PricePolicy",
     "QuietHours",
     "TriagePolicy",
+    "VoiceEmoji",
+    "VoiceFormality",
+    "VoicePolicy",
+    "VoiceStyle",
+    "VoiceWarmth",
     "load_config",
+    "load_voice",
 ]
 
 EscalationTier = Literal["needs_admin", "needs_executive", "skip"]
@@ -990,6 +1002,167 @@ class KnowledgePolicy:
         return bool(self.sources)
 
 
+VoiceFormality = Literal["casual", "neutral", "formal"]
+"""How formally a reply is written. See :class:`VoiceStyle`."""
+
+VOICE_FORMALITY: tuple[VoiceFormality, ...] = ("casual", "neutral", "formal")
+
+VoiceWarmth = Literal["reserved", "warm", "very_warm"]
+"""How warmly a reply is written. See :class:`VoiceStyle`."""
+
+VOICE_WARMTH: tuple[VoiceWarmth, ...] = ("reserved", "warm", "very_warm")
+
+VoiceEmoji = Literal["none", "few", "many"]
+"""How many emoji a reply may use. See :class:`VoiceStyle`."""
+
+VOICE_EMOJI: tuple[VoiceEmoji, ...] = ("none", "few", "many")
+
+MAX_VOICE_TONE = 400
+"""The longest ``voice.tone`` a client may write, in characters."""
+
+MAX_SIGN_OFF = 60
+"""The longest ``voice.sign_off`` a client may write, in characters."""
+
+_VOICE_KEYS = ("tone", "formality", "warmth", "emoji", "sign_off")
+_ADDRESS = re.compile(r"@|://|\bwww\.", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class VoiceStyle:
+    """How a reply reads in one language. Every setting is optional; None leaves it as it was.
+
+    ``tone`` is the client's own words for how replies should sound, such as
+    "cheerful and down to earth, short sentences", at most
+    :data:`MAX_VOICE_TONE` characters. ``formality`` is ``casual``,
+    ``neutral`` or ``formal``; ``warmth`` is ``reserved``, ``warm`` or
+    ``very_warm``; ``emoji`` is ``none``, ``few`` or ``many``. These four are
+    style for the model, written below every answer rule
+    (:func:`inbox_core.prompts.render_answer_instructions`), so they can
+    change how a reply is worded and never what it says.
+
+    ``sign_off`` is one line, at most :data:`MAX_SIGN_OFF` characters, that
+    the pipeline adds to the end of a grounded reply, after the model wrote it
+    and before any public links. It is the client's fixed text, like a
+    template, so it may hold no digit, email address or link, and may not
+    say anyone is accepted: every reply would then be handed to a person.
+
+    Validated by :class:`VoicePolicy`, which knows where each style sits.
+    """
+
+    tone: str | None = None
+    formality: VoiceFormality | None = None
+    warmth: VoiceWarmth | None = None
+    emoji: VoiceEmoji | None = None
+    sign_off: str | None = None
+
+    @property
+    def enabled(self) -> bool:
+        """Whether any setting is set."""
+        return any(getattr(self, name) is not None for name in _VOICE_KEYS)
+
+    def over(self, base: VoiceStyle) -> VoiceStyle:
+        """A copy with each unset setting taken from ``base``."""
+        return VoiceStyle(
+            **{
+                name: getattr(self, name)
+                if getattr(self, name) is not None
+                else getattr(base, name)
+                for name in _VOICE_KEYS
+            }
+        )
+
+
+def _style_problems(where: str, style: VoiceStyle) -> Iterable[str]:
+    tone: object = style.tone
+    if tone is not None:
+        if not isinstance(tone, str) or not tone.strip():
+            yield f"{where}.tone must be a non-empty string"
+        elif len(tone) > MAX_VOICE_TONE:
+            yield f"{where}.tone must be at most {MAX_VOICE_TONE} characters"
+    for name, choices in (
+        ("formality", VOICE_FORMALITY),
+        ("warmth", VOICE_WARMTH),
+        ("emoji", VOICE_EMOJI),
+    ):
+        value: object = getattr(style, name)
+        if value is not None and value not in choices:
+            yield f"{where}.{name} must be one of {', '.join(choices)}"
+    yield from _sign_off_problems(f"{where}.sign_off", style.sign_off)
+
+
+def _sign_off_problems(where: str, sign_off: object) -> Iterable[str]:
+    # Never quotes the sign-off: problems name the rule it breaks.
+    if sign_off is None:
+        return
+    if not isinstance(sign_off, str) or not sign_off.strip():
+        yield f"{where} must be a non-empty string"
+        return
+    if "\n" in sign_off or "\r" in sign_off:
+        yield f"{where} must be one line"
+    if len(sign_off) > MAX_SIGN_OFF:
+        yield f"{where} must be at most {MAX_SIGN_OFF} characters"
+    # Added to every grounded reply after the model, so nothing in it may be
+    # what the reply checks hand to a person: a price, an account number, a
+    # contact detail, a link or a place on the team.
+    if any(character.isdigit() for character in sign_off):
+        yield f"{where} must not hold a digit"
+    if _ADDRESS.search(sign_off):
+        yield f"{where} must not hold an address or a link"
+    if states_acceptance(sign_off):
+        yield f"{where} must not say anyone is accepted"
+
+
+@dataclass(frozen=True)
+class VoicePolicy:
+    """How a client's replies read: ``[voice]``, with ``[voice.languages.<code>]`` overrides.
+
+    ``style`` is the top-level :class:`VoiceStyle`; ``languages`` maps a
+    configured language code to a style whose settings win over it for
+    replies in that language (:meth:`for_language`). Unset, the default,
+    nothing changes: the answer instructions are what they were and no
+    sign-off is added.
+
+    A voice shapes only how a reply reads. It is never shown to the
+    classifier, so it cannot change a tier or a hand-off, and every check in
+    code (grounding, citations, contact details, acceptance, prices and
+    payment details) runs on the reply as it does without one.
+    """
+
+    style: VoiceStyle = field(default_factory=VoiceStyle)
+    languages: Mapping[str, VoiceStyle] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "languages", MappingProxyType(dict(self.languages)))
+        problems = list(self._problems())
+        if problems:
+            raise ConfigError(problems)
+
+    def _problems(self) -> Iterable[str]:
+        style: object = self.style
+        if not isinstance(style, VoiceStyle):
+            yield "voice must be a table"
+        else:
+            yield from _style_problems("voice", style)
+        for code, override in self.languages.items():
+            where = f"voice.languages.{code}"
+            # Read as a plain object: a caller in Python can pass anything.
+            found: object = override
+            if not isinstance(found, VoiceStyle):
+                yield f"{where} must be a table"
+            else:
+                yield from _style_problems(where, found)
+
+    @property
+    def enabled(self) -> bool:
+        """Whether any setting is set, for any language."""
+        return self.style.enabled or any(style.enabled for style in self.languages.values())
+
+    def for_language(self, language: str) -> VoiceStyle:
+        """The style for replies in ``language``: its own settings, then the top level's."""
+        override = self.languages.get(language)
+        return self.style if override is None else override.over(self.style)
+
+
 @dataclass(frozen=True)
 class ClientConfig:
     """Everything a client configures about the core, as one validated object.
@@ -998,6 +1171,7 @@ class ClientConfig:
     then by language code, for the :class:`inbox_core.handlers.Template`
     handler. ``notifications`` is off by default. ``knowledge`` names the
     sources a knowledge file is synced from; it is empty by default.
+    ``voice`` is how replies read (:class:`VoicePolicy`); it is unset by default.
     """
 
     organisation: Organisation
@@ -1006,6 +1180,7 @@ class ClientConfig:
     delivery: DeliveryPolicy = field(default_factory=DeliveryPolicy)
     notifications: NotificationPolicy = field(default_factory=NotificationPolicy)
     knowledge: KnowledgePolicy = field(default_factory=KnowledgePolicy)
+    voice: VoicePolicy = field(default_factory=VoicePolicy)
 
     def __post_init__(self) -> None:
         frozen = {
@@ -1032,6 +1207,8 @@ class ClientConfig:
                 )
         for code in sorted(set(self.delivery.links_label) - set(languages)):
             problems.append(f"delivery.links_label has a label for unconfigured language {code!r}")
+        for code in sorted(set(self.voice.languages) - set(languages)):
+            problems.append(f"voice.languages has a style for unconfigured language {code!r}")
         if problems:
             raise ConfigError(problems)
 
@@ -1067,6 +1244,27 @@ def load_config(path: str | Path) -> ClientConfig:
     if not source.is_file():
         raise ConfigError([f"no configuration file at {source.name}"], source.name)
     return ClientConfig.from_mapping(_parse_file(source), source.name)
+
+
+def load_voice(path: str | Path) -> VoicePolicy:
+    """Read a ``.toml``, ``.yaml`` or ``.yml`` file holding only a ``[voice]`` table.
+
+    The table is written as in a client configuration, so a voice tried out
+    with ``python -m inbox_core.evals groundedness --voice`` can be copied
+    into one unchanged. Raises :class:`ConfigError`.
+    """
+    source = Path(path)
+    if not source.is_file():
+        raise ConfigError([f"no voice file at {source.name}"], source.name)
+    data = _parse_file(source)
+    reader = _Reader(source.name)
+    root = reader.table(data, "the voice file", ("voice",))
+    if root is not None and "voice" not in root:
+        raise ConfigError([f"{source.name} has no [voice] table"], source.name)
+    voice = reader.voice(root.get("voice")) if root is not None else None
+    if reader.problems or voice is None:
+        raise ConfigError(reader.problems, source.name)
+    return voice
 
 
 def _parse_file(source: Path) -> Mapping[str, Any]:
@@ -1118,6 +1316,7 @@ class _Reader:
             "delivery",
             "notifications",
             "knowledge",
+            "voice",
         )
         root = self.table(data, "the configuration", sections)
         if root is None:
@@ -1127,6 +1326,7 @@ class _Reader:
         delivery = self.delivery(root.get("delivery", {}))
         notifications = self.notifications(root.get("notifications", {}))
         knowledge = self.knowledge(root.get("knowledge", {}))
+        voice = self.voice(root.get("voice", {}))
         templates = root.get("templates", {})
         if not isinstance(templates, Mapping):
             self.problems.append("templates must be a table of template tables")
@@ -1137,6 +1337,7 @@ class _Reader:
             or delivery is None
             or notifications is None
             or knowledge is None
+            or voice is None
         ):
             return None
         return self._build(
@@ -1147,8 +1348,31 @@ class _Reader:
                 delivery=delivery,
                 notifications=notifications,
                 knowledge=knowledge,
+                voice=voice,
             )
         )
+
+    def voice(self, data: object) -> VoicePolicy | None:
+        table = self.table(data, "voice", (*_VOICE_KEYS, "languages"))
+        if table is None:
+            return None
+        style = VoiceStyle(**{key: table[key] for key in _VOICE_KEYS if key in table})
+        raw = table.get("languages", {})
+        if not isinstance(raw, Mapping):
+            self.problems.append("voice.languages must be a table of language tables")
+            return None
+        languages: dict[str, VoiceStyle] = {}
+        for code, entry in raw.items():
+            where = f"voice.languages.{code}"
+            if not isinstance(entry, Mapping):
+                self.problems.append(f"{where} must be a table")
+                continue
+            found = self.table(entry, where, _VOICE_KEYS)
+            if found is not None:
+                languages[code] = VoiceStyle(
+                    **{key: found[key] for key in _VOICE_KEYS if key in found}
+                )
+        return self._build(lambda: VoicePolicy(style=style, languages=languages))
 
     def strings(self, data: object, where: str) -> tuple[str, ...] | None:
         if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
