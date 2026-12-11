@@ -89,6 +89,9 @@ Do not put a proxy in front of it that can answer 500 or 429 on its behalf.
 - A resolved conversation (`conversation_resolved`: an agent, an automation, or the visitor pressing "End conversation" in the widget) is finished: the bot takes the visitor's next message there again, as Chatwoot itself expects when it puts that message in the bot's queue (`pending`).
   Chatwoot sends the resolution and the next message as separate webhooks, and either may be handled first, so the service resumes the conversation from whichever comes first: the resolution, while Chatwoot still says `resolved` or `pending`, or a visitor message in a paused conversation that Chatwoot has put back in `pending`.
   A person marking a paused conversation pending gives it back to the bot the same way.
+- A visitor message in a conversation that was handed off and that nobody has answered for `delivery.reengage_after_hours` (12 by default) is the bot's for that message: it answers what it can, leaving the conversation handed off so the person is still reminded, or sends a short note that the visitor has not been forgotten and hands the conversation off again, which notifies the assignee again and starts a new quiet period (see "Stepping back in after an unanswered hand-off" in [design.md](design.md)).
+  "Nobody has answered" is the service's record of Chatwoot's own events: a reply in the dashboard, or one typed in Meta's apps and echoed, pauses the conversation for that person, and a conversation a person replied in is never stepped back into.
+- "Are you a bot?" and its usual English and Vietnamese forms get a fixed, honest answer (an automated assistant for the organisation; a person can take over), with no model call and no hand-off.
 - Everything else is ignored and counted: the bot's own messages, private notes, activity and template messages, other outgoing messages with no sender (automations), `message_updated`, other status changes and `webwidget_triggered`.
 
 The widget shows the visitor "Agent is typing" while a conversation is `pending` and the visitor wrote last.
@@ -108,6 +111,13 @@ A hand-off adds a staff-only note (fixed phrases, category, tier and reason, nev
 A held draft adds a note naming its sources, `draft-pending` and the category, opens the conversation and assigns it the same way; the bot keeps it, so with one bot reply per conversation the next message is handed off.
 
 Processing of one conversation is serialised by a lease in the core store, so two webhooks for one conversation cannot produce two replies, across processes too with a shared SQL database.
+
+### Auto-resolve: a resolved conversation is the bot's again
+
+Chatwoot can resolve conversations itself: Settings, Account settings, "Automatically resolve conversations" after a number of days or minutes of no activity (`auto_resolve_after`, in minutes; the live demo uses 7 days).
+Its `Conversations::ResolutionJob` resolves each open conversation with no activity for that long, which sends the bot `conversation_resolved`, so the service gives the conversation back to the bot.
+When the visitor writes again, Chatwoot reopens the conversation in the bot's queue (`pending`, `Message#reopen_resolved_conversation`), and the bot answers the message like any other.
+`tests/e2e/test_10_followups.py` checks this against the local stack with Chatwoot's own job: a handed-off conversation, resolved by `Conversations::ResolutionJob` after its last activity was moved back, is `pending` again after the visitor's next message, and the bot answers it.
 
 ## Telling a person
 

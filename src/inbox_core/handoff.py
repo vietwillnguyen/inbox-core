@@ -163,13 +163,16 @@ def handoff_note(
     reason: str,
     sources: tuple[str, ...],
     titles: Mapping[str, str] | None = None,
+    reengaged_after: float | None = None,
 ) -> str:
     """The staff-only note, built from fixed phrases, identifiers and entry titles.
 
     ``reason`` is the pipeline's own reason (a fixed phrase, category names and
     numbers, never message text), so the note can be posted as it is.
     ``titles`` maps a source id to its knowledge entry's title, for the
-    "Sources:" line of a review or an answer.
+    "Sources:" line of a review or an answer. ``reengaged_after`` is set when
+    the assistant stepped back in because nobody had answered a hand-off for
+    that many hours, and adds a line saying so.
     """
     named = "; ".join(f"{source} {(titles or {}).get(source, '')}".strip() for source in sources)
     if purpose == "answered":
@@ -179,8 +182,7 @@ def handoff_note(
         ]
         if named:
             lines.append(f"Sources: {named}.")
-        return "\n".join(lines)
-    if purpose == "review":
+    elif purpose == "review":
         lines = [
             "inbox-core drafted a reply and is holding it for review in the draft tab.",
             f"Category: {category}. Tier: {tier}.",
@@ -188,11 +190,15 @@ def handoff_note(
         ]
         if named:
             lines.append(f"Sources: {named}.")
-        return "\n".join(lines)
-    return "\n".join(
-        [
+    else:
+        lines = [
             "inbox-core handed this conversation to a person.",
             f"Category: {category}. Tier: {tier}.",
             f"Reason: {reason}.",
         ]
-    )
+    if reengaged_after is not None:
+        lines.append(
+            f"inbox-core stepped back in: nobody had replied {reengaged_after:g} hours "
+            "after the hand-off when the visitor wrote again."
+        )
+    return "\n".join(lines)
