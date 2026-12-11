@@ -13,11 +13,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from inbox_core.chatwoot.app import ServiceParts, build_service
+from inbox_core.chatwoot.app import ServiceParts, build_service, default_handlers
 from inbox_core.chatwoot.service import create_app
 from inbox_core.chatwoot.settings import ChatwootSettings
 from inbox_core.chatwoot.webhook import signature_for
+from inbox_core.config import load_config
 from inbox_core.crypto import generate_key_entry
+from inbox_core.handlers import Generator
 from inbox_core.pipeline import InMemoryAuditSink
 from tests.chatwoot.fake import ACCOUNT, BOT_TOKEN, FakeChatwoot
 from tests.helpers import track
@@ -81,7 +83,8 @@ class Stack:
         headers: dict[str, str] | None = None,
     ) -> Any:
         body = raw if raw is not None else json.dumps(payload).encode()
-        stamp = str(int(time.time()) if timestamp is None else timestamp)
+        # Chatwoot signs with its own clock, which moves with the service's here.
+        stamp = str(int(self.clock()) if timestamp is None else timestamp)
         self.deliveries += 1
         sent = {
             "Content-Type": "application/json",
@@ -174,8 +177,18 @@ def showing_sources(tmp_path: Path) -> Path:
 
 
 def build_stack(
-    tmp_path: Path, *, mode: str = "auto", env: dict[str, str] | None = None, **changes: Any
+    tmp_path: Path,
+    *,
+    mode: str = "auto",
+    env: dict[str, str] | None = None,
+    generator: Generator | None = None,
+    **changes: Any,
 ) -> Stack:
+    """The service over a fake Chatwoot, with the example's keyword classifier.
+
+    ``generator`` replaces the extractive stand-in behind grounded answers,
+    for the configuration ``env`` names (the worked example's by default).
+    """
     audit = InMemoryAuditSink()
     slept: list[float] = []
     clock = Clock()
@@ -185,6 +198,16 @@ def build_stack(
     def submit(work: Callable[[], None]) -> None:
         work()
 
+    wiring: dict[str, Any] = {}
+    if generator is not None:
+        from inbox_core.examples.demo import EXAMPLE_DIR, example_retriever
+
+        path = (env or {}).get("INBOX_CORE_CONFIG") or EXAMPLE_DIR / "client.toml"
+        config = load_config(path)
+        wiring = {
+            "config": config,
+            "handlers": default_handlers(config, example_retriever(), generator),
+        }
     parts = build_service(
         settings(tmp_path, **changes),
         env={"INBOX_CORE_CLASSIFIER": "example-keywords", "INBOX_CORE_MODE": mode, **(env or {})},
@@ -193,6 +216,7 @@ def build_stack(
         submit=submit,
         sleep=slept.append,
         clock=clock,
+        **wiring,
     )
     track(parts.store)
     client = TestClient(create_app(parts.service), base_url=PUBLIC_ORIGIN)

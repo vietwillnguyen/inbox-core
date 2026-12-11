@@ -34,6 +34,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -217,10 +218,16 @@ def build_service(
 ) -> ServiceParts:
     """Every part of the service, from settings and the ``INBOX_CORE_*`` environment."""
     source = operator_alert_env(os.environ if env is None else env)
+    seconds = clock or time.time
+
+    def now() -> datetime:
+        # One clock for the service, the store and the pipeline.
+        return datetime.fromtimestamp(seconds(), tz=UTC)
+
     cipher = parse_keys(settings.encryption_keys, setting="INBOX_CORE_ENCRYPTION_KEYS")
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     create_schema(engine)
-    store = SqlAlchemyConversationStore(engine, cipher=cipher)
+    store = SqlAlchemyConversationStore(engine, cipher=cipher, clock=now)
     try:
         api = ChatwootApi(
             settings.chatwoot_url, settings.account_id, settings.bot_token, transport=transport
@@ -284,6 +291,10 @@ def build_service(
             notifications=notifications,
             alerts=operator_alerts(config, source, store),
             mode_override=mode,
+            # Every reply staff make reaches the service: in Chatwoot, and from
+            # Meta's apps as echoes (inbox_core.chatwoot.webhook).
+            sees_person_replies=True,
+            clock=now,
         )
         effective = mode if mode is not None else config.delivery.mode
         fallback = Delivery(
@@ -303,7 +314,7 @@ def build_service(
             source_titles={entry.id: entry.title for entry in entries},
             submit=submit or thread_submit,
             sleep=sleep or time.sleep,
-            clock=clock or time.time,
+            clock=seconds,
         )
         if effective is DeliveryMode.OFF:
             logger.warning("delivery mode is off: nothing will be sent or drafted")

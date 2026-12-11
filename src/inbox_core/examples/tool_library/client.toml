@@ -73,6 +73,12 @@ timezone = "Europe/London"
 # each entry it used that names one in knowledge.md ("More: https://..."),
 # never an entry's id or title.
 # show_sources = true
+# When a visitor writes again after a hand-off nobody has answered for this
+# many hours, the assistant steps back in once: it answers what it can, or
+# tells them they have not been forgotten and alerts a person again. 0 is off.
+# [delivery.still_waiting] replaces that note by language, and
+# [delivery.identity] (en, vi) the answer to "are you a bot?".
+# reengage_after_hours = 12
 
 [delivery.holding]
 en = "Thanks for writing to the Brambleford Tool Library. A volunteer will read your message and reply here."

@@ -36,6 +36,13 @@ visitor is answered whichever webhook Chatwoot delivers first. On
 Chatwoot says ``resolved`` or ``pending``; a conversation reopened since stays
 with whoever has it.
 
+**A hand-off nobody answered.** Every reply staff make reaches this service
+(in Chatwoot, or from Meta's apps as an echo) and pauses the conversation for
+that person, so the pipeline is built with ``sees_person_replies``: a visitor
+writing in a conversation still paused after a hand-off that nobody answered
+for ``delivery.reengage_after_hours`` is the assistant's for that message
+(see :mod:`inbox_core.pipeline`, "Stepping back in").
+
 **When the core cannot finish.** A ``busy`` or ``incomplete`` message is
 retried a few times. If it still did not deliver a holding message (because
 the store, the classifier, a model or Chatwoot itself failed), the service

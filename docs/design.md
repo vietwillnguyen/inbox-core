@@ -483,6 +483,7 @@ Errors name the setting, the key id and caller-supplied ids, never key material 
 1. Dedupe: a handled message is a `duplicate` and nothing else happens.
 2. Record: the conversation and the inbound row are written before any side effect; a conversation a person owns is `left_for_person`.
 3. Guard: `dropped`, or straight to a person unclassified.
+   A message that only asks whether the assistant is a bot gets the fixed identity answer here, with no classifier call (see "The identity question").
 4. Triage: the classifier with bounded retries (default 3 attempts, backoff 0.5 s then 2 s); still unavailable means `needs_admin` with the fallback category.
 5. Handle and deliver: only `auto_answer`, only within the per-conversation reply cap, and only while delivery is not `off`.
 6. Hand off: the holding message (the client's fixed text, so sent in `draft` mode too), the notifier, then the pause, then `handled`.
@@ -567,6 +568,38 @@ It fails closed in three specific ways:
 - Any unexpected error is caught, reported to the notifier as `internal error (<type>)`, and left unhandled for a retry.
 
 A failed holding message does not stop the hand-off; a holding message or answer whose earlier attempt did not finish is never repeated.
+
+### The identity question
+
+"Are you a bot?", "is this a real person?", "am I talking to an AI?", "bạn là AI à?" and their usual variants are answered honestly and at once: the assistant is an automated assistant for the organisation, and a person can take over.
+`inbox_core.fixed_replies.identity_question` recognises the question in code, in English and Vietnamese, after accents, case, punctuation and emoji are folded away, so it never reaches the classifier or a generator.
+Before this, such a question was classified as an FAQ and given to the grounded-answer handler, whose knowledge has nothing to say about the assistant itself, so it was handed off ("the generator found the context insufficient") and the visitor waited for a person to tell them what they were talking to.
+Only a message that is the question and nothing more (a greeting or a filler word around it is fine) matches; "are you a bot? I need to cancel my booking" is triaged like any other message, and "can I talk to a person?" is still an ask for a person.
+
+The answer is fixed text, like the holding message: sent in `draft` mode too, within the send caps (held for review when a cap stops it), nothing in `off` (where the message is handed off instead).
+It is not counted against `max_bot_replies_per_conversation`, which bounds a model's answers; the flood guard and the send caps bound it.
+The built-in text names the organisation (`organisation.name`); `[delivery.identity]`, a table of `en` and `vi` texts, replaces it.
+The audit record has handler, category and classifier `identity` and the tag `identity:<language>`.
+
+### Stepping back in after an unanswered hand-off
+
+After a hand-off the assistant stays silent until a person replies, so a visitor whose hand-off nobody picked up got no answer at all, however many times they wrote.
+Now, when the visitor writes again and nobody has replied for `delivery.reengage_after_hours` since the hand-off (12 by default; `0` turns it off), the assistant steps back in for that message: it goes through guards, the identity question and triage as if the assistant had the conversation.
+
+- What the assistant's rules can answer is answered (or held, as usual), and the conversation is the assistant's again.
+- Anything else is handed off again, with the still-waiting note ("We have not forgotten you. A person from ... will reply here as soon as they can.") instead of the holding message, and the person is notified again.
+  The new hand-off pauses the conversation afresh, so the assistant steps in at most once per quiet period, however often the visitor writes.
+
+The audit record is tagged `reengaged`, its reason starts "nobody replied within N hours of the hand-off", and the staff note says the assistant stepped back in.
+The built-in note is in English and Vietnamese; `[delivery.still_waiting]` replaces it by language, and a language with neither falls back to the client's holding message.
+
+"Nobody has replied" has to be something the core can know, so stepping in is only for a channel that reports every person's reply (`Pipeline(sees_person_replies=True)`): the Chatwoot service, which sees replies typed in Chatwoot and, through Meta's echoes, those typed in the Facebook and Instagram apps.
+A person's reply pauses the conversation manually (`paused_manual`), which never steps in; only a conversation still paused after a hand-off (`paused_handoff`) does.
+A channel without that signal, such as a mailbox a person may answer from their own mail client, keeps the old behaviour.
+
+The quiet period is measured with the store's own timestamps, both written by the same clock: when the conversation was paused, and when the new message was first recorded.
+A retry of the same message reads the same two rows and reaches the same decision, and an earlier still-waiting note for it is reported rather than sent again.
+The trade-off: Chatwoot's own `waiting_since` was considered as the signal instead, but Chatwoot clears it on the bot's replies too (the holding message included), so it cannot tell a hand-off nobody answered from one a person answered.
 
 ### Hand-off side effects
 
@@ -671,6 +704,13 @@ Before this version a visitor handed to a person in draft mode got nothing at al
 Answers, which a model writes, are still held in draft mode, and `off` still sends nothing, so a client that wants nothing public at all uses `off`.
 The send caps still apply, and a capped holding message is held for review as before.
 This is a change in default behaviour rather than a new setting because the guarantee draft mode gives, that nothing a model wrote reaches the public unreviewed, is unchanged; what was given up is a draft-mode client's ability to keep even its own fixed text from going out, which `off` still provides.
+
+### "Are you a bot?" is answered, and the assistant steps back into unanswered hand-offs (behaviour change)
+
+Approved by the owner on 2026-12-11, after an Instagram visitor asked "are you an AI", was handed off, and wrote twice more, the second time 18 hours later, with nobody answering.
+The identity question now gets a fixed, honest answer instead of a hand-off, and a hand-off nobody has answered for 12 hours is stepped back into when the visitor writes again (see "The identity question" and "Stepping back in after an unanswered hand-off").
+Both change what a visitor sees for every Chatwoot client.
+What was given up: a person who leaves a hand-off unanswered for 12 hours no longer has the conversation to themselves; a client that wants the old silence sets `delivery.reengage_after_hours = 0`.
 
 ## Evaluation
 

@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from inbox_core.acceptance import states_acceptance
 from inbox_core.delivery import DeliveryMode
+from inbox_core.fixed_replies import IDENTITY_LANGUAGES, IDENTITY_TEXTS, STILL_WAITING_TEXTS
 from inbox_core.knowledge import is_public_url
 from inbox_core.payments import check_payment_details
 from inbox_core.prices import check_prices
@@ -34,6 +35,7 @@ from inbox_core.prices import check_prices
 __all__ = [
     "DEFAULT_LINKS_LABEL",
     "DEFAULT_NOTIFY_EVENTS",
+    "DEFAULT_REENGAGE_AFTER_HOURS",
     "DEFAULT_WHOLE_MAX_TOKENS",
     "ESCALATION_TIERS",
     "KNOWLEDGE_ANSWERING",
@@ -41,6 +43,7 @@ __all__ = [
     "MAX_INSTAGRAM_POSTS",
     "MAX_LINKS_LABEL",
     "MAX_PUBLISHED_MONEY_TOPICS",
+    "MAX_REENGAGE_AFTER_HOURS",
     "MAX_SIGN_OFF",
     "MAX_VOICE_TONE",
     "NOTIFY_EVENTS",
@@ -91,6 +94,12 @@ MAX_PUBLISHED_MONEY_TOPICS = 12
 
 MAX_PUBLISHED_MONEY_TOPIC = 120
 """The longest one ``triage.published_money_topics`` entry may be, in characters."""
+
+DEFAULT_REENGAGE_AFTER_HOURS = 12.0
+"""How long a hand-off may go unanswered before the assistant takes the visitor's next message."""
+
+MAX_REENGAGE_AFTER_HOURS = 720.0
+"""The longest ``delivery.reengage_after_hours`` a client may set: 30 days."""
 
 DEFAULT_LINKS_LABEL = "More:"
 """The words before a reply's public links when a client sets none."""
@@ -421,6 +430,14 @@ class DeliveryPolicy:
     channel's staff note) either way. ``links_label`` is the words before the
     links, by language; :meth:`ClientConfig.links_label` falls back to the
     default language's, then to :data:`DEFAULT_LINKS_LABEL`.
+
+    ``reengage_after_hours`` is how long a hand-off may go unanswered before
+    the assistant steps back in when the visitor writes again
+    (:mod:`inbox_core.pipeline`, "Stepping back in"); 12 by default, ``0``
+    turns it off. ``still_waiting`` is the note sent then, by language, when
+    the assistant's rules cannot answer the new message either, and
+    ``identity`` is the answer to "are you a bot?"; both replace the built-in
+    texts in :mod:`inbox_core.fixed_replies` for the languages they name.
     """
 
     mode: DeliveryMode = DeliveryMode.OFF
@@ -433,11 +450,34 @@ class DeliveryPolicy:
     holding: Mapping[str, str] = field(default_factory=dict)
     show_sources: bool = False
     links_label: Mapping[str, str] = field(default_factory=dict)
+    reengage_after_hours: float = DEFAULT_REENGAGE_AFTER_HOURS
+    still_waiting: Mapping[str, str] = field(default_factory=dict)
+    identity: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "holding", MappingProxyType(dict(self.holding)))
-        object.__setattr__(self, "links_label", MappingProxyType(dict(self.links_label)))
+        for name in ("holding", "links_label", "still_waiting", "identity"):
+            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         problems = []
+        hours: object = self.reengage_after_hours
+        if (
+            isinstance(hours, bool)
+            or not isinstance(hours, int | float)
+            or not math.isfinite(hours)
+            or not 0 <= hours <= MAX_REENGAGE_AFTER_HOURS
+        ):
+            problems.append(
+                "delivery.reengage_after_hours must be a number of hours from 0 (off) "
+                f"to {MAX_REENGAGE_AFTER_HOURS:g}"
+            )
+        for name in ("still_waiting", "identity"):
+            for code, text in getattr(self, name).items():
+                if not isinstance(text, str) or not text.strip():
+                    problems.append(f"delivery.{name} has an empty text for {code!r}")
+        for code in sorted(set(self.identity) - IDENTITY_LANGUAGES):
+            problems.append(
+                f"delivery.identity has text for {code!r}, but the identity question is "
+                f"only recognised in {', '.join(sorted(IDENTITY_LANGUAGES))}"
+            )
         show_sources: object = self.show_sources
         if not isinstance(show_sources, bool):
             problems.append("delivery.show_sources must be true or false")
@@ -1201,6 +1241,8 @@ class ClientConfig:
             problems.append(f"delivery.auto_languages names unconfigured language {code!r}")
         for code in sorted(set(self.delivery.holding) - set(languages)):
             problems.append(f"delivery.holding has text for unconfigured language {code!r}")
+        for code in sorted(set(self.delivery.still_waiting) - set(languages)):
+            problems.append(f"delivery.still_waiting has text for unconfigured language {code!r}")
         auto = self.triage.auto_answer_categories
         for name in sorted(self.delivery.approval_categories):
             if self.triage.category(name) is None:
@@ -1223,6 +1265,33 @@ class ClientConfig:
         """The holding message for ``language``, else the default language's, else None."""
         holding = self.delivery.holding
         return holding.get(language) or holding.get(self.triage.default_language)
+
+    def identity_text(self, language: str) -> str:
+        """The answer to "are you a bot?" in ``language`` (``en`` or ``vi``).
+
+        The client's own text for that language, else the built-in one naming
+        the organisation, else the built-in English.
+        """
+        own = self.delivery.identity.get(language)
+        if own:
+            return own
+        built_in = IDENTITY_TEXTS.get(language, IDENTITY_TEXTS["en"])
+        return built_in.format(organisation=self.organisation.name)
+
+    def still_waiting_text(self, language: str) -> str | None:
+        """The still-waiting note for ``language``.
+
+        The client's own text, else the built-in one naming the organisation,
+        else the client's holding message for that language (its own words,
+        which also say a person will reply), else None.
+        """
+        own = self.delivery.still_waiting.get(language)
+        if own:
+            return own
+        built_in = STILL_WAITING_TEXTS.get(language)
+        if built_in:
+            return built_in.format(organisation=self.organisation.name)
+        return self.holding_text(language)
 
     def links_label(self, language: str) -> str:
         """The words before a reply's public links, for ``language``.
@@ -1498,6 +1567,9 @@ class _Reader:
             "approval_categories",
             "show_sources",
             "links_label",
+            "reengage_after_hours",
+            "still_waiting",
+            "identity",
         )
         table = self.table(data, "delivery", allowed)
         if table is None:
@@ -1524,6 +1596,10 @@ class _Reader:
         if not isinstance(values.get("links_label", {}), Mapping):
             self.problems.append("delivery.links_label must be a table of language = label")
             return None
+        for name in ("still_waiting", "identity"):
+            if not isinstance(values.get(name, {}), Mapping):
+                self.problems.append(f"delivery.{name} must be a table of language = text")
+                return None
         return self._build(lambda: DeliveryPolicy(**values))
 
     def organisation(self, data: object) -> Organisation | None:

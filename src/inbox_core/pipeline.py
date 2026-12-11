@@ -6,6 +6,10 @@ Every message takes the same steps, in this order:
 2. **Record.** The conversation and the inbound row are written before any
    side effect. A conversation a person owns is ``left_for_person``.
 3. **Guard.** A guard may drop the message or send it straight to a person.
+   A message that only asks whether the assistant is a bot gets the fixed,
+   honest identity answer (:mod:`inbox_core.fixed_replies`) here, with no
+   model call, like the holding message: sent in ``draft`` mode too, within
+   the send caps but not the per-conversation reply cap, nothing in ``off``.
 4. **Triage.** The classifier reports signals (with bounded retries; if it
    stays unavailable, the message goes to a person) and ``derive_tier`` decides.
 5. **Handle and deliver.** Only an ``auto_answer`` message reaches a handler,
@@ -34,6 +38,21 @@ Every message takes the same steps, in this order:
 7. **Notify.** With ``notifications`` (:mod:`inbox_core.notify`), a finished
    hand-off and a held draft are announced, best effort: a failure is recorded
    as ``notification`` in ``handoff_failures`` and changes nothing else.
+
+**Stepping back in.** A paused conversation is normally ``left_for_person``.
+For a channel that reports every person's reply (``sees_person_replies``),
+a conversation still paused after a hand-off is one nobody has answered.
+When the visitor writes in one whose hand-off is at least
+``delivery.reengage_after_hours`` old (by the store's timestamps: when it
+was paused, and when this message was recorded), the message goes through
+the steps above as if the assistant had it. An answer is sent (or held) as
+usual and the conversation is the assistant's again; anything that would be
+handed off is handed off again with the still-waiting note instead of the
+holding message, which pauses the conversation afresh, so the assistant
+steps in at most once per quiet period. A retry of the same message reaches
+the same decision from the same rows. The audit record is tagged
+``reengaged`` and staff see a note saying it stepped back in. ``0`` hours
+turns it off, and a person's reply (``paused_manual``) always keeps it off.
 
 It fails closed. If a person cannot be told, the message is left unhandled
 (``incomplete``) so it is retried, and the conversation is not paused. Any
@@ -69,6 +88,7 @@ from inbox_core.delivery import (
     Route,
     SendCaps,
 )
+from inbox_core.fixed_replies import identity_question
 from inbox_core.guards import Guard, default_guards, run_guards
 from inbox_core.handlers import HandlerRegistry, HandlerRequest, Retrieved, Source
 from inbox_core.handoff import (
@@ -131,6 +151,13 @@ Decision = Literal[
 
 UNAVAILABLE = "unavailable"
 HOLDING_KIND = "holding"
+STILL_WAITING_KIND = "still_waiting"
+IDENTITY = "identity"
+"""The handler, category, classifier and reply kind recorded for an identity answer."""
+REENGAGED = "reengaged"
+"""The audit tag of a message the assistant stepped back in for."""
+FIXED_KINDS = frozenset({HOLDING_KIND, STILL_WAITING_KIND, IDENTITY})
+"""Reply kinds that are fixed text, not a handler's answer."""
 
 UNSTATED_PRICE = "the reply states a price that no knowledge entry it cites states"
 """Why a reply was handed off under ``published_prices_only``."""
@@ -327,6 +354,7 @@ class _Draft:
     checks: tuple[str, ...] = ()
     lease_owner: str = ""
     escalate_to: Tier | None = None
+    reengaged_after: float | None = None
 
     @property
     def titles(self) -> dict[str, str]:
@@ -357,7 +385,7 @@ class _Draft:
             held_because=self.held_because,
             sources=self.sources,
             guard=self.guard,
-            tags=self.tags,
+            tags=(*self.tags, REENGAGED) if self.reengaged_after is not None else self.tags,
             handoff_failures=tuple(self.handoff_failures),
             notifications=tuple(self.notifications),
             retrieved=self.retrieved,
@@ -383,7 +411,10 @@ class Pipeline:
     tells the operator, once a day, that the classifier could not be reached,
     as when the model's daily budget is spent; best effort as well, recorded
     as ``<kind>:sent`` or ``<kind>:failed`` in the audit record's
-    ``notifications``.
+    ``notifications``. ``sees_person_replies`` says the channel calls
+    :meth:`person_replied` for every reply a person makes, so a conversation
+    still paused after a hand-off is one nobody answered and the assistant
+    may step back in (see the module docstring); off unless the channel says so.
 
     Concurrency: each call takes the conversation's lease in the store before
     it reads or changes anything in that conversation, waiting up to
@@ -412,6 +443,7 @@ class Pipeline:
         handoff_actions: HandOffActions | None = None,
         notifications: Notifications | None = None,
         alerts: OperatorAlerts | None = None,
+        sees_person_replies: bool = False,
         lease_ttl: timedelta = timedelta(seconds=120),
         lease_wait: float = 10.0,
         lease_poll: float = 0.05,
@@ -435,6 +467,7 @@ class Pipeline:
         self._actions = handoff_actions if handoff_actions is not None else NoHandOffActions()
         self._notifications = notifications
         self._alerts = alerts
+        self._sees_person_replies = sees_person_replies
         if lease_ttl <= timedelta(0) or lease_wait < 0 or lease_poll <= 0:
             raise ValueError("lease_ttl and lease_poll must be positive, lease_wait not negative")
         self._lease_ttl = lease_ttl
@@ -536,10 +569,12 @@ class Pipeline:
         row = store.record_inbound(conversation.id, message)
 
         if conversation.status != "bot":
-            store.mark_handled(row.id, "left_for_person")
-            draft.decision = "left_for_person"
-            draft.reason = "a person owns this conversation"
-            return
+            if not self._may_step_back_in(conversation, row):
+                store.mark_handled(row.id, "left_for_person")
+                draft.decision = "left_for_person"
+                draft.reason = "a person owns this conversation"
+                return
+            draft.reengaged_after = self._config.delivery.reengage_after_hours
 
         try:
             self._decide_and_act(message, conversation, row, draft)
@@ -548,6 +583,25 @@ class Pipeline:
             draft.decision = "left_for_person"
             draft.reason = "a person replied while this message was processed"
             draft.delivery = ""
+
+    def _may_step_back_in(self, conversation: Conversation, row: StoredMessage) -> bool:
+        """Whether nobody has answered this hand-off for the client's quiet period.
+
+        Both times are the store's: when the conversation was paused, and when
+        this message was first recorded, so a retry decides the same way.
+        """
+        hours = self._config.delivery.reengage_after_hours
+        if not self._sees_person_replies or hours <= 0:
+            return False
+        if conversation.status != "paused_handoff":
+            return False
+        quiet = as_naive_utc(row.created_at) - as_naive_utc(conversation.updated_at)
+        return quiet >= timedelta(hours=hours)
+
+    def _back_to_the_assistant(self, conversation: Conversation, draft: _Draft) -> None:
+        """After stepping back in with an answer, the conversation is the assistant's again."""
+        if draft.reengaged_after is not None:
+            self._store.resume(conversation.id)
 
     def _decide_and_act(
         self,
@@ -568,6 +622,15 @@ class Pipeline:
             unclassified = self._fallback(classifier="")
             draft.take(unclassified)
             self._hand_off(message, conversation, row, unclassified, draft)
+            return
+
+        asked = identity_question(message.text)
+        if asked is not None:
+            reason = self._answer_identity(message, conversation, row, asked, draft)
+            if reason is None:
+                return
+            draft.reason = reason
+            self._hand_off(message, conversation, row, self._identity_decision(asked), draft)
             return
 
         decision, shadow = self._triage(message, draft)
@@ -592,6 +655,60 @@ class Pipeline:
         else:
             draft.reason = escalation_reason(decision.signals(), self._config.triage)
         self._hand_off(message, conversation, row, decision, draft)
+
+    @staticmethod
+    def _identity_decision(language: str) -> TriageDecision:
+        """The decision recorded for an identity question: no classifier was asked."""
+        return TriageDecision(
+            category=IDENTITY,
+            language=language,
+            confidence=1.0,
+            asks_for_human=False,
+            mentions_money_or_commitment=False,
+            classifier=IDENTITY,
+            tier="auto_answer",
+        )
+
+    def _answer_identity(
+        self,
+        message: IncomingMessage,
+        conversation: Conversation,
+        row: StoredMessage,
+        language: str,
+        draft: _Draft,
+    ) -> str | None:
+        """Send the fixed identity answer, or return why a person must answer instead.
+
+        Fixed text, so not bounded by the per-conversation reply cap: the send
+        caps and the flood guard bound it, as they bound the holding message.
+        """
+        decision = self._identity_decision(language)
+        draft.take(decision)
+        draft.handler = IDENTITY
+        draft.tags = (f"{IDENTITY}:{language}",)
+        reply = OutboundReply(
+            thread_key=message.thread_key,
+            in_reply_to=message.provider_message_id,
+            to_address=message.sender_address,
+            text=self._config.identity_text(language),
+            language=language,
+            kind=IDENTITY,
+        )
+        try:
+            delivered = self._deliver_once(conversation, row, reply, draft, fixed_text=True)
+        except _Unfinished:
+            return "an earlier delivery attempt did not finish"
+        except (_PersonTookOver, _Incomplete):
+            raise
+        except Exception as exc:
+            logger.warning(
+                "delivery failed for %s: %s", message.provider_message_id, type(exc).__name__
+            )
+            return f"delivery failed ({type(exc).__name__})"
+        if delivered.action == "none":
+            return delivered.held_because or "delivery is off"
+        self._delivered(message, conversation, row, decision, delivered, draft)
+        return None
 
     def _fallback(self, *, classifier: str) -> TriageDecision:
         policy = self._config.triage
@@ -653,7 +770,7 @@ class Pipeline:
         # A retry of this same message resumes its own earlier reply (which
         # _deliver_once reports rather than repeats), so that reply must not
         # count against the cap it already passed.
-        resuming = any(m.kind != HOLDING_KIND for m in self._store.outbound_for(row.id))
+        resuming = any(m.kind not in FIXED_KINDS for m in self._store.outbound_for(row.id))
         if conversation.bot_reply_count >= cap and not resuming:
             return f"bot reply cap reached ({cap} per conversation)"
 
@@ -744,23 +861,36 @@ class Pipeline:
             )
             return f"delivery failed ({type(exc).__name__})"
 
+        self._delivered(message, conversation, row, decision, delivered, draft)
+        return None
+
+    def _delivered(
+        self,
+        message: IncomingMessage,
+        conversation: Conversation,
+        row: StoredMessage,
+        decision: TriageDecision,
+        delivered: DeliveryResult,
+        draft: _Draft,
+    ) -> None:
+        """Record a reply that was sent or held, and tell whoever needs to know."""
         draft.delivery = delivered.action
         draft.held_because = delivered.held_because
         if delivered.action == "held":
             self._bring_in_a_person("review", message, decision.tier, delivered.held_because, draft)
         draft.decision = "answered" if delivered.action == "sent" else "answer_held"
+        self._back_to_the_assistant(conversation, draft)
         self._store.mark_handled(row.id, draft.decision)
         if delivered.action == "sent":
             self._note_sources(message, decision, draft)
         elif delivered.action == "held":
             self._notify("draft_held", message, decision.tier, delivered.held_because, draft)
-        return None
 
     def _note_sources(
         self, message: IncomingMessage, decision: TriageDecision, draft: _Draft
     ) -> None:
         """A staff-only note of what a sent answer was based on. Best effort."""
-        if not draft.sources:
+        if not draft.sources and draft.reengaged_after is None:
             return
         request = HandOffRequest(
             purpose="answered",
@@ -779,6 +909,7 @@ class Pipeline:
                 reason="",
                 sources=draft.sources,
                 titles=draft.titles,
+                reengaged_after=draft.reengaged_after,
             ),
         )
         try:
@@ -860,14 +991,26 @@ class Pipeline:
         decision: TriageDecision,
         draft: _Draft,
     ) -> None:
-        """Holding message, notification, pause, in that order; then handled."""
+        """Holding message, notification, pause, in that order; then handled.
+
+        After stepping back in, the still-waiting note replaces the holding
+        message, and the reason says why the assistant stepped in.
+        """
         policy = self._config.triage
         language = (
             decision.language
             if decision.language in policy.languages
             else (policy.default_language)
         )
+        kind = HOLDING_KIND
         text = self._config.holding_text(language)
+        if draft.reengaged_after is not None:
+            kind = STILL_WAITING_KIND
+            text = self._config.still_waiting_text(language)
+            draft.reason = (
+                f"nobody replied within {draft.reengaged_after:g} hours of the hand-off; "
+                f"{draft.reason}"
+            )
         draft.delivery = "none"
         if text:
             holding = OutboundReply(
@@ -876,7 +1019,7 @@ class Pipeline:
                 to_address=message.sender_address,
                 text=text,
                 language=language,
-                kind=HOLDING_KIND,
+                kind=kind,
             )
             try:
                 # The client's fixed text: sent even in draft mode (see delivery).
@@ -1037,6 +1180,7 @@ class Pipeline:
                 reason=reason,
                 sources=draft.sources,
                 titles=draft.titles,
+                reengaged_after=draft.reengaged_after,
             ),
         )
         actions = self._actions
