@@ -85,6 +85,8 @@ git clone --quiet --bare "$work/dev" "$work/origin.git"
 cat > "$work/demo.settings" <<SETTINGS
 DEMO_PROJECT=${project}
 DEMO_DOMAIN=demo.localhost
+DEMO_TLS=off
+DEMO_ACME_EMAIL=owner@example.com
 DEMO_HTTP_BIND=127.0.0.1:${port}
 DEMO_HTTPS_BIND=127.0.0.1:$((port + 1))
 DEMO_MODEL=stand-in
