@@ -8,7 +8,7 @@ twice more, the second time 18 hours later, and nobody answered either: after a
 hand-off the assistant stays silent until a person replies, and nobody did.
 
 Two changes cover it. "Are you a bot?" and its Vietnamese forms get a fixed,
-honest answer without a model call (:mod:`inbox_core.identity`). And when the
+honest answer without a model call (:mod:`inbox_core.fixed_replies`). And when the
 visitor writes after a hand-off that nobody has answered for
 ``delivery.reengage_after_hours`` (12 by default), the assistant steps back in
 once: it answers if its normal rules can, and otherwise sends a short note
