@@ -1,0 +1,13 @@
+# A voice for the made-up Quillstone River Cleanup: run the eval with
+# --voice tests/fixtures/voice/friendly.toml to measure replies written in it.
+
+[voice]
+tone = "Cheerful and down to earth, like a neighbour who loves the river. Short sentences, no jargon."
+formality = "casual"
+warmth = "very_warm"
+emoji = "few"
+sign_off = "- The Quillstone cleanup crew"
+
+[voice.languages.es]
+formality = "formal"
+sign_off = "- El equipo de limpieza de Quillstone"

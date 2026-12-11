@@ -144,6 +144,10 @@ class HandlerResult:
     ``retrieved`` is every entry a retrieving handler looked at, used or not,
     for the audit record's trace; it is diagnostic and never part of what two
     results compare equal on.
+    ``sign_off`` is one line the pipeline adds after ``text``, and before any
+    public links, as the reply's sign-off; the reply checks read it with the
+    text. :class:`GroundedAnswer` sets it from the client's voice
+    (``voice.sign_off``); it is empty otherwise.
     """
 
     outcome: Outcome
@@ -154,10 +158,13 @@ class HandlerResult:
     requires_approval: bool = False
     tags: tuple[str, ...] = ()
     retrieved: tuple[Retrieved, ...] = field(default=(), compare=False)
+    sign_off: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         if self.outcome not in ("reply", "hand_off"):
             raise ValueError("outcome must be 'reply' or 'hand_off'")
+        if "\n" in self.sign_off or "\r" in self.sign_off:
+            raise ValueError("sign_off must be one line")
         if self.outcome == "reply" and not self.text.strip():
             raise ValueError("a reply needs non-empty text")
         if self.outcome == "hand_off" and not self.reason:
@@ -178,6 +185,7 @@ class HandlerResult:
         requires_approval: bool = False,
         tags: tuple[str, ...] = (),
         retrieved: tuple[Retrieved, ...] = (),
+        sign_off: str = "",
     ) -> HandlerResult:
         """A reply to deliver."""
         return cls(
@@ -188,7 +196,13 @@ class HandlerResult:
             requires_approval=requires_approval,
             tags=tags,
             retrieved=retrieved,
+            sign_off=sign_off,
         )
+
+    @property
+    def signed_text(self) -> str:
+        """``text`` with ``sign_off`` on a line of its own after a blank line, if there is one."""
+        return f"{self.text}\n\n{self.sign_off}" if self.sign_off else self.text
 
     @classmethod
     def hand_off(
@@ -377,6 +391,8 @@ class GroundedAnswer:
     used, whichever retriever found it: an upcoming event stops being
     announced the day after it, even if the knowledge file was not synced.
     The reply text is the generator's alone; it never names its sources.
+    The client's sign-off for the reply's language (``voice.sign_off``) is
+    returned beside it, for the pipeline to add.
 
     With ``generator_picks_sources``, the generator is asked to name the passages it used
     (:func:`take_citations`), and only those are the sources returned, so the
@@ -538,7 +554,11 @@ class GroundedAnswer:
             )
             for p in passages
         )
-        return HandlerResult.reply(self.name, text, sources=sources, retrieved=retrieved)
+        code = language if language in policy.languages else policy.default_language
+        sign_off = request.config.voice.for_language(code).sign_off or ""
+        return HandlerResult.reply(
+            self.name, text, sources=sources, retrieved=retrieved, sign_off=sign_off
+        )
 
 
 def _retrieved(found: Sequence[Passage], used: set[int]) -> tuple[Retrieved, ...]:

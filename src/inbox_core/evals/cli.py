@@ -16,7 +16,9 @@ also take ``--records cases.jsonl``: one JSON line per case, with its text, the
 prediction or answer, and the judge's reason (see
 :mod:`inbox_core.evals.records`). A rate with nothing to measure
 prints as "n/a" and is null in the JSON, never 100 percent.
-``groundedness`` also reports the answer rate, the share of answerable cases
+``groundedness --voice voice.toml`` answers in the ``[voice]`` that file
+holds instead of the client's own, so a voice can be measured before a client
+uses it. ``groundedness`` also reports the answer rate, the share of answerable cases
 answered rather than handed to a person, and with ``--answerable-only`` reads a
 set of answerable cases alone, such as short, casual phrasings.
 ``triage`` exits 1 when the executive recall gate fails or any case could not
@@ -33,6 +35,7 @@ files and live audit records, with every case as a tree (see
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import math
 import sys
@@ -48,7 +51,7 @@ from inbox_core.adapters.litellm import (
     LiteLLMGenerator,
     load_completion,
 )
-from inbox_core.config import load_config
+from inbox_core.config import load_config, load_voice
 from inbox_core.evals.golden import GoldenCase, answerable_cases, load_golden_set
 from inbox_core.evals.judge import LiteLLMJudge
 from inbox_core.evals.metrics import format_table, percentage, summarize_errors
@@ -126,6 +129,12 @@ def _parser() -> argparse.ArgumentParser:
         type=_share,
         default=None,
         help="fail when fewer answerable cases than this share (0 to 1) are answered",
+    )
+    grounded.add_argument(
+        "--voice",
+        type=Path,
+        default=None,
+        help="answer in the [voice] this file holds instead of the client's own",
     )
     grounded.add_argument(
         "--answerable-only",
@@ -263,6 +272,11 @@ def _main(
     # A free-tier key runs out within one eval: wait out a 429 rather than score it.
     call = RateLimitRetry(meter, sleep=sleep)
     config = load_config(args.config)
+    voice_from = args.config.name if config.voice.enabled else None
+    if getattr(args, "voice", None) is not None:
+        # Validated against the client's languages like its own [voice].
+        config = dataclasses.replace(config, voice=load_voice(args.voice))
+        voice_from = args.voice.name
     cases = load_golden_set(
         args.golden,
         config,
@@ -341,6 +355,7 @@ def _main(
                 "judge_model": args.judge_model,
                 "min_score": min_score,
                 "answering": config.knowledge.answering,
+                "voice": voice_from,
                 "knowledge": args.knowledge.name,
                 "knowledge_entries": len(entries),
                 "cases": len(answerable_cases(cases)),

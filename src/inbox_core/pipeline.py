@@ -682,7 +682,9 @@ class Pipeline:
         # The invented-price check runs for every client, whatever its price
         # setting (an owner decision; see docs/design.md, "Prices").
         policy = self._config.triage
-        checks = check_reply(result.text, result.sources, decision, self._config)
+        # The sign-off is part of what the sender reads, so it is checked with the reply.
+        text = result.signed_text
+        checks = check_reply(text, result.sources, decision, self._config)
         draft.checks = checks.outcomes
         # Payment details first, for every client: an invented account number
         # is money lost, so it never reaches the sender (docs/design.md, "Prices").
@@ -708,7 +710,6 @@ class Pipeline:
             requires_approval = True
             approval_reason = PRICE_APPROVAL
 
-        text = result.text
         if self._config.delivery.show_sources:
             text = with_public_links(
                 text, result.sources, self._config.links_label(decision.language)

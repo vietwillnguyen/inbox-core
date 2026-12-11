@@ -1,0 +1,40 @@
+# The Quillstone River Cleanup is made up. Quillstone is not a real town, and
+# nothing here describes a real organisation. A test fixture for [voice]: the
+# client file has no voice of its own, so the eval measures it as it is, and
+# friendly.toml and hostile.toml are voices to run it with (--voice).
+
+[organisation]
+name = "Quillstone River Cleanup"
+summary = "a made-up, volunteer-run group that clears litter from the banks of a fictional river"
+
+[triage]
+confidence_threshold = 0.6
+fallback_category = "other"
+
+[triage.languages]
+en = "English"
+es = "Spanish"
+
+[[triage.categories]]
+name = "faq"
+auto_answer = true
+description = "a general question about the cleanups: when and where they are, what to bring, the weather, children"
+
+[[triage.categories]]
+name = "volunteering"
+auto_answer = true
+description = "the sender wants to volunteer, join a cleanup or asks how to take part"
+
+[[triage.categories]]
+name = "money"
+escalates_to = "needs_executive"
+description = "anything about money: pay, a sponsorship or donation offer, a fee, a cost or a refund"
+
+[[triage.categories]]
+name = "other"
+description = "a real person writing about something none of the above covers"
+
+[knowledge]
+# Every entry is the context, so the reply cites what it used and a reply that
+# says someone is accepted is handed to a person.
+answering = "whole"

@@ -141,7 +141,24 @@ quiet_hours = { start = "22:00", end = "07:00" }
 min_score = 5                      # the retrieval score a passage needs before an answer uses it
 # answering = "whole"              # every entry is the context, for a small knowledge base; min_score then does not apply
 allow = ["hello@example.org"]      # public on purpose: the sync lets it through, an answer may give it
+
+[voice]                            # how replies read, never what they say
+tone = "Cheerful and down to earth, like a neighbour who volunteers here. Short sentences."
+formality = "casual"               # or "neutral", "formal"
+warmth = "very_warm"               # or "reserved", "warm"
+emoji = "few"                      # or "none", "many"
+sign_off = "- The tool library volunteers"   # added in code to the end of every grounded reply
+
+[voice.languages.es]               # a language's own settings win over the ones above
+formality = "formal"
+sign_off = "- Los voluntarios de la biblioteca"
 ```
+
+A voice shapes only how a grounded reply reads.
+Its style is written below every answer rule, as style those rules always win over, so it cannot add a fact, a promise, a price or a place on the team, or stop a refusal; the classifier never sees it, so no tier or hand-off changes; and every check in code runs on the reply, sign-off included, as it does without one.
+The tone is at most 400 characters, and the sign-off is one line of at most 60 with no digit, address, link, currency, payment detail or acceptance in it.
+Templates and holding messages are sent as written.
+Measure a voice before using it with `groundedness --voice` (see [Evaluating](#evaluating)).
 
 A notification carries the event, the category, tier and reason, and a link to the conversation; never what the sender wrote, their name, email address or phone number.
 A failed notification is recorded in the audit record and changes nothing else.
@@ -241,6 +258,11 @@ python -m inbox_core.evals triage --config client.toml --golden golden.toml --ou
 python -m inbox_core.evals groundedness --config client.toml --golden golden.toml \
     --knowledge knowledge.md --out grounded.json --answers-out answers.json
 
+# Does a voice change what replies say? Answer the same set in it, from a file holding only
+# a [voice] table, and compare with the run without it (the records header names the voice).
+python -m inbox_core.evals groundedness --config client.toml --golden golden.toml \
+    --knowledge knowledge.md --voice voice.toml --records voiced.jsonl
+
 # Where should the two thresholds sit? One pass of calls, re-scored at every threshold.
 python -m inbox_core.evals calibrate --config client.toml --golden golden.toml --answers answers.json
 ```
@@ -250,7 +272,7 @@ What does run in CI is what can be wrong for free: golden-set validation, includ
 Summaries written to disk hold numbers, category names, case ids and the redacted reason each failed case gave, never message text or keys.
 
 To read the answers one by one, `triage` and `groundedness` also take `--records cases.jsonl`.
-It writes a `"type": "run"` header line (command, model, judge model, minimum score, way of answering, golden set, inbox-core version and commit, start time), then one `"type": "case"` line per golden case.
+It writes a `"type": "run"` header line (command, model, judge model, minimum score, way of answering, the file the voice came from (null for none), golden set, inbox-core version and commit, start time), then one `"type": "case"` line per golden case.
 A triage line holds the case's id, text, language and expected labels, the predicted category, tier, language, confidence and money flag, which of them were right, whether it was a missed `needs_executive` case, the error if it could not be classified, its latency in milliseconds, and its calls and tokens.
 A groundedness line holds the case, its `outcome` (`passed`, `failed`, `refused` or `error`) and why, the answer text, the ids of the entries it cites, every retrieved entry with its score (none with `answering = "whole"`), whether it was a phrase match and whether it was used (it is one of the answer's sources, so nothing is used in a refused case), the `checks` the pipeline runs on every reply (`payments:none`, `prices:stated`, `prices:unstated` and so on, so an answer the judge passes but the pipeline would hand off shows as such), the judge's verdict with its one-sentence `reasoning`, and the same latency and token counts.
 Unlike the summaries, records hold the golden set's message text and the model's answers, so keep them where you keep the golden set.
