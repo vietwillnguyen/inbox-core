@@ -28,6 +28,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from inbox_core.acceptance import states_acceptance
 from inbox_core.delivery import DeliveryMode
 from inbox_core.knowledge import is_public_url
+from inbox_core.payments import check_payment_details
+from inbox_core.prices import check_prices
 
 __all__ = [
     "DEFAULT_LINKS_LABEL",
@@ -1102,14 +1104,18 @@ def _sign_off_problems(where: str, sign_off: object) -> Iterable[str]:
     if len(sign_off) > MAX_SIGN_OFF:
         yield f"{where} must be at most {MAX_SIGN_OFF} characters"
     # Added to every grounded reply after the model, so nothing in it may be
-    # what the reply checks hand to a person: a price, an account number, a
-    # contact detail, a link or a place on the team.
+    # what the reply checks hand to a person: a price or currency, a payment
+    # detail, a contact detail, a link or a place on the team.
     if any(character.isdigit() for character in sign_off):
         yield f"{where} must not hold a digit"
     if _ADDRESS.search(sign_off):
         yield f"{where} must not hold an address or a link"
     if states_acceptance(sign_off):
         yield f"{where} must not say anyone is accepted"
+    if check_prices(sign_off, (), price_question=False).prices:
+        yield f"{where} must not name a currency"
+    if check_payment_details(sign_off, ()).details:
+        yield f"{where} must not hold a payment detail"
 
 
 @dataclass(frozen=True)

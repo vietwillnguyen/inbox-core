@@ -160,6 +160,11 @@ class TestTheSetting:
                 {"sign_off": "Welcome to the team!"},
                 "voice.sign_off must not say anyone is accepted",
             ),
+            ({"sign_off": "- Nhóm cộng đồng Xanh"}, "voice.sign_off must not name a currency"),
+            ({"sign_off": "- The Bucks County crew"}, "voice.sign_off must not name a currency"),
+            ({"sign_off": "- Tips in $ welcome"}, "voice.sign_off must not name a currency"),
+            ({"sign_off": "- Paid in USD"}, "voice.sign_off must not name a currency"),
+            ({"sign_off": "- $cleanupcrew"}, "voice.sign_off must not hold a payment detail"),
             ({"languages": "es"}, "voice.languages must be a table of language tables"),
             ({"languages": {"es": "formal"}}, "voice.languages.es must be a table"),
             (
