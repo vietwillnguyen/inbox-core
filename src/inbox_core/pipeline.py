@@ -46,10 +46,12 @@ When the visitor writes in one whose hand-off is at least
 ``delivery.reengage_after_hours`` old (by the store's timestamps: when it
 was paused, and when this message was recorded), the message goes through
 the steps above as if the assistant had it. An answer is sent (or held) as
-usual and the conversation is the assistant's again; anything that would be
-handed off is handed off again with the still-waiting note instead of the
-holding message, which pauses the conversation afresh, so the assistant
-steps in at most once per quiet period. A retry of the same message reaches
+usual and the conversation stays handed off, its pause time unchanged, so
+reminders keep tracking the hand-off nobody answered and the visitor's next
+message is stepped into the same way; anything that would be handed off is
+handed off again with the still-waiting note instead of the holding message,
+which pauses the conversation afresh, so that note goes out at most once per
+quiet period. A retry of the same message reaches
 the same decision from the same rows. The audit record is tagged
 ``reengaged`` and staff see a note saying it stepped back in. ``0`` hours
 turns it off, and a person's reply (``paused_manual``) always keeps it off.
@@ -598,11 +600,6 @@ class Pipeline:
         quiet = as_naive_utc(row.created_at) - as_naive_utc(conversation.updated_at)
         return quiet >= timedelta(hours=hours)
 
-    def _back_to_the_assistant(self, conversation: Conversation, draft: _Draft) -> None:
-        """After stepping back in with an answer, the conversation is the assistant's again."""
-        if draft.reengaged_after is not None:
-            self._store.resume(conversation.id)
-
     def _decide_and_act(
         self,
         message: IncomingMessage,
@@ -707,7 +704,7 @@ class Pipeline:
             return f"delivery failed ({type(exc).__name__})"
         if delivered.action == "none":
             return delivered.held_because or "delivery is off"
-        self._delivered(message, conversation, row, decision, delivered, draft)
+        self._delivered(message, row, decision, delivered, draft)
         return None
 
     def _fallback(self, *, classifier: str) -> TriageDecision:
@@ -861,13 +858,12 @@ class Pipeline:
             )
             return f"delivery failed ({type(exc).__name__})"
 
-        self._delivered(message, conversation, row, decision, delivered, draft)
+        self._delivered(message, row, decision, delivered, draft)
         return None
 
     def _delivered(
         self,
         message: IncomingMessage,
-        conversation: Conversation,
         row: StoredMessage,
         decision: TriageDecision,
         delivered: DeliveryResult,
@@ -879,7 +875,6 @@ class Pipeline:
         if delivered.action == "held":
             self._bring_in_a_person("review", message, decision.tier, delivered.held_because, draft)
         draft.decision = "answered" if delivered.action == "sent" else "answer_held"
-        self._back_to_the_assistant(conversation, draft)
         self._store.mark_handled(row.id, draft.decision)
         if delivered.action == "sent":
             self._note_sources(message, decision, draft)

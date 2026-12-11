@@ -87,14 +87,16 @@ _EN_OPEN = _any(
     "hi there", "hello there", "hey there", "quick question", "just wondering", "just curious",
     "wait", "honestly", "seriously", "btw", "lol", "haha",
 )  # fmt: skip
-_EN_WHAT = _any(
+_EN_SURE = _any(
     "bot", "robot", "ai", "a i", "chatbot", "chat bot", "ai bot", "ai chatbot",
     "human", "human being", "person", "real person", "real human", "live person",
-    "automated", "auto reply", "autoreply", "ai generated", "virtual assistant", "ai assistant",
+    "ai generated", "virtual assistant", "ai assistant",
     "automated assistant", "automated system", "automated account", "automated reply",
     "automated message", "automated response",
 )  # fmt: skip
-"""What "this" or "it" may be asked to be. Not "automatic" or "a machine": a product can be."""
+"""What "it" or "that" may be asked to be. Not "automated" or "a machine": a product can be."""
+_EN_WHAT = _any(_EN_SURE, "automated", "auto reply", "autoreply")
+"""What "this", this chat, its replies or "you" may be asked to be."""
 _EN_YOU = _any(_EN_WHAT, "real", "machine", "computer", "program", "assistant")
 """What "you" may be asked to be."""
 _EN_A = r"(?:(?:a|an|the|some|some kind of|a real|an actual|actually|really|real|just)\s+)*"
@@ -108,7 +110,8 @@ _EN_CLOSE = _any(
 )  # fmt: skip
 _EN_CORE = _any(
     rf"(?:are|r)\s+(?:you|u|ya)\s+{_EN_YOU_THING}{_EN_OR}",
-    rf"(?:is|are)\s+(?:this|that|it|these replies|this chat|this account)\s+{_EN_THING}{_EN_OR}",
+    rf"(?:is|are)\s+(?:that|it)\s+{_EN_A}{_EN_SURE}{_EN_OR}",
+    rf"(?:is|are)\s+(?:this|these replies|this chat|this account)\s+{_EN_THING}{_EN_OR}",
     rf"(?:am\s+i|are\s+we)\s+(?:talking|speaking|chatting|writing|texting|messaging)\s+"
     rf"(?:to|with)\s+{_EN_YOU_THING}{_EN_OR}",
     rf"(?:you\s+are|youre|you re|ur|u r)\s+{_EN_YOU_THING}{_EN_OR}",
@@ -129,17 +132,24 @@ _VI_OPEN = _any(
     "cho em hoi", "cho hoi", "minh hoi", "em hoi", "hoi chut", "cho minh hoi chut",
     "cho hoi chut", "oi", "uh", "um", "ua",
 )  # fmt: skip
-_VI_WHO = _any(
+_VI_YOU = _any(
     "ban", "b", "em", "anh", "chi", "ad", "admin", "shop", "page", "cau", "minh",
-    "ben ban", "ben minh", "day", "nay", "do", "ben nay",
+    "ben ban", "ben minh", "ben nay",
 )  # fmt: skip
-_VI_WHAT = _any(
-    "bot", "robot", "ai", "a i", "chatbot", "chat bot", "tri tue nhan tao", "may",
-    "nguoi may", "nguoi", "nguoi that", "con nguoi", "tu dong",
-    "tin nhan tu dong", "tra loi tu dong",
+"""A subject that is the one answering, not "this" or "that"."""
+_VI_WHO = _any(_VI_YOU, "day", "nay", "do")
+_VI_SURE = _any(
+    "bot", "robot", "ai", "a i", "chatbot", "chat bot", "tri tue nhan tao",
+    "nguoi may", "nguoi", "nguoi that", "con nguoi",
 )  # fmt: skip
-_VI_THING = (
-    rf"(?:(?:mot|con|1)\s+)?{_VI_WHAT}(?:\s+that)?(?:\s+hay\s+(?:la\s+)?{_VI_WHAT}(?:\s+that)?)?"
+"""What anything may be asked to be. Not "may" or "tu dong": a product can be."""
+_VI_WHAT = _any(_VI_SURE, "may", "tu dong", "tin nhan tu dong", "tra loi tu dong")
+"""What the one answering, or its messages, may be asked to be."""
+_VI_A = r"(?:(?:mot|con|1)\s+)?"
+_VI_THING = rf"{_VI_A}{_VI_WHAT}(?:\s+that)?(?:\s+hay\s+(?:la\s+)?{_VI_WHAT}(?:\s+that)?)?"
+_VI_SURE_THING = _any(
+    rf"{_VI_A}{_VI_SURE}(?:\s+that)?(?:\s+hay\s+(?:la\s+)?{_VI_WHAT}(?:\s+that)?)?",
+    rf"{_VI_A}{_VI_WHAT}(?:\s+that)?\s+hay\s+(?:la\s+)?{_VI_SURE}(?:\s+that)?",
 )
 _VI_IS = _any("co phai la", "co phai", "phai la", "phai", "la", "co la")
 _VI_CLOSE = _any(
@@ -149,7 +159,8 @@ _VI_CLOSE = _any(
     "a ban", "ha ban", "vay ban", "the ban", "nhe", "ne",
 )  # fmt: skip
 _VI_CORE = _any(
-    rf"(?:{_VI_WHO}\s+)?{_VI_IS}\s+{_VI_THING}(?:\s+(?:dang\s+)?(?:tra loi|rep|nhan tin))?",
+    rf"(?:{_VI_YOU}\s+{_VI_IS}\s+{_VI_THING}|(?:{_VI_WHO}\s+)?{_VI_IS}\s+{_VI_SURE_THING})"
+    rf"(?:\s+(?:dang\s+)?(?:tra loi|rep|nhan tin))?",
     rf"(?:(?:{_VI_WHO}|minh|toi|em)\s+)?(?:dang\s+)?(?:noi chuyen|chat|nhan tin|tro chuyen)\s+"
     rf"(?:voi|cung)\s+{_VI_THING}",
     rf"(?:tin nhan|cau tra loi|tra loi)(?:\s+nay)?\s+(?:la\s+|co phai\s+)?{_VI_THING}",

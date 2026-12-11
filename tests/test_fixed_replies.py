@@ -82,6 +82,13 @@ NOT_THE_QUESTION = [
     "bạn có phải người Việt không",
     "bạn mấy tuổi",
     "ban co the giup toi khong",
+    "is it automated?",
+    "is that automated",
+    "Có phải tự động không?",
+    "phải tự động không",
+    "là tự động à",
+    "có phải máy không",
+    "Đây là máy à?",
 ]
 
 

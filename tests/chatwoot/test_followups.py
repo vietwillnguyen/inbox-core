@@ -146,7 +146,7 @@ class TestTheConversation:
 
 
 class TestSteppingBackIn:
-    def test_a_question_the_rules_can_answer_is_answered_and_the_bot_has_it_again(
+    def test_a_question_the_rules_can_answer_is_answered_and_the_hand_off_stays(
         self, stack: Stack
     ) -> None:
         handed_off(stack, 41, 610)
@@ -155,8 +155,12 @@ class TestSteppingBackIn:
         record = stack.audit.records[-1]
         assert (record.decision, record.tags[-1]) == ("answered", "reengaged")
         assert "Wednesdays from 5pm to 8pm" in public(stack, 41)[-1]
-        assert not stack.parts.pipeline.is_paused("chatwoot", "41")
+        assert stack.parts.pipeline.is_paused("chatwoot", "41")
         assert any("stepped back in" in note for note in stack.chatwoot.notes(41))
+        later(stack, 0.1)
+        on_instagram(stack, 41, 612, "What are your opening hours?")
+        record = stack.audit.records[-1]
+        assert (record.decision, record.tags[-1]) == ("answered", "reengaged")
 
     def test_within_the_quiet_period_the_bot_stays_silent(self, stack: Stack) -> None:
         handed_off(stack, 42, 620)

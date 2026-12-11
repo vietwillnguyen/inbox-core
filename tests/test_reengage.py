@@ -139,16 +139,29 @@ class TestTheIdentityQuestion:
 
 
 class TestSteppingBackIn:
-    def test_after_the_quiet_period_a_question_is_answered_and_the_bot_has_it(self) -> None:
+    def test_after_the_quiet_period_a_question_is_answered_and_the_hand_off_stays(self) -> None:
         clock = Clock()
         h = stepping(clock)
         hand_off(h)
         clock.later(12)
         record = h.pipeline.process(message(QUESTION, message_id="m2"))
         assert (record.decision, record.tags[-1]) == ("answered", "reengaged")
-        assert not h.pipeline.is_paused("web", "conv-1")
+        assert h.pipeline.is_paused("web", "conv-1")
         clock.later(0.1)
-        assert h.pipeline.process(message(QUESTION, message_id="m3")).decision == "answered"
+        again = h.pipeline.process(message(QUESTION, message_id="m3"))
+        assert (again.decision, again.tags[-1]) == ("answered", "reengaged")
+
+    def test_a_stepped_in_answer_leaves_the_hand_off_for_reminders(self) -> None:
+        clock = Clock()
+        h = stepping(clock)
+        hand_off(h)
+        handed_off_at = clock.now
+        clock.later(13)
+        h.pipeline.process(message(QUESTION, message_id="m2"))
+        h.pipeline.process(message("are you a bot?", message_id="m3"))
+        waiting = h.store.paused_before(handed_off_at + timedelta(minutes=1))
+        assert [(c.thread_key, c.status) for c in waiting] == [("conv-1", "paused_handoff")]
+        assert h.store.paused_before(handed_off_at - timedelta(minutes=1)) == ()
 
     def test_what_would_be_handed_off_gets_the_still_waiting_note_once(self) -> None:
         clock = Clock()
@@ -245,4 +258,4 @@ class TestSteppingBackIn:
         clock.later(12.5)
         record = h.pipeline.process(message("are you a real person?", message_id="m2"))
         assert (record.decision, record.tags) == ("answered", ("identity:en", "reengaged"))
-        assert not h.pipeline.is_paused("web", "conv-1")
+        assert h.pipeline.is_paused("web", "conv-1")

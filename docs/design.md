@@ -586,9 +586,10 @@ The audit record has handler, category and classifier `identity` and the tag `id
 After a hand-off the assistant stays silent until a person replies, so a visitor whose hand-off nobody picked up got no answer at all, however many times they wrote.
 Now, when the visitor writes again and nobody has replied for `delivery.reengage_after_hours` since the hand-off (12 by default; `0` turns it off), the assistant steps back in for that message: it goes through guards, the identity question and triage as if the assistant had the conversation.
 
-- What the assistant's rules can answer is answered (or held, as usual), and the conversation is the assistant's again.
+- What the assistant's rules can answer is answered (or held, as usual), and the conversation stays handed off with its pause time unchanged.
+  Hand-off reminders keep tracking the hand-off nobody answered, and the visitor's next message is stepped into the same way.
 - Anything else is handed off again, with the still-waiting note ("We have not forgotten you. A person from ... will reply here as soon as they can.") instead of the holding message, and the person is notified again.
-  The new hand-off pauses the conversation afresh, so the assistant steps in at most once per quiet period, however often the visitor writes.
+  The new hand-off pauses the conversation afresh, so the still-waiting note goes out at most once per quiet period, however often the visitor writes.
 
 The audit record is tagged `reengaged`, its reason starts "nobody replied within N hours of the hand-off", and the staff note says the assistant stepped back in.
 The built-in note is in English and Vietnamese; `[delivery.still_waiting]` replaces it by language, and a language with neither falls back to the client's holding message.
@@ -710,6 +711,7 @@ This is a change in default behaviour rather than a new setting because the guar
 Approved by the owner on 2026-12-11, after an Instagram visitor asked "are you an AI", was handed off, and wrote twice more, the second time 18 hours later, with nobody answering.
 The identity question now gets a fixed, honest answer instead of a hand-off, and a hand-off nobody has answered for 12 hours is stepped back into when the visitor writes again (see "The identity question" and "Stepping back in after an unanswered hand-off").
 Both change what a visitor sees for every Chatwoot client.
+An answer given after stepping in does not end the hand-off: the conversation stays paused for a person, so an unanswered hand-off never silently drops out of the reminders.
 What was given up: a person who leaves a hand-off unanswered for 12 hours no longer has the conversation to themselves; a client that wants the old silence sets `delivery.reengage_after_hours = 0`.
 
 ## Evaluation

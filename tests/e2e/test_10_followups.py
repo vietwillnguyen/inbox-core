@@ -117,7 +117,7 @@ def test_a_hand_off_nobody_answers_is_stepped_back_into_once(
     assert decisions(conversation_id)[-1] == "left_for_person"
 
 
-def test_after_the_quiet_period_a_question_is_answered_and_the_bot_has_it_again(
+def test_after_the_quiet_period_a_question_is_answered_and_the_hand_off_stays(
     visitor: Callable[[], Visitor], admin: Agent
 ) -> None:
     person = visitor()
@@ -131,6 +131,15 @@ def test_after_the_quiet_period_a_question_is_answered_and_the_bot_has_it_again(
         lambda: [r for r in audit_for(conversation_id) if "reengaged" in r["tags"]], timeout=10
     )[-1]
     assert record["decision"] == "answered"
+    # Still handed off, so the next question is stepped into the same way.
+    person.say(QUESTION)
+    until(lambda: len(person.replies()) == 3, timeout=30)
+    assert HOURS in person.replies()[-1]
+    stepped_in = until(
+        lambda: [r for r in audit_for(conversation_id) if "reengaged" in r["tags"]][1:],
+        timeout=10,
+    )
+    assert [r["decision"] for r in stepped_in] == ["answered"]
 
 
 @pytest.fixture
