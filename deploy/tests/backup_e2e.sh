@@ -196,7 +196,10 @@ agent backups || fail "listing the backups on host B"
 [[ "$(tail -n 1 "$work/agent.log")" == "$name" ]] || fail "host B does not list host A's backup: $(tail -n 3 "$work/agent.log")"
 agent restore "$name" --yes || fail "the restore on host B"
 expect_eq "$(field outcome backup-status)" restored "the restore's outcome"
-ok "inbox-core-deploy restore downloads host A's backup and brings host B up with it, past the smoke test"
+listed=$(aws --region ap-southeast-2 s3api list-objects-v2 --bucket "$bucket" --prefix demo/ --query 'Contents[].Key' --output text | wc -w)
+expect_eq "$listed" 2 "backups in the bucket after the restore (host A's, and host B's from just before it)"
+[ ! -e "$work/b/checkout/deploy/demo/.local/before-restore.tar" ] || fail "before-restore.tar is kept after a restore that passed"
+ok "inbox-core-deploy restore backs host B up first, downloads host A's backup and brings host B up with it, past the smoke test"
 
 expect_eq "$(without_ids "$(chatwoot_fingerprint "$a_ids")")" "$(without_ids "$a_chatwoot")" "Chatwoot's data on host B"
 ok "host B has host A's conversations, messages, users, stored file and the bot secret A's encryption keys protect"

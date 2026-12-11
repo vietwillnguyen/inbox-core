@@ -35,7 +35,7 @@ output "optional_parameters" {
 }
 
 output "backup_bucket" {
-  description = "The bucket the backups go to, under backup_prefix."
+  description = "The bucket the backups go to, under the prefix demo/."
   value       = aws_s3_bucket.backups.bucket
 }
 

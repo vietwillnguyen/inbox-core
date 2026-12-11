@@ -28,9 +28,10 @@
 #                                  (a timer runs it every few hours)
 #   inbox-core-deploy backups      the backups BACKUP_COMMAND keeps, newest first
 #   inbox-core-deploy restore NAME [--yes]
-#                                  replace the demo's data and generated secrets
-#                                  with backup NAME, then bring the current tag up
-#                                  again with the smoke test as the gate (asks first)
+#                                  back the demo up as it is, then replace its data
+#                                  and generated secrets with backup NAME and bring
+#                                  the current tag up again with the smoke test as
+#                                  the gate (asks first)
 #
 # A deploy checks the tag out in the clone, writes the bundle's settings file
 # (the host's settings plus the secrets), runs demo.sh up and then demo.sh smoke
@@ -635,38 +636,55 @@ timed_demo() {
   (cd "$CHECKOUT_DIR" && DEMO_ENV_FILE="$ENV_FILE" timeout "$BACKUP_TIMEOUT" ./deploy/demo/demo.sh "$@")
 }
 
-# Back the running demo up and hand the archive to BACKUP_COMMAND. The archive
-# is removed afterwards, whatever happened; nothing is kept half-written.
+# Where demo.sh restore keeps what the demo held before it.
+BEFORE_RESTORE=${CHECKOUT_DIR}/deploy/demo/.local/before-restore.tar
+
+# Back the running demo up and hand the archive to BACKUP_COMMAND under a new
+# name, BACKED_UP, recorded as a backup. The archive is removed afterwards,
+# whatever happened; nothing is kept half-written. Returns 3, recording nothing,
+# when demo.sh finds nothing to back up (no running database).
+take_backup() {
+  local archive size result=0
+  BACKED_UP=$(backup_name)
+  archive=$(mktemp "${STATE_DIR}/backup.XXXXXX")
+  chmod 600 "$archive"
+  timed_demo backup "$archive" || result=$?
+  if [ "$result" -ne 0 ]; then
+    rm -f "$archive"
+    [ "$result" -ne 3 ] || return 3
+    record_backup backup-failed "$BACKED_UP" "demo.sh backup failed or took longer than ${BACKUP_TIMEOUT}s; nothing was kept"
+    return 1
+  fi
+  size=$(stat -c %s "$archive")
+  if ! backup_command put "$BACKED_UP" "$archive"; then
+    rm -f "$archive"
+    record_backup backup-failed "$BACKED_UP" "the backup command could not keep the archive within ${BACKUP_TIMEOUT}s"
+    return 1
+  fi
+  rm -f "$archive"
+  record_backup backed-up "$BACKED_UP" "${size} bytes kept"
+}
+
 run_backup() {
-  local name archive size
+  local result=0
   need_backup_command
   if [ -z "$(current_tag)" ]; then
     log "nothing is deployed yet; nothing to back up"
     return 0
   fi
-  name=$(backup_name)
-  archive=$(mktemp "${STATE_DIR}/backup.XXXXXX")
-  chmod 600 "$archive"
-  if ! timed_demo backup "$archive"; then
-    rm -f "$archive"
-    record_backup backup-failed "$name" "demo.sh backup failed or took longer than ${BACKUP_TIMEOUT}s; nothing was kept"
-    return 1
-  fi
-  size=$(stat -c %s "$archive")
-  if ! backup_command put "$name" "$archive"; then
-    rm -f "$archive"
-    record_backup backup-failed "$name" "the backup command could not keep the archive within ${BACKUP_TIMEOUT}s"
-    return 1
-  fi
-  rm -f "$archive"
-  record_backup backed-up "$name" "${size} bytes kept"
+  take_backup || result=$?
+  [ "$result" -ne 3 ] || record_backup backup-failed "$BACKED_UP" "the demo's database is not running; nothing was kept"
+  [ "$result" -eq 0 ]
 }
 
 # Replace the demo's data with backup NAME and bring the current tag up again,
-# gated on the smoke test. The secrets and the client are fetched first, as for
-# a deploy; demo.sh restore keeps what was there in .local/before-restore.tar.
+# gated on the smoke test. Before anything changes, what the demo holds now is
+# backed up like any backup, the way back after a restore; if that fails,
+# nothing is restored. The secrets and the client are fetched first, as for a
+# deploy. demo.sh restore also keeps what was there in $BEFORE_RESTORE, which
+# is deleted once the restore passes the smoke test and kept if it does not.
 run_restore() {
-  local name=$1 tag archive answer
+  local name=$1 tag archive answer before="" result=0 way_back
   need_backup_command
   plain_name "$name" || usage "restore NAME [--yes]: NAME as inbox-core-deploy backups lists it"
   tag=$(current_tag)
@@ -686,6 +704,17 @@ run_restore() {
     record_backup restore-failed "$name" "the backup could not be fetched; nothing was changed"
     return 1
   fi
+  log "backing up what the demo holds now, before the restore"
+  take_backup || result=$?
+  case "$result" in
+    0) before=$BACKED_UP
+       way_back="the demo as it was before is backup ${before} (inbox-core-deploy restore ${before})" ;;
+    3) log "the demo's database is not running: there is nothing to back up before the restore"
+       way_back="the demo's database was not running before it, so nothing was kept" ;;
+    *) rm -f "$archive"
+       record_backup restore-failed "$name" "what the demo holds now could not be backed up first; nothing was changed"
+       return 1 ;;
+  esac
   if ! write_env || { [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; }; then
     rm -f "$archive"
     record_backup restore-failed "$name" "the secrets or the client could not be fetched; nothing was changed"
@@ -695,15 +724,16 @@ run_restore() {
     || { rm -f "$archive"; die "could not check out ${tag}"; }
   if ! timed_demo restore --yes "$archive"; then
     rm -f "$archive"
-    record_backup restore-failed "$name" "demo.sh restore failed (the journal says where); what was there before is in .local/before-restore.tar"
+    record_backup restore-failed "$name" "demo.sh restore failed (the journal says where); ${way_back}, also in ${BEFORE_RESTORE}"
     return 1
   fi
   rm -f "$archive"
   if bring_up "$tag"; then
-    record_backup restored "$name" "${tag} is up with the backup and passed the smoke test"
+    rm -f "$BEFORE_RESTORE"
+    record_backup restored "$name" "${tag} is up with the backup and passed the smoke test; ${way_back}"
     return 0
   fi
-  record_backup restore-failed "$name" "restored, but ${tag} did not pass the smoke test with it; what was there before is in .local/before-restore.tar"
+  record_backup restore-failed "$name" "restored, but ${tag} did not pass the smoke test with it; ${way_back}, also in ${BEFORE_RESTORE}"
   return 1
 }
 

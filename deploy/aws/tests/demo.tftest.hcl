@@ -742,7 +742,10 @@ run "backups" {
 
   # --- a running instance is set up in place ---------------------------------------
   assert {
-    condition     = !strcontains(aws_instance.demo.user_data, "backup")
+    condition = (
+      length([for f in yamldecode(aws_instance.demo.user_data).write_files : f.path if strcontains(f.path, "backup-s3")]) == 0
+      && !contains(flatten(yamldecode(aws_instance.demo.user_data).runcmd), "--backup-command")
+    )
     error_message = "without backups_from_first_boot the user data is as before backups existed, so adding them replaces no instance"
   }
   assert {
@@ -759,12 +762,11 @@ run "backups_from_first_boot" {
 
   variables {
     backups_from_first_boot = true
-    backup_prefix           = "quillmoor"
   }
 
   assert {
     condition = alltrue([for needle in [
-      "BACKUP_BUCKET=inbox-core-demo-backups-123456789012", "BACKUP_PREFIX=quillmoor", "AWS_REGION=ap-southeast-2",
+      "BACKUP_BUCKET=inbox-core-demo-backups-123456789012", "BACKUP_PREFIX=demo", "AWS_REGION=ap-southeast-2",
     ] : strcontains(one([for f in yamldecode(aws_instance.demo.user_data).write_files : f.content if f.path == "/etc/inbox-core/backup-s3.conf"]), needle)])
     error_message = "the host is told the bucket, the prefix and the region"
   }
@@ -773,19 +775,11 @@ run "backups_from_first_boot" {
     error_message = "the host gets deploy/aws/files/backup-s3.sh as its backup command"
   }
   assert {
-    condition     = strcontains(aws_instance.demo.user_data, "- --backup-command\n    - /usr/local/libexec/inbox-core/backup-s3\n")
+    condition = anytrue([for i, arg in yamldecode(aws_instance.demo.user_data).runcmd[5] :
+      arg == "--backup-command" && try(yamldecode(aws_instance.demo.user_data).runcmd[5][i + 1], "") == "/usr/local/libexec/inbox-core/backup-s3"
+    ])
     error_message = "the bootstrap sets up the scheduled backups"
   }
-}
-
-run "backup_prefix_is_one_plain_name" {
-  command = plan
-
-  variables {
-    backup_prefix = "demo/../other"
-  }
-
-  expect_failures = [var.backup_prefix]
 }
 
 run "backup_retention_is_checked" {

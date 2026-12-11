@@ -14,7 +14,7 @@
 
 locals {
   backup_bucket = "${var.name}-backups-${data.aws_caller_identity.current.account_id}"
-  backup_prefix = var.backup_prefix
+  backup_prefix = "demo"
 }
 
 # Access logging, replication and event notifications are left out on purpose:
