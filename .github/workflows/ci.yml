@@ -145,6 +145,10 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 sh -c \
             'apt-get update -q >/dev/null && apt-get install -y -q git python3 >/dev/null && /src/deploy/tests/agent_test.sh'
+      - name: The deploy agent's backups, the S3 command and enable-backups, in a container
+        run: |
+          docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 sh -c \
+            'apt-get update -q >/dev/null && apt-get install -y -q git python3 >/dev/null && /src/deploy/tests/backup_agent_test.sh'
       - name: Bootstrap on a fresh Ubuntu 24.04, in a container
         run: docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 /src/deploy/tests/bootstrap_test.sh
       - name: The proxy in tunnel mode
@@ -188,6 +192,18 @@ jobs:
           fetch-depth: 0
       - name: Deploy, smoke test and roll back
         run: ./deploy/tests/tunnel_e2e.sh
+
+  backup-e2e:
+    name: backup end to end (deploy agent, AWS CLI to a local S3, restore onto a fresh host)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+      - name: Back up, lose the host, restore onto a new one
+        run: ./deploy/tests/backup_e2e.sh
 
   secrets:
     name: secret scan

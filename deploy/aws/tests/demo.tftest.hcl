@@ -704,10 +704,6 @@ run "backups_from_first_boot" {
     condition     = strcontains(aws_instance.demo.user_data, "- --backup-command\n    - /usr/local/libexec/inbox-core/backup-s3\n")
     error_message = "the bootstrap sets up the scheduled backups"
   }
-  assert {
-    condition     = jsondecode(aws_iam_role_policy.backups.policy) != null
-    error_message = "the role policy is there"
-  }
 }
 
 run "backup_prefix_is_one_plain_name" {

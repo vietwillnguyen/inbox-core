@@ -10,6 +10,7 @@ Before publishing it:
 - Fill in every `[BRACKETED]` value.
 - Check each statement against how Vietnam Hearts actually runs it, especially the retention period: it is only true if the retention job runs on that schedule (`python -m inbox_core.chatwoot retention --days N`, which the demo bundle runs every hour; see [chatwoot.md](chatwoot.md#retention)).
   Without it, Chatwoot keeps conversations until someone deletes them.
+- Check the backup period against how backups are actually kept: on the AWS deployment a backup is kept 30 days and then 7 more as an old version, so 37 days ([aws.md](aws.md#backups)).
 - Name the AI provider the deployment really uses, and check its own terms.
 - Have someone who knows the law where Vietnam Hearts operates read it.
 - Publish it at a public HTTPS address that will stay up (any host; it does not need to be on Vietnam Hearts' own domain), and give Meta that address and the address of the deletion section.
@@ -69,6 +70,8 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
 - The assistant's encrypted copy of your messages is deleted after **[N] days**.
   Its record of decisions, which holds no message text and no name, is kept to count how well the assistant works.
 - A reply the assistant drafted for our team to check is discarded if nobody has sent it within [N] days.
+- We keep encrypted backups of the system, so that a failed server does not lose conversations.
+  Something deleted from the system stays in the backups until they are deleted, at most **[37] days** later.
 
 ## How to ask us to delete your data
 
@@ -77,6 +80,8 @@ You can ask us at any time to delete everything we hold about you.
 1. Send a message to the Vietnam Hearts Page or Instagram account saying **"Please delete my data"**, or email **[CONTACT EMAIL]** with the name on your Facebook account or your Instagram username.
 2. Within **[NUMBER] days** we delete your conversations, attachments, name, username, picture and Meta ID from our message system, and tell you when it is done (where you asked: on Messenger, on Instagram, or by email).
 3. The assistant's encrypted copy of your messages is deleted automatically within [N] days of your last message.
+4. Copies in our encrypted backups are deleted automatically within **[37] days**.
+   If we restore a backup after a failure in that time, we delete your data from it again.
 
 We cannot delete the copy Meta keeps in Messenger or Instagram.
 You can delete the conversation from your own Messenger or Instagram, and manage what Meta holds about you in your Facebook or Instagram settings.
