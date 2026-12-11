@@ -16,6 +16,13 @@
 #                                  run the client at another full commit id, with
 #                                  that commit's knowledge file (default:
 #                                  deploy.conf's commit), redeploying in place
+#   inbox-core-deploy backup       back the running demo up through BACKUP_COMMAND
+#                                  (a timer runs it every few hours)
+#   inbox-core-deploy backups      the backups BACKUP_COMMAND keeps, newest first
+#   inbox-core-deploy restore NAME [--yes]
+#                                  replace the demo's data and generated secrets
+#                                  with backup NAME, then bring the current tag up
+#                                  again with the smoke test as the gate (asks first)
 #
 # A deploy checks the tag out in the clone, writes the bundle's settings file
 # (the host's settings plus the secrets), runs demo.sh up and then demo.sh smoke
@@ -48,6 +55,21 @@
 # repeats, and so is the next deploy that works. The URL is read from the last
 # settings file written and is never logged.
 #
+# With BACKUP_COMMAND set, backup writes demo.sh backup's archive (Chatwoot's
+# database and files, the service's data, the generated secrets and sign-in) to
+# a file under $STATE_DIR, mode 600, and hands it to the command, which keeps it
+# somewhere off this host (on AWS, the backup bucket). The command is called as
+#
+#   BACKUP_COMMAND put NAME FILE    keep FILE as NAME; the same NAME again replaces it
+#   BACKUP_COMMAND get NAME FILE    write backup NAME to FILE
+#   BACKUP_COMMAND list             the names kept, one a line, any order
+#
+# Each step has BACKUP_TIMEOUT seconds. A backup waits for a deploy in progress
+# (up to BACKUP_LOCK_WAIT seconds) rather than dump a stack being restarted. A
+# failed backup or restore is announced on the Discord webhook like a failed
+# deploy, once while it repeats, and so is the next one that works; its outcome
+# is in $STATE_DIR/backup-status, history.log and the status command.
+#
 # Configuration: /etc/inbox-core/deploy.conf (INBOX_CORE_DEPLOY_CONF overrides),
 # a shell file of KEY=value lines; see deploy/gitops/deploy.conf.example.
 # Every outcome goes to stdout (the journal under systemd), one line to
@@ -75,6 +97,9 @@ CLIENT_COMMIT=${CLIENT_COMMIT:-}
 CLIENT_DIRECTORY=${CLIENT_DIRECTORY:-}
 CLIENT_KNOWLEDGE=${CLIENT_KNOWLEDGE:-knowledge.md}
 CLIENT_FETCH_TIMEOUT=${CLIENT_FETCH_TIMEOUT:-300}
+BACKUP_COMMAND=${BACKUP_COMMAND:-}
+BACKUP_TIMEOUT=${BACKUP_TIMEOUT:-1800}
+BACKUP_LOCK_WAIT=${BACKUP_LOCK_WAIT:-3600}
 
 log() { printf '%s inbox-core-deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 die() { log "error: $*"; exit 1; }
@@ -105,6 +130,10 @@ FAILED_FILE=$STATE_DIR/failed
 MODE_FILE=$STATE_DIR/mode
 COMMIT_FILE=$STATE_DIR/client-commit
 ALERTED_FILE=$STATE_DIR/alerted
+# The last backup or restore, and the last alert about one: apart from the
+# deploys', so a working deploy never stands for a working backup.
+BACKUP_STATUS_FILE=$STATE_DIR/backup-status
+BACKUP_ALERTED_FILE=$STATE_DIR/backup-alerted
 CONF_CLIENT_COMMIT=$CLIENT_COMMIT
 MODE=""
 
@@ -174,15 +203,17 @@ discord_webhook() {
   esac
 }
 
-# alert OUTCOME TAG DETAIL: one message to the Discord webhook, unless it is the
-# one sent last. Best effort: a failure is logged and changes nothing else.
+# alert OUTCOME TAG DETAIL [ALERTED_FILE]: one message to the Discord webhook,
+# unless it is the one sent last (kept in ALERTED_FILE, the deploys' unless
+# named). Best effort: a failure is logged and changes nothing else.
 alert() {
-  local outcome=$1 tag=$2 detail=$3 key webhook text body
+  local outcome=$1 tag=$2 detail=$3 alerted=${4:-$ALERTED_FILE} key webhook text body what=deploy
   key="${outcome} ${tag} ${detail}"
-  [ "$(cat "$ALERTED_FILE" 2>/dev/null)" != "$key" ] || return 0
+  [ "$(cat "$alerted" 2>/dev/null)" != "$key" ] || return 0
   webhook=$(discord_webhook)
   [ -n "$webhook" ] || return 0
-  text="inbox-core deploy on $(uname -n): ${outcome}, tag ${tag:--}"
+  case "$outcome" in backed-up|backup-failed|restored|restore-failed) what=backup ;; esac
+  text="inbox-core ${what} on $(uname -n): ${outcome}, tag ${tag:--}"
   [ -z "$(client_label)" ] || text+=", client commit ${CLIENT_COMMIT:0:12}"
   [ -z "$MODE" ] || text+=", mode ${MODE}"
   text+=". ${detail}. Check with: sudo inbox-core-deploy status"
@@ -192,7 +223,7 @@ alert() {
   if printf 'url = "%s"\n' "$webhook" | curl -K - --silent --show-error --fail \
     --max-time 15 --retry 2 --retry-delay 5 -H 'Content-Type: application/json' \
     --data-binary "$body" -o /dev/null 2>/dev/null; then
-    printf '%s\n' "$key" > "$ALERTED_FILE"
+    printf '%s\n' "$key" > "$alerted"
     return 0
   fi
   log "could not send the alert for outcome=${outcome} tag=${tag:--}"
@@ -426,6 +457,126 @@ reconfigure() {
   return 1
 }
 
+# --- backups -------------------------------------------------------------------
+
+# One line of history and the backup status file: outcome, backup name, detail.
+record_backup() {
+  local outcome=$1 name=$2 detail=$3 now
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  printf '%s outcome=%s backup=%s tag=%s detail=%s\n' \
+    "$now" "$outcome" "${name:--}" "$(current_tag || true)" "$detail" >> "$STATE_DIR/history.log"
+  printf 'time=%s\noutcome=%s\nbackup=%s\ndetail=%s\n' "$now" "$outcome" "$name" "$detail" \
+    > "${BACKUP_STATUS_FILE}.new"
+  mv "${BACKUP_STATUS_FILE}.new" "$BACKUP_STATUS_FILE"
+  log "outcome=${outcome} backup=${name:--} ${detail}"
+  case "$outcome" in
+    # Without the backup's name, which changes every run: a failure the timer
+    # repeats is announced once.
+    backup-failed|restore-failed) alert "$outcome" "$(current_tag)" "$detail" "$BACKUP_ALERTED_FILE" ;;
+    backed-up|restored)
+      if [ -s "$BACKUP_ALERTED_FILE" ] && alert "$outcome" "$(current_tag)" "$detail" "$BACKUP_ALERTED_FILE"; then
+        rm -f "$BACKUP_ALERTED_FILE"
+      fi ;;
+  esac
+}
+
+need_backup_command() {
+  [ -n "$BACKUP_COMMAND" ] || misconfigured "no BACKUP_COMMAND: backups are not set up on this host (docs/aws.md)"
+}
+
+# A backup's name: when it was taken (UTC, so names sort in time order on one
+# host) and which host took it, so a new host's backups are told from its
+# predecessor's.
+backup_name() {
+  local host
+  host=$(head -c 12 /etc/machine-id 2>/dev/null || true)
+  [[ "$host" =~ ^[0-9a-f]{12}$ ]] || host=$(uname -n | tr -c 'A-Za-z0-9.\n-' '-' | head -c 32)
+  printf '%s-%s.tar' "$(date -u +%Y%m%dT%H%M%SZ)" "$host"
+}
+plain_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+
+# The backup command with its time limit. Split on purpose, as SECRETS_COMMAND.
+backup_command() {
+  # shellcheck disable=SC2086
+  timeout "$BACKUP_TIMEOUT" $BACKUP_COMMAND "$@"
+}
+# demo.sh with its time limit, from the current tag's checkout.
+timed_demo() {
+  (cd "$CHECKOUT_DIR" && DEMO_ENV_FILE="$ENV_FILE" timeout "$BACKUP_TIMEOUT" ./deploy/demo/demo.sh "$@")
+}
+
+# Back the running demo up and hand the archive to BACKUP_COMMAND. The archive
+# is removed afterwards, whatever happened; nothing is kept half-written.
+run_backup() {
+  local name archive size
+  need_backup_command
+  if [ -z "$(current_tag)" ]; then
+    log "nothing is deployed yet; nothing to back up"
+    return 0
+  fi
+  name=$(backup_name)
+  archive=$(mktemp "${STATE_DIR}/backup.XXXXXX")
+  chmod 600 "$archive"
+  if ! timed_demo backup "$archive"; then
+    rm -f "$archive"
+    record_backup backup-failed "$name" "demo.sh backup failed or took longer than ${BACKUP_TIMEOUT}s; nothing was kept"
+    return 1
+  fi
+  size=$(stat -c %s "$archive")
+  if ! backup_command put "$name" "$archive"; then
+    rm -f "$archive"
+    record_backup backup-failed "$name" "the backup command could not keep the archive within ${BACKUP_TIMEOUT}s"
+    return 1
+  fi
+  rm -f "$archive"
+  record_backup backed-up "$name" "${size} bytes kept"
+}
+
+# Replace the demo's data with backup NAME and bring the current tag up again,
+# gated on the smoke test. The secrets and the client are fetched first, as for
+# a deploy; demo.sh restore keeps what was there in .local/before-restore.tar.
+run_restore() {
+  local name=$1 tag archive answer
+  need_backup_command
+  plain_name "$name" || usage "restore NAME [--yes]: NAME as inbox-core-deploy backups lists it"
+  tag=$(current_tag)
+  [ -n "$tag" ] || die "nothing is deployed yet: wait for the first deploy (inbox-core-deploy status), then restore"
+  if [ "${2:-}" != --yes ]; then
+    [ -t 0 ] || die "restore replaces the demo's data: add --yes to run it without a terminal"
+    read -r -p "Replace the demo's conversations, settings and generated secrets with backup ${name}? [y/N] " answer || true
+    case "$answer" in
+      [Yy] | [Yy][Ee][Ss]) ;;
+      *) log "nothing was restored: answer y or yes to restore"; return 0 ;;
+    esac
+  fi
+  archive=$(mktemp "${STATE_DIR}/restore.XXXXXX")
+  chmod 600 "$archive"
+  if ! backup_command get "$name" "$archive" || [ ! -s "$archive" ]; then
+    rm -f "$archive"
+    record_backup restore-failed "$name" "the backup could not be fetched; nothing was changed"
+    return 1
+  fi
+  if ! write_env || { [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; }; then
+    rm -f "$archive"
+    record_backup restore-failed "$name" "the secrets or the client could not be fetched; nothing was changed"
+    return 1
+  fi
+  git_c -c advice.detachedHead=false checkout --quiet --force --detach "refs/tags/${tag}" \
+    || { rm -f "$archive"; die "could not check out ${tag}"; }
+  if ! timed_demo restore --yes "$archive"; then
+    rm -f "$archive"
+    record_backup restore-failed "$name" "demo.sh restore failed (the journal says where); what was there before is in .local/before-restore.tar"
+    return 1
+  fi
+  rm -f "$archive"
+  if bring_up "$tag"; then
+    record_backup restored "$name" "${tag} is up with the backup and passed the smoke test"
+    return 0
+  fi
+  record_backup restore-failed "$name" "restored, but ${tag} did not pass the smoke test with it; what was there before is in .local/before-restore.tar"
+  return 1
+}
+
 usage() { echo "inbox-core-deploy: usage: inbox-core-deploy $*" >&2; exit 2; }
 
 main() {
@@ -467,7 +618,23 @@ main() {
       fi
       [ -e "$STATE_DIR/paused" ] && echo "paused=yes"
       [ -s "$FAILED_FILE" ] && echo "failed_tags=$(paste -sd ' ' "$FAILED_FILE")"
+      if [ -n "$BACKUP_COMMAND" ]; then
+        if [ -s "$BACKUP_STATUS_FILE" ]; then sed 's/^/backup_/' "$BACKUP_STATUS_FILE"; else echo "backup_outcome=none yet"; fi
+      fi
       return 0
+      ;;
+    backup)
+      [ $# -eq 1 ] || usage backup
+      run_backup
+      ;;
+    backups)
+      [ $# -eq 1 ] || usage backups
+      need_backup_command
+      backup_command list | sort -r
+      ;;
+    restore)
+      [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --yes ]; } || usage "restore NAME [--yes]"
+      run_restore "$2" "${3:-}"
       ;;
     pause) touch "$STATE_DIR/paused"; log "paused: new tags are not deployed until resume" ;;
     resume) rm -f "$STATE_DIR/paused"; log "resumed" ;;
@@ -500,20 +667,29 @@ main() {
       set_setting "$COMMIT_FILE" "$commit"
       reconfigure "client ${commit}"
       ;;
-    *) sed -n '2,54p' "$0"; return 2 ;;
+    *) sed -n '2,77p' "$0"; return 2 ;;
   esac
 }
 
-# One deploy at a time, whether from the timer or a person. Reading the
-# status needs no lock.
-if [ "${1:-run}" != status ]; then
-  exec 9>"$STATE_DIR/lock"
-  if ! flock -n 9; then
-    case "${1:-run}" in
-      # A person asked for a change: say it was not made.
-      set-mode|set-client) log "another deploy is running; nothing was changed: try again when it is done"; exit 1 ;;
-      *) log "another deploy is running; skipping"; exit 0 ;;
-    esac
-  fi
-fi
+# One deploy at a time, whether from the timer or a person, and never a backup
+# while a deploy restarts the stack. Reading the status or the list of backups
+# needs no lock.
+case "${1:-run}" in
+  status|backups) ;;
+  backup)
+    exec 9>"$STATE_DIR/lock"
+    if ! flock -w "$BACKUP_LOCK_WAIT" 9; then
+      record_backup backup-failed "" "a deploy held the lock for more than ${BACKUP_LOCK_WAIT}s; nothing was backed up"
+      exit 1
+    fi ;;
+  *)
+    exec 9>"$STATE_DIR/lock"
+    if ! flock -n 9; then
+      case "${1:-run}" in
+        # A person asked for a change: say it was not made.
+        set-mode|set-client|restore) log "another deploy is running; nothing was changed: try again when it is done"; exit 1 ;;
+        *) log "another deploy is running; skipping"; exit 0 ;;
+      esac
+    fi ;;
+esac
 main "$@"

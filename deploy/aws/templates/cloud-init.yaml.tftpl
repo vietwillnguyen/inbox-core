@@ -21,6 +21,20 @@ write_files:
     permissions: "0755"
     encoding: b64
     content: ${fetch_secrets_b64}
+%{ if backup != null ~}
+  - path: /etc/inbox-core/backup-s3.conf
+    owner: root:root
+    permissions: "0600"
+    content: |
+      AWS_REGION=${region}
+      BACKUP_BUCKET=${backup.bucket}
+      BACKUP_PREFIX=${backup.prefix}
+  - path: /usr/local/libexec/inbox-core/backup-s3
+    owner: root:root
+    permissions: "0755"
+    encoding: b64
+    content: ${backup.script_b64}
+%{ endif ~}
 
 runcmd:
   - [chmod, "0700", /etc/inbox-core]
@@ -53,4 +67,8 @@ runcmd:
     - "${client.directory}"
     - --client-knowledge
     - "${client.knowledge}"
+%{ endif ~}
+%{ if backup != null ~}
+    - --backup-command
+    - /usr/local/libexec/inbox-core/backup-s3
 %{ endif ~}

@@ -25,6 +25,8 @@
 #   --client-commit ID      the client's full commit id (never a branch)
 #   --client-directory DIR  the client's directory in that repository (client.toml)
 #   --client-knowledge FILE its knowledge file, relative to DIR [knowledge.md]
+#   --backup-command CMD    back the demo up every six hours through CMD
+#                           (deploy/gitops/enable-backups.sh) [no backups]
 #   --swap-size SIZE        swap file size, 0 for none [2G]
 #   --auto-reboot HH:MM     reboot after an update that needs one, at this time (UTC), or off [04:30]
 #   --interval SPAN         how often the timer checks for a tag, in systemd's syntax [5min]
@@ -47,6 +49,7 @@ client_repository=""
 client_commit=""
 client_directory=""
 client_knowledge=""
+backup_command=""
 swap_size=2G
 auto_reboot=04:30
 interval=5min
@@ -70,13 +73,14 @@ while [ $# -gt 0 ]; do
     --client-commit) client_commit=$2; shift 2 ;;
     --client-directory) client_directory=$2; shift 2 ;;
     --client-knowledge) client_knowledge=$2; shift 2 ;;
+    --backup-command) backup_command=$2; shift 2 ;;
     --swap-size) swap_size=$2; shift 2 ;;
     --auto-reboot) auto_reboot=$2; shift 2 ;;
     --interval) interval=$2; shift 2 ;;
     --no-packages) packages=no; shift ;;
     --no-start) start=no; shift ;;
     --root) root=$2; shift 2 ;;
-    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -238,6 +242,9 @@ start_agent() {
 configure_host
 prepare_checkout
 install_agent
+if [ -n "$backup_command" ]; then
+  "$here/enable-backups.sh" --backup-command "$backup_command" ${root:+--root "$root"}
+fi
 if [ -z "$root" ]; then
   add_swap
   start_agent
