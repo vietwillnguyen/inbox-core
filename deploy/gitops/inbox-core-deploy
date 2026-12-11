@@ -42,8 +42,8 @@
 # (on AWS, one that reads Parameter Store) or from a file. Nothing here knows
 # which cloud, if any, it runs on.
 #
-# set-mode and set-client keep their value in $STATE_DIR (files mode and
-# client-commit), which outlives redeploys, new tags and reboots, so a mode switch or a knowledge update needs no new host: deploy.conf
+# set-mode, set-client and follow-client keep their value in $STATE_DIR (files
+# mode, client-commit and client-branch), which outlives redeploys, new tags and reboots, so a mode switch or a knowledge update needs no new host: deploy.conf
 # (written from the host's first-boot user data) is only the default. Each
 # redeploys the current tag with the same smoke test as the gate; if that fails
 # the setting is put back and the current tag brought up again as it was
