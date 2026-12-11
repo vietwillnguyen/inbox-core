@@ -384,7 +384,7 @@ Afterwards the dashboard takes the password in the restored `people.env`.
 
 On the AWS instance the deploy agent runs these on a timer and keeps the archives in S3 ([aws.md](aws.md#backups)).
 Its `inbox-core-deploy restore NAME` first backs the running demo up to S3 like any other backup, and names that backup in its output and status: `inbox-core-deploy restore` with that name is the way back after a restore.
-Once the restore passes the smoke test it deletes `.local/before-restore.tar`; after a failed one it keeps it.
+Since that backup is the way back, it deletes `.local/before-restore.tar` whatever the restore's outcome.
 An archive holds visitors' conversations and every generated secret: keep it where only you can read it, and delete copies you no longer need.
 
 ### Reset, logs, status

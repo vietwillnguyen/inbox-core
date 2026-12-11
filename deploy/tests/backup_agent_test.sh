@@ -318,19 +318,21 @@ sleep 1
 run_agent restore "$first" --yes
 expect_eq "$status" 1 "a restore demo.sh refuses"
 [[ "$calls" =~ ^backup\ [^,]+,restore\ --yes\ [^,]+$ ]] || fail "calls after demo.sh restore failed: $calls"
-[[ "$(backup_field detail)" == *"before-restore.tar"* && "$(backup_field detail)" == *"inbox-core-deploy restore "* ]] \
+[[ "$(backup_field detail)" == *"inbox-core-deploy restore "* ]] \
   || fail "it does not say where the data before is: $(backup_field detail)"
-expect_eq "$(cat "$before_restore")" "the stack's data, version 4" "before-restore.tar after a failed restore"
+[ ! -e "$before_restore" ] || fail "before-restore.tar is kept after a failed restore"
 rm "$TEST_RESTORE_FAILS"
 touch "$TEST_SMOKE_FAILS"
 sleep 1
 run_agent restore "$first" --yes
 expect_eq "$status" 1 "a restore whose smoke test fails"
 expect_eq "$(backup_field outcome)" restore-failed "the outcome of a restore whose smoke test fails"
-[ -e "$before_restore" ] || fail "before-restore.tar is gone after a restore that did not pass the smoke test"
+[[ "$(backup_field detail)" == *"inbox-core-deploy restore "* ]] \
+  || fail "it does not say where the data before is: $(backup_field detail)"
+[ ! -e "$before_restore" ] || fail "before-restore.tar is kept after a restore that did not pass the smoke test"
 rm "$TEST_SMOKE_FAILS"
 expect_eq "$(leftovers)" "" "files failed restores left in the state directory"
-ok "a restore that fails, or does not pass the smoke test, keeps before-restore.tar and is reported with the way back"
+ok "a restore that fails, or does not pass the smoke test, deletes before-restore.tar and is reported with the backup as the way back"
 
 for bad in ../escape "" "-x" "a b"; do
   run_agent restore "$bad" --yes

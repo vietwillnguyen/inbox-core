@@ -681,8 +681,8 @@ run_backup() {
 # gated on the smoke test. Before anything changes, what the demo holds now is
 # backed up like any backup, the way back after a restore; if that fails,
 # nothing is restored. The secrets and the client are fetched first, as for a
-# deploy. demo.sh restore also keeps what was there in $BEFORE_RESTORE, which
-# is deleted once the restore passes the smoke test and kept if it does not.
+# deploy. The copy demo.sh restore keeps in $BEFORE_RESTORE duplicates that
+# backup, so it is deleted whatever the restore's outcome.
 run_restore() {
   local name=$1 tag archive answer before="" result=0 way_back
   need_backup_command
@@ -723,17 +723,16 @@ run_restore() {
   git_c -c advice.detachedHead=false checkout --quiet --force --detach "refs/tags/${tag}" \
     || { rm -f "$archive"; die "could not check out ${tag}"; }
   if ! timed_demo restore --yes "$archive"; then
-    rm -f "$archive"
-    record_backup restore-failed "$name" "demo.sh restore failed (the journal says where); ${way_back}, also in ${BEFORE_RESTORE}"
+    rm -f "$archive" "$BEFORE_RESTORE"
+    record_backup restore-failed "$name" "demo.sh restore failed (the journal says where); ${way_back}"
     return 1
   fi
-  rm -f "$archive"
+  rm -f "$archive" "$BEFORE_RESTORE"
   if bring_up "$tag"; then
-    rm -f "$BEFORE_RESTORE"
     record_backup restored "$name" "${tag} is up with the backup and passed the smoke test; ${way_back}"
     return 0
   fi
-  record_backup restore-failed "$name" "restored, but ${tag} did not pass the smoke test with it; ${way_back}, also in ${BEFORE_RESTORE}"
+  record_backup restore-failed "$name" "restored, but ${tag} did not pass the smoke test with it; ${way_back}"
   return 1
 }
 

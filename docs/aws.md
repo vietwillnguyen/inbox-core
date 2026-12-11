@@ -744,7 +744,6 @@ To read them as a trace page, copy the file to your machine and run the viewer i
 | `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
 | `/etc/inbox-core/backup-s3.conf`, `/usr/local/libexec/inbox-core/backup-s3` | The backup bucket, prefix and region, and the command that uploads to it ([Backups](#backups)) |
 | `/var/lib/inbox-core-deploy/backup-status` | The last backup or restore: when, the outcome, the backup's name |
-| `/opt/inbox-core/deploy/demo/.local/before-restore.tar` | What the demo held just before a restore that failed, mode 600; deleted once a restore passes the smoke test |
 
 ## Backups
 
@@ -831,7 +830,7 @@ The way back from a restore is the backup it took just before, which the restore
 sudo inbox-core-deploy restore 20261211T093000Z-1a2b3c4d5e6f.tar    # the backup taken just before the restore
 ```
 
-A restore that fails, or does not pass the smoke test, also leaves what the demo held in `/opt/inbox-core/deploy/demo/.local/before-restore.tar`; a restore that passes deletes it.
+A restore that fails, or does not pass the smoke test, keeps no local copy of what the demo held: `demo.sh restore`'s `/opt/inbox-core/deploy/demo/.local/before-restore.tar` is deleted whatever the outcome, and that backup is the way back.
 
 ## Staging on another machine
 
@@ -900,7 +899,7 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
   A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and tried again on the next runs, and given up on with an alert after three reverts (a newer commit starts the count again), a revert that fails records nothing against the commit, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, `CLIENT_BRANCH` in `deploy.conf` follows from the first run, and `set-client default` goes to its newest commit in one redeploy, or to the commit when the branch cannot be read or its newest commit fails the smoke test.
   An optional parameter is used when it exists and skipped when it does not.
-- `deploy/tests/backup_agent_test.sh`: the agent's `backup`, `backups` and `restore` against stand-ins: a backup's archive reaches the backup command under a dated name and nothing is left on the host; a failed or hung backup, or a failed upload, is reported and alerted once, and the recovery once; a backup waits for a deploy and never runs beside one; a restore needs `--yes` without a terminal, fetches the backup, backs the demo up as it is before changing anything (and refuses if that fails), is gated on the smoke test, and deletes `before-restore.tar` only once it passes.
+- `deploy/tests/backup_agent_test.sh`: the agent's `backup`, `backups` and `restore` against stand-ins: a backup's archive reaches the backup command under a dated name and nothing is left on the host; a failed or hung backup, or a failed upload, is reported and alerted once, and the recovery once; a backup waits for a deploy and never runs beside one; a restore needs `--yes` without a terminal, fetches the backup, backs the demo up as it is before changing anything (and refuses if that fails), is gated on the smoke test, and deletes `before-restore.tar` whatever the outcome.
   Also the S3 command's calls with a stand-in AWS CLI, and `enable-backups.sh` and the bootstrap's `--backup-command` on a scratch root.
 - `deploy/tests/backup_e2e.sh`: the agent backs the real bundle up with the real AWS CLI to a local S3 (moto), the host is deleted, and a fresh host restores it: Chatwoot's conversations, messages, users, stored file and the bot secret its encryption keys protect, the service's data and audit records, and the dashboard sign-in all come back, past the smoke test.
 - `tests/demo/test_backup_archive.py`: the archive's format, its checks (a damaged or unknown archive is refused before anything changes), a consistent copy of a live SQLite database, and that nothing is extracted outside its directory.
