@@ -1,12 +1,13 @@
 """The ``instagram`` knowledge source: an organisation's own posts, as dated knowledge.
 
 It reads the captions of an Instagram professional account's most recent
-posts through Meta's Graph API, with "Instagram API with Facebook Login"
-(the account linked to a Facebook Page), checked against Meta's documentation
-on 2026-12-07:
+posts, and the bio on its profile, through Meta's Graph API, with "Instagram
+API with Facebook Login" (the account linked to a Facebook Page), checked
+against Meta's documentation on 2026-12-07:
 
     GET https://graph.facebook.com/v27.0/{account_id}/media
         ?fields=id,caption,media_type,permalink,timestamp&limit=...&after=...
+    GET https://graph.facebook.com/v27.0/{account_id}?fields=biography,username
 
 The token, from the :data:`ACCESS_TOKEN_VARIABLE` environment variable, is
 sent in an ``Authorization: Bearer`` header, and pages are followed by their
@@ -15,7 +16,14 @@ Meta documents the header for other Graph API calls but not for this one, so
 if Meta answers that it saw no token (error 104 or 2500), the request is
 made once more with the token in the ``access_token`` query parameter, as
 Meta's own examples do; no message ever includes a URL. Images, videos and
-comments are never read; only captions.
+comments are never read; only captions, and the profile's bio and username.
+
+The bio is de-identified like a caption and becomes one entry about the
+organisation, in its own words, that never expires
+(:func:`profile_entry`); it names no event and never reaches a model. An
+account with no bio gives no entry. ``include`` and ``exclude`` match it by
+its profile link's path, such as ``/madeuphearts/`` (``profile`` without a
+usable username).
 ``docs/knowledge-sync.md`` has the steps to make the token.
 
 Each caption is de-identified (:func:`inbox_core.knowledge.captions.deidentify`)
@@ -74,9 +82,11 @@ __all__ = [
     "InstagramSource",
     "ModelEventReader",
     "Post",
+    "Profile",
     "Reading",
     "caption_entry",
     "graph_error_reason",
+    "profile_entry",
 ]
 
 ACCESS_TOKEN_VARIABLE = "INSTAGRAM_ACCESS_TOKEN"  # noqa: S105 - a variable name
@@ -87,6 +97,8 @@ GRAPH_API_VERSION = "v27.0"
 
 _GRAPH_API = "https://graph.facebook.com"
 _FIELDS = "id,caption,media_type,permalink,timestamp"
+_PROFILE_FIELDS = "biography,username"
+_USERNAME = re.compile(r"[A-Za-z0-9._]{1,30}")
 _PAGE_SIZE = 50
 _MAX_PAGES = 10
 _MAX_TITLE = 80
@@ -161,6 +173,27 @@ class Post:
         if self.permalink:
             return urlsplit(self.permalink).path or "/"
         return f"post {self.id}"
+
+
+@dataclass(frozen=True)
+class Profile:
+    """The account's profile: its bio, and its username when it is a usable one."""
+
+    biography: str
+    username: str | None = None
+
+    @property
+    def path(self) -> str:
+        """The profile link's path, such as ``/madeuphearts/``, or ``profile`` without one.
+
+        It names the profile in the report and is what ``include`` and ``exclude`` match.
+        """
+        return f"/{self.username}/" if self.username else "profile"
+
+    @property
+    def link(self) -> str | None:
+        """The profile's public page, or None without a usable username."""
+        return f"https://www.instagram.com/{self.username}/" if self.username else None
 
 
 @dataclass(frozen=True)
@@ -431,6 +464,28 @@ def caption_entry(
     )
 
 
+def profile_entry(
+    source: KnowledgeSource, profile: Profile, bio: str, *, organisation: str
+) -> KnowledgeEntry | str:
+    """The entry the profile's bio becomes, or why it becomes none.
+
+    ``bio`` is the de-identified bio. The entry is background about the
+    organisation: it names no event and never expires.
+    """
+    if not bio.strip():
+        return "no bio text"
+    who = organisation or "the organisation"
+    its = "its Instagram profile" if organisation else "the organisation's Instagram profile"
+    url = profile.link if source.links_to_source else None
+    return KnowledgeEntry(
+        f"{source.id}-profile",
+        f"About {who} (Instagram profile)",
+        f"About {who}, in its own words, from the bio on {its}.\n\n{bio}",
+        ("Instagram", "profile", "bio", "about"),
+        url,
+    )
+
+
 class InstagramSource:
     """An Instagram professional account's recent captions; see the module docstring."""
 
@@ -476,19 +531,53 @@ class InstagramSource:
     def _saw_no_token(self) -> bool:
         return self._refused_code in _NO_TOKEN_SEEN
 
-    def _get(self, params: httpx.QueryParams, token: str) -> httpx.Response:
-        base = f"{_GRAPH_API}/{GRAPH_API_VERSION}/{self._config.account_id}/media"
+    def _get(self, edge: str, params: httpx.QueryParams, token: str, what: str) -> httpx.Response:
+        base = f"{_GRAPH_API}/{GRAPH_API_VERSION}/{self._config.account_id}{edge}"
         if not self._in_query:
             self._refused_code = None
             headers = {"Authorization": f"Bearer {token}"}
             try:
-                return self._fetch.get(f"{base}?{params}", "the list of posts", headers=headers)
+                return self._fetch.get(f"{base}?{params}", what, headers=headers)
             except SourceError:
                 if not self._saw_no_token():
                     raise
             self._in_query = True
         params = params.set("access_token", token)
-        return self._fetch.get(f"{base}?{params}", "the list of posts")
+        return self._fetch.get(f"{base}?{params}", what)
+
+    def _profile(self, token: str) -> Profile:
+        params = httpx.QueryParams(fields=_PROFILE_FIELDS)
+        response = self._get("", params, token, "the profile")
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        bio = body.get("biography", "") if isinstance(body, dict) else None
+        if not isinstance(bio, str):
+            raise SourceError(
+                f"source {self._config.id!r}: the profile was not in the expected shape"
+            )
+        name = cast("dict[str, Any]", body).get("username")
+        usable = isinstance(name, str) and _USERNAME.fullmatch(name) is not None
+        return Profile(bio, cast("str", name) if usable else None)
+
+    def _profile_read(self, token: str) -> KnowledgeEntry | Skipped | None:
+        """The bio's entry, why it was left out, or None for an account with no bio."""
+        config = self._config
+        profile = self._profile(token)
+        if not profile.biography.strip():
+            return None
+        if config.include and not _matches(profile.path, config.include):
+            return Skipped(config.id, profile.path, "not included")
+        if _matches(profile.path, config.exclude):
+            return Skipped(config.id, profile.path, "excluded")
+        bio = deidentify(
+            profile.biography,
+            keep=(self._organisation, *config.keep_words),
+            phone_regions=self._phone_regions,
+        )
+        made = profile_entry(config, profile, bio, organisation=self._organisation)
+        return Skipped(config.id, profile.path, made) if isinstance(made, str) else made
 
     def _posts(self, token: str) -> list[Post]:
         wanted = self._config.max_posts
@@ -500,7 +589,7 @@ class InstagramSource:
                 limit=str(min(_PAGE_SIZE, wanted - len(posts))),
                 **({"after": after} if after else {}),
             )
-            response = self._get(params, token)
+            response = self._get("/media", params, token, "the list of posts")
             try:
                 body = response.json()
             except ValueError:
@@ -583,4 +672,9 @@ class InstagramSource:
                 skipped.append(Skipped(config.id, post.path, made))
             else:
                 entries.append(made)
+        about = self._profile_read(self._token)
+        if isinstance(about, KnowledgeEntry):
+            entries.insert(0, about)
+        elif about is not None:
+            skipped.append(about)
         return SourceRead(tuple(entries), tuple(skipped), len(posts))

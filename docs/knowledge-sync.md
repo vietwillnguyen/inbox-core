@@ -1,6 +1,6 @@
 # Keeping the knowledge base in sync with a website, a Drive folder or Instagram posts
 
-`python -m inbox_core.knowledge sync` builds a client's knowledge file from the public places its knowledge already lives: a website, a link-shared Google Drive folder, the captions of its own Instagram posts, and a file of hand-written answers.
+`python -m inbox_core.knowledge sync` builds a client's knowledge file from the public places its knowledge already lives: a website, a link-shared Google Drive folder, the captions of its own Instagram posts and the bio on its Instagram profile, and a file of hand-written answers.
 A scheduled GitHub Actions workflow runs it every night and opens a pull request with the change, so a person reviews every addition, edit and removal before it goes live.
 Nothing in the knowledge base changes until that pull request is merged.
 
@@ -75,7 +75,7 @@ path = "knowledge/answers.md"    # relative to the configuration file
 | `url` | website | The site, an absolute `https` URL. Only pages under it, on the same host, are read. |
 | `folder` | google_drive | A link-shared folder's link or id. |
 | `path` | markdown | A `## <id> <title>` knowledge file, relative to the configuration. |
-| `include`, `exclude` | website, google_drive, instagram | Shell-style patterns, against each page's path, each document's name, or each post's link path (such as `/p/AbC123/`). A document `exclude` names is never downloaded. |
+| `include`, `exclude` | website, google_drive, instagram | Shell-style patterns, against each page's path, each document's name, or each post's link path (such as `/p/AbC123/`) and the profile link's path for the bio (such as `/madeuphearts/`). A document `exclude` names is never downloaded. |
 | `exclude_sections` | website, google_drive | Regular expressions, against every heading above a section and its own. Excluding a heading excludes everything under it. |
 | `link_to_source` | website, google_drive, instagram | Whether entries carry the page's, document's or post's link, which a reply may show with `delivery.show_sources`. On for a website, off for Drive and Instagram. |
 | `account_id` | instagram | The Instagram professional account's numeric id, as a string. |
@@ -132,13 +132,16 @@ Without a key, the folder's public embedded view and each Doc's public export li
 ### Instagram posts
 
 An `instagram` source reads the captions of the organisation's own Instagram professional account, through Meta's official Graph API with a read-only token the organisation makes itself (see [Making the Instagram token](#making-the-instagram-token)).
-It never scrapes Instagram, never signs in, and never reads images, videos or comments: only each post's caption, time, link and id.
+It never scrapes Instagram, never signs in, and never reads images, videos or comments: only each post's caption, time, link and id, and the profile's bio and username.
 It uses "Instagram API with Facebook Login", the account linked to a Facebook Page, which is the setup Meta documents as returning captions:
 
 ```text
 GET https://graph.facebook.com/v27.0/{account_id}/media?fields=id,caption,media_type,permalink,timestamp&limit=50
+GET https://graph.facebook.com/v27.0/{account_id}?fields=biography,username
 Authorization: Bearer <INSTAGRAM_ACCESS_TOKEN>
 ```
+
+The second request reads the bio on the account's profile with the same token and permissions.
 
 The endpoint, the fields and the version (v27.0, the latest) were checked against Meta's documentation on 2026-12-07; Meta retires a Graph API version about two years after it ships, and `GRAPH_API_VERSION` in `inbox_core/knowledge/instagram.py` names the one called.
 The token is read from the `INSTAGRAM_ACCESS_TOKEN` environment variable, sent only in the `Authorization` header, and never printed, logged or written.
@@ -169,6 +172,11 @@ Each post goes through these steps, in order:
    - an event whose last day is today or later becomes "Upcoming event on Saturday 13 December 2025. From an Instagram post by ... on ...", naming only its days from today on unless they are one run of days that has begun, and its entry expires after that last day;
    - an event that is over becomes "Past event: it took place on ... and is over, so it can no longer be joined.", with no expiry, or nothing with `past_events = "skip"`;
    - any other post is left out, or with `general_posts = "keep"` becomes a background entry that says it announces no upcoming event.
+
+The profile's bio becomes one more entry, "About <organisation> (Instagram profile)", in the organisation's own words.
+It is de-identified like a caption (step 1), but never dated, never read by a model and never expires: it is background about the organisation, not an event.
+Its link, with `link_to_source`, is the profile page; `include` and `exclude` match it by that link's path (such as `/madeuphearts/`), so `exclude = ["/madeuphearts/"]` leaves it out.
+An account with no bio gives no entry.
 
 An expired entry is never used for an answer from the day after it expires, in the organisation's timezone, whether or not a later sync has run or its pull request has been merged ([The entries](#the-entries)).
 The next sync rewrites the same post, with the same id, as a past event.

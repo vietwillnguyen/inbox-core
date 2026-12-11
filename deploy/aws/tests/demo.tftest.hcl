@@ -476,6 +476,78 @@ run "a_client_pinned_to_a_commit" {
   }
 }
 
+run "a_client_pinned_to_a_commit_follows_no_branch" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "https://example.com/client.git"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
+      directory  = "inbox"
+    }
+  }
+
+  assert {
+    condition     = !strcontains(aws_instance.demo.user_data, "--client-branch")
+    error_message = "without a branch the user data is the same as before branches existed, so no instance is replaced"
+  }
+}
+
+run "a_client_that_follows_a_branch" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
+      directory  = "inbox"
+      knowledge  = "answers.md"
+      branch     = "main"
+    }
+  }
+
+  assert {
+    condition = jsonencode(slice(yamldecode(aws_instance.demo.user_data).runcmd[5], 15, 25)) == jsonencode([
+      "--client-repository", "https://github.com/vietwillnguyen/vietnam-hearts.git",
+      "--client-commit", "0123456789abcdef0123456789abcdef01234567",
+      "--client-directory", "inbox",
+      "--client-knowledge", "answers.md",
+      "--client-branch", "main",
+    ])
+    error_message = "the host is told the branch to follow after the commit it starts from"
+  }
+}
+
+run "a_client_branch_is_a_plain_branch_name" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "https://example.com/client.git"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
+      directory  = "inbox"
+      branch     = "-main"
+    }
+  }
+
+  expect_failures = [var.demo_client]
+}
+
+run "a_client_branch_has_no_dot_dot" {
+  command = plan
+
+  variables {
+    demo_client = {
+      repository = "https://example.com/client.git"
+      commit     = "0123456789abcdef0123456789abcdef01234567"
+      directory  = "inbox"
+      branch     = "a..b"
+    }
+  }
+
+  expect_failures = [var.demo_client]
+}
+
 run "a_client_knowledge_file_defaults_to_knowledge_md" {
   command = plan
 

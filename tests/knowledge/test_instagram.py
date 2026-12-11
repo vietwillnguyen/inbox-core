@@ -19,9 +19,11 @@ from inbox_core.knowledge.instagram import (
     InstagramSource,
     ModelEventReader,
     Post,
+    Profile,
     Reading,
     caption_entry,
     graph_error_reason,
+    profile_entry,
 )
 from inbox_core.knowledge.sources import make_sources
 from inbox_core.knowledge.sync import SourceError
@@ -64,17 +66,23 @@ GENERAL = media("Gen1", "Our volunteers are the best. Love from Made-up Hearts."
 
 @dataclass
 class Graph:
-    """A recorded Graph API: pages of media by ``after`` cursor, and every request seen."""
+    """A recorded Graph API: pages of media by ``after`` cursor, the account's profile,
+    and every request seen. The profile has no bio unless a test gives it one.
+    """
 
     pages: list[list[dict[str, Any]]] = field(default_factory=lambda: [[UPCOMING, PAST, GENERAL]])
     status: list[tuple[int, Any]] = field(default_factory=list)
     requests: list[httpx.Request] = field(default_factory=list)
+    profile: Any = field(default_factory=lambda: {"id": ACCOUNT, "username": "madeuphearts"})
+    profile_status: int = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if self.status:
             code, recorded = self.status.pop(0)
             return httpx.Response(code, content=json.dumps(recorded).encode())
+        if request.url.path.endswith(f"/{ACCOUNT}"):
+            return httpx.Response(self.profile_status, content=json.dumps(self.profile).encode())
         index = int(request.url.params.get("after", "0") or 0)
         body: dict[str, Any] = {"data": self.pages[index]}
         if index + 1 < len(self.pages):
@@ -111,11 +119,24 @@ class TestFetching:
     def test_it_lists_the_accounts_media_with_the_token_in_a_header_only(self) -> None:
         graph = Graph()
         source(graph).read()
-        (request,) = graph.requests
+        request, _ = graph.requests
         assert str(request.url).startswith(
             f"https://graph.facebook.com/{GRAPH_API_VERSION}/{ACCOUNT}/media?"
         )
         assert request.url.params["fields"] == "id,caption,media_type,permalink,timestamp"
+        assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+        assert TOKEN not in str(request.url)
+
+    def test_it_reads_the_accounts_bio_and_username_with_the_token_in_a_header_only(
+        self,
+    ) -> None:
+        graph = Graph()
+        source(graph).read()
+        _, request = graph.requests
+        assert str(request.url).startswith(
+            f"https://graph.facebook.com/{GRAPH_API_VERSION}/{ACCOUNT}?"
+        )
+        assert request.url.params["fields"] == "biography,username"
         assert request.headers["Authorization"] == f"Bearer {TOKEN}"
         assert TOKEN not in str(request.url)
 
@@ -124,10 +145,10 @@ class TestFetching:
         graph = Graph(pages=[[UPCOMING], [PAST]], status=[(400, {"error": {"code": code}})])
         read = source(graph).read()
         assert read.read == 2
-        first, second, third = graph.requests
+        first, second, third, profile = graph.requests
         assert first.headers["Authorization"] == f"Bearer {TOKEN}"
         assert "access_token" not in first.url.params
-        for later in (second, third):
+        for later in (second, third, profile):
             assert later.url.params["access_token"] == TOKEN
             assert "Authorization" not in later.headers
         assert third.url.params["after"] == "1"
@@ -145,14 +166,14 @@ class TestFetching:
         graph = Graph(pages=[[UPCOMING], [PAST], [GENERAL]])
         read = source(graph).read()
         assert read.read == 3
-        assert [r.url.params.get("after") for r in graph.requests] == [None, "1", "2"]
+        assert [r.url.params.get("after") for r in graph.requests[:-1]] == [None, "1", "2"]
         assert all("access_token" not in str(r.url) for r in graph.requests)
 
     def test_it_reads_no_more_than_max_posts(self) -> None:
         graph = Graph(pages=[[UPCOMING, PAST], [GENERAL]])
         read = source(graph, config=config(max_posts=2)).read()
         assert read.read == 2
-        assert len(graph.requests) == 1
+        assert len(graph.requests) == 2  # one page of posts, then the profile
         assert graph.requests[0].url.params["limit"] == "2"
 
     def test_without_a_token_nothing_is_fetched(self) -> None:
@@ -362,6 +383,116 @@ class TestEntries:
         today = media("Today", "Party on 10 December")
         (entry,) = source(Graph(pages=[[today]])).read().entries
         assert entry.title.startswith("Upcoming event")
+
+
+BIO = (
+    "Free English classes for children in Ho Chi Minh City, every Saturday. "
+    "Founded by Anna Smith. Message @madeuphearts or call 0905 123 456. https://made-up.example"
+)
+
+
+def profile(biography: str | None = BIO, username: str | None = "madeuphearts") -> dict[str, Any]:
+    made: dict[str, Any] = {"id": ACCOUNT}
+    if biography is not None:
+        made["biography"] = biography
+    if username is not None:
+        made["username"] = username
+    return made
+
+
+class TestProfile:
+    def test_the_bio_is_an_entry_about_the_organisation_and_names_no_one(self) -> None:
+        read = source(Graph(pages=[[GENERAL]], profile=profile())).read()
+        (entry,) = read.entries
+        assert entry.id == "ig-profile"
+        assert entry.title == "About Made-up Hearts (Instagram profile)"
+        assert entry.text.startswith(
+            "About Made-up Hearts, in its own words, from the bio on its Instagram profile.\n\n"
+            "Free English classes for children in"
+        )
+        for gone in ("Anna", "Smith", "@madeuphearts", "0905", "made-up.example"):
+            assert gone not in entry.text
+        assert {"Instagram", "profile", "about"} <= set(entry.keywords)
+        assert entry.expires is None
+        assert entry.url is None
+        assert read.read == 1  # posts read; the profile is not a post
+
+    def test_keep_words_survive_in_the_bio(self) -> None:
+        made = config(keep_words=["Ho Chi Minh City"])
+        (entry,) = source(Graph(pages=[[GENERAL]], profile=profile()), config=made).read().entries
+        assert "children in Ho Chi Minh City, every Saturday" in entry.text
+
+    def test_the_link_is_the_profile_page_when_sources_are_linked(self) -> None:
+        graph = Graph(pages=[[GENERAL]], profile=profile())
+        (entry,) = source(graph, config=config(link_to_source=True)).read().entries
+        assert entry.url == "https://www.instagram.com/madeuphearts/"
+
+    @pytest.mark.parametrize("username", [None, "../evil", "a" * 31, "bad name"])
+    def test_an_unusable_username_gives_no_link(self, username: str | None) -> None:
+        graph = Graph(pages=[[GENERAL]], profile=profile(username=username))
+        read = source(graph, config=config(link_to_source=True)).read()
+        (entry,) = read.entries
+        assert entry.url is None
+        graph = Graph(pages=[[GENERAL]], profile=profile(username=username))
+        read = source(graph, config=config(exclude=["profile"])).read()
+        assert read.entries == ()
+        assert ("profile", "excluded") in [(s.what, s.reason) for s in read.skipped]
+
+    def test_include_and_exclude_match_the_profile_path(self) -> None:
+        graph = Graph(pages=[[GENERAL]], profile=profile())
+        read = source(graph, config=config(exclude=["/madeuphearts/"])).read()
+        assert read.entries == ()
+        assert ("/madeuphearts/", "excluded") in [(s.what, s.reason) for s in read.skipped]
+        graph = Graph(pages=[[UPCOMING]], profile=profile())
+        read = source(graph, config=config(include=["/p/*"])).read()
+        assert [e.title.split(":")[0] for e in read.entries] == ["Upcoming event"]
+        assert ("/madeuphearts/", "not included") in [(s.what, s.reason) for s in read.skipped]
+
+    @pytest.mark.parametrize("biography", [None, "", "   "])
+    def test_an_account_without_a_bio_gives_nothing_and_skips_nothing(
+        self, biography: str | None
+    ) -> None:
+        read = source(Graph(pages=[[GENERAL]], profile=profile(biography))).read()
+        assert read.entries == ()
+        assert [s.what for s in read.skipped] == ["/p/Gen1/"]
+
+    def test_a_bio_with_nothing_left_is_left_out(self) -> None:
+        graph = Graph(pages=[[GENERAL]], profile=profile("#love #tbt https://made-up.example"))
+        read = source(graph).read()
+        assert read.entries == ()
+        assert ("/madeuphearts/", "no bio text") in [(s.what, s.reason) for s in read.skipped]
+
+    def test_the_bio_never_reaches_a_model(self) -> None:
+        bio = profile("Our next open day is on 13 December. Join us!")
+        model = FakeModel([{"is_event": True, "event_dates": ["2025-12-13"], "title": "x"}])
+        read = with_model(Graph(pages=[[GENERAL]], profile=bio), model).read()
+        assert model.calls == []
+        (entry,) = read.entries
+        assert entry.expires is None
+        assert entry.id == "ig-profile"
+
+    def test_without_an_organisation_name_the_bio_is_still_attributed(self) -> None:
+        entry = profile_entry(config(), Profile("Free classes."), "Free classes.", organisation="")
+        assert isinstance(entry, KnowledgeEntry)
+        assert entry.title == "About the organisation (Instagram profile)"
+        assert entry.text.startswith(
+            "About the organisation, in its own words, from the bio on the organisation's "
+            "Instagram profile."
+        )
+
+    @pytest.mark.parametrize("answer", [[1, 2], "x", {"id": ACCOUNT, "biography": 7}])
+    def test_a_profile_in_another_shape_fails_the_source(self, answer: Any) -> None:
+        with pytest.raises(SourceError, match="'ig': the profile was not in the expected shape"):
+            source(Graph(profile=answer)).read()
+
+    def test_a_refused_profile_request_fails_the_source_with_no_url_or_token(self) -> None:
+        graph = Graph(profile={"error": {"code": 10}}, profile_status=400)
+        with pytest.raises(SourceError) as caught:
+            source(graph).read()
+        message = str(caught.value)
+        assert "'ig': the profile answered HTTP 400: the token lacks a permission" in message
+        assert TOKEN not in message
+        assert "graph.facebook.com" not in message
 
 
 def caption_post(caption: str) -> Post:
