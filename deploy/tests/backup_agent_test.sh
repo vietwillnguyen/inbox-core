@@ -41,9 +41,12 @@ mkdir -p "$work/dev/deploy/demo"
 cat > "$work/dev/deploy/demo/demo.sh" <<'STUB'
 #!/usr/bin/env bash
 # Stand-in for the bundle: records each call; backup writes the stack's data
-# ($TEST_DATA) to FILE, restore makes FILE's content the stack's data.
+# ($TEST_DATA) to FILE (exit 3 with no database running), restore keeps the
+# stack's data in .local/before-restore.tar and makes FILE's content the
+# stack's data.
 set -eu
 echo "$*" >> "$TEST_CALLS"
+echo "demo.sh $*" >> "$TEST_ORDER"
 [ -f "$DEMO_ENV_FILE" ] || exit 9
 case "$1" in
   up) [ ! -f "$TEST_UP_FAILS" ] ;;
@@ -51,9 +54,14 @@ case "$1" in
   backup)
     [ ! -f "$TEST_BACKUP_HANGS" ] || sleep 30
     [ ! -f "$TEST_BACKUP_FAILS" ] || exit 1
+    [ ! -f "$TEST_DB_DOWN" ] || exit 3
     cp "$TEST_DATA" "$2" ;;
   restore)
     [ "$2" = --yes ] || exit 8
+    if [ ! -f "$TEST_DB_DOWN" ]; then
+      mkdir -p "$(dirname "$0")/.local"
+      cp "$TEST_DATA" "$(dirname "$0")/.local/before-restore.tar"
+    fi
     [ ! -f "$TEST_RESTORE_FAILS" ] || exit 1
     cp "$3" "$TEST_DATA" ;;
 esac
@@ -75,6 +83,7 @@ cat > "$work/keep.sh" <<'KEEP'
 #!/usr/bin/env bash
 set -eu
 echo "$*" >> "$TEST_KEEP_CALLS"
+echo "keep $*" >> "$TEST_ORDER"
 case "$1" in
   put) [ ! -f "$TEST_PUT_FAILS" ] || exit 1; cp "$3" "$TEST_KEPT/$2" ;;
   get) cp "$TEST_KEPT/$2" "$3" ;;
@@ -83,8 +92,8 @@ esac
 KEEP
 chmod +x "$work/secrets.sh" "$work/keep.sh"
 
-export TEST_CALLS=$work/calls TEST_DATA=$work/data TEST_KEPT=$work/kept TEST_KEEP_CALLS=$work/keep-calls
-for name in UP_FAILS SMOKE_FAILS BACKUP_FAILS BACKUP_HANGS RESTORE_FAILS PUT_FAILS; do
+export TEST_CALLS=$work/calls TEST_DATA=$work/data TEST_KEPT=$work/kept TEST_KEEP_CALLS=$work/keep-calls TEST_ORDER=$work/order
+for name in UP_FAILS SMOKE_FAILS BACKUP_FAILS BACKUP_HANGS RESTORE_FAILS PUT_FAILS DB_DOWN; do
   export "TEST_${name}=$work/flag-${name,,}"
 done
 export TEST_ALERT_URL=$work/alert-url TEST_ALERTS=$work/alerts TEST_ALERTS_FAIL=$work/alerts-fail
@@ -128,13 +137,16 @@ export INBOX_CORE_DEPLOY_CONF=$work/deploy.conf
 run_agent() {
   : > "$TEST_CALLS"
   : > "$TEST_KEEP_CALLS"
+  : > "$TEST_ORDER"
   set +e
   out=$("$agent" "$@" 2>&1 </dev/null)
   status=$?
   set -e
   calls=$(paste -sd ',' "$TEST_CALLS")
   keep_calls=$(paste -sd ',' "$TEST_KEEP_CALLS")
+  order=$(cut -d' ' -f1,2 "$TEST_ORDER" | paste -sd ',' -)
 }
+before_restore=$work/checkout/deploy/demo/.local/before-restore.tar
 backup_field() { grep "^$1=" "$STATE/backup-status" | cut -d= -f2-; }
 kept() { find "$TEST_KEPT" -mindepth 1 -printf '%f\n' | sort | paste -sd ' ' -; }
 leftovers() { find "$STATE" -maxdepth 1 \( -name 'backup.*' -o -name 'restore.*' \) | paste -sd ' ' -; }
@@ -249,15 +261,23 @@ expect_eq "$calls" "" "demo.sh calls by a restore that was not confirmed"
 [[ "$out" == *"add --yes"* ]] || fail "it does not say how to confirm: $out"
 ok "a restore without a terminal needs --yes"
 
+sleep 1
 run_agent restore "$first" --yes
 expect_eq "$status" 0 "a restore's exit status"
-[[ "$calls" =~ ^restore\ --yes\ ${STATE}/restore\.[A-Za-z0-9]+,up,smoke$ ]] || fail "a restore's demo.sh calls: $calls"
-fetched=${calls#restore --yes }
-expect_eq "$keep_calls" "get ${first} ${fetched%%,*}" "the backup command's call"
+expect_eq "$order" "keep get,demo.sh backup,keep put,demo.sh restore,demo.sh up,demo.sh smoke" "the order of a restore's steps"
+[[ "$calls" =~ ^backup\ ${STATE}/backup\.[A-Za-z0-9]+,restore\ --yes\ ${STATE}/restore\.[A-Za-z0-9]+,up,smoke$ ]] || fail "a restore's demo.sh calls: $calls"
+fetched=${calls#*,restore --yes }
+before=$(grep -o 'outcome=backed-up backup=[^ ]*' "$STATE/history.log" | tail -n 1 | cut -d= -f3)
+[[ "$keep_calls" =~ ^get\ ${first}\ ${fetched%%,*},put\ ${before}\ ${STATE}/backup\.[A-Za-z0-9]+$ ]] || fail "the backup command's calls: $keep_calls"
+[ "$before" != "$first" ] || fail "the backup before the restore replaced the one restored"
+expect_eq "$(cat "$TEST_KEPT/$before")" "the stack's data, version 2" "what the backup before the restore holds"
 expect_eq "$(cat "$TEST_DATA")" "the stack's data, version 1" "the stack's data after the restore"
 expect_eq "$(backup_field outcome)" restored "a restore's outcome"
+[[ "$(backup_field detail)" == *"inbox-core-deploy restore ${before}"* ]] || fail "the status does not name the way back: $(backup_field detail)"
+[[ "$out" == *"inbox-core-deploy restore ${before}"* ]] || fail "the output does not name the way back: $out"
+[ ! -e "$before_restore" ] || fail "before-restore.tar is kept after a restore that passed the smoke test"
 expect_eq "$(leftovers)" "" "files a restore left in the state directory"
-ok "restore fetches the backup, hands it to demo.sh restore and brings the current tag up again, gated on the smoke test"
+ok "restore backs the demo up first, hands the backup to demo.sh restore, brings the current tag up again gated on the smoke test, and names the way back"
 
 : > "$TEST_ALERTS"
 run_agent restore 20991231T000000Z-nothere.tar --yes
@@ -268,19 +288,49 @@ expect_eq "$(backup_field outcome)" restore-failed "the outcome of a restore tha
 expect_eq "$(alerts)" 1 "alerts after a failed restore"
 ok "a backup that cannot be fetched changes nothing, and is announced"
 
+echo "the stack's data, version 3" > "$TEST_DATA"
+for flag in "$TEST_BACKUP_FAILS" "$TEST_PUT_FAILS"; do
+  touch "$flag"
+  run_agent restore "$first" --yes
+  rm "$flag"
+  expect_eq "$status" 1 "a restore whose backup first fails"
+  [[ "$calls" != *restore* ]] || fail "demo.sh restore was called after the backup before it failed: $calls"
+  expect_eq "$(backup_field outcome)" restore-failed "the outcome of a restore whose backup first fails"
+  [[ "$(backup_field detail)" == *"could not be backed up first; nothing was changed"* ]] || fail "its detail: $(backup_field detail)"
+  expect_eq "$(cat "$TEST_DATA")" "the stack's data, version 3" "the stack's data after a refused restore"
+  expect_eq "$(leftovers)" "" "files a refused restore left in the state directory"
+done
+ok "a restore whose backup of the demo as it is fails is refused, and changes nothing"
+
+touch "$TEST_DB_DOWN"
+sleep 1
+run_agent restore "$first" --yes
+rm "$TEST_DB_DOWN"
+expect_eq "$status" 0 "a restore with no database running"
+expect_eq "$order" "keep get,demo.sh backup,demo.sh restore,demo.sh up,demo.sh smoke" "the steps of a restore with no database running"
+[[ "$out" == *"nothing to back up before the restore"* ]] || fail "it does not say why nothing was backed up first: $out"
+expect_eq "$(cat "$TEST_DATA")" "the stack's data, version 1" "the stack's data after a restore with no database running"
+ok "with no database running, a restore says there is nothing to back up first, and goes on"
+
+echo "the stack's data, version 4" > "$TEST_DATA"
 touch "$TEST_RESTORE_FAILS"
+sleep 1
 run_agent restore "$first" --yes
 expect_eq "$status" 1 "a restore demo.sh refuses"
-[[ "$calls" =~ ^restore\ --yes\ [^,]+$ ]] || fail "calls after demo.sh restore failed: $calls"
-[[ "$(backup_field detail)" == *"before-restore.tar"* ]] || fail "it does not say where the data before is: $(backup_field detail)"
+[[ "$calls" =~ ^backup\ [^,]+,restore\ --yes\ [^,]+$ ]] || fail "calls after demo.sh restore failed: $calls"
+[[ "$(backup_field detail)" == *"before-restore.tar"* && "$(backup_field detail)" == *"inbox-core-deploy restore "* ]] \
+  || fail "it does not say where the data before is: $(backup_field detail)"
+expect_eq "$(cat "$before_restore")" "the stack's data, version 4" "before-restore.tar after a failed restore"
 rm "$TEST_RESTORE_FAILS"
 touch "$TEST_SMOKE_FAILS"
+sleep 1
 run_agent restore "$first" --yes
 expect_eq "$status" 1 "a restore whose smoke test fails"
 expect_eq "$(backup_field outcome)" restore-failed "the outcome of a restore whose smoke test fails"
+[ -e "$before_restore" ] || fail "before-restore.tar is gone after a restore that did not pass the smoke test"
 rm "$TEST_SMOKE_FAILS"
 expect_eq "$(leftovers)" "" "files failed restores left in the state directory"
-ok "a restore that fails, or does not pass the smoke test, is reported with the way back"
+ok "a restore that fails, or does not pass the smoke test, keeps before-restore.tar and is reported with the way back"
 
 for bad in ../escape "" "-x" "a b"; do
   run_agent restore "$bad" --yes
@@ -362,18 +412,17 @@ grep -qx 'Persistent=true' "$host/etc/systemd/system/inbox-core-backup.timer" ||
 expect_eq "$(grep -c '^BACKUP_COMMAND=' "$host/etc/inbox-core/deploy.conf")" 1 "BACKUP_COMMAND lines"
 grep -qx "BACKUP_COMMAND='/usr/local/libexec/inbox-core/backup-s3'" "$host/etc/inbox-core/deploy.conf" || fail "BACKUP_COMMAND"
 grep -qx 'CHECKOUT_DIR=/opt/inbox-core' "$host/etc/inbox-core/deploy.conf" || fail "the rest of deploy.conf was changed"
-"$enable" --root "$host" --backup-command '/usr/local/bin/other put-elsewhere' --schedule 'daily' >/dev/null
+"$enable" --root "$host" --backup-command '/usr/local/bin/other put-elsewhere' >/dev/null
 expect_eq "$(grep -c '^BACKUP_COMMAND=' "$host/etc/inbox-core/deploy.conf")" 1 "BACKUP_COMMAND lines after a second run"
 grep -qx "BACKUP_COMMAND='/usr/local/bin/other put-elsewhere'" "$host/etc/inbox-core/deploy.conf" || fail "the second run's command"
-grep -qx 'OnCalendar=daily' "$host/etc/systemd/system/inbox-core-backup.timer" || fail "the schedule"
 ok "enable-backups installs the agent and the backup timer, and sets BACKUP_COMMAND once, also when run again"
 
-for args in "" "--backup-command x'y" "--backup-command x --schedule a;b"; do
+for args in "" "--backup-command x'y" "--backup-command x --schedule daily"; do
   # shellcheck disable=SC2086 # the arguments' words
   if "$enable" --root "$host" $args >/dev/null 2>&1; then fail "enable-backups ${args} passed"; fi
 done
 if "$enable" --root "$work/nohost" --backup-command x >/dev/null 2>&1; then fail "a host without deploy.conf passed"; fi
-ok "enable-backups refuses a missing or quoted command, a bad schedule and a host the bootstrap did not prepare"
+ok "enable-backups refuses a missing or quoted command, an unknown option and a host the bootstrap did not prepare"
 
 boot=$work/boot
 mkdir -p "$boot/opt"

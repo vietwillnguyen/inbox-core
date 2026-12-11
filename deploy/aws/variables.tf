@@ -335,17 +335,6 @@ variable "budget_email" {
 
 # --- backups (docs/aws.md#backups) ---------------------------------------------
 
-variable "backup_prefix" {
-  description = "The prefix (one plain name) under which the instance keeps its backups in the backup bucket; the instance role may use nothing outside it."
-  type        = string
-  default     = "demo"
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9._-]+$", var.backup_prefix))
-    error_message = "backup_prefix must be one plain name: letters, digits, . _ or -."
-  }
-}
-
 variable "backup_retention_days" {
   description = "Days a backup is kept before it expires. With backup_noncurrent_days, the longest a conversation deleted from the demo stays in a backup."
   type        = number

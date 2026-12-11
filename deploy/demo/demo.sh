@@ -45,7 +45,8 @@
 #   backup FILE     write one archive of everything a restore needs to FILE, mode
 #                   600: Chatwoot's database and stored files, the service's data
 #                   (its database and audit records) and the generated secrets and
-#                   sign-in; the stack keeps running
+#                   sign-in; the stack keeps running (exit status 3: no generated
+#                   secrets or no running database, so nothing to back up)
 #   restore [--yes] FILE
 #                   replace this project's conversations, settings and generated
 #                   secrets with a backup of the same client (asks first; keeps
@@ -752,8 +753,8 @@ backup() {
   [ -n "$out" ] && [ $# -eq 1 ] || die "usage: demo.sh backup FILE"
   out=$(absolute "$out")
   [ -f .local/secrets.env ] && [ -f .local/people.env ] \
-    || die "the ${PROJECT} project has no generated secrets here: nothing to back up (run up first)"
-  db_ready || die "the ${PROJECT} project's database is not running: bring it up first"
+    || { echo "demo.sh: the ${PROJECT} project has no generated secrets here: nothing to back up (run up first)" >&2; exit 3; }
+  db_ready || { echo "demo.sh: the ${PROJECT} project's database is not running: bring it up first" >&2; exit 3; }
   client_values
   staging=$(mktemp -d "${PWD}/.local/backup.XXXXXX")
   # shellcheck disable=SC2064 # the path is fixed now
@@ -983,5 +984,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,55p' "$(basename "$0")" ;;
+  *) sed -n '2,56p' "$(basename "$0")" ;;
 esac
