@@ -12,6 +12,7 @@ Meta offers two ways for an app to connect an Instagram account, and Chatwoot su
 - **Unified Login** ("Instagram API with Unified Login", built on Facebook Login for Business): the only way for a Meta app made since Meta closed Instagram Login to new apps.
   Its tab is **API setup with Unified login**, and its configurations are labelled like "Instagram API (Unified Login) - Instagram Login Compatible".
   It uses the Meta app's own ID and secret, the same ones Messenger uses.
+  A new app shows no Instagram app ID or Instagram app secret anywhere; you do not need them.
   This guide follows it: Vietnam Hearts' app is one of these.
 - **Instagram Login** ("Instagram API with Instagram Login", or Instagram Business Login): an older app may still show **API setup with Instagram login**, with its own Instagram app ID and Instagram app secret.
   Meta says existing integrations keep working, with no end date yet.
@@ -48,14 +49,15 @@ Where a label below does not match what you see, look for the nearest equivalent
   Meta shows the **API setup with Unified login** tab only for an app a business portfolio owns, so if you see the tab, the app has one.
   When you connect the account (step 5), you choose that portfolio and the Instagram account in it.
   A business portfolio is made in Meta Business Suite and needs no documents; it is not Business Verification.
-- **A professional Instagram account** (Business or Creator) for Vietnam Hearts.
-  In the Instagram app: **Settings > Account type and tools > Switch to professional account**.
-  A personal account cannot be connected, and Unified Login cannot switch it during sign-in.
+- **A professional Instagram account of the Business type** for Vietnam Hearts.
+  In the Instagram app: **Settings > Account type and tools > Switch to professional account**, and choose **Business**.
+  A personal account cannot be connected, and Unified Login cannot switch it during sign-in; Vietnam Hearts' setup was done with a Business account, not a Creator one.
   The account does not need to be linked to a Facebook Page.
 - **The account's message settings.**
   In the Instagram app: **Settings > Messages and story replies > Message controls** (or **Connected tools**, depending on the app version): turn on **Allow access to messages** if it is offered.
   Meta's Instagram messaging documentation does not mention it, but on accounts that show it, third-party tools receive no messages while it is off.
-- **Instagram's own automated replies turned off**: in the Instagram app (**Settings > Business tools and controls**, or **Creator tools and controls**) and in Meta Business Suite (**Inbox > Automations**), turn off instant replies, away messages, frequently asked questions and saved-reply automations for Instagram.
+- **Every other automation on the account turned off**: in the Instagram app (**Settings > Business tools and controls**, or **Creator tools and controls**) and in Meta Business Suite (**Inbox > Automations**), turn off instant replies, away messages, frequently asked questions and saved-reply automations for Instagram, and disconnect any other tool, such as ManyChat, from the account.
+  Meta delivers each message to every connected tool, so with another one still on, visitors get two replies to every message.
   As on Messenger, Meta reports what the account sends as an "echo", and inbox-core treats an echo it did not send as a person replying, which silences the bot in that conversation (see [What inbox-core does on Instagram](#what-inbox-core-does-on-instagram)).
   An automated reply would therefore silence the bot in every new conversation.
 - **The Instagram account's password**, for step 5: Meta's sign-in can go through Facebook or Instagram, and signing in with Instagram happens in the browser, not the Instagram app.
@@ -83,10 +85,14 @@ If there is no app yet, do that step first.
 5. **Generate access tokens > Add account**: invite the Vietnam Hearts Instagram account as an **Instagram Tester**.
    Then accept the invitation from that account, on the web: **instagram.com > Settings > Website permissions > Apps and websites > Tester Invites**.
    Do not generate a token here; Chatwoot gets its own in step 5.
+   If the invitation fails with "Unable to add a user with a role on the app's owning business. ... go to Business Manager and assign assets and access", the account already belongs to the business portfolio that owns the app: skip the tester invitation.
+   Instead, in Meta Business Suite's **Settings** (Business settings), open **Accounts > Instagram accounts**, choose the Vietnam Hearts account, and under its connected assets add the Meta app; check also that you are assigned to the account with full control.
 6. Note the Meta app's **App ID** and **App secret** (**App settings > Basic**).
    These are the ones Messenger uses (`FB_APP_ID`, `FB_APP_SECRET`); Unified Login uses them too, not an Instagram app ID and secret.
    Keep the secret out of chats, email and files in a repository.
 7. The webhook's verify token: Messenger's (`FB_VERIFY_TOKEN`) serves unless you make up another for Instagram, for example with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   Messenger's is simpler: on AWS a separate one needs its own parameter and a replacement (step 2).
+8. Add `INSTAGRAM_CONFIGURATION_ID` to your private `meta.env` ([messenger.md, step 1](messenger.md#1-create-the-meta-app)); under Unified Login it holds no `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` or `INSTAGRAM_VERIFY_TOKEN`.
 
 The Graph API version needs no choice here: Chatwoot calls Meta with v22.0 unless `INSTAGRAM_API_VERSION` says otherwise.
 
@@ -112,6 +118,7 @@ With neither set, the seed leaves whatever Instagram settings Chatwoot already h
 **On the AWS deployment** ([aws.md](aws.md)), with Messenger's parameters already there, nothing new goes into Parameter Store: the Meta app's ID, secret and verify token are Messenger's.
 The configuration ID is a host setting; on a running instance it goes into `/etc/inbox-core/demo.settings` followed by `sudo inbox-core-deploy redeploy`, which replaces nothing ([aws.md, Settings and secrets](aws.md#settings-and-secrets)).
 The release must be a tag with Chatwoot v4.20.3 or later: an earlier one ignores the configuration ID.
+Like `set-mode`, that line lives on this instance only: carry it into `demo_extra_settings` at the next replacement ([aws.md, Before a replacement](aws.md#before-a-replacement)), or the new instance has no Instagram.
 If Messenger's parameters are not there yet, add them as [messenger.md, step 2](messenger.md#2-give-chatwoot-the-apps-settings) says, and put `INSTAGRAM_CONFIGURATION_ID` into `demo_extra_settings` in the same `terraform apply`, since that apply replaces the instance anyway.
 A separate Instagram verify token needs its own parameter, named `INSTAGRAM_VERIFY_TOKEN` in `secret_parameters`, which also replaces the instance; Messenger's token avoids that.
 
@@ -128,8 +135,10 @@ In the app dashboard: **Use cases > "Manage messaging & content on Instagram" > 
 
 1. **Callback URL:** `https://<chat host>/webhooks/instagram` (not `/bot`, which is Messenger's).
 2. **Verify token:** the one the seed gave Chatwoot: `INSTAGRAM_VERIFY_TOKEN` if you set it, else Messenger's `FB_VERIFY_TOKEN`.
+   On AWS, an instance without an `INSTAGRAM_VERIFY_TOKEN` parameter in `secret_parameters` uses `FB_VERIFY_TOKEN`, the value in `meta.env`.
    Click **Verify and save**.
    Meta calls the URL at once; Chatwoot answers with Meta's challenge only when the token matches, and the dashboard accepts it.
+   It fails until step 2's redeploy is done and Chatwoot holds the configuration ID.
 3. **Webhook fields:** subscribe to `messages`, `messaging_seen` and `message_reactions`.
    `messages` carries both visitors' messages and the echoes of what the account sends, which is how staff replies from the Instagram app reach Chatwoot.
 
@@ -180,10 +189,11 @@ See [messenger.md, step 6](messenger.md#6-the-one-hour-live-test) for the rest o
    Chatwoot subscribes the account to the app's webhooks and creates the inbox.
    - "Configure the Active Record encryption keys before enabling Instagram Unified Login" means Chatwoot has no encryption keys: run `up` again with a tag that has them ([Before you start](#before-you-start)).
    - An invalid `redirect_uri`: check the Redirect URL in step 1 and Chatwoot's `FRONTEND_URL`.
-   - No account to choose: the account is not in the business portfolio you chose, or is not a professional account, or its Instagram Tester invitation (step 1) was not accepted.
+   - No account to choose: the account is not in the business portfolio you chose, or is not a professional account, or it is neither an accepted Instagram Tester nor assigned to the app in Business settings (step 1).
    - Chatwoot keeps the accounts to choose from for ten minutes; after that, start again from **Continue**.
 3. Name the inbox (for example "Vietnam Hearts Instagram") and add yourself as the inbox's agent.
-4. Attach the bot: run the seed again (`./deploy/demo/demo.sh seed`, `./deploy/chatwoot/stack.sh seed`, or on AWS `sudo inbox-core-deploy redeploy`).
+4. **Attach the bot, or it never answers:** a new inbox has no bot until the seed runs again.
+   Run `./deploy/demo/demo.sh seed`, `./deploy/chatwoot/stack.sh seed`, or on AWS `sudo inbox-core-deploy redeploy` in a shell on the instance.
    It attaches the bot to every Instagram inbox and prints their ids as `CHATWOOT_INSTAGRAM_INBOX_IDS`.
    With `HANDOFF_ASSIGNEE_EMAIL` set, it also makes that person a member of every Instagram inbox, since Chatwoot's hand-off rule only assigns a member of the conversation's inbox.
    By hand instead: the inbox's settings > **Bot Configuration** > choose the bot.
@@ -230,6 +240,8 @@ Write down for each step what happened and when.
 - **It fails** (messages from your own tester account still arrive, but the no-role account's messages never appear in Chatwoot, while the webhook is still accepted in step 3): Meta delivers only messages for app users with a role, so the public needs **Advanced Access**, which needs App Review and [Business Verification](#business-verification).
 - **Nothing arrives, not even from your own account:** the setup is wrong, not the access level.
   Check the account's **Allow access to messages** setting ([Before you start](#before-you-start)), step 3's webhook, that the app is Live (step 4), and Chatwoot's logs.
+- **Messages arrive in Chatwoot but the bot never answers:** the bot is not attached to the inbox; run the redeploy or seed of step 5.
+- **The visitor gets two replies to each message:** another tool or an Instagram automation still answers the account ([Before you start](#before-you-start)).
 
 What only this test can show, and the end-to-end suite cannot: that Meta delivers messages from people with no role on the app; that Meta's real webhook bodies match the recorded ones the suite uses; the real sign-in and token exchange; and that Meta accepts the replies.
 
@@ -313,15 +325,12 @@ Leave `INSTAGRAM_CONFIGURATION_ID` unset, which would choose Unified Login, and 
 | `INSTAGRAM_VERIFY_TOKEN` | the Instagram verify token you made up |
 | `INSTAGRAM_API_VERSION` | optional, as above |
 
-They are secrets: on AWS, create one SecureString parameter per value, typing each at a prompt, and name them in `terraform.tfvars` beside Messenger's, in the same `terraform apply` (changing `secret_parameters` replaces the instance, [aws.md](aws.md#settings-and-secrets)):
+They are secrets: on AWS, create one SecureString parameter per value with `put_secret` ([aws.md, step 6](aws.md#6-the-models-key-in-parameter-store)), typing each at its prompt, and name them in `terraform.tfvars` beside Messenger's, in the same `terraform apply` (changing `secret_parameters` replaces the instance, [aws.md](aws.md#settings-and-secrets)):
 
 ```sh
 for name in instagram-app-id instagram-app-secret instagram-verify-token; do
-  read -rsp "${name}: " value && echo
-  aws ssm put-parameter --region ap-southeast-2 --name "/inbox-core/demo/${name}" \
-    --type SecureString --value "$value" --overwrite
+  put_secret "/inbox-core/demo/${name}"
 done
-unset value
 ```
 
 ```hcl
