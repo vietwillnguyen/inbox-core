@@ -38,6 +38,13 @@ locals {
     optional_parameters = local.optional_parameters
     fetch_secrets_b64   = filebase64("${path.module}/files/fetch-ssm-secrets.sh")
     client              = var.demo_client
+    # Only with backups_from_first_boot: without it the user data is the same
+    # as before backups existed, so adding them replaces no running instance.
+    backup = var.backups_from_first_boot ? {
+      bucket     = local.backup_bucket
+      prefix     = local.backup_prefix
+      script_b64 = filebase64("${path.module}/files/backup-s3.sh")
+    } : null
   })
 }
 

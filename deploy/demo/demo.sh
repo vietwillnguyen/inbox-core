@@ -42,6 +42,14 @@
 #   memory          each container's memory use now, and the total
 #   reset [DAYS]    delete conversations older than DAYS (default 1) right now
 #                   (DAYS is required when DEMO_RESET_DAYS is off)
+#   backup FILE     write one archive of everything a restore needs to FILE, mode
+#                   600: Chatwoot's database and stored files, the service's data
+#                   (its database and audit records) and the generated secrets and
+#                   sign-in; the stack keeps running
+#   restore [--yes] FILE
+#                   replace this project's conversations, settings and generated
+#                   secrets with a backup of the same client (asks first; keeps
+#                   what was there in .local/before-restore.tar), then run up
 #   logs            every container's logs
 #   down            stop everything, keep the data
 #   destroy         stop and delete this project's containers and volumes (asks first)
@@ -727,12 +735,130 @@ print_urls() {
   echo "  Containers         ${run} status"
 }
 
+# --- backups (docs/demo.md#backups) -----------------------------------------
+CHATWOOT_DB=chatwoot_production
+# The newest migration Chatwoot's database has run: a backup is only restored
+# by a release whose Chatwoot is at least as new. Empty without a database.
+SCHEMA_VERSION='psql -U postgres -d chatwoot_production -tAc "select max(version) from schema_migrations" 2>/dev/null'
+schema_version() { inside postgres "$SCHEMA_VERSION" 2>/dev/null | tr -d '[:space:]' || true; }
+
+# backup FILE: one archive (backup_archive.py) of Chatwoot's database, its
+# stored files, the service's data volume, and the secrets and sign-in they go
+# with. The database is dumped in one transaction and the service's SQLite
+# database through SQLite's backup API, so the stack keeps running. FILE is
+# written mode 600 and renamed into place: it is the whole archive or untouched.
+backup() {
+  local out=${1:-} staging
+  [ -n "$out" ] && [ $# -eq 1 ] || die "usage: demo.sh backup FILE"
+  out=$(absolute "$out")
+  [ -f .local/secrets.env ] && [ -f .local/people.env ] \
+    || die "the ${PROJECT} project has no generated secrets here: nothing to back up (run up first)"
+  db_ready || die "the ${PROJECT} project's database is not running: bring it up first"
+  client_values
+  staging=$(mktemp -d "${PWD}/.local/backup.XXXXXX")
+  # shellcheck disable=SC2064 # the path is fixed now
+  trap "rm -rf '${staging}'" EXIT
+  "${COMPOSE[@]}" exec -T postgres pg_dump -U postgres -Fc "$CHATWOOT_DB" > "${staging}/chatwoot.dump" \
+    || die "could not dump the ${PROJECT} project's Chatwoot database"
+  "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint tar rails -cf - -C /app/storage . \
+    > "${staging}/storage.tar" || die "could not copy Chatwoot's stored files"
+  service_archive pack-volume > "${staging}/service.tar" || die "could not copy the service's data"
+  install -m 600 .local/secrets.env .local/people.env "${staging}/"
+  python3 backup_archive.py seal "$staging" "$out" --project "$PROJECT" --organisation "$ORG_NAME" \
+    --schema-version "$(schema_version)" || die "could not write ${out}"
+  rm -rf "$staging"
+  trap - EXIT
+  echo "backed up the ${PROJECT} project to ${out} ($(stat -c %s "$out") bytes)"
+}
+
+# backup_archive.py pack-volume or unpack-volume, on the service's data volume,
+# in a container of the service's image as the service's own user.
+service_archive() {
+  "${COMPOSE[@]}" run --rm --no-deps -T -v "${PWD}/backup_archive.py:/tmp/backup_archive.py:ro" \
+    --entrypoint /app/.venv/bin/python inbox-core /tmp/backup_archive.py "$1" /data
+}
+
+# restore [--yes] FILE: the archive's database, stored files, service data,
+# secrets and sign-in replace this project's, for a backup of the same client
+# whose Chatwoot is not newer than this release's. Checked before anything is
+# stopped; what was there is first kept in .local/before-restore.tar. Leaves
+# the database running; up brings the rest back (and migrates an older backup).
+restore() {
+  local yes=no file="" staging answer current
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes) yes=yes; shift ;;
+      -*) die "usage: demo.sh restore [--yes] FILE" ;;
+      *) [ -z "$file" ] || die "usage: demo.sh restore [--yes] FILE"; file=$1; shift ;;
+    esac
+  done
+  [ -n "$file" ] || die "usage: demo.sh restore [--yes] FILE"
+  file=$(absolute "$file")
+  [ -f "$file" ] || die "no backup at ${file}"
+  check_client
+  client_values
+  mkdir -p .local
+  staging=$(mktemp -d "${PWD}/.local/restore.XXXXXX")
+  # shellcheck disable=SC2064 # the path is fixed now
+  trap "rm -rf '${staging}'" EXIT
+  local BACKUP_CREATED="" BACKUP_PROJECT="" BACKUP_ORGANISATION="" BACKUP_SCHEMA_VERSION="" values
+  values=$(python3 backup_archive.py open "$file" "$staging") || die "${file} cannot be restored"
+  eval "$values"
+  [ "$BACKUP_ORGANISATION" = "$ORG_NAME" ] || die "${file} is a backup of ${BACKUP_ORGANISATION:-another client}, and the ${PROJECT} project runs ${ORG_NAME}: nothing was changed"
+  current=""
+  if db_ready; then current=$(schema_version); fi
+  if [ -n "$current" ] && [ -n "$BACKUP_SCHEMA_VERSION" ] && [ "$BACKUP_SCHEMA_VERSION" -gt "$current" ]; then
+    die "${file} was taken with a newer Chatwoot (migration ${BACKUP_SCHEMA_VERSION}) than this release's (${current}): restore it with a release at least as new; nothing was changed"
+  fi
+  if [ "$yes" != yes ]; then
+    read -r -p "Replace the ${PROJECT} project's conversations, settings and generated secrets with the backup taken ${BACKUP_CREATED}? [y/N] " answer || true
+    case "$answer" in
+      [Yy] | [Yy][Ee][Ss]) ;;
+      *) echo "Nothing was restored: answer y or yes to restore."; return 0 ;;
+    esac
+  fi
+  if [ -n "$current" ]; then
+    echo "keeping what is there now in ${PWD}/.local/before-restore.tar"
+    ( backup "${PWD}/.local/before-restore.tar" ) || die "could not back up what is there now; nothing was restored"
+  fi
+  echo "restoring the backup of ${BACKUP_ORGANISATION} taken ${BACKUP_CREATED} (project ${BACKUP_PROJECT})"
+  complete_local
+  "${COMPOSE[@]}" stop
+  install -m 600 "${staging}/secrets.env" .local/secrets.env
+  install -m 600 "${staging}/people.env" .local/people.env
+  # Chatwoot's and the gateway's settings from the restored secrets.
+  write_bundle_env
+  copy_client
+  write_secrets
+  "${COMPOSE[@]}" up -d --force-recreate postgres
+  wait_for "the database" 60 db_ready
+  # A database volume made on this host has the password generated here; the
+  # restored secrets have the backup's. Over the local socket, which needs none.
+  # shellcheck disable=SC2016 # expanded by psql
+  "${COMPOSE[@]}" exec -T -e POSTGRES_PASSWORD postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL' >/dev/null
+\getenv password POSTGRES_PASSWORD
+ALTER ROLE postgres WITH PASSWORD :'password';
+SQL
+  check_database
+  inside postgres "dropdb -U postgres --if-exists --force ${CHATWOOT_DB}"
+  "${COMPOSE[@]}" exec -T postgres pg_restore -U postgres --create --exit-on-error -d postgres \
+    < "${staging}/chatwoot.dump" || die "could not restore Chatwoot's database; what was there is in .local/before-restore.tar"
+  "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint sh rails \
+    -c 'find /app/storage -mindepth 1 -delete && tar -xf - -C /app/storage' < "${staging}/storage.tar" \
+    || die "could not restore Chatwoot's stored files"
+  service_archive unpack-volume < "${staging}/service.tar" || die "could not restore the service's data"
+  rm -rf "$staging"
+  trap - EXIT
+  echo "restored the ${PROJECT} project from the backup taken ${BACKUP_CREATED}"
+  echo "bring it up with: $(rerun) up"
+}
+
 load_settings
 # With automatic deletion off, reset deletes nothing unless DAYS is named.
 if [ "${1:-help}" = reset ] && [ "$DEMO_RESET_DAYS" = off ] && [ -z "${2:-}" ]; then
   die "DEMO_RESET_DAYS is off, so conversations are kept: name DAYS to delete those untouched for that long"
 fi
-case "${1:-help}" in status|metrics|audit|memory|reset|logs|down|destroy) complete_local ;; esac
+case "${1:-help}" in status|metrics|audit|memory|reset|logs|down|destroy|backup) complete_local ;; esac
 
 case "${1:-help}" in
   up)
@@ -846,6 +972,8 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
     "${COMPOSE[@]}" exec -T -e DEMO_RESET_DAYS="$days" reset \
       sh -c '/app/.venv/bin/python -m inbox_core.chatwoot retention --days "$DEMO_RESET_DAYS"'
     ;;
+  backup) shift; backup "$@" ;;
+  restore) shift; restore "$@" ;;
   logs) "${COMPOSE[@]}" logs --no-color --timestamps ;;
   down) "${COMPOSE[@]}" stop ;;
   destroy)
@@ -855,5 +983,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,47p' "$(basename "$0")" ;;
+  *) sed -n '2,55p' "$(basename "$0")" ;;
 esac

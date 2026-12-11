@@ -34,6 +34,23 @@ output "optional_parameters" {
   value       = { for key, name in var.optional_secret_parameters : key => "${var.parameter_prefix}/${name}" }
 }
 
+output "backup_bucket" {
+  description = "The bucket the backups go to, under backup_prefix."
+  value       = aws_s3_bucket.backups.bucket
+}
+
+output "backup_setup" {
+  description = "Run once in a shell on a running instance (docs/aws.md#backups), as root, to back it up every six hours without replacing it. An instance made with backups_from_first_boot needs none of it."
+  value       = <<-EOT
+    install -d -m 0755 /usr/local/libexec/inbox-core
+    install -m 0755 /opt/inbox-core/deploy/aws/files/backup-s3.sh /usr/local/libexec/inbox-core/backup-s3
+    printf 'AWS_REGION=%s\nBACKUP_BUCKET=%s\nBACKUP_PREFIX=%s\n' '${var.region}' '${aws_s3_bucket.backups.bucket}' '${local.backup_prefix}' > /etc/inbox-core/backup-s3.conf
+    chmod 0600 /etc/inbox-core/backup-s3.conf
+    /opt/inbox-core/deploy/gitops/enable-backups.sh --backup-command /usr/local/libexec/inbox-core/backup-s3
+    inbox-core-deploy backup
+  EOT
+}
+
 output "tunnel_id" {
   description = "The Cloudflare tunnel (manage_cloudflare only)."
   value       = var.manage_cloudflare ? cloudflare_zero_trust_tunnel_cloudflared.demo[0].id : null
