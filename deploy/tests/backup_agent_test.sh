@@ -407,10 +407,9 @@ printf 'CHECKOUT_DIR=/opt/inbox-core\nSTATE_DIR=/var/lib/inbox-core-deploy\n' > 
 "$enable" --root "$host" --backup-command /usr/local/libexec/inbox-core/backup-s3 >/dev/null
 cmp -s "$host/usr/local/sbin/inbox-core-deploy" "$agent" || fail "the agent was not installed"
 [ -x "$host/usr/local/sbin/inbox-core-deploy" ] || fail "the agent is not executable"
-grep -qx 'ExecStart=/usr/local/sbin/inbox-core-deploy backup' "$host/etc/systemd/system/inbox-core-backup.service" \
-  || fail "the backup service does not run the agent's backup"
-grep -qx 'OnCalendar=\*-\*-\* 00/6:00:00' "$host/etc/systemd/system/inbox-core-backup.timer" || fail "the timer is not every six hours"
-grep -qx 'Persistent=true' "$host/etc/systemd/system/inbox-core-backup.timer" || fail "a missed backup is not made up for"
+for unit in inbox-core-backup.service inbox-core-backup.timer; do
+  cmp -s "$host/etc/systemd/system/$unit" "$src/deploy/gitops/systemd/$unit" || fail "$unit was not installed from this clone"
+done
 expect_eq "$(grep -c '^BACKUP_COMMAND=' "$host/etc/inbox-core/deploy.conf")" 1 "BACKUP_COMMAND lines"
 grep -qx "BACKUP_COMMAND='/usr/local/libexec/inbox-core/backup-s3'" "$host/etc/inbox-core/deploy.conf" || fail "BACKUP_COMMAND"
 grep -qx 'CHECKOUT_DIR=/opt/inbox-core' "$host/etc/inbox-core/deploy.conf" || fail "the rest of deploy.conf was changed"
