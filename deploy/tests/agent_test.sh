@@ -760,6 +760,18 @@ expect_eq "$status" 0 "set-client default over deploy.conf's branch"
 expect_eq "$calls" "follow-v0.2.0 up,follow-v0.2.0 smoke" "set-client default goes straight to the branch's newest commit"
 expect_eq "$(seen_name)" 'name = "v14"' "set-client default follows deploy.conf's branch again"
 [ -e "$STATE/client-branch" ] && fail "set-client default kept the branch setting"
+run_agent follow-client off
+c15=$(client_version v15 BREAKS_SMOKE)
+run_agent set-client default
+expect_eq "$status" 0 "set-client default when the branch's newest commit fails the smoke test"
+expect_eq "$calls" "follow-v0.2.0 up,follow-v0.2.0 smoke,follow-v0.2.0 smoke,follow-v0.2.0 up,follow-v0.2.0 smoke,follow-v0.2.0 up,follow-v0.2.0 smoke" "the bad commit, the revert, then deploy.conf's commit"
+expect_eq "$(seen_name)" 'name = "v1"' "the client after a bad newest commit"
+[ -e "$STATE/client-commit" ] && fail "set-client default kept a commit setting after a bad newest commit"
+[ -e "$STATE/client-branch" ] && fail "set-client default kept the branch setting after a bad newest commit"
+expect_eq "$(cat "$STATE/client-attempts")" "$c15 1" "the bad newest commit counts an attempt"
+run_agent run
+expect_eq "$calls" "follow-v0.2.0 up,follow-v0.2.0 smoke,follow-v0.2.0 smoke,follow-v0.2.0 up,follow-v0.2.0 smoke" "the next run follows the branch and tries the commit again"
+expect_eq "$(cat "$STATE/client-attempts")" "$c15 2" "the second attempt"
 set_conf CLIENT_BRANCH "x..y"
 run_agent status
 expect_eq "$status" 2 "a branch deploy.conf cannot use"

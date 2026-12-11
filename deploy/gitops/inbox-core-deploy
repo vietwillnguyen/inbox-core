@@ -630,8 +630,12 @@ main() {
         # deploy.conf may follow a branch: straight to its newest commit when it can be used.
         if [ -n "$CLIENT_BRANCH" ] && [ -n "$(current_tag)" ] && head=$(branch_head) \
           && ! is_failed_client "$head" && client_fetch "$head" && client_has_files "$head"; then
-          try_client "$head" "$CLIENT_BRANCH"
-          return
+          try_client "$head" "$CLIENT_BRANCH" && return 0
+          { [ "$LAST_OUTCOME" = reverted ] || is_failed_client "$head"; } || return 1
+          save_settings
+          set_setting "$COMMIT_FILE" ""
+          set_setting "$BRANCH_FILE" ""
+          load_settings
         fi
         if [ -n "$CLIENT_BRANCH" ] && [ -n "$(current_tag)" ]; then
           log "the newest commit on ${CLIENT_BRANCH} cannot be used now; back to ${CONF_CLIENT_COMMIT}, and the next run follows ${CLIENT_BRANCH}"
