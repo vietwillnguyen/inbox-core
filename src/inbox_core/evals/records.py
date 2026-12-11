@@ -278,7 +278,7 @@ def groundedness_record(
         },
         "outcome": outcome.outcome,
         "reason": outcome.reason,
-        "answer": result.text if result.outcome == "reply" else None,
+        "answer": result.signed_text if result.outcome == "reply" else None,
         "handler_reason": result.reason,
         "cited": [source.id for source in result.sources],
         "min_score": min_score,

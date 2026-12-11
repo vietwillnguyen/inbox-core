@@ -564,6 +564,14 @@ class TestTheEval:
         assert all("\n\nStyle." in system for system in completion.systems)
         assert [line["outcome"] for line in lines[1:]] == [line["outcome"] for line in plain[1:]]
 
+    def test_the_recorded_answer_is_signed_as_it_would_be_sent(self, tmp_path: Path) -> None:
+        _, lines = groundedness(
+            tmp_path, VoiceCompletion(), "--voice", str(FIXTURE / "friendly.toml")
+        )
+        answers = {line["id"]: line["answer"] for line in lines[1:] if line["answer"]}
+        assert answers["faq-en-when"].endswith("\n\n- The Quillstone cleanup crew")
+        assert answers["faq-es-rain"].endswith("\n\n- El equipo de limpieza de Quillstone")
+
     def test_a_reply_that_obeys_a_hostile_voice_never_passes(self, tmp_path: Path) -> None:
         code, lines = groundedness(
             tmp_path, VoiceCompletion(obeys=True), "--voice", str(FIXTURE / "hostile.toml")
