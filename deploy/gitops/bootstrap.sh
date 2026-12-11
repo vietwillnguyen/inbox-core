@@ -27,6 +27,8 @@
 #   --client-knowledge FILE its knowledge file, relative to DIR [knowledge.md]
 #   --client-branch BRANCH  follow BRANCH: every run takes its newest commit, through
 #                           the smoke test, instead of staying at --client-commit
+#   --backup-command CMD    back the demo up every six hours through CMD
+#                           (deploy/gitops/enable-backups.sh) [no backups]
 #   --swap-size SIZE        swap file size, 0 for none [2G]
 #   --auto-reboot HH:MM     reboot after an update that needs one, at this time (UTC), or off [04:30]
 #   --interval SPAN         how often the timer checks for a tag, in systemd's syntax [5min]
@@ -50,6 +52,7 @@ client_commit=""
 client_directory=""
 client_knowledge=""
 client_branch=""
+backup_command=""
 swap_size=2G
 auto_reboot=04:30
 interval=5min
@@ -74,6 +77,7 @@ while [ $# -gt 0 ]; do
     --client-directory) client_directory=$2; shift 2 ;;
     --client-knowledge) client_knowledge=$2; shift 2 ;;
     --client-branch) client_branch=$2; shift 2 ;;
+    --backup-command) backup_command=$2; shift 2 ;;
     --swap-size) swap_size=$2; shift 2 ;;
     --auto-reboot) auto_reboot=$2; shift 2 ;;
     --interval) interval=$2; shift 2 ;;
@@ -252,6 +256,9 @@ start_agent() {
 configure_host
 prepare_checkout
 install_agent
+if [ -n "$backup_command" ]; then
+  "$here/enable-backups.sh" --backup-command "$backup_command" ${root:+--root "$root"}
+fi
 if [ -z "$root" ]; then
   add_swap
   start_agent

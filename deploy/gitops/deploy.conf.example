@@ -47,3 +47,11 @@ STATE_DIR=/var/lib/inbox-core-deploy
 # The smoke test is the gate; a fresh stack can need a moment behind a tunnel.
 SMOKE_ATTEMPTS=3
 SMOKE_RETRY_SECONDS=30
+# Backups (docs/aws.md#backups): the command that keeps a backup off this host,
+# called as "put NAME FILE", "get NAME FILE" and "list". Empty: no backups, and
+# the backup and restore commands refuse. deploy/gitops/enable-backups.sh sets it.
+BACKUP_COMMAND=
+# The most seconds the dump, the upload, the download or the restore may take, each.
+BACKUP_TIMEOUT=1800
+# The most seconds a backup waits for a deploy in progress before it gives up.
+BACKUP_LOCK_WAIT=3600

@@ -1,0 +1,18 @@
+[Unit]
+Description=inbox-core demo: back the demo up off the host
+Documentation=https://github.com/vietwillnguyen/inbox-core/blob/main/docs/aws.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Every line goes to the journal (journalctl -u inbox-core-backup); the outcome
+# also goes to /var/lib/inbox-core-deploy/backup-status and history.log. A
+# failure leaves the unit failed (systemctl --failed) and alerts Discord.
+ExecStart=/usr/local/sbin/inbox-core-deploy backup
+# The wait for a deploy, the dump and the upload each have their own limit in
+# the agent (BACKUP_LOCK_WAIT, BACKUP_TIMEOUT); this is the last word.
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle

@@ -371,6 +371,22 @@ Any other value is refused before anything starts; `demo.sh settings` shows the 
 The page and the tagline are written when the seed runs, so after changing `DEMO_RESET_DAYS` run `demo.sh up` again.
 With `off`, delete a conversation someone asks about in the dashboard, or delete old ones with `demo.sh reset DAYS`, which then needs DAYS.
 
+### Backup and restore
+
+`demo.sh backup FILE` writes one archive, mode 600, of everything a restore onto a new server needs: Chatwoot's database and stored files, the service's data volume with its audit records, and the generated `.local/secrets.env` and `.local/people.env`.
+The secrets matter as much as the database: Chatwoot encrypts the Messenger and Instagram tokens and the agent bot's secret with the Active Record keys in `secrets.env`, and a database restored without them cannot read those columns.
+The demo keeps running while it is backed up.
+With no generated secrets or no running database there is nothing to back up, and it exits with status 3.
+
+`demo.sh restore FILE` checks the archive first, and refuses one that is damaged, made for another client, or made by a newer Chatwoot than this bundle runs; then it asks, unless given `--yes`.
+It keeps what the stack held in `.local/before-restore.tar`, stops it, puts the archive's database, files, service data, secrets and sign-in in place, and leaves the stack stopped: bring it up with `demo.sh up`.
+Afterwards the dashboard takes the password in the restored `people.env`.
+
+On the AWS instance the deploy agent runs these on a timer and keeps the archives in S3 ([aws.md](aws.md#backups)).
+Its `inbox-core-deploy restore NAME` first backs the running demo up to S3 like any other backup, and names that backup in its output and status: `inbox-core-deploy restore` with that name is the way back after a restore.
+Since that backup is the way back, it deletes `.local/before-restore.tar` whatever the restore's outcome.
+An archive holds visitors' conversations and every generated secret: keep it where only you can read it, and delete copies you no longer need.
+
 ### Reset, logs, status
 
 ```sh

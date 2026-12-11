@@ -16,6 +16,7 @@ It is written for the owner: the steps only you can do come first, then the orde
 | First boot | `deploy/aws/templates/cloud-init.yaml.tftpl` | Writes the settings and the parameter names, installs the AWS CLI, clones the repository at `initial_tag` and runs the bootstrap |
 | Host setup | `deploy/gitops/bootstrap.sh` | Docker, automatic security updates, bounded logs, a swap file, and the deploy agent with its timer |
 | Deploy agent | `deploy/gitops/inbox-core-deploy` | Every five minutes: a new release tag is checked out, brought up and smoke-tested, or rolled back |
+| Backups | `deploy/aws/backup.tf`, `deploy/gitops/enable-backups.sh` | Every six hours the agent backs up Chatwoot's database and files, the service's data and the generated secrets to a private, encrypted S3 bucket, kept 30 days ([Backups](#backups)) |
 
 The region (`ap-southeast-2`, Sydney), the instance type and the architecture are variables.
 Keep the region: the account allows regional resources only there ([The AWS account](#1-the-aws-account)).
@@ -43,6 +44,7 @@ flowchart TB
 
     subgraph aws["AWS project vnlabs, ap-southeast-2"]
         ssm[("Parameter Store, SecureString<br/>OpenRouter key, tunnel token")]
+        backups[("Backup bucket, S3<br/>encrypted, never public, 30 days")]
         budget["Budget<br/>50 USD a month"]
         subgraph vpc["VPC, one public subnet"]
             sg["Security group<br/>no inbound rule<br/>outbound only to 80, 443, 7844"]
@@ -68,6 +70,7 @@ flowchart TB
     owner -- "git push a demo-v* tag" --> repo
     agent -- "fetch tags" --> repo
     agent -- "read secrets before each deploy" --> ssm
+    agent -- "back up every six hours" --> backups
     agent -- "demo.sh up, then smoke;<br/>roll back on failure" --> bundle
 
     owner --> terraform
@@ -91,6 +94,7 @@ An estimate for `ap-southeast-2` at on-demand prices, from the AWS Price List on
 | Data out to the internet | free up to 100 GB a month across the account |
 | Session Manager, standard Parameter Store parameters, two budgets | free |
 | The state bucket | a few cents |
+| The backup bucket: four backups a day of a few MB, kept 30 days (about 0.025 USD per GB-month) | a few cents |
 | **Total** | **about 37.50 USD** |
 
 The budget is 50 USD (`budget_limit_usd`), so the 80% alert (40 USD) means something beyond the demo's normal month.
@@ -552,7 +556,7 @@ It takes one replacement to move on, after which every change above is in place:
 3. `terraform plan`, which says `must be replaced` for the instance (the user data now names the optional parameters); then `terraform apply`.
 4. Read the new dashboard password from the new instance's `people.env` ([Watch the first boot](#3-watch-the-first-boot)).
 
-The conversations, the generated secrets and the dashboard password of the old instance are lost, once.
+The conversations, the generated secrets and the dashboard password of the old instance are lost, once, unless backups are set up on it first ([Set it up on the running instance](#set-it-up-on-the-running-instance), which also installs the newer agent): then step 1 is a backup, and a restore on the new instance brings them back ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)).
 
 ### Settings and secrets
 
@@ -573,12 +577,11 @@ The conversations, the generated secrets and the dashboard password of the old i
 
   Like the delivery mode, the line lives on this instance only: add `INSTAGRAM_CONFIGURATION_ID` to `demo_extra_settings` at the next replacement, not before, since changing that map replaces the instance.
   The Meta app ID, secret and verify token it uses are Messenger's `FB_*` parameters, so an instance that already has those needs no new parameter.
-  The Chatwoot encryption keys Unified Login needs are generated on the instance with the other generated secrets, on the first `up` of a tag that has them, and kept across later tags; they are lost with the instance, as the rest of Chatwoot's data is.
+  The Chatwoot encryption keys Unified Login needs are generated on the instance with the other generated secrets, on the first `up` of a tag that has them, and kept across later tags; they are in every backup and come back with the rest of Chatwoot's data in a restore ([Backups](#backups)).
 - Any other bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, `demo_client`, `optional_secret_parameters`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
   **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first, and see [Before a replacement](#before-a-replacement)).
-  Everything on the old instance is lost: its conversations, its generated secrets and your dashboard password, which you read again from the new instance's `people.env`.
-  That is accepted for this demo, which deletes its conversations every day anyway; `terraform plan` says `must be replaced` before it happens.
-  With `DEMO_RESET_DAYS = "off"` the conversations are not deleted, so export what you need to keep before such an `apply`.
+  The old instance's conversations, generated secrets and dashboard password are lost, unless you back it up first and restore the backup onto the new one ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)).
+  `terraform plan` says `must be replaced` before it happens.
 - How long conversations are kept is `DEMO_RESET_DAYS` in `demo_extra_settings`: a whole number of days (1 unless set) or `"off"`, which deletes nothing and keeps conversations until deleted on request.
   The visitor's page and the widget's tagline state the period the setting gives ([demo.md](demo.md#keeping-conversations)).
 
@@ -717,7 +720,7 @@ A dedicated monitor such as UptimeRobot's free plan checks every five minutes fr
 
 The service writes one audit record per message to `/data/audit/audit.jsonl` on its data volume (`inboxcore-demo_service_data`, on the instance's disk), so the records outlive every redeploy, `set-mode`, `set-client`, new tag and container restart.
 The hourly reset job deletes conversations, never the records; nothing trims the file, which grows by about a kilobyte per message.
-They are lost with the instance itself: a replacement starts with an empty volume, so export them first.
+A replacement starts with an empty volume; the records are in every backup and come back with a restore ([Backups](#backups)).
 
 A record holds ids and decisions only: the conversation's and message's numbers in Chatwoot, the category, tier, confidence, decision and its reason (fixed phrases, category names and numbers), the delivery mode and outcome, knowledge entry ids with their scores, guard and post-check names, and which notifications were sent.
 It has no field for what a visitor wrote, their name, email address or phone number; that has not changed by keeping them in a file.
@@ -739,6 +742,95 @@ To read them as a trace page, copy the file to your machine and run the viewer i
 | `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets |
 | `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `client-attempts`, the commit being tried again and its count; `alerted`, the last alert sent; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
 | `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
+| `/etc/inbox-core/backup-s3.conf`, `/usr/local/libexec/inbox-core/backup-s3` | The backup bucket, prefix and region, and the command that uploads to it ([Backups](#backups)) |
+| `/var/lib/inbox-core-deploy/backup-status` | The last backup or restore: when, the outcome, the backup's name |
+
+## Backups
+
+Every six hours the deploy agent backs the demo up to a private S3 bucket in the project's region, so the conversations survive a lost or replaced instance.
+Each backup is one archive (`demo.sh backup`) of everything a restore onto a fresh instance needs:
+
+- Chatwoot's database: every conversation, message, contact, inbox and setting, the Messenger and Instagram connections among them.
+- The files Chatwoot stored: attachments and pictures.
+- The service's data volume: its database (held drafts, what it knows about each conversation) and the audit records.
+- The secrets the bundle generated (`.local/secrets.env`): the database password, Chatwoot's `SECRET_KEY_BASE`, and its Active Record encryption keys, without which the encrypted columns (Messenger's page tokens, Instagram's tokens, the agent bot's secret) cannot be read again.
+- The dashboard sign-in (`.local/people.env`).
+
+The database is dumped in one transaction and the service's SQLite database copied through SQLite's backup API, so the demo keeps running while it is backed up.
+A backup does not hold what Parameter Store holds (the model's key, the tunnel token, the Meta settings, the alert webhook), nor the host settings in the user data, nor `set-mode` and `set-client`'s choices ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)): a new instance gets those as before.
+
+| What | Choice, and why |
+|---|---|
+| Where | `inbox-core-demo-backups-<account id>`, under the prefix `demo/`, in `ap-southeast-2` like everything else |
+| How often | Every six hours (`*-*-* 00/6:00:00` UTC, give or take 15 minutes), so a lost instance loses at most six hours; run one by hand before anything risky |
+| How long | 30 days (`backup_retention_days`), then the expired version is removed 7 days later (`backup_noncurrent_days`): a month to notice a mistake and restore from before it, and no backup older than about 38 days, which is the longest a conversation deleted from the demo lingers in a backup: S3 rounds each expiry up to the next midnight UTC and removes expired objects asynchronously, so 30 + 7 days can run a day over. A shorter period is a one-line change |
+| Encryption | SSE-S3 (AES-256) on every object, and TLS only: the bucket policy refuses plain HTTP. A customer-managed KMS key would add a dollar a month and a key policy to keep, for little more here |
+| Access | Every kind of public access blocked; no object ACLs. The instance role may put, get and list under `demo/` only, and may not delete: the lifecycle rule is the only thing that deletes a backup. Versioning keeps a backup the instance writes again for 7 days, so an instance gone wrong cannot wipe the backups by overwriting them |
+| Cost | A few cents a month: four backups a day of a few MB, kept about 38 days at most |
+
+A backup holds visitors' and volunteers' conversations and every secret the bundle generated, so treat it as you treat the instance: nothing prints what is in one, the archive is written mode 600 and deleted from the instance once uploaded.
+Downloading one to your own machine puts that data there; prefer restoring on an instance.
+
+### Set it up on the running instance
+
+The bucket and the role's permission come with a plain `terraform apply`, which does not replace the instance: the user data is the same as before, unless you turn on `backups_from_first_boot` (below).
+`terraform plan` shows eight new resources (the bucket, its six settings and the role policy) and nothing to change or replace.
+
+1. `terraform apply` ([The demo](#2-the-demo)).
+2. Deploy a release tag that has this change ([Cut a release](#cut-a-release-that-deploys)); the instance then has `deploy/gitops/enable-backups.sh` in its clone.
+3. In a shell on the instance ([Shell access](#shell-access)), `sudo -i`, then run what `terraform output -raw backup_setup` prints.
+   It installs the S3 command, writes the bucket's name into `/etc/inbox-core/backup-s3.conf`, installs the newer deploy agent with the backup service and timer, and runs the first backup.
+4. `sudo inbox-core-deploy status` ends with `backup_outcome=backed-up` and the backup's name.
+
+`enable-backups.sh` may run again at any time; it replaces only what it wrote.
+An instance made with `backups_from_first_boot = true` does all of this at its first boot, and backs up from then on.
+Changing that variable replaces the instance, so turn it on together with the next replacement ([below](#replace-the-instance-keeping-its-data)); its `initial_tag` must have `deploy/gitops/enable-backups.sh`.
+
+### Check, back up now, list
+
+```sh
+sudo inbox-core-deploy status           # backup_time, backup_outcome, backup_backup (the name)
+sudo inbox-core-deploy backup           # one now, as the timer would (about a minute)
+sudo inbox-core-deploy backups          # the backups kept, newest first
+systemctl list-timers inbox-core-backup.timer
+sudo journalctl -u inbox-core-backup --since today
+```
+
+A backup's name is when it was taken (UTC) and which host took it, such as `20261211T060000Z-1a2b3c4d5e6f.tar`, so a new instance's backups are told from its predecessor's.
+From your own machine, `aws s3 ls s3://$(terraform output -raw backup_bucket)/demo/` lists the same.
+
+A backup that fails leaves nothing half-written, records `backup-failed` with the reason (`status`, `history.log`, the journal), leaves the `inbox-core-backup` unit failed (`systemctl --failed`), and alerts the Discord webhook ([step 8](#8-alerts-to-discord-optional-any-time)) once while it keeps failing, and once more when a backup works again.
+Each step (the dump, the upload) has 30 minutes (`BACKUP_TIMEOUT` in `/etc/inbox-core/deploy.conf`); a backup waits up to an hour for a deploy in progress (`BACKUP_LOCK_WAIT`) rather than dump a stack being restarted, and the upload retries with backoff.
+A run missed while the instance was stopped happens when it starts again.
+
+### Replace the instance, keeping its data
+
+Any change that replaces the instance ([Settings and secrets](#settings-and-secrets)) keeps the conversations this way:
+
+1. On the old instance: `sudo inbox-core-deploy pause`, then `sudo inbox-core-deploy backup`, and note the name `status` shows.
+   Messages that arrive after it are not in it; Messenger and Instagram keep their own copy.
+2. In `terraform.tfvars`, set `initial_tag` to the current tag and `backups_from_first_boot = true`, with whatever else the replacement is for; `terraform apply`.
+3. Wait for the first deploy on the new instance ([Watch the first boot](#3-watch-the-first-boot)): `sudo inbox-core-deploy status` says `deployed`.
+4. `sudo inbox-core-deploy backups` lists the old instance's backups (its host part differs from the new one's); restore the one from step 1:
+
+```sh
+sudo inbox-core-deploy restore 20261211T060000Z-1a2b3c4d5e6f.tar    # asks first; --yes skips the question
+```
+
+It downloads the backup, backs up what the instance holds now (an ordinary backup, in the bucket like the others), puts the downloaded backup's database, files, service data, secrets and sign-in in place of the new instance's, and brings the current tag up again with the smoke test as the gate (a few minutes).
+If that first backup fails, nothing is restored and nothing changes; if the database is not running, there is nothing to keep, and the restore says so and goes on.
+The status records `restored`, or `restore-failed` with the reason, and names the backup taken just before; a failure is alerted like a failed backup.
+Afterwards the dashboard takes the old instance's password (`people.env` is the old one again), and Messenger and Instagram go on through the same host names and the restored connections.
+A backup is restored only onto the same client (`demo_client`, or the shop), and only by a release whose Chatwoot is at least as new as the one that made it; anything else is refused before anything changes, and a newer release migrates an older backup when it comes up.
+
+The same command restores an earlier backup on the same instance, to undo a mistake.
+The way back from a restore is the backup it took just before, which the restore's output and `status` name:
+
+```sh
+sudo inbox-core-deploy restore 20261211T093000Z-1a2b3c4d5e6f.tar    # the backup taken just before the restore
+```
+
+A restore that fails, or does not pass the smoke test, keeps no local copy of what the demo held: `demo.sh restore`'s `/opt/inbox-core/deploy/demo/.local/before-restore.tar` is deleted whatever the outcome, and that backup is the way back.
 
 ## Staging on another machine
 
@@ -786,6 +878,8 @@ With the dashboard tunnel, also delete `/inbox-core/demo/cloudflare-tunnel-token
 Delete `/inbox-core/demo/gemini-api-key` and `/inbox-core/demo/alert-url` the same way if you made them, and the webhook in Discord.
 Turn the uptime check off by deleting the `UPTIME_URLS` repository variable.
 Revoke the model's key if it was made for the demo, and the Cloudflare API token once nothing else needs it.
+`terraform destroy` stops at the backup bucket while it holds backups, with `BucketNotEmpty`, after removing everything else: backups are never deleted with the rest.
+To delete them too, delete every object version in the bucket (the console's *Empty* does it), then run `terraform destroy` again; otherwise they expire by themselves within about 38 days and the empty bucket can be destroyed then.
 The state bucket stays (`prevent_destroy`); to remove it too, delete every object version in it, take `prevent_destroy` out of `deploy/aws/state-bucket/main.tf` and run `terraform destroy` there.
 
 ## Checks
@@ -797,6 +891,7 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   With `manage_cloudflare`, they assert that the token Terraform writes is the parameter the role may read and the instance fetches, under any prefix and name, and that the model's key is then the only parameter left to create by hand.
   They also assert that the instance fetches the key its `demo_model` needs, and that `plan` refuses a model whose key is not named.
   With `demo_client`, they assert that the host is told the client's repository, commit, directory and knowledge file, and the branch to follow only when one is named, and that `plan` refuses a branch for the commit, a non-https repository, a path outside the repository and a branch name git would not take.
+  For backups, they assert that the bucket blocks public access, encrypts, refuses plain HTTP, keeps versions and expires backups after 30 days; that the instance role may put, get and list under the prefix and never delete; that the user data does not change unless `backups_from_first_boot` is on, and then sets the backups up.
 - `checkov` over `deploy/aws`; each skipped check carries its reason next to the resource.
 - `shellcheck` on every script.
 - `deploy/tests/agent_test.sh`: the agent against a local git remote, in an Ubuntu container: a new tag is deployed, a failing one rolled back, nothing happens without a new tag, and the secrets step fails closed.
@@ -804,6 +899,10 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
   A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and tried again on the next runs, and given up on with an alert after three reverts (a newer commit starts the count again), a revert that fails records nothing against the commit, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, `CLIENT_BRANCH` in `deploy.conf` follows from the first run, and `set-client default` goes to its newest commit in one redeploy, or to the commit when the branch cannot be read or its newest commit fails the smoke test.
   An optional parameter is used when it exists and skipped when it does not.
+- `deploy/tests/backup_agent_test.sh`: the agent's `backup`, `backups` and `restore` against stand-ins: a backup's archive reaches the backup command under a dated name and nothing is left on the host; a failed or hung backup, or a failed upload, is reported and alerted once, and the recovery once; a backup waits for a deploy and never runs beside one; a restore needs `--yes` without a terminal, fetches the backup, backs the demo up as it is before changing anything (and refuses if that fails), is gated on the smoke test, and deletes `before-restore.tar` whatever the outcome.
+  Also the S3 command's calls with a stand-in AWS CLI, and `enable-backups.sh` and the bootstrap's `--backup-command` on a scratch root.
+- `deploy/tests/backup_e2e.sh`: the agent backs the real bundle up with the real AWS CLI to a local S3 (moto), the host is deleted, and a fresh host restores it: Chatwoot's conversations, messages, users, stored file and the bot secret its encryption keys protect, the service's data and audit records, and the dashboard sign-in all come back, past the smoke test.
+- `tests/demo/test_backup_archive.py`: the archive's format, its checks (a damaged or unknown archive is refused before anything changes), a consistent copy of a live SQLite database, and that nothing is extracted outside its directory.
 - `deploy/tests/uptime_test.sh`: the uptime check against local servers: which answers are up, and that it posts only when the state changes.
 - `deploy/tests/release_test.sh`: the release script against a local remote: the next version in version order, and refusals off `main`, on a dirty tree, ahead of the remote, or on an existing or older tag.
 - `deploy/tests/bootstrap_test.sh`: the bootstrap on a fresh Ubuntu 24.04 container, packages included.

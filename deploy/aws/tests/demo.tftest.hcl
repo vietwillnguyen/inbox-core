@@ -664,3 +664,130 @@ run "an_optional_parameter_may_not_also_be_required" {
 
   expect_failures = [var.optional_secret_parameters]
 }
+
+# --- backups (docs/aws.md#backups) ---------------------------------------------
+
+run "backups" {
+  command = apply
+
+  assert {
+    condition     = aws_s3_bucket.backups.bucket == "inbox-core-demo-backups-123456789012" && output.backup_bucket == aws_s3_bucket.backups.bucket
+    error_message = "one backup bucket, named for the demo and the account"
+  }
+  assert {
+    condition     = !aws_s3_bucket.backups.force_destroy
+    error_message = "terraform destroy never deletes backups with the bucket"
+  }
+  assert {
+    condition = (aws_s3_bucket_public_access_block.backups.block_public_acls && aws_s3_bucket_public_access_block.backups.block_public_policy
+    && aws_s3_bucket_public_access_block.backups.ignore_public_acls && aws_s3_bucket_public_access_block.backups.restrict_public_buckets)
+    error_message = "every kind of public access to the backups is blocked"
+  }
+  assert {
+    condition     = one(aws_s3_bucket_ownership_controls.backups.rule).object_ownership == "BucketOwnerEnforced"
+    error_message = "no object ACLs: the bucket's policy alone decides who reads a backup"
+  }
+  assert {
+    condition     = one(one(aws_s3_bucket_server_side_encryption_configuration.backups.rule).apply_server_side_encryption_by_default).sse_algorithm == "AES256"
+    error_message = "every backup is encrypted at rest"
+  }
+  assert {
+    condition     = one(aws_s3_bucket_versioning.backups.versioning_configuration).status == "Enabled"
+    error_message = "a backup the instance writes again keeps its earlier version"
+  }
+  assert {
+    condition = jsondecode(aws_s3_bucket_policy.backups.policy).Statement[0] == {
+      Sid       = "DenyInsecureTransport"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:*"
+      Resource  = [aws_s3_bucket.backups.arn, "${aws_s3_bucket.backups.arn}/*"]
+      Condition = { Bool = { "aws:SecureTransport" = "false" } }
+    }
+    error_message = "the bucket refuses plain HTTP"
+  }
+
+  # --- they expire, and nothing else deletes them ----------------------------------
+  assert {
+    condition = (
+      aws_s3_bucket_lifecycle_configuration.backups.rule[0].expiration[0].days == 30 &&
+      aws_s3_bucket_lifecycle_configuration.backups.rule[0].noncurrent_version_expiration[0].noncurrent_days == 7 &&
+      aws_s3_bucket_lifecycle_configuration.backups.rule[0].abort_incomplete_multipart_upload[0].days_after_initiation == 1 &&
+      aws_s3_bucket_lifecycle_configuration.backups.rule[1].expiration[0].expired_object_delete_marker
+    )
+    error_message = "a backup expires after 30 days and is gone 7 days later; failed uploads go after a day"
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.backups.policy).Statement == [
+      {
+        Sid      = "PutAndGetTheDemoBackups"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject", "s3:GetObject", "s3:AbortMultipartUpload"]
+        Resource = ["${aws_s3_bucket.backups.arn}/demo/*"]
+      },
+      {
+        Sid       = "ListTheDemoBackups"
+        Effect    = "Allow"
+        Action    = ["s3:ListBucket"]
+        Resource  = [aws_s3_bucket.backups.arn]
+        Condition = { StringLike = { "s3:prefix" = ["demo/*"] } }
+      },
+    ]
+    error_message = "the instance may put, get and list backups under its prefix, and nothing more"
+  }
+  assert {
+    condition     = !strcontains(lower(aws_iam_role_policy.backups.policy), "delete") && aws_iam_role_policy.backups.role == aws_iam_role.instance.id
+    error_message = "the instance role cannot delete a backup"
+  }
+
+  # --- a running instance is set up in place ---------------------------------------
+  assert {
+    condition = (
+      length([for f in yamldecode(aws_instance.demo.user_data).write_files : f.path if strcontains(f.path, "backup-s3")]) == 0
+      && !contains(flatten(yamldecode(aws_instance.demo.user_data).runcmd), "--backup-command")
+    )
+    error_message = "without backups_from_first_boot the user data is as before backups existed, so adding them replaces no instance"
+  }
+  assert {
+    condition = alltrue([for needle in [
+      "BACKUP_BUCKET=%s", "'inbox-core-demo-backups-123456789012' 'demo'", "/opt/inbox-core/deploy/gitops/enable-backups.sh --backup-command /usr/local/libexec/inbox-core/backup-s3",
+      "install -m 0755 /opt/inbox-core/deploy/aws/files/backup-s3.sh /usr/local/libexec/inbox-core/backup-s3", "inbox-core-deploy backup",
+    ] : strcontains(output.backup_setup, needle)])
+    error_message = "backup_setup installs the S3 command, names the bucket and prefix, and turns the timer on"
+  }
+}
+
+run "backups_from_first_boot" {
+  command = plan
+
+  variables {
+    backups_from_first_boot = true
+  }
+
+  assert {
+    condition = alltrue([for needle in [
+      "BACKUP_BUCKET=inbox-core-demo-backups-123456789012", "BACKUP_PREFIX=demo", "AWS_REGION=ap-southeast-2",
+    ] : strcontains(one([for f in yamldecode(aws_instance.demo.user_data).write_files : f.content if f.path == "/etc/inbox-core/backup-s3.conf"]), needle)])
+    error_message = "the host is told the bucket, the prefix and the region"
+  }
+  assert {
+    condition     = one([for f in yamldecode(aws_instance.demo.user_data).write_files : f.content if f.path == "/usr/local/libexec/inbox-core/backup-s3"]) == filebase64("files/backup-s3.sh")
+    error_message = "the host gets deploy/aws/files/backup-s3.sh as its backup command"
+  }
+  assert {
+    condition = anytrue([for i, arg in yamldecode(aws_instance.demo.user_data).runcmd[5] :
+      arg == "--backup-command" && try(yamldecode(aws_instance.demo.user_data).runcmd[5][i + 1], "") == "/usr/local/libexec/inbox-core/backup-s3"
+    ])
+    error_message = "the bootstrap sets up the scheduled backups"
+  }
+}
+
+run "backup_retention_is_checked" {
+  command = plan
+
+  variables {
+    backup_retention_days = 0
+  }
+
+  expect_failures = [var.backup_retention_days]
+}

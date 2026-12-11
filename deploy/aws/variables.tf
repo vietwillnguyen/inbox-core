@@ -344,6 +344,36 @@ variable "budget_email" {
   }
 }
 
+# --- backups (docs/aws.md#backups) ---------------------------------------------
+
+variable "backup_retention_days" {
+  description = "Days a backup is kept before it expires. With backup_noncurrent_days, the longest a conversation deleted from the demo stays in a backup."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.backup_retention_days >= 1 && var.backup_retention_days <= 365 && floor(var.backup_retention_days) == var.backup_retention_days
+    error_message = "backup_retention_days must be a whole number of days from 1 to 365."
+  }
+}
+
+variable "backup_noncurrent_days" {
+  description = "Days an expired or overwritten backup version is kept before it is removed for good: time to notice an instance overwriting its backups."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.backup_noncurrent_days >= 1 && var.backup_noncurrent_days <= 90 && floor(var.backup_noncurrent_days) == var.backup_noncurrent_days
+    error_message = "backup_noncurrent_days must be a whole number of days from 1 to 90."
+  }
+}
+
+variable "backups_from_first_boot" {
+  description = "Set up the scheduled backups in the user data, so a new instance backs up from its first boot. Changing it replaces the instance, so a running instance is set up in place instead (the backup_setup output); turn this on together with the next replacement. The initial_tag must have deploy/gitops/enable-backups.sh."
+  type        = bool
+  default     = false
+}
+
 # --- optional: the tunnel and DNS records through Cloudflare's API -------------
 
 variable "manage_cloudflare" {
