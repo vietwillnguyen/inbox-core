@@ -462,11 +462,12 @@ In a shell on the instance ([Shell access](#shell-access)):
 ```sh
 sudo inbox-core-deploy set-mode auto       # or draft, or off; default: the user data's DEMO_MODE, else the client's own [delivery] mode
 sudo inbox-core-deploy set-client <full commit id>  # the client's files at that commit, its knowledge file included
-sudo inbox-core-deploy set-client default  # back to the user data's commit
+sudo inbox-core-deploy set-client default  # back to the user data's commit (and branch, if it follows one)
 sudo inbox-core-deploy status              # set_mode and set_client say what is set
 ```
 
 A knowledge update is a new commit in the client's repository, reviewed and merged there, then `set-client` with that commit's id: the agent fetches exactly that commit, as for `demo_client` ([Another client](#another-client-instead-of-the-shop)).
+To take every merged commit without naming it, follow the branch instead ([below](#follow-the-clients-branch)).
 `off` is the kill switch: nothing is sent or drafted, and every message waits for a person.
 
 Each command takes the deploy lock, brings the current tag up again with the smoke test as the gate (about two minutes), and records the outcome:
@@ -478,9 +479,62 @@ Each command takes the deploy lock, brings the current tag up again with the smo
 
 Before the first deploy, the command only keeps the setting for it.
 `set-client` needs a client in the user data (`demo_client`); it cannot turn the shop into a client.
-The settings live on the instance only: replacing the instance (any `terraform apply` that says `must be replaced`) starts again from the user data, so put the mode and the commit you settled on into `terraform.tfvars` before the next replacement ([Before a replacement](#before-a-replacement)).
+The settings live on the instance only: replacing the instance (any `terraform apply` that says `must be replaced`) starts again from the user data, so put the mode and the commit you settled on (and the branch, if the instance follows one) into `terraform.tfvars` before the next replacement ([Before a replacement](#before-a-replacement)).
 
 The Messenger live test asks for `auto` for an hour ([messenger.md](messenger.md)): `set-mode auto`, then `set-mode draft` (or `default`) afterwards.
+
+### Follow the client's branch
+
+Following a branch, the instance takes each new commit on the client's branch (Vietnam Hearts' `main`) by itself, so a merged knowledge change reaches the demo without anyone naming its commit: the merge is the review.
+In a shell on the instance:
+
+```sh
+sudo inbox-core-deploy follow-client main     # turn it on: takes main's newest commit now, then on every run
+sudo inbox-core-deploy follow-client off      # turn it off: the client stays at the commit it runs now
+sudo inbox-core-deploy follow-client default  # back to the user data's branch (demo_client.branch), or none
+sudo inbox-core-deploy status                 # follow_client names the branch, or off; failed_client_commits the refused ones
+```
+
+It needs no new unit and nothing inbound: the timer that checks for new tags every five minutes also reads the branch's newest commit (`git ls-remote`, no download) on each run, after any new tag.
+When that commit is not the one running, the agent applies it exactly as `set-client` would: fetched by its id, brought up on the current tag with the smoke test as the gate, and recorded as `reconfigured`.
+What can go wrong never leaves the demo on a bad commit:
+
+- A commit that fails the smoke test is reverted: the commit before it is brought back up (`reverted`, with a Discord alert), and the commit is recorded in `/var/lib/inbox-core-deploy/client-failed` and never tried again; the next good commit on the branch is taken as usual.
+- A commit that lacks `client.toml` or the knowledge file changes nothing (`failed`, with an alert) and is recorded the same way.
+- A branch or commit that cannot be read (GitHub unreachable, a timeout) changes nothing and is only logged; the next run tries again, so the last good client keeps answering.
+- The secrets that cannot be fetched change nothing (`failed`); the next run tries again.
+
+The bad commit does run for the minute or two the smoke test takes, as any `set-client` does; a reply sent in that window comes from it.
+`pause` holds new commits as it holds new tags.
+`set-client <commit>` pins the client, so it turns following off (its log says how to turn it on again); `set-client default` goes back to the user data's commit and branch.
+A failed tag leaves the client alone for that run; the next run follows the branch again.
+
+The trade-off: a commit reaches the demo up to about five minutes after the merge, and the host asks GitHub for the branch's head every five minutes.
+A push from the client's repository (a GitHub Action calling AWS Systems Manager, or a webhook) would be immediate, but it needs AWS credentials in the client's repository or an inbound endpoint on the instance, which has none; polling keeps the instance outbound-only and the client's repository free of any access to it.
+
+For a new instance, `branch` in `demo_client` follows from the first boot: the first deploy runs the named commit, and the same run moves to the branch's newest one.
+
+```hcl
+demo_client = {
+  repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
+  commit     = "<the full 40-character commit id>"
+  directory  = "inbox"
+  knowledge  = "answers.md"
+  branch     = "main"
+}
+```
+
+Adding `branch` changes the user data, so it **replaces the instance** like any change to `demo_client`; without it the user data is unchanged.
+The `initial_tag` must have this option (`deploy/gitops/bootstrap.sh --help` lists `--client-branch`).
+
+The agent on an instance is the one its first boot installed, and later tags never refresh it ([below](#an-instance-made-before-set-mode)), so an instance made before this change has no `follow-client` (`grep -q follow-client /usr/local/sbin/inbox-core-deploy` fails).
+Once a tag that has it is deployed, install that tag's agent in place, which keeps the instance and reads the same state files and `deploy.conf`, then turn following on:
+
+```sh
+grep -q follow-client /opt/inbox-core/deploy/gitops/inbox-core-deploy  # the deployed tag has it
+sudo install -m 0755 /opt/inbox-core/deploy/gitops/inbox-core-deploy /usr/local/sbin/inbox-core-deploy
+sudo inbox-core-deploy follow-client main
+```
 
 ### An instance made before set-mode
 
@@ -536,7 +590,7 @@ What `set-mode`, `set-client` and a line added to `/etc/inbox-core/demo.settings
 Before any `terraform apply` whose `plan` says `must be replaced`, carry it into `terraform.tfvars` in the same apply:
 
 1. The delivery mode: `DEMO_MODE` in `demo_extra_settings` (`set_mode` in `sudo inbox-core-deploy status`).
-2. The client's commit: `commit` in `demo_client` (`set_client` in the status).
+2. The client's commit: `commit` in `demo_client` (`set_client` in the status), and the branch it follows: `branch` in `demo_client` (`follow_client` in the status).
 3. Host settings added by hand, such as `INSTAGRAM_CONFIGURATION_ID`: into `demo_extra_settings` (`sudo cat /etc/inbox-core/demo.settings` shows them, and holds no secret).
 4. `initial_tag`: the `current` tag in the status, so the new instance starts at a tag that passes the smoke test ([step 7](#7-the-first-release-tag)).
 5. Export the audit records ([Audit records](#audit-records)) and any conversation you need.
@@ -568,7 +622,7 @@ demo_client = {
 `git ls-remote https://github.com/vietwillnguyen/vietnam-hearts.git refs/heads/main` prints the newest commit on `main`; check that it holds the client you mean before naming it.
 Vietnam Hearts commits only its hand-written `answers.md`; its synced knowledge file (the website and the public Drive folder) is built outside the repository, so the demo answers from the hand-written entries alone.
 
-Before every deploy, the agent fetches exactly that commit by its id, never a branch, so a push to the client's repository changes nothing until you name a newer commit; git checks every object it receives against its id.
+Before every deploy, the agent fetches exactly that commit by its id, never a branch, so a push to the client's repository changes nothing until you name a newer commit, unless the instance follows the branch ([Follow the client's branch](#follow-the-clients-branch)); git checks every object it receives against its id.
 It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, and keeps the fetched commit, so a redeploy needs no network.
 If the commit cannot be fetched or lacks either file, the deploy stops before anything changes: the running release keeps running with its settings, the status says `failed` (the journal has the reason), and the tag is tried again on the next run.
 `sudo inbox-core-deploy status` names the client the host deploys.
@@ -680,7 +734,7 @@ To read them as a trace page, copy the file to your machine and run the viewer i
 | `/etc/inbox-core/demo.env` | Settings plus secrets, mode 600, rewritten before every deploy |
 | `/etc/inbox-core/deploy.conf` | The agent's configuration (`deploy/gitops/deploy.conf.example`) |
 | `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets |
-| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode` and `client-commit` when `set-mode` or `set-client` set them; `alerted`, the last alert sent; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
+| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `alerted`, the last alert sent; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
 | `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
 
 ## Staging on another machine
@@ -739,12 +793,13 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   The tests assert that the security group has no inbound rule, IMDSv2 is required, the root volume is encrypted, the role reads only the named parameters, the budget exists, the user data carries no secret, and the region and instance type follow their variables.
   With `manage_cloudflare`, they assert that the token Terraform writes is the parameter the role may read and the instance fetches, under any prefix and name, and that the model's key is then the only parameter left to create by hand.
   They also assert that the instance fetches the key its `demo_model` needs, and that `plan` refuses a model whose key is not named.
-  With `demo_client`, they assert that the host is told the client's repository, commit, directory and knowledge file, and that `plan` refuses a branch for the commit, a non-https repository and a path outside the repository.
+  With `demo_client`, they assert that the host is told the client's repository, commit, directory and knowledge file, and the branch to follow only when one is named, and that `plan` refuses a branch for the commit, a non-https repository, a path outside the repository and a branch name git would not take.
 - `checkov` over `deploy/aws`; each skipped check carries its reason next to the resource.
 - `shellcheck` on every script.
 - `deploy/tests/agent_test.sh`: the agent against a local git remote, in an Ubuntu container: a new tag is deployed, a failing one rolled back, nothing happens without a new tag, and the secrets step fails closed.
   A pinned client is taken from exactly its commit, also once its branch has moved on and with its remote gone, and a client that cannot be fetched, lacks a file or has a symlink for one stops the deploy with nothing changed.
   `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
+  A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and never retried, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, and `CLIENT_BRANCH` in `deploy.conf` follows from the first run.
   An optional parameter is used when it exists and skipped when it does not.
 - `deploy/tests/uptime_test.sh`: the uptime check against local servers: which answers are up, and that it posts only when the state changes.
 - `deploy/tests/release_test.sh`: the release script against a local remote: the next version in version order, and refusals off `main`, on a dirty tree, ahead of the remote, or on an existing or older tag.

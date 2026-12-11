@@ -15,7 +15,13 @@
 #   inbox-core-deploy set-client COMMIT
 #                                  run the client at another full commit id, with
 #                                  that commit's knowledge file (default:
-#                                  deploy.conf's commit), redeploying in place
+#                                  deploy.conf's commit and branch), redeploying
+#                                  in place; this stops following a branch
+#   inbox-core-deploy follow-client BRANCH
+#                                  from now on, run the newest commit on the
+#                                  client's BRANCH, checked on every run (off:
+#                                  stay at the current commit; default:
+#                                  deploy.conf's CLIENT_BRANCH)
 #
 # A deploy checks the tag out in the clone, writes the bundle's settings file
 # (the host's settings plus the secrets), runs demo.sh up and then demo.sh smoke
@@ -41,6 +47,16 @@
 # the setting is put back and the current tag brought up again as it was
 # (outcome reverted), and the tag is not marked failed. Before the first deploy
 # the setting is only kept, for it. "default" drops the setting.
+#
+# Following a branch (follow-client, or CLIENT_BRANCH in deploy.conf), every
+# run, after any new tag, reads the branch's newest commit with git ls-remote
+# and, when it is not the commit running, applies it exactly as set-client
+# would: fetched by its id, brought up with the same smoke test as the gate,
+# and reverted to the commit before it if that fails. A commit that fails the
+# gate, or lacks its files, is recorded in $STATE_DIR/client-failed and never
+# tried again by run; the client stays where it was until a newer commit lands.
+# A branch or commit that cannot be read changes nothing and is tried again on
+# the next run. pause holds new commits as it holds new tags.
 #
 # With DEMO_ALERT_URL among the settings or secrets (a Discord webhook URL,
 # https://discord.com/api/webhooks/<id>/<token>), every
@@ -74,6 +90,7 @@ CLIENT_REPOSITORY=${CLIENT_REPOSITORY:-}
 CLIENT_COMMIT=${CLIENT_COMMIT:-}
 CLIENT_DIRECTORY=${CLIENT_DIRECTORY:-}
 CLIENT_KNOWLEDGE=${CLIENT_KNOWLEDGE:-knowledge.md}
+CLIENT_BRANCH=${CLIENT_BRANCH:-}
 CLIENT_FETCH_TIMEOUT=${CLIENT_FETCH_TIMEOUT:-300}
 
 log() { printf '%s inbox-core-deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -87,6 +104,12 @@ plain_path() {
 }
 
 full_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+# A branch name git accepts that is also a path of plain names: never an option,
+# a pattern or a ref outside refs/heads. off and default are words, not branches.
+branch_name() {
+  [[ "$1" != -* && "$1" != off && "$1" != default ]] && plain_path "$1" \
+    && git check-ref-format "refs/heads/$1" 2>/dev/null
+}
 delivery_mode() { case "$1" in off|draft|auto) return 0 ;; *) return 1 ;; esac; }
 
 if [ -n "$CLIENT_REPOSITORY$CLIENT_COMMIT$CLIENT_DIRECTORY" ]; then
@@ -97,21 +120,32 @@ if [ -n "$CLIENT_REPOSITORY$CLIENT_COMMIT$CLIENT_DIRECTORY" ]; then
   plain_path "$CLIENT_DIRECTORY" || misconfigured "CLIENT_DIRECTORY must be a relative path of plain names"
   plain_path "$CLIENT_KNOWLEDGE" || misconfigured "CLIENT_KNOWLEDGE must be a relative path of plain names"
 fi
+if [ -n "$CLIENT_BRANCH" ]; then
+  [ -n "$CLIENT_REPOSITORY" ] || misconfigured "CLIENT_BRANCH needs a client: set CLIENT_REPOSITORY, CLIENT_COMMIT and CLIENT_DIRECTORY"
+  branch_name "$CLIENT_BRANCH" || misconfigured "CLIENT_BRANCH must be a plain branch name, such as main"
+fi
 
 mkdir -p "$STATE_DIR"
 CURRENT_FILE=$STATE_DIR/current
 FAILED_FILE=$STATE_DIR/failed
-# The settings set-mode and set-client keep, and the last alert sent.
+# The settings set-mode, set-client and follow-client keep, the client commits
+# a followed branch brought that failed, and the last alert sent.
 MODE_FILE=$STATE_DIR/mode
 COMMIT_FILE=$STATE_DIR/client-commit
+BRANCH_FILE=$STATE_DIR/client-branch
+CLIENT_FAILED_FILE=$STATE_DIR/client-failed
 ALERTED_FILE=$STATE_DIR/alerted
 CONF_CLIENT_COMMIT=$CLIENT_COMMIT
+CONF_CLIENT_BRANCH=$CLIENT_BRANCH
 MODE=""
+LAST_OUTCOME=""
 
 # What the host runs: deploy.conf's client, unless set-client pinned another
-# commit, and the host's mode unless set-mode chose one. A setting file edited into something unusable stops the agent.
+# commit (or following a branch moved it), the branch deploy.conf follows unless
+# follow-client chose another or off, and the host's mode unless set-mode chose
+# one. A setting file edited into something unusable stops the agent.
 load_settings() {
-  CLIENT_COMMIT=$CONF_CLIENT_COMMIT MODE=""
+  CLIENT_COMMIT=$CONF_CLIENT_COMMIT CLIENT_BRANCH=$CONF_CLIENT_BRANCH MODE=""
   if [ -s "$MODE_FILE" ]; then
     MODE=$(cat "$MODE_FILE")
     delivery_mode "$MODE" || { echo "inbox-core-deploy: ${MODE_FILE} must hold off, draft or auto" >&2; exit 2; }
@@ -119,6 +153,14 @@ load_settings() {
   if [ -s "$COMMIT_FILE" ]; then
     CLIENT_COMMIT=$(cat "$COMMIT_FILE")
     full_commit "$CLIENT_COMMIT" || { echo "inbox-core-deploy: ${COMMIT_FILE} must hold a full commit id" >&2; exit 2; }
+  fi
+  if [ -s "$BRANCH_FILE" ]; then
+    CLIENT_BRANCH=$(cat "$BRANCH_FILE")
+    if [ "$CLIENT_BRANCH" = off ]; then
+      CLIENT_BRANCH=""
+    else
+      branch_name "$CLIENT_BRANCH" || { echo "inbox-core-deploy: ${BRANCH_FILE} must hold off or a plain branch name" >&2; exit 2; }
+    fi
   fi
 }
 load_settings
@@ -129,10 +171,12 @@ touch "$FAILED_FILE"
 
 current_tag() { if [ -s "$CURRENT_FILE" ]; then cat "$CURRENT_FILE"; fi; }
 is_failed() { grep -qxF -- "$1" "$FAILED_FILE"; }
+is_failed_client() { grep -qxF -- "$1" "$CLIENT_FAILED_FILE" 2>/dev/null; }
 
 # One line of history and the status file: outcome, tag, previous tag, detail.
 record() {
   local outcome=$1 tag=$2 previous=$3 detail=$4 now
+  LAST_OUTCOME=$outcome
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   printf '%s outcome=%s tag=%s previous=%s detail=%s\n' \
     "$now" "$outcome" "${tag:--}" "${previous:--}" "$detail" >> "$STATE_DIR/history.log"
@@ -205,42 +249,47 @@ client_label() {
   if [ -n "$CLIENT_REPOSITORY" ]; then printf '%s@%s:%s' "$CLIENT_REPOSITORY" "$CLIENT_COMMIT" "$CLIENT_DIRECTORY"; fi
 }
 
-# client_file NAME DEST: the regular file NAME in the client's directory at the
-# pinned commit, written to DEST. Never a symlink, which could point anywhere
-# on the host once written out.
+# client_file COMMIT NAME DEST: the regular file NAME in the client's directory
+# at COMMIT, written to DEST. Never a symlink, which could point anywhere on the
+# host once written out.
 client_file() {
-  local path=${CLIENT_DIRECTORY}/$1 entry mode type object
-  entry=$(client_git ls-tree "$CLIENT_COMMIT" -- "$path") || return 1
+  local commit=$1 path=${CLIENT_DIRECTORY}/$2 entry mode type object
+  entry=$(client_git ls-tree "$commit" -- "$path") || return 1
   read -r mode type object _ <<< "$entry"
   if [ "${type:-}" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
-    log "the client at ${CLIENT_COMMIT} has no file ${path}"
+    log "the client at ${commit} has no file ${path}"
     return 1
   fi
-  client_git cat-file blob "$object" > "$2"
+  client_git cat-file blob "$object" > "$3"
 }
 
-# The client's client.toml and knowledge file from exactly CLIENT_COMMIT, into
-# $CLIENT_OUT. The commit is fetched by its id, so no branch is followed, and
-# git checks every object it receives against its id: the files are that
-# commit's or nothing. A commit already fetched needs no network. The directory
-# is swapped in whole, only once both files are there.
-prepare_client() {
-  local staging
+# client_fetch COMMIT: COMMIT into $CLIENT_GIT, fetched by its id, so git checks
+# every object it receives against it. A commit already fetched needs no network.
+client_fetch() {
+  local commit=$1
   if [ ! -d "$CLIENT_GIT" ]; then
     git init --quiet --bare "$CLIENT_GIT" || return 1
   fi
-  if ! client_git cat-file -e "${CLIENT_COMMIT}^{commit}" 2>/dev/null; then
-    log "fetching the client at ${CLIENT_COMMIT} from ${CLIENT_REPOSITORY}"
-    if ! GIT_TERMINAL_PROMPT=0 timeout "$CLIENT_FETCH_TIMEOUT" \
-      git -C "$CLIENT_GIT" fetch --quiet --depth 1 --no-tags "$CLIENT_REPOSITORY" "$CLIENT_COMMIT"; then
-      log "could not fetch ${CLIENT_COMMIT} from ${CLIENT_REPOSITORY}"
-      return 1
-    fi
-    client_git cat-file -e "${CLIENT_COMMIT}^{commit}" 2>/dev/null \
-      || { log "${CLIENT_REPOSITORY} did not send commit ${CLIENT_COMMIT}"; return 1; }
+  client_git cat-file -e "${commit}^{commit}" 2>/dev/null && return 0
+  log "fetching the client at ${commit} from ${CLIENT_REPOSITORY}"
+  if ! GIT_TERMINAL_PROMPT=0 timeout "$CLIENT_FETCH_TIMEOUT" \
+    git -C "$CLIENT_GIT" fetch --quiet --depth 1 --no-tags "$CLIENT_REPOSITORY" "$commit"; then
+    log "could not fetch ${commit} from ${CLIENT_REPOSITORY}"
+    return 1
   fi
+  client_git cat-file -e "${commit}^{commit}" 2>/dev/null \
+    || { log "${CLIENT_REPOSITORY} did not send commit ${commit}"; return 1; }
+}
+
+# The client's client.toml and knowledge file from exactly CLIENT_COMMIT, into
+# $CLIENT_OUT: that commit's files or nothing. The directory is swapped in
+# whole, only once both files are there.
+prepare_client() {
+  local staging
+  client_fetch "$CLIENT_COMMIT" || return 1
   staging=$(mktemp -d "${CLIENT_OUT}.XXXXXX") || return 1
-  if ! client_file client.toml "$staging/client.toml" || ! client_file "$CLIENT_KNOWLEDGE" "$staging/knowledge.md"; then
+  if ! client_file "$CLIENT_COMMIT" client.toml "$staging/client.toml" \
+    || ! client_file "$CLIENT_COMMIT" "$CLIENT_KNOWLEDGE" "$staging/knowledge.md"; then
     rm -rf "$staging"
     return 1
   fi
@@ -371,13 +420,13 @@ SAVED_SETTINGS=""
 save_settings() {
   local file
   SAVED_SETTINGS=$(mktemp -d "${STATE_DIR}/settings.XXXXXX")
-  for file in "$MODE_FILE" "$COMMIT_FILE"; do
+  for file in "$MODE_FILE" "$COMMIT_FILE" "$BRANCH_FILE"; do
     if [ -e "$file" ]; then cp -p "$file" "$SAVED_SETTINGS/"; fi
   done
 }
 restore_settings() {
   local file
-  for file in "$MODE_FILE" "$COMMIT_FILE"; do
+  for file in "$MODE_FILE" "$COMMIT_FILE" "$BRANCH_FILE"; do
     if [ -e "$SAVED_SETTINGS/$(basename "$file")" ]; then
       cp -p "$SAVED_SETTINGS/$(basename "$file")" "$file"
     else
@@ -426,6 +475,57 @@ reconfigure() {
   return 1
 }
 
+# The newest commit on the followed branch, read from the client's remote
+# without fetching anything; fails when it cannot be read.
+branch_head() {
+  local refs head
+  refs=$(GIT_TERMINAL_PROMPT=0 timeout "$CLIENT_FETCH_TIMEOUT" \
+    git ls-remote --heads "$CLIENT_REPOSITORY" "refs/heads/${CLIENT_BRANCH}" 2>/dev/null) || return 1
+  head=$(awk -v ref="refs/heads/${CLIENT_BRANCH}" '$2 == ref { print $1; exit }' <<< "$refs")
+  full_commit "$head" || return 1
+  printf '%s\n' "$head"
+}
+
+# When following a branch: its newest commit, applied in place as set-client
+# would, unless it is the commit running or failed before. Nothing changes
+# while nothing is deployed, or when the branch or the commit cannot be read
+# (the next run tries again). A commit that lacks its files, or is reverted
+# because it failed the smoke test, is recorded and never tried again.
+follow_branch() {
+  local branch=$CLIENT_BRANCH tag head
+  [ -n "$CLIENT_REPOSITORY" ] && [ -n "$branch" ] || return 0
+  tag=$(current_tag)
+  [ -n "$tag" ] || return 0
+  if ! head=$(branch_head); then
+    log "could not read ${branch} from ${CLIENT_REPOSITORY}; the client stays at ${CLIENT_COMMIT} and the next run tries again"
+    return 0
+  fi
+  if [ "$head" = "$CLIENT_COMMIT" ]; then
+    log "the client is at the newest commit on ${branch} (${head})"
+    return 0
+  fi
+  if is_failed_client "$head"; then
+    log "${head}, the newest commit on ${branch}, failed before; the client stays at ${CLIENT_COMMIT} until a newer commit lands"
+    return 0
+  fi
+  if ! client_fetch "$head"; then
+    log "the client stays at ${CLIENT_COMMIT}; the next run tries again"
+    return 0
+  fi
+  if ! client_file "$head" client.toml /dev/null || ! client_file "$head" "$CLIENT_KNOWLEDGE" /dev/null; then
+    echo "$head" >> "$CLIENT_FAILED_FILE"
+    record failed "$tag" "$tag" "client ${head} from ${branch} lacks its files; the client stays at ${CLIENT_COMMIT}"
+    return 1
+  fi
+  save_settings
+  set_setting "$COMMIT_FILE" "$head"
+  reconfigure "client ${head} from ${branch}" && return 0
+  case "$LAST_OUTCOME" in
+    reverted|revert-failed) echo "$head" >> "$CLIENT_FAILED_FILE" ;;
+  esac
+  return 1
+}
+
 usage() { echo "inbox-core-deploy: usage: inbox-core-deploy $*" >&2; exit 2; }
 
 main() {
@@ -436,16 +536,16 @@ main() {
       fetch_tags || die "could not fetch tags from ${REMOTE}"
       local tag
       tag=$(next_tag)
-      if [ -z "$tag" ]; then
-        if [ -z "$(current_tag)" ] && [ -n "$INITIAL_TAG" ] && is_failed "$INITIAL_TAG"; then
-          # next_tag never looks past a failed initial tag: a person chooses the next one.
-          log "the initial tag ${INITIAL_TAG} failed and nothing is deployed; run tries no other tag: deploy one by hand with inbox-core-deploy deploy TAG"
-        else
-          log "no new tag matching ${TAG_PATTERN} (current: $(current_tag || true))"
-        fi
-        return 0
+      if [ -n "$tag" ]; then
+        # A tag that failed leaves the client for the next run.
+        deploy "$tag" || return 1
+      elif [ -z "$(current_tag)" ] && [ -n "$INITIAL_TAG" ] && is_failed "$INITIAL_TAG"; then
+        # next_tag never looks past a failed initial tag: a person chooses the next one.
+        log "the initial tag ${INITIAL_TAG} failed and nothing is deployed; run tries no other tag: deploy one by hand with inbox-core-deploy deploy TAG"
+      else
+        log "no new tag matching ${TAG_PATTERN} (current: $(current_tag || true))"
       fi
-      deploy "$tag"
+      follow_branch
       ;;
     deploy)
       [ -n "${2:-}" ] || die "usage: inbox-core-deploy deploy TAG"
@@ -464,6 +564,8 @@ main() {
       echo "set_mode=${MODE:-default}"
       if [ -n "$CLIENT_REPOSITORY" ]; then
         echo "set_client=$(cat "$COMMIT_FILE" 2>/dev/null || echo default)"
+        echo "follow_client=${CLIENT_BRANCH:-off}"
+        [ ! -s "$CLIENT_FAILED_FILE" ] || echo "failed_client_commits=$(paste -sd ' ' "$CLIENT_FAILED_FILE")"
       fi
       [ -e "$STATE_DIR/paused" ] && echo "paused=yes"
       [ -s "$FAILED_FILE" ] && echo "failed_tags=$(paste -sd ' ' "$FAILED_FILE")"
@@ -492,15 +594,45 @@ main() {
       if [ "$commit" = default ]; then
         save_settings
         set_setting "$COMMIT_FILE" ""
-        reconfigure "client back to ${CONF_CLIENT_COMMIT}"
+        set_setting "$BRANCH_FILE" ""
+        reconfigure "client back to ${CONF_CLIENT_COMMIT}" || return 1
+        # deploy.conf may follow a branch.
+        load_settings
+        follow_branch
         return
       fi
       full_commit "$commit" || usage "set-client COMMIT: COMMIT must be a full commit id (40 lowercase hex digits)"
       save_settings
       set_setting "$COMMIT_FILE" "$commit"
+      if [ -n "$CLIENT_BRANCH" ]; then
+        # Pinned on purpose: the next run must not move it to the branch's head.
+        log "set-client pins the client: no longer following ${CLIENT_BRANCH} (follow-client ${CLIENT_BRANCH} follows it again)"
+        set_setting "$BRANCH_FILE" off
+      fi
       reconfigure "client ${commit}"
       ;;
-    *) sed -n '2,54p' "$0"; return 2 ;;
+    follow-client)
+      local branch=${2:-}
+      [ $# -eq 2 ] || usage "follow-client BRANCH | follow-client off | follow-client default"
+      [ -n "$CLIENT_REPOSITORY" ] \
+        || misconfigured "follow-client needs a client: no CLIENT_REPOSITORY (demo_client on AWS)"
+      case "$branch" in
+        off) set_setting "$BRANCH_FILE" off ;;
+        default) set_setting "$BRANCH_FILE" "" ;;
+        *)
+          branch_name "$branch" || usage "follow-client BRANCH: BRANCH must be a plain branch name, such as main"
+          set_setting "$BRANCH_FILE" "$branch" ;;
+      esac
+      load_settings
+      if [ -z "$CLIENT_BRANCH" ]; then
+        log "following no branch: the client stays at ${CLIENT_COMMIT}"
+        return 0
+      fi
+      log "following ${CLIENT_BRANCH} of ${CLIENT_REPOSITORY}"
+      if [ -z "$(current_tag)" ]; then log "nothing is deployed yet; the first run follows it"; return 0; fi
+      follow_branch
+      ;;
+    *) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'; return 2 ;;
   esac
 }
 
@@ -511,7 +643,7 @@ if [ "${1:-run}" != status ]; then
   if ! flock -n 9; then
     case "${1:-run}" in
       # A person asked for a change: say it was not made.
-      set-mode|set-client) log "another deploy is running; nothing was changed: try again when it is done"; exit 1 ;;
+      set-mode|set-client|follow-client) log "another deploy is running; nothing was changed: try again when it is done"; exit 1 ;;
       *) log "another deploy is running; skipping"; exit 0 ;;
     esac
   fi

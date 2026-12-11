@@ -51,7 +51,9 @@ if [ "$1" = up ]; then
 fi
 case "$1" in
   up) [ ! -f "$here/UP_FAILS" ] ;;
-  smoke) [ ! -f "$here/SMOKE_FAILS" ] && [ ! -f "$TEST_BREAK_ALL" ] && ! grep -qx "$(cat "$TEST_MODE_SEEN")" "$TEST_BAD_MODES" ;;
+  # A client whose files say BREAKS_SMOKE fails it too.
+  smoke) [ ! -f "$here/SMOKE_FAILS" ] && [ ! -f "$TEST_BREAK_ALL" ] && ! grep -qx "$(cat "$TEST_MODE_SEEN")" "$TEST_BAD_MODES" \
+    && ! grep -q BREAKS_SMOKE "$TEST_CLIENT_SEEN" ;;
 esac
 STUB
 chmod +x "$work/dev/deploy/demo/demo.sh"
@@ -536,6 +538,196 @@ run_agent set-client "$c1"
 expect_eq "$status" 2 "set-client on a host with no client"
 [[ "$out" == *"CLIENT_REPOSITORY"* ]] || fail "set-client without a client: $out"
 ok "before the first deploy a setting is kept for it; set-client needs a client in deploy.conf"
+
+# --- following the client's branch ---------------------------------------------
+# follow-client BRANCH (or CLIENT_BRANCH in deploy.conf): every run reads the
+# branch's newest commit and applies it as set-client would, with the smoke test
+# as the gate. A commit that fails it is reverted and never tried again.
+# client_version NAME [BREAKS_SMOKE]: a new commit on the client's main with both files.
+client_version() {
+  rm -f "$work/client-dev/inbox/client.toml"
+  echo "name = \"$1\"${2:+ # $2}" > "$work/client-dev/inbox/client.toml"
+  echo "## $1 answers" > "$work/client-dev/inbox/answers.md"
+  client_commit "$1"
+}
+seen_name() { head -n 1 "$TEST_CLIENT_SEEN"; }
+history_lines() { grep -c . "$STATE/history.log" || true; }
+# Tags of their own, so the hosts below never see the demo-v* tags others release.
+release follow-v0.1.0
+configure follow follow-v0.1.0
+set_conf TAG_PATTERN "'follow-v*'"
+set_conf CLIENT_REPOSITORY "$client_url"
+set_conf CLIENT_COMMIT "$c1"
+set_conf CLIENT_DIRECTORY inbox
+set_conf CLIENT_KNOWLEDGE answers.md
+run_agent run
+expect_eq "$(seen_name)" 'name = "v1"' "the first deploy's client"
+c6=$(client_version v6)
+run_agent run
+expect_eq "$calls" "" "a run that follows no branch"
+run_agent status
+[[ "$out" == *"follow_client=off"* ]] || fail "status before follow-client: $out"
+ok "without follow-client a new commit on the client's branch changes nothing"
+
+run_agent follow-client main
+expect_eq "$status" 0 "follow-client exit status"
+expect_eq "$calls" "follow-v0.1.0 up,follow-v0.1.0 smoke" "follow-client brings the newest commit up at once"
+expect_eq "$(seen_name)" 'name = "v6"' "the client after follow-client"
+expect_eq "$(field client)" "$client_url@$c6:inbox" "status client after follow-client"
+expect_eq "$(field outcome)" reconfigured "status after follow-client"
+expect_eq "$(cat "$STATE/client-branch")" main "the branch kept"
+run_agent status
+[[ "$out" == *"follow_client=main"* ]] || fail "status while following: $out"
+ok "follow-client takes the branch's newest commit in place, through the smoke test"
+
+run_agent run
+expect_eq "$status" 0 "an idle run while following"
+expect_eq "$calls" "" "an idle run while following calls demo.sh"
+c7=$(client_version v7)
+release follow-v0.2.0
+run_agent run
+expect_eq "$status" 0 "a run with a new tag and a new commit"
+expect_eq "$calls" "follow-v0.2.0 up,follow-v0.2.0 smoke,follow-v0.2.0 up,follow-v0.2.0 smoke" "the new tag, then the new commit"
+expect_eq "$(seen_name)" 'name = "v7"' "the client after the run"
+expect_eq "$(cat "$STATE/client-commit")" "$c7" "the commit kept"
+run_agent redeploy
+expect_eq "$(seen_name)" 'name = "v7"' "the client after a redeploy"
+ok "each run applies a new commit on the branch, after any new tag, and it holds"
+
+c8=$(client_version v8 BREAKS_SMOKE)
+run_agent run
+expect_eq "$status" 1 "a commit that fails the smoke test"
+expect_eq "$calls" "follow-v0.2.0 up,follow-v0.2.0 smoke,follow-v0.2.0 smoke,follow-v0.2.0 up,follow-v0.2.0 smoke" "the bad commit, then the last good one"
+expect_eq "$(field outcome)" reverted "status after a bad commit"
+expect_eq "$(seen_name)" 'name = "v7"' "the client brought back up"
+expect_eq "$(field client)" "$client_url@$c7:inbox" "status client after a bad commit"
+grep -qx "$c8" "$STATE/client-failed" || fail "the bad commit is not recorded"
+grep -qx follow-v0.2.0 "$STATE/failed" && fail "a bad client commit marked the tag failed"
+lines=$(history_lines)
+run_agent run
+expect_eq "$status" 0 "a run after a bad commit"
+expect_eq "$calls" "" "the bad commit is tried again"
+expect_eq "$(history_lines)" "$lines" "history lines for a commit already refused"
+[[ "$out" == *"failed before"* ]] || fail "the run does not say why it waits: $out"
+run_agent status
+[[ "$out" == *"failed_client_commits=$c8"* ]] || fail "status does not list the bad commit: $out"
+ok "a commit that fails the smoke test is reverted to the last good one and never tried again"
+
+rm "$work/client-dev/inbox/answers.md"
+c9=$(client_commit "v9 without its knowledge file")
+run_agent run
+expect_eq "$status" 1 "a commit that lacks its files"
+expect_eq "$calls" "" "a commit that lacks its files calls demo.sh"
+expect_eq "$(field outcome)" failed "status for a commit that lacks its files"
+[[ "$(field detail)" == *"lacks its files"* ]] || fail "detail: $(field detail)"
+expect_eq "$(cat "$STATE/client/client.toml")" 'name = "v7"' "the client files after a commit that lacks its files"
+grep -qx "$c9" "$STATE/client-failed" || fail "the commit without its files is not recorded"
+run_agent run
+expect_eq "$calls" "" "a commit that lacks its files is tried again"
+client_version v10 >/dev/null
+run_agent run
+expect_eq "$status" 0 "the next good commit"
+expect_eq "$(seen_name)" 'name = "v10"' "the client after the next good commit"
+ok "a commit without its files changes nothing; the next good commit is taken"
+
+mv "$work/client.git" "$work/client.git.away"
+cp "$work/etc/demo.env" "$work/demo.env.before"
+lines=$(history_lines)
+run_agent run
+expect_eq "$status" 0 "a run when the branch cannot be read"
+expect_eq "$calls" "" "a branch that cannot be read calls demo.sh"
+[[ "$out" == *"could not read main"* ]] || fail "the run does not say the branch could not be read: $out"
+expect_eq "$(history_lines)" "$lines" "history lines when the branch cannot be read"
+cmp -s "$work/etc/demo.env" "$work/demo.env.before" || fail "an unreadable branch changed demo.env"
+mv "$work/client.git.away" "$work/client.git"
+ok "a branch that cannot be read keeps the last good client, quietly, until the next run"
+
+run_agent pause
+client_version v11 >/dev/null
+run_agent run
+expect_eq "$calls" "" "a paused host follows the branch"
+run_agent resume
+run_agent run
+expect_eq "$(seen_name)" 'name = "v11"' "the client after resume"
+ok "pause holds new commits as it holds new tags"
+
+run_agent set-client "$c7"
+expect_eq "$status" 0 "set-client while following"
+expect_eq "$(seen_name)" 'name = "v7"' "the pinned client"
+expect_eq "$(cat "$STATE/client-branch")" off "set-client stops following"
+[[ "$out" == *"follow-client main"* ]] || fail "set-client does not say how to follow again: $out"
+c12=$(client_version v12)
+run_agent run
+expect_eq "$calls" "" "a pinned host follows the branch"
+run_agent follow-client main
+expect_eq "$(seen_name)" 'name = "v12"' "the client after following again"
+run_agent follow-client off
+expect_eq "$status" 0 "follow-client off"
+expect_eq "$calls" "" "follow-client off brings anything up"
+client_version v13 >/dev/null
+run_agent run
+expect_eq "$calls" "" "a run after follow-client off"
+expect_eq "$(field client)" "$client_url@$c12:inbox" "the client stays at the last commit followed"
+run_agent follow-client default
+expect_eq "$calls" "" "follow-client default without a branch in deploy.conf"
+[ -e "$STATE/client-branch" ] && fail "follow-client default kept the setting"
+ok "set-client and follow-client off pin the client where it is; follow-client takes the branch again"
+
+(
+  exec 9>"$STATE/lock"
+  flock -n 9
+  run_agent follow-client main
+  expect_eq "$status" 1 "follow-client while a deploy runs"
+  [[ "$out" == *"try again"* ]] || fail "follow-client while locked: $out"
+  [ -e "$STATE/client-branch" ] && fail "follow-client while locked kept the setting"
+  true
+)
+for bad in -main "a..b" "a b" "main.lock" "/main" "main/" "refs//x" ""; do
+  run_agent follow-client "$bad"
+  expect_eq "$status" 2 "follow-client '$bad'"
+done
+run_agent follow-client
+expect_eq "$status" 2 "follow-client without a branch"
+[ -e "$STATE/client-branch" ] && fail "a refused follow-client kept a setting"
+echo "bad name" > "$STATE/client-branch"
+run_agent run
+expect_eq "$status" 2 "a hand-edited client-branch"
+[[ "$out" == *"client-branch"* ]] || fail "the message does not name the file: $out"
+rm "$STATE/client-branch"
+ok "follow-client refuses what it cannot use, before changing anything"
+
+configure follow-conf follow-v0.2.0
+set_conf TAG_PATTERN "'follow-v*'"
+set_conf CLIENT_REPOSITORY "$client_url"
+set_conf CLIENT_COMMIT "$c1"
+set_conf CLIENT_DIRECTORY inbox
+set_conf CLIENT_KNOWLEDGE answers.md
+set_conf CLIENT_BRANCH main
+run_agent run
+expect_eq "$status" 0 "a first run that follows from deploy.conf"
+expect_eq "$calls" "follow-v0.2.0 up,follow-v0.2.0 smoke,follow-v0.2.0 up,follow-v0.2.0 smoke" "the first deploy, then the newest commit"
+expect_eq "$(seen_name)" 'name = "v13"' "the client a host that follows from deploy.conf runs"
+run_agent follow-client off
+client_version v14 >/dev/null
+run_agent run
+expect_eq "$calls" "" "follow-client off over deploy.conf's branch"
+run_agent set-client default
+expect_eq "$(seen_name)" 'name = "v14"' "set-client default follows deploy.conf's branch again"
+[ -e "$STATE/client-branch" ] && fail "set-client default kept the branch setting"
+set_conf CLIENT_BRANCH "x..y"
+run_agent status
+expect_eq "$status" 2 "a branch deploy.conf cannot use"
+set_conf CLIENT_BRANCH main
+set_conf CLIENT_REPOSITORY ""
+set_conf CLIENT_COMMIT ""
+set_conf CLIENT_DIRECTORY ""
+run_agent status
+expect_eq "$status" 2 "CLIENT_BRANCH without a client"
+configure follow-shop demo-v0.13.0
+run_agent follow-client main
+expect_eq "$status" 2 "follow-client on a host with no client"
+[[ "$out" == *"CLIENT_REPOSITORY"* ]] || fail "follow-client without a client: $out"
+ok "CLIENT_BRANCH in deploy.conf follows from the first run; set-client default goes back to it"
 
 # --- alerts to a Discord webhook -------------------------------------------------
 hook=https://discord.com/api/webhooks/123456/secret-token-abc

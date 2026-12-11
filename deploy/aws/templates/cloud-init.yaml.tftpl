@@ -53,4 +53,8 @@ runcmd:
     - "${client.directory}"
     - --client-knowledge
     - "${client.knowledge}"
+%{ if client.branch != null ~}
+    - --client-branch
+    - "${client.branch}"
+%{ endif ~}
 %{ endif ~}

@@ -130,12 +130,13 @@ variable "auto_reboot_time" {
 }
 
 variable "demo_client" {
-  description = "Another client to run instead of the bundled shop: a public https git repository, the full commit id to take it from (never a branch: a new commit is a deliberate change), the client's directory in it (holding client.toml), and its knowledge file relative to that directory. null: the bundled shop. This is the first boot's pin: move a running host to another commit with inbox-core-deploy set-client, which keeps the server; changing it here replaces the instance (docs/aws.md)."
+  description = "Another client to run instead of the bundled shop: a public https git repository, the full commit id to take it from (never a branch: a new commit is a deliberate change), the client's directory in it (holding client.toml), and its knowledge file relative to that directory. Optionally a branch to follow: the host then takes the branch's newest commit on every run of the deploy agent, through the smoke test, starting from the commit. null: the bundled shop. This is the first boot's setting: move a running host to another commit with inbox-core-deploy set-client, or follow a branch with inbox-core-deploy follow-client, which keeps the server; changing it here replaces the instance (docs/aws.md)."
   type = object({
     repository = string
     commit     = string
     directory  = string
     knowledge  = optional(string, "knowledge.md")
+    branch     = optional(string)
   })
   default = null
 
@@ -154,6 +155,16 @@ variable "demo_client" {
       can(regex("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$", path)) && !can(regex("(^|/)[.]{1,2}(/|$)", path))
     ])
     error_message = "demo_client.directory and demo_client.knowledge must be relative paths of plain names, without . or .. parts."
+  }
+
+  validation {
+    condition = var.demo_client == null || try(var.demo_client.branch == null, true) || try(
+      can(regex("^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$", var.demo_client.branch))
+      && !strcontains(var.demo_client.branch, "..")
+      && !can(regex("([.]|[.]lock)(/|$)", var.demo_client.branch))
+      && !contains(["off", "default"], var.demo_client.branch),
+    false)
+    error_message = "demo_client.branch must be a plain branch name, such as main."
   }
 }
 

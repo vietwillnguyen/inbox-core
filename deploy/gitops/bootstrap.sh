@@ -25,6 +25,8 @@
 #   --client-commit ID      the client's full commit id (never a branch)
 #   --client-directory DIR  the client's directory in that repository (client.toml)
 #   --client-knowledge FILE its knowledge file, relative to DIR [knowledge.md]
+#   --client-branch BRANCH  follow BRANCH: every run takes its newest commit, through
+#                           the smoke test, instead of staying at --client-commit
 #   --swap-size SIZE        swap file size, 0 for none [2G]
 #   --auto-reboot HH:MM     reboot after an update that needs one, at this time (UTC), or off [04:30]
 #   --interval SPAN         how often the timer checks for a tag, in systemd's syntax [5min]
@@ -47,6 +49,7 @@ client_repository=""
 client_commit=""
 client_directory=""
 client_knowledge=""
+client_branch=""
 swap_size=2G
 auto_reboot=04:30
 interval=5min
@@ -70,13 +73,14 @@ while [ $# -gt 0 ]; do
     --client-commit) client_commit=$2; shift 2 ;;
     --client-directory) client_directory=$2; shift 2 ;;
     --client-knowledge) client_knowledge=$2; shift 2 ;;
+    --client-branch) client_branch=$2; shift 2 ;;
     --swap-size) swap_size=$2; shift 2 ;;
     --auto-reboot) auto_reboot=$2; shift 2 ;;
     --interval) interval=$2; shift 2 ;;
     --no-packages) packages=no; shift ;;
     --no-start) start=no; shift ;;
     --root) root=$2; shift 2 ;;
-    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -88,7 +92,7 @@ if [ -n "$secrets_file" ] && [ ! -f "${root}${secrets_file}" ]; then
 fi
 case "$auto_reboot" in off|[0-2][0-9]:[0-5][0-9]) ;; *) die "--auto-reboot must be HH:MM or off" ;; esac
 case "$swap_size" in 0|[1-9]*[GM]) ;; *) die "--swap-size must look like 2G, 512M or 0" ;; esac
-if [ -n "$client_repository$client_commit$client_directory$client_knowledge" ]; then
+if [ -n "$client_repository$client_commit$client_directory$client_knowledge$client_branch" ]; then
   [ -n "$client_repository" ] && [ -n "$client_commit" ] && [ -n "$client_directory" ] \
     || die "--client-repository, --client-commit and --client-directory go together"
   [[ "$client_commit" =~ ^[0-9a-f]{40}$ ]] \
@@ -100,6 +104,15 @@ if [ -n "$client_repository$client_commit$client_directory$client_knowledge" ]; 
     [[ "$value" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] \
       || die "the --client-* paths must be relative paths of plain names"
   done
+  # A name git takes for a branch, from plain characters only (the agent checks
+  # it with git as well): no part that starts with a dot or a dash, or ends with
+  # a dot or .lock.
+  if [ -n "$client_branch" ]; then
+    part='[A-Za-z0-9_][A-Za-z0-9._-]*'
+    [[ "$client_branch" =~ ^${part}(/${part})*$ && "$client_branch" != *..* && "$client_branch" != off \
+      && "$client_branch" != default && ! "$client_branch" =~ (\.|\.lock)(/|$) ]] \
+      || die "--client-branch must be a plain branch name, such as main"
+  fi
 fi
 if [ -z "$root" ] || [ "$packages" = yes ]; then
   [ "$(id -u)" = 0 ] || die "run as root"
@@ -203,6 +216,7 @@ CLIENT_REPOSITORY='${client_repository}'
 CLIENT_COMMIT=${client_commit}
 CLIENT_DIRECTORY='${client_directory}'
 CLIENT_KNOWLEDGE='${client_knowledge:-knowledge.md}'
+CLIENT_BRANCH='${client_branch}'
 ENV_FILE=/etc/inbox-core/demo.env
 STATE_DIR=/var/lib/inbox-core-deploy
 CONF
