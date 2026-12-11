@@ -32,9 +32,11 @@ Where a label below does not match what you see, look for the nearest equivalent
   Meta will not publish the app without one.
   [privacy-policy-draft.md](privacy-policy-draft.md) is a draft grounded in what this setup stores; review it, fill in the blanks and publish it at any public HTTPS address that will stay up.
 - **A 1024 x 1024 app icon** (Vietnam Hearts' logo is fine).
-- **The Page's Meta Business Suite automated replies turned off** (instant reply, away message, frequently asked questions).
-  Meta reports what the Page sends as an "echo", and inbox-core treats an echo it did not send as a person replying, which silences the bot in that conversation (see [What inbox-core does on Messenger](#what-inbox-core-does-on-messenger)).
+- **Every other automation on the Page turned off**: Meta Business Suite's automated replies (instant reply, away message, frequently asked questions) and any other tool connected to the Page, such as ManyChat.
+  Meta delivers each message to every app connected to the Page, so with another tool still on, visitors get two replies to every message.
+  Meta also reports what the Page sends as an "echo", and inbox-core treats an echo it did not send as a person replying, which silences the bot in that conversation (see [What inbox-core does on Messenger](#what-inbox-core-does-on-messenger)).
   An automated reply would therefore silence the bot in every new conversation.
+  Disconnect another tool from the Page in that tool itself, and check Business Suite's **Inbox > Automations**.
 
 ## 1. Create the Meta app
 
@@ -57,9 +59,29 @@ Where a label below does not match what you see, look for the nearest equivalent
    Save.
 7. Note three values for step 2, and keep the secret out of chats, email and files in a repository:
    - the **App ID** and the **App Secret** (App settings > Basic; "Show" reveals the secret);
-   - the **Graph API version** the app uses, such as `v24.0` (shown at the top of the Graph API Explorer, or under App settings > Advanced, "Upgrade API version").
+   - the **Graph API version** the app uses (shown at the top of the Graph API Explorer, or under App settings > Advanced, "Upgrade API version").
+     A new app starts at the newest version, such as `v27.0`; use that one.
 8. Make up a **verify token**: any long random string, for example from `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
    You give it to both Meta and Chatwoot.
+
+Keep your own copy of every Meta value in one private file outside every repository, `~/.config/inbox-core/meta.env`, readable only by you:
+
+```sh
+install -d -m 700 ~/.config/inbox-core
+touch ~/.config/inbox-core/meta.env && chmod 600 ~/.config/inbox-core/meta.env
+"${EDITOR:-vi}" ~/.config/inbox-core/meta.env
+```
+
+```sh
+FB_APP_ID=<the App ID>
+FB_APP_SECRET=<the App Secret>
+FB_VERIFY_TOKEN=<the verify token>
+FACEBOOK_API_VERSION=v27.0
+INSTAGRAM_CONFIGURATION_ID=<from instagram.md, step 1>
+```
+
+Those five are all Messenger and Instagram's Unified Login need: no `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` or `INSTAGRAM_VERIFY_TOKEN` ([instagram.md](instagram.md#2-give-chatwoot-the-settings)).
+The file is your copy, for putting the values where they go; on AWS the server reads them from Parameter Store, which is the source of truth, so a value changed there should be changed here too.
 
 ## 2. Give Chatwoot the app's settings
 
@@ -71,9 +93,11 @@ So the seed (`deploy/chatwoot/seed.rb`) writes them there, on every run, from fo
 | `FB_APP_ID` | the App ID (digits only) |
 | `FB_APP_SECRET` | the App Secret |
 | `FB_VERIFY_TOKEN` | the verify token you made up |
-| `FACEBOOK_API_VERSION` | the Graph API version, such as `v24.0` |
+| `FACEBOOK_API_VERSION` | the Graph API version, such as `v27.0` |
 
 The seed checks them and stops with a message if one is missing or malformed.
+`FACEBOOK_API_VERSION` is the version Chatwoot's dashboard loads Meta's JavaScript SDK with for **Continue with Facebook** (step 4); use the app's own version (step 1).
+An older stored value, such as `v24.0`, works while Meta still supports it; to change it, change the value (on AWS, the parameter, then `sudo inbox-core-deploy redeploy`), which replaces nothing.
 It also keeps Chatwoot's Human Agent setting off (see [The 24-hour rule](#the-24-hour-rule)), and attaches the bot to every Messenger inbox, which matters after step 4.
 With `FB_APP_ID` unset the seed leaves whatever Facebook settings Chatwoot already has.
 
@@ -81,16 +105,19 @@ Where the values come from depends on how the stack runs.
 They are secrets: they go where the other secrets already go, never into a file in the repository.
 
 **On the AWS deployment** ([aws.md](aws.md)), through Parameter Store.
-Create one SecureString parameter per value, typing each at a prompt:
+Create one SecureString parameter per value from `meta.env`, with `put_secret` ([aws.md, step 6](aws.md#6-the-models-key-in-parameter-store)), which keeps each value off the command line; `aws ssm put-parameter --value "$value"` would put it in the process's arguments:
 
 ```sh
-for name in fb-app-id fb-app-secret fb-verify-token facebook-api-version; do
-  read -rsp "${name}: " value && echo
-  aws ssm put-parameter --region ap-southeast-2 --name "/inbox-core/demo/${name}" \
-    --type SecureString --value "$value" --overwrite
-done
-unset value
+set -a; . ~/.config/inbox-core/meta.env; set +a
+printf '%s' "$FB_APP_ID"            | put_secret /inbox-core/demo/fb-app-id
+printf '%s' "$FB_APP_SECRET"        | put_secret /inbox-core/demo/fb-app-secret
+printf '%s' "$FB_VERIFY_TOKEN"      | put_secret /inbox-core/demo/fb-verify-token
+printf '%s' "$FACEBOOK_API_VERSION" | put_secret /inbox-core/demo/facebook-api-version
+unset FB_APP_ID FB_APP_SECRET FB_VERIFY_TOKEN FACEBOOK_API_VERSION INSTAGRAM_CONFIGURATION_ID
 ```
+
+`printf` is built into the shell, so the values reach `put_secret` through a pipe, never as arguments of a process.
+Without `meta.env`, run `put_secret /inbox-core/demo/fb-app-id` and so on, and type each value at its prompt.
 
 Then name them in `terraform.tfvars`, beside the ones already there, and run `terraform apply`:
 
@@ -105,9 +132,13 @@ secret_parameters = {
 }
 ```
 
-Changing `secret_parameters` replaces the instance, which loses its Chatwoot data ([aws.md](aws.md#settings-and-secrets)).
-So do this before step 4, not after, or the Page will have to be connected again.
+Changing `secret_parameters` replaces the instance, which loses its Chatwoot data and every setting made on the instance alone ([aws.md, Before a replacement](aws.md#before-a-replacement)).
+So, in the same `terraform.tfvars`, put the delivery mode (`DEMO_MODE` in `demo_extra_settings`) and the client's commit (`demo_client`) you use, set `initial_tag` to the current tag, and add `INSTAGRAM_CONFIGURATION_ID` if Instagram is next ([instagram.md](instagram.md#2-give-chatwoot-the-settings)).
+Do it before step 4, not after, or the Page will have to be connected again.
 Later changes to a value need only the parameter and `sudo inbox-core-deploy redeploy` on the instance.
+
+Then wait for the new instance's first deploy: `sudo inbox-core-deploy status` says `deployed` after 15 to 20 minutes, and until then the chat host answers Cloudflare's error 1033 ([aws.md, Watch the first boot](aws.md#3-watch-the-first-boot)).
+Step 3 needs Chatwoot up and holding `FB_VERIFY_TOKEN`, so do not start it before.
 
 **With `demo.sh` on a server of your own**, add the four lines to the settings file (`deploy/demo/.env`, which is gitignored, or the file `DEMO_ENV_FILE` names) and run `./deploy/demo/demo.sh up` (or `./deploy/demo/demo.sh seed` if it is already up).
 
@@ -125,11 +156,14 @@ In the app dashboard: **Use cases > "Engage with customers on Messenger from Met
    - **Verify token:** the verify token from step 1.
    Click **Verify and save**.
    Meta calls the URL at once; Chatwoot answers, and the dashboard accepts it.
+   It fails while the server does not yet hold `FB_VERIFY_TOKEN`: do this only after step 2's settings are in and, on AWS, the deploy says `deployed`.
 2. **Webhook fields:** subscribe to `messages`, `message_echoes`, `messaging_postbacks`, `message_deliveries` and `message_reads`.
    `message_echoes` is the one that lets staff replies from Meta Business Suite reach Chatwoot.
+   Leave the others unsubscribed.
+   If you subscribe to all of them, "Couldn't get sample test data for marketing_message_deliveries" (or `marketing_message_reads`) is harmless: those fields are for marketing messages, which this setup does not send.
 3. Leave **"Generate access tokens"** alone: Chatwoot gets the Page's token itself in step 4.
 
-**Check:** the "Test" button beside the `messages` field returns success.
+**Check:** the "Test" button beside the `messages` field returns success; that is the real check, whatever other fields report.
 If it fails, a firewall rule (Cloudflare, see [Before you start](#before-you-start)) is the usual cause.
 
 Chatwoot v4.20.3 answers Meta's check only when the token is exactly `FB_VERIFY_TOKEN`, so a wrong one fails here.
@@ -138,12 +172,22 @@ Meta's signature on every message, checked with the App Secret, is what protects
 
 ## 4. Connect the Page in Chatwoot
 
+Chatwoot's **Continue with Facebook** asks for five permissions and runs Meta's JavaScript SDK on the chat host, so prepare the app first:
+
+- **Permissions:** in **Use cases > "Engage with customers on Messenger from Meta" > Customize > Permissions**, add any of `pages_messaging`, `pages_manage_metadata`, `pages_show_list`, `pages_read_engagement` and `business_management` that is missing.
+  A new app may lack `pages_read_engagement`, and the dialog then stops with "Invalid Scopes: pages_read_engagement".
+  Leave each at Standard Access (step 5).
+- **Facebook Login settings** (**Facebook Login > Settings**): turn **Login with the JavaScript SDK** on, and put `https://<chat host>` in both **Allowed Domains for the JavaScript SDK** and **Valid OAuth Redirect URIs**, then save.
+  Without them, Facebook reports that the domain or the URL is not allowed.
+
+Then:
+
 1. Sign in to Chatwoot as an administrator.
 2. **Settings > Inboxes > Add Inbox > Messenger > Continue with Facebook.**
-   Facebook asks you to sign in and to grant the app access to your Pages: choose the **Vietnam Hearts** Page and allow every permission it asks for (`pages_messaging`, `pages_manage_metadata`, `pages_show_list`, `pages_read_engagement`, `business_management`).
-   If Facebook reports that the domain is not allowed, add the chat host under the app's **Facebook Login > Settings**, in "Allowed Domains for the JavaScript SDK" and "Valid OAuth Redirect URIs", and try again.
+   Facebook asks you to sign in and to grant the app access to your Pages: choose the **Vietnam Hearts** Page and allow every permission it asks for.
 3. Pick the Page, name the inbox (for example "Vietnam Hearts Messenger") and add yourself as the inbox's agent.
-4. Attach the bot: run the seed again (`./deploy/demo/demo.sh seed`, `./deploy/chatwoot/stack.sh seed`, or on AWS `sudo inbox-core-deploy redeploy`).
+4. **Attach the bot, or it never answers:** a new inbox has no bot until the seed runs again.
+   Run `./deploy/demo/demo.sh seed`, `./deploy/chatwoot/stack.sh seed`, or on AWS `sudo inbox-core-deploy redeploy` in a shell on the instance.
    It attaches the bot to every Messenger inbox and prints their ids as `CHATWOOT_MESSENGER_INBOX_IDS`.
    With `HANDOFF_ASSIGNEE_EMAIL` set, it also makes that person a member of every Messenger inbox, since Chatwoot's hand-off rule only assigns a member of the conversation's inbox.
    By hand instead: the inbox's settings > **Bot Configuration** > choose the bot.
@@ -156,6 +200,7 @@ Your account has a role, so this works in Development mode; it does not yet tell
 
 1. In the app dashboard, switch **App Mode** from Development to **Live** (the toggle at the top, or **Publish**).
    Meta checks that the privacy policy URL, the data deletion URL, the icon and the category are filled in.
+   While the app is in Development, only people with a role on it reach the bot.
 2. Do **not** request Advanced Access for any permission, and do not start App Review.
    Leave every permission at Standard Access.
 
@@ -202,6 +247,8 @@ Write down for each step what happened and when.
   Plan for 2 to 6 weeks in all.
 - **Nothing arrives, not even from your own account:** the setup is wrong, not the access level.
   Check step 3's webhook test, that the app is subscribed to the Page (Chatwoot does this when the inbox is created in step 4), and Chatwoot's logs.
+- **Messages arrive in Chatwoot but the bot never answers:** the bot is not attached to the inbox; run the redeploy or seed of step 4.
+- **The visitor gets two replies to each message:** another tool or a Business Suite automation still answers the Page ([Before you start](#before-you-start)).
 
 ## The 24-hour rule
 

@@ -216,44 +216,54 @@ Before you go public with a model, score it on the shop's golden set ([demo.md](
 The instance reads two SecureString parameters (names from the `secret_parameters` variable): the model's key and the tunnel token.
 With `manage_cloudflare = true` Terraform writes the tunnel token, so the model's key is the only one you create (the `parameters_to_create` output, shown by `terraform plan`, lists what is left to you).
 Create it before `terraform apply`; if it is missing when the instance boots, the first deploy waits and retries every five minutes.
-Type the value at a prompt so it stays out of your shell history:
+
+Keep every secret off the command line: `aws ssm put-parameter --value "$value"` puts the value in the process's arguments, which any process on your machine can read while it runs (`ps`, `/proc`).
+The AWS CLI (2.43.3, at least) refuses `--cli-input-json file:///dev/stdin`, so the way round it is a request file only you can read.
+Define this function once in the shell you put parameters from; it asks for the value without echoing it (or reads it from a pipe), writes the request to a mode-600 temporary file, sends it and deletes the file:
 
 ```sh
-read -rsp 'OpenRouter API key: ' value && echo
-aws ssm put-parameter --region ap-southeast-2 --name /inbox-core/demo/openrouter-api-key \
-  --type SecureString --value "$value" --overwrite
-unset value
+put_secret() {  # put_secret <parameter name>: type the value at the prompt, or pipe it in
+  local tmp status
+  tmp=$(umask 077 && mktemp) || return
+  python3 -c 'import getpass, json, sys
+value = getpass.getpass(sys.argv[1] + ": ") if sys.stdin.isatty() else sys.stdin.read().rstrip("\n")
+json.dump({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True, "Value": value}, sys.stdout)' "$1" > "$tmp" &&
+    aws ssm put-parameter --region ap-southeast-2 --cli-input-json "file://$tmp" --query Version --output text
+  status=$?
+  rm -f "$tmp"
+  return "$status"
+}
+```
+
+Then:
+
+```sh
+put_secret /inbox-core/demo/openrouter-api-key    # prints the parameter's new version number
 ```
 
 With `demo_model = "gemini"`, put the Gemini key at `/inbox-core/demo/gemini-api-key` the same way.
-
-With the dashboard tunnel (`manage_cloudflare = false`), put its token in the same way:
-
-```sh
-read -rsp 'Cloudflare tunnel token: ' value && echo
-aws ssm put-parameter --region ap-southeast-2 --name /inbox-core/demo/cloudflare-tunnel-token \
-  --type SecureString --value "$value" --overwrite
-unset value
-```
+With the dashboard tunnel (`manage_cloudflare = false`), put its token at `/inbox-core/demo/cloudflare-tunnel-token` the same way.
 
 Why the model's key is not in Terraform: a parameter whose value Terraform manages is read back into the state on every refresh, even with `ignore_changes`.
 Here Terraform only knows the parameter's name, to scope the instance role; the value goes from your prompt to Parameter Store, and from there to the instance.
 It is never in git, in the user data or in the state.
 The tunnel token is the one exception: Terraform reads it from Cloudflare, so it is in the state, and writes it to Parameter Store as a write-only value.
 
-Facebook Messenger's four settings go the same way, as parameters named in `secret_parameters`; [messenger.md](messenger.md#2-give-chatwoot-the-apps-settings) has the commands.
+Facebook Messenger's four settings go the same way, as parameters named in `secret_parameters`; [messenger.md](messenger.md#2-give-chatwoot-the-apps-settings) has the commands, and the private `meta.env` file that keeps your own copy of every Meta value.
 Instagram through Meta's Unified Login reuses them and adds only a configuration ID, which is not a secret ([Settings and secrets](#settings-and-secrets)); Instagram Login's three parameters, for a Meta app that still offers it, go the same way as Messenger's ([instagram.md](instagram.md#2-give-chatwoot-the-settings)).
 Add every channel's parameters in one `terraform apply`, since each change to `secret_parameters` replaces the instance.
 
 ### 7. The first release tag
 
-The instance starts at `initial_tag`, which must exist and contain `deploy/gitops/`.
-After this work is merged to `main`:
+The instance starts at `initial_tag`, which must exist, contain `deploy/gitops/` and pass the smoke test.
+Name the newest `demo-v*` tag (`git tag -l 'demo-v*' --sort=-v:refname | head -1`), or, with an instance already running, the `current` tag its `sudo inbox-core-deploy status` shows, never one in its `failed` list.
+Tags before `demo-v0.1.2` (`demo-v0.1.0` and `demo-v0.1.1`) fail the smoke test behind Cloudflare ([Watch the first boot](#3-watch-the-first-boot)), and `terraform.tfvars.example` still names `demo-v0.1.0`.
+A new instance whose `initial_tag` fails deploys nothing at all: the timer tries no other tag until you deploy one by hand ([What happens when one fails](#what-happens-when-one-fails)).
+If there is no `demo-v*` tag yet, cut one from `main` ([Cut a release that deploys](#cut-a-release-that-deploys)):
 
 ```sh
 git checkout main && git pull
-git tag -a demo-v0.1.0 -m "demo v0.1.0"
-git push origin demo-v0.1.0
+deploy/release.sh 0.1.0
 ```
 
 Pushing a `demo-v*` tag deploys it, and the agent runs that tag's code as root on the instance, so who may push such a tag is who may deploy.
@@ -273,13 +283,10 @@ The agent does not check tag signatures today; requiring signed tags and verifyi
 ### 8. Alerts to Discord (optional, any time)
 
 Alerts go to a Discord channel through a webhook: in Discord, the channel's settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.
-The URL is a secret (anyone with it can post to the channel), so it goes into Parameter Store at the optional parameter `/inbox-core/demo/alert-url` (the `optional_parameters` output):
+The URL is a secret (anyone with it can post to the channel), so it goes into Parameter Store at the optional parameter `/inbox-core/demo/alert-url` (the `optional_parameters` output), with `put_secret` from [step 6](#6-the-models-key-in-parameter-store):
 
 ```sh
-read -rsp 'Discord webhook URL: ' value && echo
-aws ssm put-parameter --region ap-southeast-2 --name /inbox-core/demo/alert-url \
-  --type SecureString --value "$value" --overwrite
-unset value
+put_secret /inbox-core/demo/alert-url
 ```
 
 On an instance made from a tag that has `set-mode` ([older instances](#an-instance-made-before-set-mode)), it needs no `terraform apply`: the instance already reads the parameter, and the agent reads it at every deploy, so run `sudo inbox-core-deploy redeploy` to start using it now.
@@ -342,6 +349,9 @@ sudo inbox-core-deploy status                                             # outc
 
 Session Manager needs a minute or two after boot before the instance shows up.
 `start-session` needs the Session Manager plugin on your machine ([Shell access](#shell-access)); without it, it drops straight back to your own shell.
+Until the first deploy is done (15 to 20 minutes on a new or replaced instance), the three addresses answer Cloudflare's **error 1033**: the tunnel has no connector yet, because `cloudflared` starts with the bundle.
+That is expected; it is not a DNS or tunnel fault unless it lasts after the status says `deployed`.
+Anything that needs the server to answer, such as Meta's webhook "Verify and save" ([messenger.md](messenger.md#3-point-metas-webhook-at-chatwoot)), waits until then.
 When the status says `deployed`, open `https://inbox-core.vnlabs.dev`.
 The smoke test goes out through Cloudflare and back through the tunnel, so it checks what a visitor gets.
 It sends its own User-Agent, because Cloudflare's *Browser Integrity Check* (on for every zone by default) refuses Python's default one, `Python-urllib`, with 403 and error 1010.
@@ -349,7 +359,23 @@ A failed check says why, such as `FAIL the visitor's page loads (HTTP 403 from c
 If it keeps failing with 403 from Cloudflare, that error code names what refused it: 1010 is the Browser Integrity Check refusing a User-Agent, and 1020 is a WAF rule.
 A 403 with no error code is most likely a challenge from *Bot Fight Mode* (*Security, Bots*); turn it off for the zone.
 
-Your dashboard sign-in is on the instance: `sudo cat /opt/inbox-core/deploy/demo/.local/people.env`; change the password after signing in at `https://inbox-core-chat.vnlabs.dev`.
+Your dashboard sign-in is on the instance, in `/opt/inbox-core/deploy/demo/.local/people.env`, and every new instance generates a new password.
+To copy it to a private file on your machine without it appearing on your screen, run `cat` through Run Command ([Shell access](#shell-access)) and write its output straight to the file:
+
+```sh
+id=$(aws ssm send-command --region ap-southeast-2 --instance-ids <instance id> \
+  --document-name AWS-RunShellScript \
+  --parameters 'commands=["cat /opt/inbox-core/deploy/demo/.local/people.env"]' \
+  --query Command.CommandId --output text)
+sleep 5
+(umask 077 && aws ssm get-command-invocation --region ap-southeast-2 \
+  --command-id "$id" --instance-id <instance id> \
+  --query StandardOutputContent --output text > ~/.config/inbox-core/people.env)
+```
+
+Run Command keeps a command's output in its history in the AWS console for a while, so after signing in at `https://inbox-core-chat.vnlabs.dev`, change the password (avatar, **Profile settings**) and keep the new one in your password manager, which makes that copy stale.
+A password changed there is in Chatwoot's database: it survives every redeploy, `set-mode`, `set-client` and new tag, but not a replacement of the instance, which starts with a new `people.env`.
+`sudo cat` in a shell on the instance shows the file too, on your screen.
 
 ### Everything you can open
 
@@ -452,7 +478,7 @@ Each command takes the deploy lock, brings the current tag up again with the smo
 
 Before the first deploy, the command only keeps the setting for it.
 `set-client` needs a client in the user data (`demo_client`); it cannot turn the shop into a client.
-The settings live on the instance only: replacing the instance (any `terraform apply` that says `must be replaced`) starts again from the user data, so put the commit you settled on into `demo_client` before the next replacement.
+The settings live on the instance only: replacing the instance (any `terraform apply` that says `must be replaced`) starts again from the user data, so put the mode and the commit you settled on into `terraform.tfvars` before the next replacement ([Before a replacement](#before-a-replacement)).
 
 The Messenger live test asks for `auto` for an hour ([messenger.md](messenger.md)): `set-mode auto`, then `set-mode draft` (or `default`) afterwards.
 
@@ -492,7 +518,7 @@ The conversations, the generated secrets and the dashboard password of the old i
   The Meta app ID, secret and verify token it uses are Messenger's `FB_*` parameters, so an instance that already has those needs no new parameter.
   The Chatwoot encryption keys Unified Login needs are generated on the instance with the other generated secrets, on the first `up` of a tag that has them, and kept across later tags; they are lost with the instance, as the rest of Chatwoot's data is.
 - Any other bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, `demo_client`, `optional_secret_parameters`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
-  **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first).
+  **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first, and see [Before a replacement](#before-a-replacement)).
   Everything on the old instance is lost: its conversations, its generated secrets and your dashboard password, which you read again from the new instance's `people.env`.
   That is accepted for this demo, which deletes its conversations every day anyway; `terraform plan` says `must be replaced` before it happens.
   With `DEMO_RESET_DAYS = "off"` the conversations are not deleted, so export what you need to keep before such an `apply`.
@@ -503,6 +529,26 @@ The conversations, the generated secrets and the dashboard password of the old i
   demo_extra_settings = { DEMO_RESET_DAYS = "off" }
   ```
 - A newer Ubuntu image does not replace the instance (`ami` is ignored); the instance updates itself. To move to a new image on purpose, `terraform apply -replace=aws_instance.demo`.
+
+### Before a replacement
+
+What `set-mode`, `set-client` and a line added to `/etc/inbox-core/demo.settings` changed lives on the instance only, and a replacement drops it without a word.
+Before any `terraform apply` whose `plan` says `must be replaced`, carry it into `terraform.tfvars` in the same apply:
+
+1. The delivery mode: `DEMO_MODE` in `demo_extra_settings` (`set_mode` in `sudo inbox-core-deploy status`).
+2. The client's commit: `commit` in `demo_client` (`set_client` in the status).
+3. Host settings added by hand, such as `INSTAGRAM_CONFIGURATION_ID`: into `demo_extra_settings` (`sudo cat /etc/inbox-core/demo.settings` shows them, and holds no secret).
+4. `initial_tag`: the `current` tag in the status, so the new instance starts at a tag that passes the smoke test ([step 7](#7-the-first-release-tag)).
+5. Export the audit records ([Audit records](#audit-records)) and any conversation you need.
+
+```hcl
+initial_tag         = "demo-v<the current tag's version>"
+demo_extra_settings = { DEMO_MODE = "draft", INSTAGRAM_CONFIGURATION_ID = "<the configuration ID>" }
+```
+
+After the apply, the new instance takes 15 to 20 minutes to boot and deploy, and answers Cloudflare's error 1033 until then ([Watch the first boot](#3-watch-the-first-boot)).
+Then copy its new dashboard password ([Watch the first boot](#3-watch-the-first-boot)).
+Chatwoot's data goes with the old instance, its Messenger and Instagram inboxes included: connect them again ([messenger.md, step 4](messenger.md#4-connect-the-page-in-chatwoot), [instagram.md, step 5](instagram.md#5-connect-the-account-in-chatwoot)), then run `sudo inbox-core-deploy redeploy`, which attaches the bot to them.
 
 ### Another client instead of the shop
 
