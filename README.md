@@ -156,7 +156,7 @@ sign_off = "- Los voluntarios de la biblioteca"
 
 A voice shapes only how a grounded reply reads.
 Its style is written below every answer rule, as style those rules always win over, so it cannot add a fact, a promise, a price or a place on the team, or stop a refusal; the classifier never sees it, so no tier or hand-off changes; and every check in code runs on the reply, sign-off included, as it does without one.
-The tone is at most 400 characters, and the sign-off is one line of at most 60 with no digit, address, link or acceptance in it.
+The tone is at most 400 characters, and the sign-off is one line of at most 60 with no digit, address, link, currency, payment detail or acceptance in it.
 Templates and holding messages are sent as written.
 Measure a voice before using it with `groundedness --voice` (see [Evaluating](#evaluating)).
 

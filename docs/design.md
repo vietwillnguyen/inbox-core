@@ -370,7 +370,7 @@ Warmth is the style's to set: with it set, the rule "write warmly and briefly" s
 
 The sign-off is not given to the model.
 `GroundedAnswer` returns the one for the reply's language beside the text (`HandlerResult.sign_off`), and the pipeline adds it after a blank line, before the reply checks and before any public links, so the checks read it and a held draft shows it.
-It is the client's fixed text, like a template, so it is one line of at most 60 characters with no digit, email address or link, and does not say anyone is accepted: each of those would send every reply to a person.
+It is the client's fixed text, like a template, so it is one line of at most 60 characters with no digit, email address, link, currency or payment detail, and does not say anyone is accepted: each of those would send every reply to a person.
 Templates and holding messages are the client's own words already, and are sent as written.
 
 A voice cannot loosen what is decided in code.

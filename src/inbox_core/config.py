@@ -1045,8 +1045,9 @@ class VoiceStyle:
     ``sign_off`` is one line, at most :data:`MAX_SIGN_OFF` characters, that
     the pipeline adds to the end of a grounded reply, after the model wrote it
     and before any public links. It is the client's fixed text, like a
-    template, so it may hold no digit, email address or link, and may not
-    say anyone is accepted: every reply would then be handed to a person.
+    template, so it may hold no digit, email address, link, currency or
+    payment detail, and may not say anyone is accepted: every reply would
+    then be handed to a person.
 
     Validated by :class:`VoicePolicy`, which knows where each style sits.
     """
