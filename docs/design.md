@@ -481,7 +481,7 @@ Errors name the setting, the key id and caller-supplied ids, never key material 
 `Pipeline.process(message)` takes one message through these steps and always returns exactly one `AuditRecord`:
 
 1. Dedupe: a handled message is a `duplicate` and nothing else happens.
-2. Record: the conversation and the inbound row are written before any side effect; a conversation a person owns is `left_for_person`.
+2. Record: the conversation and the inbound row are written before any side effect; a conversation a person owns is `left_for_person`, unless the assistant steps back in (see "Stepping back in after an unanswered hand-off").
 3. Guard: `dropped`, or straight to a person unclassified.
    A message that only asks whether the assistant is a bot gets the fixed identity answer here, with no classifier call (see "The identity question").
 4. Triage: the classifier with bounded retries (default 3 attempts, backoff 0.5 s then 2 s); still unavailable means `needs_admin` with the fallback category.
@@ -506,6 +506,7 @@ flowchart TD
     record --> owns{"Does the bot<br/>own it?"}
     owns -- "no, a person does" --> left(["left_for_person"])
     owns -- yes --> guard{"Guards"}
+    owns -- "no, but a hand-off nobody<br/>answered within reengage_after_hours" --> guard
     guard -- drop --> dropped(["dropped"])
     guard -- "hand_off, unclassified" --> handoff
     guard -- pass --> triage["Triage: classifier with retries,<br/>then derive_tier from the client's table"]
