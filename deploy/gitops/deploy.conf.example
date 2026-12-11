@@ -28,7 +28,8 @@ CLIENT_DIRECTORY=
 CLIENT_KNOWLEDGE=knowledge.md
 # A branch of the client to follow, such as main: every run reads its newest
 # commit and, when it is new, applies it as set-client would, with the smoke
-# test as the gate (a commit that fails it is reverted and never tried again).
+# test as the gate (a commit that fails it is reverted and tried again on the
+# next runs, and never again after its third revert).
 # Empty: stay at CLIENT_COMMIT. inbox-core-deploy follow-client changes it on a
 # running host without editing this file.
 CLIENT_BRANCH=
@@ -39,8 +40,9 @@ ENV_FILE=/etc/inbox-core/demo.env
 # Where the current tag, the failed tags, the status and the history are kept,
 # and the settings set-mode, set-client and follow-client keep (mode,
 # client-commit and client-branch), which win over this file's client and the
-# settings' mode, and the client commits a followed branch brought that failed
-# (client-failed).
+# settings' mode, the client commits a followed branch brought that failed
+# (client-failed), and the one being tried again with its count
+# (client-attempts).
 STATE_DIR=/var/lib/inbox-core-deploy
 # The smoke test is the gate; a fresh stack can need a moment behind a tunnel.
 SMOKE_ATTEMPTS=3

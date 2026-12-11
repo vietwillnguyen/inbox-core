@@ -462,7 +462,7 @@ In a shell on the instance ([Shell access](#shell-access)):
 ```sh
 sudo inbox-core-deploy set-mode auto       # or draft, or off; default: the user data's DEMO_MODE, else the client's own [delivery] mode
 sudo inbox-core-deploy set-client <full commit id>  # the client's files at that commit, its knowledge file included
-sudo inbox-core-deploy set-client default  # back to the user data's commit (and branch, if it follows one)
+sudo inbox-core-deploy set-client default  # back to the user data's commit, or straight to its branch's newest commit if it follows one
 sudo inbox-core-deploy status              # set_mode and set_client say what is set
 ```
 
@@ -499,14 +499,17 @@ It needs no new unit and nothing inbound: the timer that checks for new tags eve
 When that commit is not the one running, the agent applies it exactly as `set-client` would: fetched by its id, brought up on the current tag with the smoke test as the gate, and recorded as `reconfigured`.
 What can go wrong never leaves the demo on a bad commit:
 
-- A commit that fails the smoke test is reverted: the commit before it is brought back up (`reverted`, with a Discord alert), and the commit is recorded in `/var/lib/inbox-core-deploy/client-failed` and never tried again; the next good commit on the branch is taken as usual.
-- A commit that lacks `client.toml` or the knowledge file changes nothing (`failed`, with an alert) and is recorded the same way.
+- A commit that fails the smoke test is reverted: the commit before it is brought back up (`reverted`, with a Discord alert), and the next runs try the commit again, since the failure may have been the model API or the tunnel rather than the commit.
+  After its third revert the commit is recorded in `/var/lib/inbox-core-deploy/client-failed` and never tried again (`failed`, with an alert); `client-attempts` holds the count, and a newer commit on the branch starts it again.
+- A revert that fails too (`revert-failed`, with an alert) points at the host, not the commit, so nothing is recorded against it and the next run tries it again.
+- A commit that lacks `client.toml` or the knowledge file changes nothing (`failed`, with an alert) and is recorded in `client-failed` at once.
 - A branch or commit that cannot be read (GitHub unreachable, a timeout) changes nothing and is only logged; the next run tries again, so the last good client keeps answering.
 - The secrets that cannot be fetched change nothing (`failed`); the next run tries again.
 
 The bad commit does run for the minute or two the smoke test takes, as any `set-client` does; a reply sent in that window comes from it.
 `pause` holds new commits as it holds new tags.
-`set-client <commit>` pins the client, so it turns following off (its log says how to turn it on again); `set-client default` goes back to the user data's commit and branch.
+`set-client <commit>` pins the client, so it turns following off (its log says how to turn it on again).
+`set-client default` goes back to the user data's branch, straight to its newest commit in one smoke-tested redeploy; when that commit cannot be read or used, it goes back to the user data's commit, and the next run follows the branch.
 A failed tag leaves the client alone for that run; the next run follows the branch again.
 
 The trade-off: a commit reaches the demo up to about five minutes after the merge, and the host asks GitHub for the branch's head every five minutes.
@@ -734,7 +737,7 @@ To read them as a trace page, copy the file to your machine and run the viewer i
 | `/etc/inbox-core/demo.env` | Settings plus secrets, mode 600, rewritten before every deploy |
 | `/etc/inbox-core/deploy.conf` | The agent's configuration (`deploy/gitops/deploy.conf.example`) |
 | `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets |
-| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `alerted`, the last alert sent; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
+| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `client-attempts`, the commit being tried again and its count; `alerted`, the last alert sent; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
 | `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
 
 ## Staging on another machine
@@ -799,7 +802,7 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
 - `deploy/tests/agent_test.sh`: the agent against a local git remote, in an Ubuntu container: a new tag is deployed, a failing one rolled back, nothing happens without a new tag, and the secrets step fails closed.
   A pinned client is taken from exactly its commit, also once its branch has moved on and with its remote gone, and a client that cannot be fetched, lacks a file or has a symlink for one stops the deploy with nothing changed.
   `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
-  A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and never retried, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, and `CLIENT_BRANCH` in `deploy.conf` follows from the first run.
+  A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and tried again on the next runs, and given up on with an alert after three reverts (a newer commit starts the count again), a revert that fails records nothing against the commit, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, `CLIENT_BRANCH` in `deploy.conf` follows from the first run, and `set-client default` goes to its newest commit in one redeploy, or to the commit when the branch cannot be read.
   An optional parameter is used when it exists and skipped when it does not.
 - `deploy/tests/uptime_test.sh`: the uptime check against local servers: which answers are up, and that it posts only when the state changes.
 - `deploy/tests/release_test.sh`: the release script against a local remote: the next version in version order, and refusals off `main`, on a dirty tree, ahead of the remote, or on an existing or older tag.

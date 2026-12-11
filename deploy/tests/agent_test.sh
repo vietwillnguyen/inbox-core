@@ -542,7 +542,8 @@ ok "before the first deploy a setting is kept for it; set-client needs a client 
 # --- following the client's branch ---------------------------------------------
 # follow-client BRANCH (or CLIENT_BRANCH in deploy.conf): every run reads the
 # branch's newest commit and applies it as set-client would, with the smoke test
-# as the gate. A commit that fails it is reverted and never tried again.
+# as the gate. A commit that fails it is reverted and tried again on the next
+# runs, up to three times.
 # client_version NAME [BREAKS_SMOKE]: a new commit on the client's main with both files.
 client_version() {
   rm -f "$work/client-dev/inbox/client.toml"
@@ -594,15 +595,36 @@ run_agent redeploy
 expect_eq "$(seen_name)" 'name = "v7"' "the client after a redeploy"
 ok "each run applies a new commit on the branch, after any new tag, and it holds"
 
-c8=$(client_version v8 BREAKS_SMOKE)
+bad_then_good="follow-v0.2.0 up,follow-v0.2.0 smoke,follow-v0.2.0 smoke,follow-v0.2.0 up,follow-v0.2.0 smoke"
+echo https://discord.com/api/webhooks/1/follow-token > "$TEST_ALERT_URL"
+: > "$TEST_ALERTS"
+c8a=$(client_version v8a BREAKS_SMOKE)
 run_agent run
 expect_eq "$status" 1 "a commit that fails the smoke test"
-expect_eq "$calls" "follow-v0.2.0 up,follow-v0.2.0 smoke,follow-v0.2.0 smoke,follow-v0.2.0 up,follow-v0.2.0 smoke" "the bad commit, then the last good one"
+expect_eq "$calls" "$bad_then_good" "the bad commit, then the last good one"
 expect_eq "$(field outcome)" reverted "status after a bad commit"
-expect_eq "$(seen_name)" 'name = "v7"' "the client brought back up"
-expect_eq "$(field client)" "$client_url@$c7:inbox" "status client after a bad commit"
+expect_eq "$(cat "$STATE/client-attempts")" "$c8a 1" "the attempts kept for a bad commit"
+grep -qx "$c8a" "$STATE/client-failed" 2>/dev/null && fail "a commit reverted once is recorded as failed"
+c8=$(client_version v8 BREAKS_SMOKE)
+for attempt in 1 2 3; do
+  run_agent run
+  expect_eq "$status" 1 "attempt $attempt of a commit that fails the smoke test"
+  expect_eq "$calls" "$bad_then_good" "attempt $attempt: the bad commit, then the last good one"
+  expect_eq "$(seen_name)" 'name = "v7"' "the client brought back up after attempt $attempt"
+  expect_eq "$(field client)" "$client_url@$c7:inbox" "status client after attempt $attempt"
+  if [ "$attempt" -lt 3 ]; then
+    expect_eq "$(field outcome)" reverted "status after attempt $attempt"
+    expect_eq "$(cat "$STATE/client-attempts")" "$c8 $attempt" "a new commit counts its own attempts"
+    grep -qx "$c8" "$STATE/client-failed" 2>/dev/null && fail "attempt $attempt recorded the commit as failed"
+  fi
+done
+expect_eq "$(field outcome)" failed "status once a bad commit is given up on"
+[[ "$(field detail)" == *"failed the smoke test 3 times"* ]] || fail "detail: $(field detail)"
 grep -qx "$c8" "$STATE/client-failed" || fail "the bad commit is not recorded"
+[ -e "$STATE/client-attempts" ] && fail "the attempts outlive a commit given up on"
 grep -qx follow-v0.2.0 "$STATE/failed" && fail "a bad client commit marked the tag failed"
+[[ "$(tail -n 1 "$TEST_ALERTS")" == *"failed"*"$c8"*"not tried again"* ]] || fail "no alert that the commit is given up on: $(tail -n 1 "$TEST_ALERTS")"
+: > "$TEST_ALERT_URL"
 lines=$(history_lines)
 run_agent run
 expect_eq "$status" 0 "a run after a bad commit"
@@ -611,7 +633,7 @@ expect_eq "$(history_lines)" "$lines" "history lines for a commit already refuse
 [[ "$out" == *"failed before"* ]] || fail "the run does not say why it waits: $out"
 run_agent status
 [[ "$out" == *"failed_client_commits=$c8"* ]] || fail "status does not list the bad commit: $out"
-ok "a commit that fails the smoke test is reverted to the last good one and never tried again"
+ok "a commit that fails the smoke test is reverted, tried again, and given up on with an alert after three tries"
 
 rm "$work/client-dev/inbox/answers.md"
 c9=$(client_commit "v9 without its knowledge file")
@@ -629,6 +651,19 @@ run_agent run
 expect_eq "$status" 0 "the next good commit"
 expect_eq "$(seen_name)" 'name = "v10"' "the client after the next good commit"
 ok "a commit without its files changes nothing; the next good commit is taken"
+
+client_version v10b >/dev/null
+touch "$TEST_BREAK_ALL"
+run_agent run
+expect_eq "$status" 1 "a commit whose revert fails"
+expect_eq "$(field outcome)" revert-failed "status when the revert fails"
+[ -e "$STATE/client-attempts" ] && fail "a revert that fails counts an attempt"
+rm "$TEST_BREAK_ALL"
+run_agent run
+expect_eq "$status" 0 "the run after a revert that failed"
+expect_eq "$(seen_name)" 'name = "v10b"' "the commit is tried again once the smoke test passes"
+expect_eq "$(field outcome)" reconfigured "status once the commit passes"
+ok "a revert that fails records nothing against the commit; the next run tries it again"
 
 mv "$work/client.git" "$work/client.git.away"
 cp "$work/etc/demo.env" "$work/demo.env.before"
@@ -711,7 +746,18 @@ run_agent follow-client off
 client_version v14 >/dev/null
 run_agent run
 expect_eq "$calls" "" "follow-client off over deploy.conf's branch"
+mv "$work/client.git" "$work/client.git.away"
 run_agent set-client default
+mv "$work/client.git.away" "$work/client.git"
+expect_eq "$status" 0 "set-client default when the branch cannot be read"
+expect_eq "$calls" "follow-v0.2.0 up,follow-v0.2.0 smoke" "set-client default falls back to deploy.conf's commit"
+expect_eq "$(seen_name)" 'name = "v1"' "the client when the branch cannot be read"
+[ -e "$STATE/client-commit" ] && fail "set-client default kept a commit setting"
+run_agent follow-client off
+expect_eq "$calls" "" "follow-client off after set-client default"
+run_agent set-client default
+expect_eq "$status" 0 "set-client default over deploy.conf's branch"
+expect_eq "$calls" "follow-v0.2.0 up,follow-v0.2.0 smoke" "set-client default goes straight to the branch's newest commit"
 expect_eq "$(seen_name)" 'name = "v14"' "set-client default follows deploy.conf's branch again"
 [ -e "$STATE/client-branch" ] && fail "set-client default kept the branch setting"
 set_conf CLIENT_BRANCH "x..y"

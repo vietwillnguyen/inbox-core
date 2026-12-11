@@ -15,8 +15,10 @@
 #   inbox-core-deploy set-client COMMIT
 #                                  run the client at another full commit id, with
 #                                  that commit's knowledge file (default:
-#                                  deploy.conf's commit and branch), redeploying
-#                                  in place; this stops following a branch
+#                                  deploy.conf's branch's newest commit when it
+#                                  follows one and it can be used, else its
+#                                  commit), redeploying in place; this stops
+#                                  following a branch
 #   inbox-core-deploy follow-client BRANCH
 #                                  from now on, run the newest commit on the
 #                                  client's BRANCH, checked on every run (off:
@@ -52,11 +54,13 @@
 # run, after any new tag, reads the branch's newest commit with git ls-remote
 # and, when it is not the commit running, applies it exactly as set-client
 # would: fetched by its id, brought up with the same smoke test as the gate,
-# and reverted to the commit before it if that fails. A commit that fails the
-# gate, or lacks its files, is recorded in $STATE_DIR/client-failed and never
-# tried again by run; the client stays where it was until a newer commit lands.
-# A branch or commit that cannot be read changes nothing and is tried again on
-# the next run. pause holds new commits as it holds new tags.
+# and reverted to the commit before it if that fails. A commit reverted is
+# tried again on the next runs, its count kept in $STATE_DIR/client-attempts;
+# after its third revert, or at once when it lacks its files, it is recorded in
+# $STATE_DIR/client-failed (with an alert) and never tried again by run, and the
+# client stays where it was until a newer commit lands. A revert that fails
+# records nothing. A branch or commit that cannot be read changes nothing and is
+# tried again on the next run. pause holds new commits as it holds new tags.
 #
 # With DEMO_ALERT_URL among the settings or secrets (a Discord webhook URL,
 # https://discord.com/api/webhooks/<id>/<token>), every
@@ -134,6 +138,8 @@ MODE_FILE=$STATE_DIR/mode
 COMMIT_FILE=$STATE_DIR/client-commit
 BRANCH_FILE=$STATE_DIR/client-branch
 CLIENT_FAILED_FILE=$STATE_DIR/client-failed
+ATTEMPTS_FILE=$STATE_DIR/client-attempts
+CLIENT_TRIES=3
 ALERTED_FILE=$STATE_DIR/alerted
 CONF_CLIENT_COMMIT=$CLIENT_COMMIT
 CONF_CLIENT_BRANCH=$CLIENT_BRANCH
@@ -261,6 +267,9 @@ client_file() {
     return 1
   fi
   client_git cat-file blob "$object" > "$3"
+}
+client_has_files() {
+  client_file "$1" client.toml /dev/null && client_file "$1" "$CLIENT_KNOWLEDGE" /dev/null
 }
 
 # client_fetch COMMIT: COMMIT into $CLIENT_GIT, fetched by its id, so git checks
@@ -486,11 +495,37 @@ branch_head() {
   printf '%s\n' "$head"
 }
 
+# try_client COMMIT BRANCH: COMMIT from BRANCH applied in place as set-client
+# would, after save_settings. A COMMIT reverted is counted; at its third revert
+# in a row it is recorded as failed, with an alert, and never tried again. A
+# revert that fails, or a change that could not be fetched, counts nothing.
+try_client() {
+  local head=$1 branch=$2 seen="" count=0
+  set_setting "$COMMIT_FILE" "$head"
+  if reconfigure "client ${head} from ${branch}"; then
+    rm -f "$ATTEMPTS_FILE"
+    return 0
+  fi
+  [ "$LAST_OUTCOME" = reverted ] || return 1
+  if [ -s "$ATTEMPTS_FILE" ]; then read -r seen count < "$ATTEMPTS_FILE" || true; fi
+  { [ "$seen" = "$head" ] && [[ "$count" =~ ^[0-9]+$ ]]; } || count=0
+  count=$((count + 1))
+  if [ "$count" -lt "$CLIENT_TRIES" ]; then
+    set_setting "$ATTEMPTS_FILE" "$head $count"
+    log "${head} failed the smoke test (attempt ${count} of ${CLIENT_TRIES}); the next run tries it again"
+    return 1
+  fi
+  rm -f "$ATTEMPTS_FILE"
+  echo "$head" >> "$CLIENT_FAILED_FILE"
+  record failed "$(current_tag)" "$(current_tag)" "client ${head} from ${branch} failed the smoke test ${count} times and is not tried again; the client stays at ${CLIENT_COMMIT}"
+  return 1
+}
+
 # When following a branch: its newest commit, applied in place as set-client
 # would, unless it is the commit running or failed before. Nothing changes
 # while nothing is deployed, or when the branch or the commit cannot be read
-# (the next run tries again). A commit that lacks its files, or is reverted
-# because it failed the smoke test, is recorded and never tried again.
+# (the next run tries again). A commit that lacks its files is recorded and
+# never tried again; one that fails the smoke test, after try_client's tries.
 follow_branch() {
   local branch=$CLIENT_BRANCH tag head
   [ -n "$CLIENT_REPOSITORY" ] && [ -n "$branch" ] || return 0
@@ -512,18 +547,13 @@ follow_branch() {
     log "the client stays at ${CLIENT_COMMIT}; the next run tries again"
     return 0
   fi
-  if ! client_file "$head" client.toml /dev/null || ! client_file "$head" "$CLIENT_KNOWLEDGE" /dev/null; then
+  if ! client_has_files "$head"; then
     echo "$head" >> "$CLIENT_FAILED_FILE"
     record failed "$tag" "$tag" "client ${head} from ${branch} lacks its files; the client stays at ${CLIENT_COMMIT}"
     return 1
   fi
   save_settings
-  set_setting "$COMMIT_FILE" "$head"
-  reconfigure "client ${head} from ${branch}" && return 0
-  case "$LAST_OUTCOME" in
-    reverted|revert-failed) echo "$head" >> "$CLIENT_FAILED_FILE" ;;
-  esac
-  return 1
+  try_client "$head" "$branch"
 }
 
 usage() { echo "inbox-core-deploy: usage: inbox-core-deploy $*" >&2; exit 2; }
@@ -538,7 +568,7 @@ main() {
       tag=$(next_tag)
       if [ -n "$tag" ]; then
         # A tag that failed leaves the client for the next run.
-        deploy "$tag" || return 1
+        deploy "$tag"
       elif [ -z "$(current_tag)" ] && [ -n "$INITIAL_TAG" ] && is_failed "$INITIAL_TAG"; then
         # next_tag never looks past a failed initial tag: a person chooses the next one.
         log "the initial tag ${INITIAL_TAG} failed and nothing is deployed; run tries no other tag: deploy one by hand with inbox-core-deploy deploy TAG"
@@ -592,13 +622,21 @@ main() {
       [ -n "$CLIENT_REPOSITORY" ] \
         || misconfigured "set-client needs a client: no CLIENT_REPOSITORY (demo_client on AWS)"
       if [ "$commit" = default ]; then
+        local head
         save_settings
         set_setting "$COMMIT_FILE" ""
         set_setting "$BRANCH_FILE" ""
-        reconfigure "client back to ${CONF_CLIENT_COMMIT}" || return 1
-        # deploy.conf may follow a branch.
         load_settings
-        follow_branch
+        # deploy.conf may follow a branch: straight to its newest commit when it can be used.
+        if [ -n "$CLIENT_BRANCH" ] && [ -n "$(current_tag)" ] && head=$(branch_head) \
+          && ! is_failed_client "$head" && client_fetch "$head" && client_has_files "$head"; then
+          try_client "$head" "$CLIENT_BRANCH"
+          return
+        fi
+        if [ -n "$CLIENT_BRANCH" ] && [ -n "$(current_tag)" ]; then
+          log "the newest commit on ${CLIENT_BRANCH} cannot be used now; back to ${CONF_CLIENT_COMMIT}, and the next run follows ${CLIENT_BRANCH}"
+        fi
+        reconfigure "client back to ${CONF_CLIENT_COMMIT}"
         return
       fi
       full_commit "$commit" || usage "set-client COMMIT: COMMIT must be a full commit id (40 lowercase hex digits)"
