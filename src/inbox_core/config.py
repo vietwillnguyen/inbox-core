@@ -33,6 +33,7 @@ from inbox_core.payments import check_payment_details
 from inbox_core.prices import check_prices
 
 __all__ = [
+    "DEFAULT_DISCLOSURE_AFTER_HOURS",
     "DEFAULT_LINKS_LABEL",
     "DEFAULT_NOTIFY_EVENTS",
     "DEFAULT_REENGAGE_AFTER_HOURS",
@@ -40,6 +41,8 @@ __all__ = [
     "ESCALATION_TIERS",
     "KNOWLEDGE_ANSWERING",
     "KNOWLEDGE_SOURCE_TYPES",
+    "MAX_DISCLOSURE",
+    "MAX_DISCLOSURE_AFTER_HOURS",
     "MAX_INSTAGRAM_POSTS",
     "MAX_LINKS_LABEL",
     "MAX_PUBLISHED_MONEY_TOPICS",
@@ -100,6 +103,20 @@ DEFAULT_REENGAGE_AFTER_HOURS = 12.0
 
 MAX_REENGAGE_AFTER_HOURS = 720.0
 """The longest ``delivery.reengage_after_hours`` a client may set: 30 days."""
+
+DEFAULT_DISCLOSURE_AFTER_HOURS = 24.0
+"""How long the assistant may be quiet in a conversation before it says again that it is automated.
+
+A day, the length of Meta's standard reply window: a visitor coming back after
+it is effectively starting a new conversation, while one replying within it is
+still in the same sitting and is not told twice.
+"""
+
+MAX_DISCLOSURE_AFTER_HOURS = 720.0
+"""The longest ``delivery.disclosure_after_hours`` a client may set: 30 days."""
+
+MAX_DISCLOSURE = 200
+"""The longest ``delivery.disclosure`` text a client may write, in characters."""
 
 DEFAULT_LINKS_LABEL = "More:"
 """The words before a reply's public links when a client sets none."""
@@ -438,6 +455,17 @@ class DeliveryPolicy:
     the assistant's rules cannot answer the new message either, and
     ``identity`` is the answer to "are you a bot?"; both replace the built-in
     texts in :mod:`inbox_core.fixed_replies` for the languages they name.
+
+    ``disclosure`` is one line, by language, saying the replies are automated
+    (such as "You are talking to the Example Shop bot."), which the pipeline
+    puts before the first automatic reply in a conversation and again at the
+    start of each later stretch of them (:mod:`inbox_core.pipeline`, "Saying it
+    is automated"); :meth:`ClientConfig.disclosure_text` falls back to the
+    default language's, which must be set whenever any is. It is empty, and
+    off, by default. ``disclosure_after_hours`` is how long the assistant may go
+    without an automatic reply in a conversation before its next one starts a
+    new stretch; 24 by default, ``0`` leaves only the start of a conversation
+    and a person handing it back.
     """
 
     mode: DeliveryMode = DeliveryMode.OFF
@@ -453,22 +481,36 @@ class DeliveryPolicy:
     reengage_after_hours: float = DEFAULT_REENGAGE_AFTER_HOURS
     still_waiting: Mapping[str, str] = field(default_factory=dict)
     identity: Mapping[str, str] = field(default_factory=dict)
+    disclosure: Mapping[str, str] = field(default_factory=dict)
+    disclosure_after_hours: float = DEFAULT_DISCLOSURE_AFTER_HOURS
 
     def __post_init__(self) -> None:
-        for name in ("holding", "links_label", "still_waiting", "identity"):
+        for name in ("holding", "links_label", "still_waiting", "identity", "disclosure"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         problems = []
-        hours: object = self.reengage_after_hours
-        if (
-            isinstance(hours, bool)
-            or not isinstance(hours, int | float)
-            or not math.isfinite(hours)
-            or not 0 <= hours <= MAX_REENGAGE_AFTER_HOURS
+        for name, limit in (
+            ("reengage_after_hours", MAX_REENGAGE_AFTER_HOURS),
+            ("disclosure_after_hours", MAX_DISCLOSURE_AFTER_HOURS),
         ):
-            problems.append(
-                "delivery.reengage_after_hours must be a number of hours from 0 (off) "
-                f"to {MAX_REENGAGE_AFTER_HOURS:g}"
-            )
+            hours: object = getattr(self, name)
+            if (
+                isinstance(hours, bool)
+                or not isinstance(hours, int | float)
+                or not math.isfinite(hours)
+                or not 0 <= hours <= limit
+            ):
+                problems.append(
+                    f"delivery.{name} must be a number of hours from 0 (off) to {limit:g}"
+                )
+        for code, text in self.disclosure.items():
+            if not isinstance(text, str) or not text.strip():
+                problems.append(f"delivery.disclosure has an empty text for {code!r}")
+            elif "\n" in text or "\r" in text:
+                problems.append(f"delivery.disclosure for {code!r} must be one line")
+            elif len(text) > MAX_DISCLOSURE:
+                problems.append(
+                    f"delivery.disclosure for {code!r} must be at most {MAX_DISCLOSURE} characters"
+                )
         for name in ("still_waiting", "identity"):
             for code, text in getattr(self, name).items():
                 if not isinstance(text, str) or not text.strip():
@@ -1243,6 +1285,15 @@ class ClientConfig:
             problems.append(f"delivery.holding has text for unconfigured language {code!r}")
         for code in sorted(set(self.delivery.still_waiting) - set(languages)):
             problems.append(f"delivery.still_waiting has text for unconfigured language {code!r}")
+        disclosure = self.delivery.disclosure
+        for code in sorted(set(disclosure) - set(languages)):
+            problems.append(f"delivery.disclosure has text for unconfigured language {code!r}")
+        default = self.triage.default_language
+        if disclosure and default not in disclosure:
+            problems.append(
+                f"delivery.disclosure needs a text for {default!r}, the default language, "
+                "so that a reply in a language without its own text still says it"
+            )
         auto = self.triage.auto_answer_categories
         for name in sorted(self.delivery.approval_categories):
             if self.triage.category(name) is None:
@@ -1277,6 +1328,14 @@ class ClientConfig:
             return own
         built_in = IDENTITY_TEXTS.get(language, IDENTITY_TEXTS["en"])
         return built_in.format(organisation=self.organisation.name)
+
+    def disclosure_text(self, language: str) -> str | None:
+        """The line saying replies are automated, for ``language``; None when it is off.
+
+        The language's own text, else the default language's.
+        """
+        disclosure = self.delivery.disclosure
+        return disclosure.get(language) or disclosure.get(self.triage.default_language)
 
     def still_waiting_text(self, language: str) -> str | None:
         """The still-waiting note for ``language``.
@@ -1570,6 +1629,8 @@ class _Reader:
             "reengage_after_hours",
             "still_waiting",
             "identity",
+            "disclosure",
+            "disclosure_after_hours",
         )
         table = self.table(data, "delivery", allowed)
         if table is None:
@@ -1596,7 +1657,7 @@ class _Reader:
         if not isinstance(values.get("links_label", {}), Mapping):
             self.problems.append("delivery.links_label must be a table of language = label")
             return None
-        for name in ("still_waiting", "identity"):
+        for name in ("still_waiting", "identity", "disclosure"):
             if not isinstance(values.get(name, {}), Mapping):
                 self.problems.append(f"delivery.{name} must be a table of language = text")
                 return None

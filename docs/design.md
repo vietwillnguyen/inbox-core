@@ -603,6 +603,48 @@ The quiet period is measured with the store's own timestamps, both written by th
 A retry of the same message reads the same two rows and reaches the same decision, and an earlier still-waiting note for it is reported rather than sent again.
 The trade-off: Chatwoot's own `waiting_since` was considered as the signal instead, but Chatwoot clears it on the bot's replies too (the holding message included), so it cannot tell a hand-off nobody answered from one a person answered.
 
+### Saying the assistant is automated
+
+Meta's Messenger and Instagram messaging policies ask an automated chat to say it is automated where the law requires it (California and Germany are named), at the start of a conversation, after a significant lapse of time, and when a chat moves from a person back to automation, and recommend it everywhere ("I'm the [Page Name] bot", "You are talking to a bot").
+A client that sets `[delivery.disclosure]`, a table of language = text, has that line put before the assistant's automatic replies at each of those moments:
+
+```toml
+[delivery]
+disclosure_after_hours = 24   # the default; 0 leaves only the start and a hand-back
+
+[delivery.disclosure]
+en = "You are talking to the Example Tool Library bot."
+vi = "Bạn đang trò chuyện với bot của Example Tool Library."
+```
+
+It is off by default, so nothing changes for a client that does not set it.
+Each text is one line of at most 200 characters, a language must be one of the client's, and the default language must have one, because a reply in a language without its own text takes the default language's: a language left out never silently goes without.
+
+The line goes before the reply's text, after a blank line, on the first automatic reply of a stretch.
+An automatic reply is one the assistant sends on its own: an answer, the holding message or the still-waiting note.
+The answer to "are you a bot?" says it already, so it is sent as written, and it counts as the reply that said it.
+A stretch starts:
+
+- with the conversation's first automatic reply, which may be the holding message when the first message is handed off;
+- with the first automatic reply after a person had the conversation: after a hand-off (stepping back into one nobody answered, or a person handing the conversation back with `Pipeline.resume`, which the Chatwoot service does when a conversation is resolved or marked pending), after a person's reply, and after a person sent a held draft;
+- with the first automatic reply after `delivery.disclosure_after_hours` (24 by default) without one.
+
+Within a stretch it is not repeated, so a holding message after a disclosed answer goes as written, and within one message it goes on the first delivery sent and no later one: when an answer's send fails, it may still have reached the visitor, so the holding message that follows does not say it again.
+A held draft never has it, in any mode: a person who sends a draft sends it as their own, and an approved draft is sent exactly as approved.
+`Delivery.deliver` puts the line on only once it has decided to send, after the mode, language and caps, so a reply held for any reason is held without it.
+
+Whether a stretch starts is read from the conversation's rows in the store, not remembered, so a retry of the same message decides the same way; a message whose earlier attempt left a `sent`, `pending` or `failed` reply may already have said it, and does not say it again.
+A hand-off is read from the order of the rows (a message handed off, or left for a person, at or after the last automatic reply).
+A person's reply and handing back leave no row, only the conversation's status time, and a draft a person sent leaves its review time: these are compared with the last automatic reply's time, both from the store's own clock, strictly, so a tie never counts.
+The stored reply is the reply's own text; the audit record is tagged `disclosed` when the line went out.
+Turning the setting on affects a conversation from its next stretch: one already under way gets the line after the next gap or hand-back.
+
+The line is part of the text the channel sends, so it counts toward Instagram's 1,000 bytes and Messenger's 2,000 characters, and a reply it takes over the limit goes out in parts like any long reply (see "The Chatwoot connection"); it applies alike on Messenger, Instagram and the website chat.
+
+Why 24 hours: it is the length of Meta's standard reply window, after which the business may not reply until the person writes again, so a visitor coming back after it is in effect starting a new conversation, while one replying within it is still in the same sitting.
+A shorter gap repeats the line within one sitting's follow-ups, which reads as noise and takes Instagram bytes from the answer; a longer one leaves a visitor who comes back days later without a reminder of what they are talking to.
+The trade-off of reading stretches from the rows instead of storing a "said it" flag: nothing new is written to the store, and the schema is unchanged, but turning the setting on mid-conversation waits for the next stretch, and a held draft a person sends is counted as the person's message, so a draft-mode client's visitors see the line on its fixed texts and on the first automatic reply after a person's draft, not on the drafts themselves.
+
 ### Hand-off side effects
 
 A shared inbox such as Chatwoot can do four things when a person must act: add an internal note only staff see, label the conversation, assign it, and open it in a person's queue.

@@ -56,6 +56,24 @@ the same decision from the same rows. The audit record is tagged
 ``reengaged`` and staff see a note saying it stepped back in. ``0`` hours
 turns it off, and a person's reply (``paused_manual``) always keeps it off.
 
+**Saying it is automated.** A client that sets ``delivery.disclosure`` has its
+line (such as "You are talking to the Example Shop bot.") put before the
+assistant's first automatic reply in a conversation, and again at the start
+of each later stretch of automatic replies: the first after a hand-off or a
+person's reply (stepping back in, or a person handing the conversation back
+with :meth:`Pipeline.resume`), after a person sent a held draft, and after
+``delivery.disclosure_after_hours`` (24 by default) without an automatic
+reply. An automatic reply is one delivery sent on its own: an answer, the
+holding message, the still-waiting note or the identity answer, which says it
+already and so goes without the line. A held draft never has it, whoever
+sends it: a person who sends a draft sends it as their own. Whether a stretch
+starts is read from the store's rows, not remembered, so a retry of the same
+message decides the same way, and a message whose earlier attempt may have
+reached the visitor (``sent``, ``pending`` or ``failed`` rows) is not given it
+again. Within one message it goes on the first delivery sent and no later one,
+so a holding message after a failed answer does not repeat it. The stored
+reply is the reply's own text; the audit record is tagged ``disclosed``.
+
 It fails closed. If a person cannot be told, the message is left unhandled
 (``incomplete``) so it is retried, and the conversation is not paused. Any
 unexpected error is reported the same way.
@@ -158,6 +176,12 @@ IDENTITY = "identity"
 """The handler, category, classifier and reply kind recorded for an identity answer."""
 REENGAGED = "reengaged"
 """The audit tag of a message the assistant stepped back in for."""
+DISCLOSED = "disclosed"
+"""The audit tag of a message whose reply was sent with the client's disclosure line."""
+PERSON_HAS_IT = frozenset({"handed_off", "left_for_person"})
+"""Inbound outcomes that mean a person had the conversation after the reply before them."""
+SENT_BY_A_PERSON = frozenset({"sent_as_written", "sent_edited"})
+"""Review outcomes of a held draft a person sent."""
 FIXED_KINDS = frozenset({HOLDING_KIND, STILL_WAITING_KIND, IDENTITY})
 """Reply kinds that are fixed text, not a handler's answer."""
 
@@ -357,6 +381,8 @@ class _Draft:
     lease_owner: str = ""
     escalate_to: Tier | None = None
     reengaged_after: float | None = None
+    disclosure_due: bool = False
+    disclosed: bool = False
 
     @property
     def titles(self) -> dict[str, str]:
@@ -387,7 +413,11 @@ class _Draft:
             held_because=self.held_because,
             sources=self.sources,
             guard=self.guard,
-            tags=(*self.tags, REENGAGED) if self.reengaged_after is not None else self.tags,
+            tags=(
+                *self.tags,
+                *((REENGAGED,) if self.reengaged_after is not None else ()),
+                *((DISCLOSED,) if self.disclosed else ()),
+            ),
             handoff_failures=tuple(self.handoff_failures),
             notifications=tuple(self.notifications),
             retrieved=self.retrieved,
@@ -577,6 +607,7 @@ class Pipeline:
                 draft.reason = "a person owns this conversation"
                 return
             draft.reengaged_after = self._config.delivery.reengage_after_hours
+        draft.disclosure_due = self._disclosure_due(conversation, row)
 
         try:
             self._decide_and_act(message, conversation, row, draft)
@@ -599,6 +630,55 @@ class Pipeline:
             return False
         quiet = as_naive_utc(row.created_at) - as_naive_utc(conversation.updated_at)
         return quiet >= timedelta(hours=hours)
+
+    def _disclosure_due(self, conversation: Conversation, row: StoredMessage) -> bool:
+        """Whether this message's reply starts a stretch of automatic replies.
+
+        Read from the conversation's rows before this message, so a retry
+        decides the same way. Hand-offs are read from the inbound rows' order;
+        a person handing the conversation back, and a person sending a draft,
+        only leave the store's timestamps, compared strictly so a tie never
+        counts.
+        """
+        policy = self._config.delivery
+        if not policy.disclosure:
+            return False
+        rows = self._store.messages_in(conversation.id)
+        if any(m.reply_to_id == row.id and m.action in ("sent", "pending", "failed") for m in rows):
+            return False  # an earlier attempt at this message may already have said it
+        earlier = [m for m in rows if m.id != row.id and m.reply_to_id != row.id]
+        automatic = [
+            m
+            for m in earlier
+            if m.direction == "outbound" and m.action == "sent" and m.review_outcome is None
+        ]
+        if not automatic:
+            return True
+        last = max(automatic, key=lambda m: m.id)
+        last_at = as_naive_utc(last.created_at)
+        since = last.reply_to_id or last.id
+        if any(
+            m.direction == "inbound" and m.id >= since and m.action in PERSON_HAS_IT
+            for m in earlier
+        ):
+            return True
+        if as_naive_utc(conversation.updated_at) > last_at:
+            return True
+        if any(
+            m.review_outcome in SENT_BY_A_PERSON
+            and m.reviewed_at is not None
+            and as_naive_utc(m.reviewed_at) > last_at
+            for m in earlier
+        ):
+            return True
+        hours = policy.disclosure_after_hours
+        return hours > 0 and as_naive_utc(row.created_at) - last_at >= timedelta(hours=hours)
+
+    def _preface(self, reply: OutboundReply, draft: _Draft) -> str:
+        """The disclosure line to put before ``reply`` if it is sent, or nothing."""
+        if not draft.disclosure_due or reply.kind == IDENTITY:
+            return ""
+        return self._config.disclosure_text(reply.language) or ""
 
     def _decide_and_act(
         self,
@@ -959,6 +1039,10 @@ class Pipeline:
             text=reply.text,
             sources=reply.sources,
         )
+        preface = self._preface(reply, draft)
+        # Either says the replies are automated: once sent, or perhaps sent,
+        # no later delivery for this message says it again.
+        says_it = bool(preface) or reply.kind == IDENTITY
         try:
             result = self._delivery.deliver(
                 reply,
@@ -966,10 +1050,17 @@ class Pipeline:
                 requires_approval=requires_approval,
                 approval_reason=approval_reason,
                 fixed_text=fixed_text,
+                preface=preface,
             )
         except Exception:
             self._store.finish_outbound(outbound.id, action="failed", provider_ref=None)
+            if says_it:
+                draft.disclosure_due = False
             raise
+        if result.action == "sent" and says_it:
+            draft.disclosure_due = False
+        if result.prefaced:
+            draft.disclosed = True
         self._store.finish_outbound(
             outbound.id,
             action=result.action,
