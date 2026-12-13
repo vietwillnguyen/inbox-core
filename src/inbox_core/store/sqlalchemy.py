@@ -39,7 +39,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import Connection, RowMapping
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DatabaseError, IntegrityError
 
 from inbox_core.crypto import FieldCipher
 from inbox_core.messages import IncomingMessage
@@ -120,7 +120,22 @@ reminders = Table(
 
 
 def create_schema(engine: Engine) -> None:
-    """Create the tables that do not exist yet (an older database gains ``inbox_reminders``)."""
+    """Create the tables that do not exist yet (an older database gains ``inbox_reminders``).
+
+    Safe when several processes open one new database at once, as the service
+    and a scheduled job do when they start together: ``create_all`` checks
+    which tables are missing, then creates them, and another process can create
+    one in between. A failed attempt is tried again, and the check then skips
+    what the other created; every failure means it created at least one table,
+    so this stops after one more attempt than there are tables, and a lasting
+    error (no disk, no permission) is raised from the last.
+    """
+    for _ in metadata.tables:
+        try:
+            metadata.create_all(engine)
+        except DatabaseError:
+            continue
+        return
     metadata.create_all(engine)
 
 
