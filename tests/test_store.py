@@ -392,6 +392,52 @@ def test_a_conversation_created_concurrently_is_read_not_duplicated(
     store.close()
 
 
+def test_a_schema_created_concurrently_is_kept_not_an_error(tmp_path: Path) -> None:
+    # The service and a scheduled job (the demo's reset) open one new database
+    # at the same moment: the other creates the tables between this process's
+    # check that they are missing and its CREATE TABLE.
+    from sqlalchemy import create_engine, event, inspect
+
+    from inbox_core.store.sqlalchemy import create_schema, metadata
+
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    engine, rival = create_engine(url), create_engine(url)
+    fired: list[bool] = []
+
+    def another_process_wins(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        if statement.lstrip().startswith("CREATE TABLE") and not fired:
+            fired.append(True)
+            metadata.create_all(rival)
+
+    event.listen(engine, "before_cursor_execute", another_process_wins)
+    create_schema(engine)
+    assert fired
+    assert set(inspect(engine).get_table_names()) == set(metadata.tables)
+    rival.dispose()
+    engine.dispose()
+
+
+def test_a_schema_that_cannot_be_created_is_an_error_after_a_few_tries(tmp_path: Path) -> None:
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.exc import OperationalError
+
+    from inbox_core.store.sqlalchemy import create_schema, metadata
+
+    (tmp_path / "store.db").touch()
+    engine = create_engine(f"sqlite:///file:{tmp_path / 'store.db'}?mode=ro&uri=true")
+    tries: list[str] = []
+
+    def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        if statement.lstrip().startswith("CREATE TABLE"):
+            tries.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count)
+    with pytest.raises(OperationalError, match="readonly"):
+        create_schema(engine)
+    assert len(tries) == len(metadata.tables) + 1
+    engine.dispose()
+
+
 class TestWaitingForAPerson:
     """What the reminder job reads: held drafts and hand-offs still waiting, and claims."""
 
