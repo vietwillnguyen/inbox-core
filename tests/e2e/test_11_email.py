@@ -151,8 +151,10 @@ def test_a_reply_with_liquid_is_sent_as_written(
     # Posted as Chatwoot's API takes it, Chatwoot renders the Liquid itself.
     admin.reply(conversation_id, text)
     # Escaped as the connection posts every message, it arrives as written,
-    # in the email too.
-    Agent(tokens["CHATWOOT_BOT_TOKEN"], account).reply(conversation_id, escape_liquid(text))
+    # in the email too, a "{" before the {% raw %} Chatwoot wraps a code span
+    # in included.
+    written = f"{text} Or {{`x`"
+    Agent(tokens["CHATWOOT_BOT_TOKEN"], account).reply(conversation_id, escape_liquid(written))
 
     def outgoing() -> list[dict[str, Any]] | None:
         found = [
@@ -165,7 +167,7 @@ def test_a_reply_with_liquid_is_sent_as_written(
     raw, escaped = until(outgoing, timeout=30)
     assert raw["content"] != text
     assert "{{" not in raw["content"]
-    assert escaped["content"] == text
+    assert escaped["content"] == written
     email = escaped["content_attributes"]["email"]
-    assert email["text_content"]["full"] == text
+    assert email["text_content"]["full"] == written
     assert "{{ contact.name }}" in email["html_content"]["full"]

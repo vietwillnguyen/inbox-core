@@ -53,8 +53,10 @@ AUTO_REPLIED = {"auto-submitted": "auto-replied"}
 # Chatwoot never renders inside one: the same spans are left as they are.
 _CODE = re.compile(r"`(.*?)`", re.DOTALL)
 # Liquid opens a tag with "{{" or "{%"; a "{" that starts one is written as an
-# output tag of its own that prints "{".
+# output tag of its own that prints "{". A "{" just before a code span starts
+# one too, with the "{% raw %}" Chatwoot puts there.
 _OPENS = re.compile(r"\{(?=[{%])")
+_OPENS_BEFORE_CODE = re.compile(r"\{(?=[{%]|\Z)")
 _BRACE = '{{ "{" }}'
 
 
@@ -115,7 +117,7 @@ def escape_liquid(text: str) -> str:
     parts: list[str] = []
     start = 0
     for code in _CODE.finditer(text):
-        parts.append(_OPENS.sub(_BRACE, text[start : code.start()]))
+        parts.append(_OPENS_BEFORE_CODE.sub(_BRACE, text[start : code.start()]))
         parts.append(code.group(0))
         start = code.end()
     parts.append(_OPENS.sub(_BRACE, text[start:]))

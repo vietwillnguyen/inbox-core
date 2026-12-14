@@ -194,32 +194,40 @@ class TestReadEmail:
 
 # What Chatwoot's Liquid rendering does to a message, for the only output tags
 # a safe message may hold: ones that print a quoted string. Liquidable first
-# wraps each `code` span in {% raw %}, so the span is left as it is; Liquid's
-# tokenizer (Liquid::Tokenizer, `{%.*?%}|{{.*?}}?` or a bare `{{` / `{%`)
-# then splits the rest into text and tags. Any other tag would make Chatwoot
-# substitute or run something, so it fails the test.
-_CODE_SPAN = re.compile(r"`.*?`", re.DOTALL)
-_LIQUID_TAG = re.compile(r"\{%.*?%\}|\{\{.*?\}\}?|\{\{|\{%", re.DOTALL)
+# wraps each `code` span in {% raw %}...{% endraw %}; Liquid's tokenizer
+# (Liquid::Tokenizer: `{%.*?%}|{{.*?}}?` or a bare `{{` / `{%`) then splits the
+# whole text into text and tags, and a raw block keeps every token up to the
+# one ending in {% endraw %} as text. Any other tag would make Chatwoot
+# substitute or run something, or fail to parse, so it fails the test.
+_CODE_SPAN = re.compile(r"`(.*?)`", re.DOTALL)
+_LIQUID_TOKEN = re.compile(r"(\{%.*?%\}|\{\{.*?\}\}?|\{\{|\{%)", re.DOTALL)
+_RAW = re.compile(r"\{%-?\s*raw\s*-?%\}")
+_ENDRAW = re.compile(r"(.*)\{%-?\s*endraw\s*-?%\}", re.DOTALL)
 _PRINTS_A_STRING = re.compile(r"""\{\{\s*(?:"([^"]*)"|'([^']*)')\s*\}\}""")
 
 
-def _render_text(text: str) -> str:
-    def literal(tag: re.Match[str]) -> str:
-        printed = _PRINTS_A_STRING.fullmatch(tag.group(0))
-        assert printed, f"Liquid would interpret {tag.group(0)!r}"
-        return printed.group(1) if printed.group(1) is not None else printed.group(2)
-
-    return _LIQUID_TAG.sub(literal, text)
-
-
 def chatwoot_renders(text: str) -> str:
-    parts: list[str] = []
-    start = 0
-    for span in _CODE_SPAN.finditer(text):
-        parts += [_render_text(text[start : span.start()]), span.group(0)]
-        start = span.end()
-    parts.append(_render_text(text[start:]))
-    return "".join(parts)
+    wrapped = _CODE_SPAN.sub(r"{% raw %}`\1`{% endraw %}", text)
+    out: list[str] = []
+    raw: list[str] | None = None
+    for i, token in enumerate(_LIQUID_TOKEN.split(wrapped)):
+        if raw is not None:
+            end = _ENDRAW.fullmatch(token)
+            if end:
+                out += [*raw, end.group(1)]
+                raw = None
+            else:
+                raw.append(token)
+        elif i % 2 == 0:
+            out.append(token)
+        elif _RAW.fullmatch(token):
+            raw = []
+        else:
+            printed = _PRINTS_A_STRING.fullmatch(token)
+            assert printed, f"Liquid would interpret {token!r}"
+            out.append(printed.group(1) if printed.group(1) is not None else printed.group(2))
+    assert raw is None, "a raw block Liquid cannot close"
+    return "".join(out)
 
 
 class TestLiquid:
@@ -234,6 +242,10 @@ class TestLiquid:
             "a { b } c",
             "Type `{{ name }}` then {{ x }}",
             "`{% raw %}` and {{ '}' }}",
+            "{{ a }} {`x`",
+            "{`x`",
+            "%{`x`}",
+            "{\n`x`",
         ],
     )
     def test_chatwoot_renders_the_escaped_text_back_to_itself(self, text: str) -> None:
