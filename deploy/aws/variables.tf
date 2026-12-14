@@ -307,12 +307,14 @@ variable "secret_parameters" {
 }
 
 variable "optional_secret_parameters" {
-  description = "Secrets the bundle uses only when they exist, named as in secret_parameters. A parameter that is missing, empty or still REPLACE_ME is skipped, so a deploy never waits for one; create it whenever you like and it is read at the next deploy (or sudo inbox-core-deploy reload-models, for a model key). GEMINI_API_KEY and OPENROUTER_API_KEY are the model routes' keys: a route whose key is missing is skipped with a warning, and the deploy fails only when no route in the models parameter has its key. DEMO_ALERT_URL is the Discord webhook URL that alerts go to (docs/aws.md)."
+  description = "Secrets the bundle uses only when they exist, named as in secret_parameters. A parameter that is missing, empty or still REPLACE_ME is skipped, so a deploy never waits for one; create it whenever you like and it is read at the next deploy (or sudo inbox-core-deploy reload-models, for a model key). GEMINI_API_KEY and OPENROUTER_API_KEY are the model routes' keys: a route whose key is missing is skipped with a warning, and the deploy fails only when no route in the models parameter has its key. DEMO_ALERT_URL is the Discord webhook URL that alerts go to (docs/aws.md). GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET are the Google sign-in client Chatwoot's Gmail inbox uses (docs/chatwoot.md)."
   type        = map(string)
   default = {
-    DEMO_ALERT_URL     = "alert-url"
-    GEMINI_API_KEY     = "gemini-api-key"
-    OPENROUTER_API_KEY = "openrouter-api-key"
+    DEMO_ALERT_URL             = "alert-url"
+    GEMINI_API_KEY             = "gemini-api-key"
+    GOOGLE_OAUTH_CLIENT_ID     = "google-oauth-client-id"
+    GOOGLE_OAUTH_CLIENT_SECRET = "google-oauth-client-secret"
+    OPENROUTER_API_KEY         = "openrouter-api-key"
   }
 
   validation {

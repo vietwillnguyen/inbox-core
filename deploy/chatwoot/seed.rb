@@ -29,7 +29,7 @@
 #                           alternative to the service's INBOX_CORE_ASSIGNEE_ID;
 #                           when both are set, the service's assignee wins.
 #                           The seed makes this person a member of the website
-#                           inbox and every Messenger and Instagram inbox, since Chatwoot only
+#                           inbox and every Messenger, Instagram and email inbox, since Chatwoot only
 #                           assigns a member of the conversation's inbox.
 #                           They also get the folder "With the assistant"
 #                           (below), as every person the seed makes does.
@@ -76,6 +76,25 @@
 #                           same way.
 #   INSTAGRAM_API_VERSION   optional; Chatwoot uses v22.0 unless it is set.
 #                           The bot is attached to every Instagram inbox too.
+#
+# Email, through a Gmail mailbox (docs/chatwoot.md, "Email"); off unless
+# GOOGLE_OAUTH_CLIENT_ID is set:
+#   GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET
+#                           the Google Cloud OAuth client the owner made for
+#                           the mailbox. Chatwoot v4.20.3 reads them from its
+#                           installation config once the database is prepared
+#                           (GlobalConfigService.load, as for Messenger), so the
+#                           seed writes them there on every run. It also turns
+#                           ENABLE_GOOGLE_OAUTH_LOGIN off: the same client would
+#                           otherwise offer "Sign in with Google" on the
+#                           dashboard's sign-in page, and people here sign in
+#                           with a password. The dashboard shows the Gmail
+#                           option only when the Rails container has
+#                           GOOGLE_OAUTH_CLIENT_ID in its environment, which
+#                           compose.yaml passes. The owner adds the inbox in the
+#                           dashboard, signing in to Google as the mailbox; the
+#                           bot is attached to every email inbox on the next
+#                           seed run.
 admin_email = ENV.fetch('CHATWOOT_ADMIN_EMAIL')
 admin_password = ENV.fetch('CHATWOOT_ADMIN_PASSWORD')
 test_fixtures = ENV.fetch('TEST_FIXTURES', 'true') == 'true'
@@ -101,6 +120,7 @@ widget_color = ENV.fetch('WIDGET_COLOR', '')
 fb_app_id = ENV.fetch('FB_APP_ID', '')
 instagram_app_id = ENV.fetch('INSTAGRAM_APP_ID', '')
 instagram_configuration_id = ENV.fetch('INSTAGRAM_CONFIGURATION_ID', '')
+google_client_id = ENV.fetch('GOOGLE_OAUTH_CLIENT_ID', '')
 
 # Instagram's settings, checked before anything is changed. Chatwoot reads
 # them from its installation config, like Messenger's (below). Its own Human
@@ -161,6 +181,22 @@ if instagram
 
     instagram['INSTAGRAM_API_VERSION'] = instagram_version
   end
+end
+
+# Gmail's settings, checked before anything is changed. A Google client ID ends
+# in .apps.googleusercontent.com; a value without it is most likely the secret
+# or the project's ID in the wrong place.
+google = nil
+unless google_client_id.empty?
+  google = {
+    'GOOGLE_OAUTH_CLIENT_ID' => google_client_id,
+    'GOOGLE_OAUTH_CLIENT_SECRET' => ENV.fetch('GOOGLE_OAUTH_CLIENT_SECRET', ''),
+    'ENABLE_GOOGLE_OAUTH_LOGIN' => false
+  }
+  unless google_client_id.match?(/\A[\w.-]+\.apps\.googleusercontent\.com\z/)
+    raise 'GOOGLE_OAUTH_CLIENT_ID must be the OAuth client ID, ending in .apps.googleusercontent.com'
+  end
+  raise 'GOOGLE_OAUTH_CLIENT_SECRET must be set with GOOGLE_OAUTH_CLIENT_ID' if google['GOOGLE_OAUTH_CLIENT_SECRET'].empty?
 end
 
 Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
@@ -275,6 +311,9 @@ end
 # the top.
 install_settings(instagram) if instagram
 
+# Email through Gmail, through Chatwoot's Google sign-in; checked at the top.
+install_settings(google) if google
+
 # The client's name and logo on the dashboard, its sign-in page and the widget,
 # as Super Admin > Settings writes branding on editions that offer it. The
 # community edition has no page for it, and nothing in it puts Chatwoot's back
@@ -315,14 +354,15 @@ if ENV.key?('BRAND_LOGO_URL')
   install_settings(branding)
 end
 
-# Every Messenger and Instagram inbox the owner has connected is answered by
-# the bot too. Chatwoot creates one through Facebook Login, or Unified Login or
-# Instagram Login, in the dashboard, so this takes effect on the first seed run
-# after that.
+# Every Messenger, Instagram and email inbox the owner has connected is
+# answered by the bot too. Chatwoot creates one through Facebook Login, Unified
+# Login or Instagram Login, or Google sign-in, in the dashboard, so this takes
+# effect on the first seed run after that.
 page_inboxes = account.inboxes.where(channel_type: 'Channel::FacebookPage').to_a
 instagram_inboxes = account.inboxes.where(channel_type: 'Channel::Instagram').to_a
-(page_inboxes + instagram_inboxes).each do |meta_inbox|
-  AgentBotInbox.find_or_initialize_by(inbox: meta_inbox).update!(account: account, agent_bot: bot, status: :active)
+email_inboxes = account.inboxes.where(channel_type: 'Channel::Email').to_a
+(page_inboxes + instagram_inboxes + email_inboxes).each do |channel_inbox|
+  AgentBotInbox.find_or_initialize_by(inbox: channel_inbox).update!(account: account, agent_bot: bot, status: :active)
 end
 
 (%w[inbox-core handoff draft-pending classifier-unavailable inbox-core-unavailable inbox-core-assigns] +
@@ -371,7 +411,9 @@ on_call = User.find_by!(email: handoff_assignee_email) unless handoff_assignee_e
 if on_call.nil?
   handoff_rule.destroy if handoff_rule.persisted?
 else
-  ([inbox] + page_inboxes + instagram_inboxes).each { |member_of| InboxMember.find_or_create_by!(user: on_call, inbox: member_of) }
+  ([inbox] + page_inboxes + instagram_inboxes + email_inboxes).each do |member_of|
+    InboxMember.find_or_create_by!(user: on_call, inbox: member_of)
+  end
   handoff_rule.update!(
     description: 'Assign a hand-off or a held draft nobody has to the person on call, so Chatwoot notifies them',
     event_name: 'conversation_opened',
@@ -456,6 +498,7 @@ puts "CHATWOOT_OTHER_INBOX_ID=#{other.id}" if test_fixtures
 puts "CHATWOOT_WEBSITE_TOKEN=#{inbox.channel.website_token}"
 puts "CHATWOOT_MESSENGER_INBOX_IDS=#{page_inboxes.map(&:id).join(',')}"
 puts "CHATWOOT_INSTAGRAM_INBOX_IDS=#{instagram_inboxes.map(&:id).join(',')}"
+puts "CHATWOOT_EMAIL_INBOX_IDS=#{email_inboxes.map(&:id).join(',')}"
 puts "CHATWOOT_BOT_TOKEN=#{bot.access_token.token}"
 puts "CHATWOOT_BOT_SECRET=#{bot.secret}"
 puts "CHATWOOT_ADMIN_TOKEN=#{admin.access_token.token}"

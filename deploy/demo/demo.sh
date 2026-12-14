@@ -686,16 +686,17 @@ seed() {
   # to show; one that is missing or cannot be used is left out, with the reason,
   # and they show Chatwoot's.
   logo=$(python3 client_info.py logo .local/page "$LOGO_FILE") || die "could not serve the logo ${LOGO_FILE}"
-  # Messenger's and Instagram's settings (docs/messenger.md, docs/instagram.md),
-  # when the settings file or the caller's environment has them, go to the seed
-  # by name only: compose reads the values from this environment, so they never
-  # appear on a command line.
+  # Messenger's, Instagram's and Gmail's settings (docs/messenger.md,
+  # docs/instagram.md, docs/chatwoot.md), when the settings file or the caller's
+  # environment has them, go to the seed by name only: compose reads the values
+  # from this environment, so they never appear on a command line.
   export FB_APP_ID=${FB_APP_ID:-} FB_APP_SECRET=${FB_APP_SECRET:-}
   export FB_VERIFY_TOKEN=${FB_VERIFY_TOKEN:-} FACEBOOK_API_VERSION=${FACEBOOK_API_VERSION:-}
   export INSTAGRAM_APP_ID=${INSTAGRAM_APP_ID:-} INSTAGRAM_APP_SECRET=${INSTAGRAM_APP_SECRET:-}
   export INSTAGRAM_VERIFY_TOKEN=${INSTAGRAM_VERIFY_TOKEN:-} INSTAGRAM_API_VERSION=${INSTAGRAM_API_VERSION:-}
   export INSTAGRAM_CONFIGURATION_ID=${INSTAGRAM_CONFIGURATION_ID:-}
   export INSTAGRAM_UNIFIED_APP_ID=${INSTAGRAM_UNIFIED_APP_ID:-} INSTAGRAM_UNIFIED_APP_SECRET=${INSTAGRAM_UNIFIED_APP_SECRET:-}
+  export GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-} GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
   out=$("${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e TEST_FIXTURES=false \
     -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" \
@@ -712,6 +713,7 @@ seed() {
     -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
     -e INSTAGRAM_APP_ID -e INSTAGRAM_APP_SECRET -e INSTAGRAM_VERIFY_TOKEN -e INSTAGRAM_API_VERSION \
     -e INSTAGRAM_CONFIGURATION_ID -e INSTAGRAM_UNIFIED_APP_ID -e INSTAGRAM_UNIFIED_APP_SECRET \
+    -e GOOGLE_OAUTH_CLIENT_ID -e GOOGLE_OAUTH_CLIENT_SECRET \
     rails bundle exec rails runner - < ../chatwoot/seed.rb)
   (umask 077 && grep -E '^CHATWOOT_[A-Z_]+=' <<<"$out" > .local/tokens.env.new)
   mv .local/tokens.env.new .local/tokens.env
