@@ -103,7 +103,7 @@ The common ones:
 | `no knowledge entry scored at least ...` | Nothing in the knowledge base matched the question | Reply yourself, and consider adding an entry to the knowledge |
 | `the generator found the context insufficient` or `the answer cited no knowledge entry` | The knowledge base had something close, but not enough to answer | Same as above |
 | `the reply states a price that no knowledge entry it cites states`, `the reply gives payment details ...` | The drafted answer contained a price or payment detail the knowledge does not state, so it was never sent | Reply yourself; nothing wrong was sent |
-| `classifier unavailable`, `generator ... failed (...)` | The model could not be reached or failed | See [Credits ran out](#credits-ran-out-or-the-model-stopped-answering) below |
+| `classifier unavailable`, `generator ... failed (...)` | The model could not be reached or failed; `generator ... failed (APIConnectionError)` is what an OpenRouter account out of credit looks like today | Check OpenRouter credits first; see [Credits ran out](#credits-ran-out-or-the-model-stopped-answering) below |
 | `attachment with no text` | The visitor sent a photo, voice note or sticker | Look at it and reply yourself |
 | starts with `nobody replied within N hours of the hand-off` | A handed-off conversation sat unanswered and the visitor wrote again; the assistant stepped back in for that message | Reply, so the visitor is not left waiting |
 
@@ -235,6 +235,9 @@ The records are kept across deploys and restarts, and are in every backup.
 ### Credits ran out, or the model stopped answering
 
 Signs: every visitor gets the holding message, conversations are handed off with `classifier unavailable` or a `generator ... failed` reason, and Discord says `the daily model budget is used up` or `the model cannot be reached`.
+
+When the OpenRouter account runs out of credit, OpenRouter refuses the call as out of credit (HTTP 402), but the hand-off note's Reason line currently reads `generator ... failed (APIConnectionError)`, as if the network had failed.
+So read that Reason line as "check OpenRouter credits first".
 
 1. Open https://openrouter.ai/settings/credits.
    If the balance is zero, add credit; the assistant answers again on the next message, with no restart.
