@@ -12,9 +12,11 @@ banner say about keeping conversations (demo.sh's, from DEMO_RESET_DAYS).
 
 A page.toml beside client.toml, when there is one, gives the visitor's page the
 client's own look: colours, fonts, a line above the heading and a link to the
-client's website (docs/demo.md). It is read here alone, never by the service,
-whose configuration refuses keys it does not know. Without it the page keeps
-the demo's own look.
+client's website (docs/demo.md). It may also name a logo and a font for the
+organisation's word mark, which the deploy's changelog page (changelog.py)
+shows beside the name. It is read here alone, never by the service, whose
+configuration refuses keys it does not know. Without it the page keeps the
+demo's own look.
 
 The bundled shop (deploy/demo/client/) seeds the values written out in demo.sh,
 and its page is page/index.html.tmpl filled in by ``page``. Standard library
@@ -65,6 +67,10 @@ CONTRAST = (
 FALLBACK_FONTS = 'system-ui, -apple-system, "Segoe UI", sans-serif'
 _COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 _FONT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 -]{0,63}")
+# A path relative to page.toml: plain names, after any leading "..", so it can
+# reach a logo elsewhere in the client's repository but never an absolute path.
+_RELATIVE = re.compile(r"(?:\.\./)*[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*")
+LOGO_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 _URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~:/?#@!$&*+,;=%-]*)?")
 
 
@@ -152,6 +158,22 @@ def _fonts(table: dict[str, Any], key: str, where: str) -> str:
     return ", ".join([*(f'"{family}"' for family in families), FALLBACK_FONTS])
 
 
+def _logo(path: Path, logo: str, where: str) -> Path | None:
+    """The logo page.toml names, beside page.toml; None without one.
+
+    It need not be there: the deploy agent keeps the logo it fetched elsewhere
+    and names that file to the changelog, which shows the page without a logo
+    when it cannot read one.
+    """
+    if not logo:
+        return None
+    if not _RELATIVE.fullmatch(logo):
+        raise ClientError(f"{where}.logo must be a relative path of plain names, such as logo.png")
+    if not logo.lower().endswith(LOGO_SUFFIXES):
+        raise ClientError(f"{where}.logo must be a .png, .jpg, .jpeg or .webp image")
+    return path.parent / logo
+
+
 def load_look(config: Path) -> dict[str, Any] | None:
     """The client's page.toml beside its configuration, checked; None without one."""
     path = config.parent / PAGE_FILE
@@ -164,7 +186,9 @@ def load_look(config: Path) -> dict[str, Any] | None:
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise ClientError(f"{path} is not valid TOML: {error}") from None
     page = _table(data, str(path), {"page"}).get("page")
-    page = _table(page, f"{path}: [page]", {"eyebrow", "headline", "website", "colors", "fonts"})
+    page = _table(
+        page, f"{path}: [page]", {"eyebrow", "headline", "website", "logo", "colors", "fonts"}
+    )
     where = f"{path}: page"
     look: dict[str, Any] = {
         "eyebrow": _text(page, "eyebrow", where),
@@ -173,6 +197,7 @@ def load_look(config: Path) -> dict[str, Any] | None:
     }
     if look["website"] and not _URL.fullmatch(look["website"]):
         raise ClientError(f"{where}.website must be an https:// address")
+    look["logo"] = _logo(path, _text(page, "logo", where), where)
     colors = _table(page.get("colors"), f"{where}.colors", set(COLORS))
     for name in COLORS:
         value = colors.get(name)
@@ -186,9 +211,15 @@ def load_look(config: Path) -> dict[str, Any] | None:
                 f"under the {least}:1 it needs to be readable"
             )
     look["colors"] = {name: colors[name].lower() for name in COLORS}
-    fonts = _table(page.get("fonts", {}), f"{where}.fonts", {"heading", "body", "stylesheet"})
+    fonts = _table(
+        page.get("fonts", {}), f"{where}.fonts", {"heading", "body", "wordmark", "stylesheet"}
+    )
     look["heading_font"] = _fonts(fonts, "heading", f"{where}.fonts")
     look["body_font"] = _fonts(fonts, "body", f"{where}.fonts")
+    # The name beside the logo; the heading's font unless named.
+    look["wordmark_font"] = (
+        _fonts(fonts, "wordmark", f"{where}.fonts") if "wordmark" in fonts else look["heading_font"]
+    )
     look["stylesheet"] = _text(fonts, "stylesheet", f"{where}.fonts")
     if look["stylesheet"] and not _URL.fullmatch(look["stylesheet"]):
         raise ClientError(f"{where}.fonts.stylesheet must be an https:// address")

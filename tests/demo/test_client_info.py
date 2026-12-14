@@ -330,3 +330,52 @@ def test_check_refuses_a_page_toml_without_a_page_table(client: Path, text: str)
     (client / "page.toml").write_text(text, encoding="utf-8")
     with pytest.raises(client_info.ClientError, match=re.escape("page.toml")):
         client_info.check(client / "client.toml", client / "knowledge.md")
+
+
+def test_a_look_names_a_logo_and_a_word_mark_font_for_the_changelog(client: Path) -> None:
+    text = LOOK.replace(
+        'website = "https://www.example.org/about"',
+        'website = "https://www.example.org/about"\nlogo = "../static/club-logo.png"',
+    ).replace('body = ["DM Sans"]', 'body = ["DM Sans"]\nwordmark = ["Fraunces"]')
+    (client / "page.toml").write_text(text, encoding="utf-8")
+    look = client_info.load_look(client / "client.toml")
+    assert look is not None
+    # Resolved beside page.toml, and never required to be there: the deploy
+    # agent keeps the logo elsewhere and names it to the changelog.
+    assert look["logo"] == (client / ".." / "static" / "club-logo.png")
+    assert look["wordmark_font"] == f'"Fraunces", {client_info.FALLBACK_FONTS}'
+    client_info.check(client / "client.toml", client / "knowledge.md")
+    # The visitor's page does not use either yet.
+    page = _render(client)
+    assert "club-logo" not in page
+    assert "Fraunces" not in page
+
+
+def test_without_a_logo_or_word_mark_font_the_word_mark_takes_the_heading_font(
+    themed: Path,
+) -> None:
+    look = client_info.load_look(themed / "client.toml")
+    assert look is not None
+    assert look["logo"] is None
+    assert look["wordmark_font"] == look["heading_font"]
+
+
+@pytest.mark.parametrize(
+    ("logo", "reason"),
+    [
+        ("/etc/logo.png", "page.logo must be a relative path"),
+        ("static//logo.png", "page.logo must be a relative path"),
+        ("static/./logo.png", "page.logo must be a relative path"),
+        ("static/../logo.png", "page.logo must be a relative path"),
+        ("static/logo .png", "page.logo must be a relative path"),
+        ("static/logo.svg", "page.logo must be a .png, .jpg, .jpeg or .webp image"),
+        ("static/logo", "page.logo must be a .png, .jpg, .jpeg or .webp image"),
+    ],
+)
+def test_check_refuses_a_logo_outside_plain_paths_or_of_another_kind(
+    client: Path, logo: str, reason: str
+) -> None:
+    text = LOOK.replace("[page]\n", f"[page]\nlogo = {logo!r}\n".replace("'", '"'), 1)
+    (client / "page.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(client_info.ClientError, match=re.escape(reason)):
+        client_info.check(client / "client.toml", client / "knowledge.md")

@@ -851,6 +851,143 @@ run_agent run
 expect_eq "$(alerts)" 0 "alerts without a URL"
 ok "a URL that is not a Discord webhook, or none, sends nothing"
 
+# --- the changelog -------------------------------------------------------------
+# After a deploy or a change of client passes the smoke test, the agent records
+# what shipped in $STATE/changelog.jsonl and writes the page the bundle serves
+# at /changelog/, in the look of the client's page.toml, with the logo it names.
+# From here on the releases carry the real changelog.py and client_info.py.
+cp "$src/deploy/demo/changelog.py" "$src/deploy/demo/client_info.py" "$work/dev/deploy/demo/"
+mkdir -p "$work/dev/deploy/demo/client"
+cat > "$work/dev/deploy/demo/client/client.toml" <<'TOML'
+[organisation]
+name = "Made-up Shop"
+[[triage.categories]]
+name = "faq"
+TOML
+release log-v0.1.0
+# log_client NAME [LOGO]: a commit of a client the changelog page can show,
+# with a page.toml naming LOGO (default: the repository's static/logo.png).
+log_client() {
+  local logo=${2:-../static/logo.png}
+  mkdir -p "$work/client-dev/inbox" "$work/client-dev/static"
+  rm -f "$work/client-dev/inbox/client.toml"
+  cat > "$work/client-dev/inbox/client.toml" <<TOML
+[organisation]
+name = "Rosa's <Club>"
+[[triage.categories]]
+name = "faq"
+[delivery]
+timezone = "UTC"
+TOML
+  echo "## $1 answers" > "$work/client-dev/inbox/answers.md"
+  cat > "$work/client-dev/inbox/page.toml" <<TOML
+[page]
+logo = "$logo"
+[page.colors]
+background = "#fffdf7"
+surface = "#f8f1dc"
+text = "#3b4736"
+muted = "#5e6a57"
+line = "#e3d8bb"
+brand = "#4f6a3d"
+on_brand = "#fffdf7"
+accent = "#e4b158"
+on_accent = "#3b4736"
+TOML
+  { printf '\211PNG\r\n\032\n'; echo "$1"; } > "$work/client-dev/static/logo.png"
+  client_commit "$1"
+}
+entries() { grep -c . "$STATE/changelog.jsonl" || true; }
+entry() { sed -n "${1}p" "$STATE/changelog.jsonl"; }
+json_field() { python3 -c 'import json, sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"; }
+changelog_page=$work/checkout/deploy/demo/.local/page/changelog
+l1=$(log_client "feat(inbox): first answers")
+
+configure logs log-v0.1.0
+set_conf TAG_PATTERN "'log-v*'"
+set_conf CLIENT_REPOSITORY "$client_url"
+set_conf CLIENT_COMMIT "$l1"
+set_conf CLIENT_DIRECTORY inbox
+set_conf CLIENT_KNOWLEDGE answers.md
+run_agent run
+expect_eq "$status" 0 "the first deploy with a changelog"
+expect_eq "$(field outcome)" deployed "status of the first deploy with a changelog"
+cmp -s "$STATE/client/page.toml" "$work/client-dev/inbox/page.toml" || fail "page.toml was not taken from the client"
+cmp -s "$STATE/client/logo" "$work/client-dev/static/logo.png" || fail "the logo page.toml names was not taken"
+expect_eq "$(entries)" 1 "entries after the first deploy"
+v1=$(json_field "$(entry 1)" version)
+[[ "$v1" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ ]] || fail "the first entry's version: $v1"
+grep -q "Rosa&#x27;s &lt;Club&gt;" "$changelog_page/index.html" || fail "the page does not name the client"
+grep -q 'src="logo.png"' "$changelog_page/index.html" || fail "the page does not show the logo"
+cmp -s "$changelog_page/logo.png" "$work/client-dev/static/logo.png" || fail "the logo beside the page"
+grep -q -- "--brand: #4f6a3d;" "$changelog_page/index.html" || fail "the page is not in the client's colours"
+[[ "$out" == *"changelog: recorded $v1"* ]] || fail "the agent does not say what it recorded: $out"
+ok "a deploy takes page.toml and its logo from the client, records an entry and writes the page in the client's look"
+
+(cd "$work/dev" && echo greet > deploy/demo/greeting && git add -A \
+  && git commit --quiet -m "feat(delivery): greet visitors by name (#61)" \
+  && echo docs > deploy/demo/notes && git add -A && git commit --quiet -m "docs: explain the greeting")
+release log-v0.2.0
+run_agent run
+expect_eq "$(field outcome)" deployed "status of the second deploy"
+expect_eq "$(entries)" 2 "entries after a new tag"
+v2=$(json_field "$(entry 2)" version)
+[ "$v2" = "$v1.2" ] || { [ "$v2" != "$v1" ] && [[ "$v2" =~ ^[0-9.]{10}$ ]]; } || fail "the second entry's version: $v2 after $v1"
+grep -q "Greet visitors by name." "$changelog_page/index.html" || fail "the new tag's change is not listed"
+grep -q "Explain the greeting" "$changelog_page/index.html" && fail "a documentation change is listed"
+[[ "$(entry 2)" == *'"from": "log-v0.1.0"'* ]] || fail "the second entry does not start at the tag before it: $(entry 2)"
+[[ "$(entry 2)" == *'"client": null'* ]] || fail "a new tag alone lists client changes: $(entry 2)"
+ok "a new tag records the visible changes since the tag before it"
+
+(cd "$work/client-dev" && mkdir -p site && echo terms > site/terms.html && git add -A \
+  && git commit --quiet -m "feat: serve a terms page on the website" && git push --quiet origin HEAD:main 2>/dev/null)
+l2=$(log_client "feat(inbox): answer questions about holidays")
+run_agent set-client "$l2"
+expect_eq "$(field outcome)" reconfigured "status after set-client"
+expect_eq "$(entries)" 3 "entries after a new client commit"
+grep -q "Answer questions about holidays." "$changelog_page/index.html" || fail "the client's change is not listed"
+grep -q "Serve a terms page" "$changelog_page/index.html" && fail "a change outside the client's directory is listed"
+[[ "$(entry 3)" == *"\"from\": \"$l1\""* ]] || fail "the client's changes do not start at the commit before: $(entry 3)"
+# The commit before was fetched alone; the changelog fetched the history between.
+[[ "$(entry 3)" == *'"partial": false'* ]] || fail "the client's changes are marked partial: $(entry 3)"
+ok "a new client commit records the changes in the client's directory since the commit before"
+
+before=$(cat "$STATE/changelog.jsonl")
+run_agent set-mode auto
+expect_eq "$(field outcome)" reconfigured "status after set-mode"
+run_agent redeploy
+expect_eq "$(field outcome)" deployed "status after a redeploy"
+release log-v0.3.0 smoke-fails
+run_agent run
+expect_eq "$(field outcome)" rolled-back "status after a failed tag"
+expect_eq "$(cat "$STATE/changelog.jsonl")" "$before" "the changelog after changes that shipped nothing"
+[[ "$out" == *"changelog: nothing new to record"* ]] && fail "a rolled-back deploy ran the changelog: $out"
+ok "a change of mode, a redeploy and a rolled-back tag add nothing to the changelog"
+
+l3=$(log_client "feat(inbox): a logo outside the repository" ../../../outside.png)
+run_agent set-client "$l3"
+expect_eq "$(field outcome)" reconfigured "status with a logo outside the repository"
+[ -e "$STATE/client/logo" ] && fail "a logo outside the repository was taken"
+[[ "$out" == *"outside the client's repository"* ]] || fail "the agent does not say why it took no logo: $out"
+grep -q '<img' "$changelog_page/index.html" && fail "the page shows a logo it was not given"
+[ -e "$changelog_page/logo.png" ] && fail "the old logo was left beside the page"
+rm "$work/client-dev/inbox/page.toml"
+l4=$(client_commit "feat(inbox): drop the page's look")
+run_agent set-client "$l4"
+expect_eq "$(field outcome)" reconfigured "status without a page.toml"
+[ -e "$STATE/client/page.toml" ] && fail "a page.toml from an earlier commit was kept"
+ok "a logo outside the repository is not taken, and a commit without page.toml takes none"
+
+rm "$STATE/changelog.jsonl"
+mkdir "$STATE/changelog.jsonl"
+l5=$(log_client "feat(inbox): one more answer")
+run_agent set-client "$l5"
+expect_eq "$status" 0 "a change whose changelog cannot be written"
+expect_eq "$(field outcome)" reconfigured "status when the changelog cannot be written"
+[[ "$out" == *"the changelog could not be updated"* ]] || fail "the agent does not say the changelog failed: $out"
+rmdir "$STATE/changelog.jsonl"
+ok "a changelog that cannot be written is reported and leaves the deploy standing"
+
 # --- the Parameter Store step, with a stand-in aws command ---------------------
 mkdir -p "$work/bin"
 cat > "$work/bin/aws" <<'AWS'

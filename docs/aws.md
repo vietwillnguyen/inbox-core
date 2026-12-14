@@ -386,6 +386,7 @@ A password changed there is in Chatwoot's database: it survives every redeploy, 
 | What | Where |
 |---|---|
 | The visitor page | `https://inbox-core.vnlabs.dev` |
+| The changelog, one entry per deploy | `https://inbox-core.vnlabs.dev/changelog/` ([The changelog](#the-changelog)) |
 | The owner dashboard (Chatwoot) | `https://inbox-core-chat.vnlabs.dev` |
 | Its reports: conversations, response times, what the bot resolved or handed off | `https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview` and `.../reports/bot`, signed in |
 | The draft tab, opened from a conversation in the dashboard | `https://inbox-core-bot.vnlabs.dev/tab` |
@@ -543,6 +544,30 @@ sudo install -m 0755 /opt/inbox-core/deploy/gitops/inbox-core-deploy /usr/local/
 sudo inbox-core-deploy follow-client main
 ```
 
+### The changelog
+
+Every deploy that ships something adds an entry to a changelog page on the visitor's host, `https://<demo_domain>/changelog/`, in the client's look.
+Nobody writes it: after a new tag, or a new client commit (`set-client`, or a followed branch), passes the smoke test, the agent runs `deploy/demo/changelog.py` from the tag now checked out.
+Each entry is named by the date it went live in the client's time zone (`[delivery] timezone` in its `client.toml`), CalVer style, such as `2026.12.14`, with `.2`, `.3` and so on for a later deploy the same day.
+It lists the changes a visitor or the client would notice, from the commit subjects: for inbox-core, those since the tag the entry before it ran; for the client, those in its directory since the commit before, so a change elsewhere in its repository (its website, say) is not listed.
+Features, fixes and speed-ups are listed, worded as plain sentences (`feat(delivery): say the assistant is automated (#50)` becomes "Say the assistant is automated."); documentation, tests, chores and CI are left out.
+
+A change of mode, a redeploy, a rolled-back tag and a restore ship nothing new, so they add no entry.
+The entries are kept in `/var/lib/inbox-core-deploy/changelog.jsonl`, the changelog's source of truth, in the order they were recorded; the page is rebuilt from it after each entry.
+Each entry counts from the one before it, so an entry the agent could not write (it says so in the journal and the deploy stands) is covered by the next.
+A tag from before the changelog writes none, and neither does an instance whose agent predates it (`grep -q changelog /usr/local/sbin/inbox-core-deploy` fails on one).
+Once a tag that has it is deployed, install that tag's agent in place, as for [following a branch](#follow-the-clients-branch); the next deploy that ships something writes the first entry:
+
+```sh
+sudo install -m 0755 /opt/inbox-core/deploy/gitops/inbox-core-deploy /usr/local/sbin/inbox-core-deploy
+```
+
+The file is on the instance only, so a replaced instance starts a new changelog; backups do not keep it.
+
+The page takes its colours, fonts and website link from the client's `page.toml`, and shows the logo it names beside the client's name, in the font `fonts.wordmark` names ([docs/demo.md](demo.md#the-pages-look)).
+The agent takes that logo from anywhere in the client's repository at the same commit (a PNG, JPEG or WebP image of at most 1 MiB); without one, or with one it cannot take, the page shows the name alone.
+Without a `page.toml`, as for the shop, the page keeps the demo's own look.
+
 ### An instance made before set-mode
 
 The agent, its secrets fetcher and the parameter names are written to the instance at first boot only, and later tags never refresh them.
@@ -629,7 +654,7 @@ demo_client = {
 Vietnam Hearts commits only its hand-written `answers.md`; its synced knowledge file (the website and the public Drive folder) is built outside the repository, so the demo answers from the hand-written entries alone.
 
 Before every deploy, the agent fetches exactly that commit by its id, never a branch, so a push to the client's repository changes nothing until you name a newer commit, unless the instance follows the branch ([Follow the client's branch](#follow-the-clients-branch)); git checks every object it receives against its id.
-It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, and keeps the fetched commit, so a redeploy needs no network.
+It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, with the client's `page.toml` when the commit has one, and the logo it names ([The changelog](#the-changelog)), and keeps the fetched commit, so a redeploy needs no network.
 If the commit cannot be fetched or lacks either file, the deploy stops before anything changes: the running release keeps running with its settings, the status says `failed` (the journal has the reason), and the tag is tried again on the next run.
 `sudo inbox-core-deploy status` names the client the host deploys.
 
@@ -739,8 +764,8 @@ To read them as a trace page, copy the file to your machine and run the viewer i
 | `/etc/inbox-core/ssm-secrets.conf` | The region and the parameter names |
 | `/etc/inbox-core/demo.env` | Settings plus secrets, mode 600, rewritten before every deploy |
 | `/etc/inbox-core/deploy.conf` | The agent's configuration (`deploy/gitops/deploy.conf.example`) |
-| `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets |
-| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `client-attempts`, the commit being tried again and its count; `alerted`, the last alert sent; with `demo_client`, `client/` (the two files the bundle reads) and `client.git` (the fetched commits) |
+| `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets, and `deploy/demo/.local/page/changelog/` the changelog page |
+| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `client-attempts`, the commit being tried again and its count; `alerted`, the last alert sent; `changelog.jsonl`, the changelog's entries; with `demo_client`, `client/` (the files the bundle reads, with `page.toml` and `logo` when the client has them) and `client.git` (the fetched commits) |
 | `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
 | `/etc/inbox-core/backup-s3.conf`, `/usr/local/libexec/inbox-core/backup-s3` | The backup bucket, prefix and region, and the command that uploads to it ([Backups](#backups)) |
 | `/var/lib/inbox-core-deploy/backup-status` | The last backup or restore: when, the outcome, the backup's name |

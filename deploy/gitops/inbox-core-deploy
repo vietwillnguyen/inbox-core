@@ -43,7 +43,21 @@
 # before bringing anything up, a deploy takes the client's client.toml and
 # knowledge file from exactly that commit, never a branch. If they cannot be had, the
 # deploy stops there, as for the secrets: the running release and its settings
-# are left alone, and the tag is tried again on the next run.
+# are left alone, and the tag is tried again on the next run. The client's
+# page.toml (its look, docs/demo.md), when the commit has one, comes with them,
+# and so does the logo it names (a PNG, JPEG or WebP image anywhere in the
+# client's repository, at most 1 MiB), kept as $STATE_DIR/client/logo; a logo
+# that cannot be had is left out and changes nothing else.
+#
+# After each deploy or change of client that passes the smoke test, the
+# changelog (deploy/demo/changelog.py, from the tag now checked out) records
+# what shipped since its last entry in $STATE_DIR/changelog.jsonl: one entry
+# named by the date, CalVer style, listing the visible changes of the new tag
+# and of the client's directory. It then writes the page the bundle serves at
+# /changelog/ (deploy/demo/.local/page/changelog) in the client's look. A
+# change of mode, a redeploy, a rollback or a restore ships nothing new and
+# adds no entry. The changelog never changes a deploy's outcome: if it cannot
+# be written, that is logged and the next deploy's entry covers both.
 #
 # It needs nothing inbound and no cloud credentials: it reads public git
 # remotes, and the secrets come from a command the host's installer configures
@@ -122,6 +136,10 @@ CLIENT_FETCH_TIMEOUT=${CLIENT_FETCH_TIMEOUT:-300}
 BACKUP_COMMAND=${BACKUP_COMMAND:-}
 BACKUP_TIMEOUT=${BACKUP_TIMEOUT:-1800}
 BACKUP_LOCK_WAIT=${BACKUP_LOCK_WAIT:-3600}
+# The client's history fetched for the changelog: enough commits to reach back
+# to the commit before a change, in all but a long run of commits.
+CHANGELOG_DEPTH=100
+LOGO_MAX_BYTES=1048576
 
 log() { printf '%s inbox-core-deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 die() { log "error: $*"; exit 1; }
@@ -287,11 +305,11 @@ client_label() {
   if [ -n "$CLIENT_REPOSITORY" ]; then printf '%s@%s:%s' "$CLIENT_REPOSITORY" "$CLIENT_COMMIT" "$CLIENT_DIRECTORY"; fi
 }
 
-# client_file COMMIT NAME DEST: the regular file NAME in the client's directory
-# at COMMIT, written to DEST. Never a symlink, which could point anywhere on the
-# host once written out.
-client_file() {
-  local commit=$1 path=${CLIENT_DIRECTORY}/$2 entry mode type object
+# client_blob COMMIT PATH DEST: the regular file at PATH in the client's
+# repository at COMMIT, written to DEST. Never a symlink, which could point
+# anywhere on the host once written out.
+client_blob() {
+  local commit=$1 path=$2 entry mode type object
   entry=$(client_git ls-tree "$commit" -- "$path") || return 1
   read -r mode type object _ <<< "$entry"
   if [ "${type:-}" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
@@ -299,6 +317,54 @@ client_file() {
     return 1
   fi
   client_git cat-file blob "$object" > "$3"
+}
+# client_file COMMIT NAME DEST: the file NAME in the client's directory.
+client_file() { client_blob "$1" "${CLIENT_DIRECTORY}/$2" "$3"; }
+# client_has COMMIT NAME: true when the client's directory has NAME at COMMIT.
+client_has() { [ -n "$(client_git ls-tree "$1" -- "${CLIENT_DIRECTORY}/$2")" ]; }
+
+# The logo a page.toml names, as a path in the client's repository; nothing
+# when it names none. The name is relative to page.toml (client_info.py checks
+# its form at up); one that leaves the repository is refused, with a reason.
+logo_path() {
+  python3 -I - "$1" "$CLIENT_DIRECTORY" <<'PYTHON'
+import posixpath, sys, tomllib
+try:
+    with open(sys.argv[1], "rb") as handle:
+        page = tomllib.load(handle).get("page")
+except (OSError, tomllib.TOMLDecodeError):
+    sys.exit(0)
+logo = page.get("logo") if isinstance(page, dict) else None
+if isinstance(logo, str) and logo:
+    path = posixpath.normpath(posixpath.join(sys.argv[2], logo))
+    if logo.startswith("/") or path == ".." or path.startswith("../"):
+        sys.exit(f"the logo {logo} is outside the client's repository")
+    print(path)
+PYTHON
+}
+
+# The client's page.toml and its logo, when COMMIT has them, into DIR: best
+# effort for the logo, which the changelog page can do without.
+client_look() {
+  local commit=$1 dir=$2 logo size
+  client_has "$commit" page.toml || return 0
+  client_file "$commit" page.toml "$dir/page.toml" || return 1
+  if ! logo=$(logo_path "$dir/page.toml" 2>&1); then
+    log "no logo: ${logo}"
+    return 0
+  fi
+  [ -n "$logo" ] || return 0
+  if ! plain_path "$logo"; then
+    log "no logo: ${logo} is not a path of plain names"
+    return 0
+  fi
+  size=$(client_git cat-file -s "${commit}:${logo}" 2>/dev/null) || size=""
+  if [[ ! "$size" =~ ^[0-9]+$ ]] || [ "$size" -gt "$LOGO_MAX_BYTES" ]; then
+    log "no logo: ${logo} is not in the client at ${commit}, or is over ${LOGO_MAX_BYTES} bytes"
+    return 0
+  fi
+  client_blob "$commit" "$logo" "$dir/logo" || { rm -f "$dir/logo"; log "no logo: ${logo} is not a file"; }
+  return 0
 }
 client_has_files() {
   client_file "$1" client.toml /dev/null && client_file "$1" "$CLIENT_KNOWLEDGE" /dev/null
@@ -323,14 +389,15 @@ client_fetch() {
 }
 
 # The client's client.toml and knowledge file from exactly CLIENT_COMMIT, into
-# $CLIENT_OUT: that commit's files or nothing. The directory is swapped in
-# whole, only once both files are there.
+# $CLIENT_OUT, with its page.toml and logo when it has them: that commit's
+# files or nothing. The directory is swapped in whole, only once they are there.
 prepare_client() {
   local staging
   client_fetch "$CLIENT_COMMIT" || return 1
   staging=$(mktemp -d "${CLIENT_OUT}.XXXXXX") || return 1
   if ! client_file "$CLIENT_COMMIT" client.toml "$staging/client.toml" \
-    || ! client_file "$CLIENT_COMMIT" "$CLIENT_KNOWLEDGE" "$staging/knowledge.md"; then
+    || ! client_file "$CLIENT_COMMIT" "$CLIENT_KNOWLEDGE" "$staging/knowledge.md" \
+    || ! client_look "$CLIENT_COMMIT" "$staging"; then
     rm -rf "$staging"
     return 1
   fi
@@ -423,6 +490,39 @@ bring_up() {
   smoke || { log "smoke test failed for ${tag}"; return 1; }
 }
 
+# changelog TAG SINCE CLIENT_SINCE: after TAG (and the client at CLIENT_COMMIT)
+# passed the smoke test, the changelog's entry for what shipped, and its page.
+# SINCE and CLIENT_SINCE are what ran before, used only for the first entry.
+# Best effort: fails, with a line in the log, and changes nothing else.
+changelog() {
+  local tag=$1 since=$2 client_since=$3 demo_dir=${CHECKOUT_DIR}/deploy/demo config logo=() client=()
+  # A tag from before the changelog has none.
+  [ -f "${demo_dir}/changelog.py" ] || return 0
+  if [ -n "$CLIENT_REPOSITORY" ]; then
+    config=${CLIENT_OUT}/client.toml
+    # Enough history to read the client's changes since the commit before.
+    GIT_TERMINAL_PROMPT=0 timeout "$CLIENT_FETCH_TIMEOUT" git -C "$CLIENT_GIT" fetch --quiet \
+      --depth "$CHANGELOG_DEPTH" --no-tags "$CLIENT_REPOSITORY" "$CLIENT_COMMIT" \
+      || log "could not fetch the client's history for the changelog; its entry may list less"
+    client=(--client-repo "$CLIENT_GIT" --client-commit "$CLIENT_COMMIT"
+      --client-since "$client_since" --client-path "$CLIENT_DIRECTORY")
+    logo=(--logo "${CLIENT_OUT}/logo")
+  else
+    config=${demo_dir}/client/client.toml
+  fi
+  python3 -I "${demo_dir}/changelog.py" record "${STATE_DIR}/changelog.jsonl" --config "$config" \
+    --core-repo "$CHECKOUT_DIR" --core-tag "$tag" --core-since "$since" "${client[@]}" \
+    | sed 's/^/changelog: /' || return 1
+  python3 -I "${demo_dir}/changelog.py" page "${STATE_DIR}/changelog.jsonl" "$config" \
+    "${demo_dir}/.local/page/changelog" "${logo[@]}"
+}
+# The changelog, without letting it change the outcome already recorded.
+note_changelog() {
+  local result=0
+  changelog "$@" 2>&1 | while IFS= read -r line; do log "$line"; done || result=$?
+  [ "$result" -eq 0 ] || log "the changelog could not be updated; the deploy stands, and the next entry covers it"
+}
+
 deploy() {
   local tag=$1 previous
   previous=$(current_tag)
@@ -440,6 +540,8 @@ deploy() {
     grep -vxF -- "$tag" "$FAILED_FILE" > "$FAILED_FILE.new" || true
     mv "$FAILED_FILE.new" "$FAILED_FILE"
     record deployed "$tag" "$previous" "up and smoke test passed"
+    # The release before it when nothing ran before, for the first entry.
+    note_changelog "$tag" "${previous:-$(release_tags | grep -A1 -xF -- "$tag" | sed -n 2p)}" "$CLIENT_COMMIT"
     return 0
   fi
   is_failed "$tag" || echo "$tag" >> "$FAILED_FILE"
@@ -486,7 +588,8 @@ set_setting() {
 # back. If it does not pass the gate, put them back and bring the tag up as it
 # was. Before any deploy, the setting is only kept.
 reconfigure() {
-  local what=$1 tag
+  # The client that ran before the change, for the changelog's first entry.
+  local what=$1 tag before=$CLIENT_COMMIT
   load_settings
   tag=$(current_tag)
   if [ -z "$tag" ]; then
@@ -503,6 +606,7 @@ reconfigure() {
   if bring_up "$tag"; then
     rm -rf "$SAVED_SETTINGS"
     record reconfigured "$tag" "$tag" "${what}: up and smoke test passed"
+    note_changelog "$tag" "$tag" "$before"
     return 0
   fi
   log "putting the settings back after ${what}"
