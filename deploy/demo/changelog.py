@@ -22,7 +22,8 @@ the entries is the order they were recorded in, never a clock's.
 page.toml (client_info.py): its colours, fonts and logo, or the demo's own look
 without one. The logo is the file --logo names (where the deploy agent keeps
 the one it fetched), else the one page.toml names; it is copied beside the page
-only when it is a PNG, JPEG or WebP image of at most MAX_LOGO_BYTES.
+only when it is a PNG, JPEG or WebP image of at most 1 MiB, as for the dashboard
+(client_info.write_logo).
 
 Standard library only, like client_info.py, so it runs wherever demo.sh does,
 also with ``python3 -I``.
@@ -50,7 +51,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 MAX_CHANGES = 25
 # The most entries the page shows; older ones stay in the file.
 MAX_ENTRIES = 100
-MAX_LOGO_BYTES = 1024 * 1024
 # Each git command's time limit, in seconds: it reads a local repository only.
 GIT_TIMEOUT = 60
 
@@ -62,8 +62,6 @@ LABELS = {"new": "New", "fixed": "Fixed", "improved": "Improved", "changed": "Ch
 _TYPED = re.compile(r"(?P<type>[A-Za-z][\w-]*)(?:\([^)]*\))?!?:\s*(?P<text>.*)")
 _PR = re.compile(r"\s*\(#\d+\)$")
 _VERSION = re.compile(r"\d{4}\.\d{2}\.\d{2}(?:\.(?P<n>\d+))?")
-# The first bytes of each kind of logo the page shows, and its file suffix.
-_IMAGES = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"))
 
 
 def _client_info() -> ModuleType:
@@ -277,27 +275,6 @@ def record(
 # --- the page --------------------------------------------------------------------
 
 
-def _logo(source: Path | None) -> tuple[bytes, str] | None:
-    """The logo's bytes and file suffix; None unless it is a small PNG, JPEG or WebP."""
-    if source is None:
-        return None
-    try:
-        if source.stat().st_size > MAX_LOGO_BYTES:
-            print(f"changelog: the logo {source} is over {MAX_LOGO_BYTES} bytes", file=sys.stderr)
-            return None
-        content = source.read_bytes()
-    except OSError:
-        print(f"changelog: no logo at {source}; the page has none", file=sys.stderr)
-        return None
-    for magic, suffix in _IMAGES:
-        if content.startswith(magic):
-            return content, suffix
-    if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
-        return content, "webp"
-    print(f"changelog: the logo {source} is not a PNG, JPEG or WebP image", file=sys.stderr)
-    return None
-
-
 def _display_date(entry: dict[str, Any]) -> tuple[str, str]:
     """The entry's date as ISO and as words, such as 14 December 2026."""
     try:
@@ -413,19 +390,13 @@ def write_page(path: Path, config: Path, out: Path, logo: Path | None) -> None:
     """
     data = client_info.load(config)
     look = client_info.load_look(config)
-    found = _logo(logo if logo is not None else (look or {}).get("logo"))
     out.mkdir(parents=True, exist_ok=True)
     out.chmod(0o755)
-    name = f"logo.{found[1]}" if found else ""
-    for old in out.glob("logo.*"):
-        if old.name != name:
-            old.unlink()
-    if found:
-        descriptor, temporary = tempfile.mkstemp(dir=out, prefix=".logo.")
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(found[0])
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, out / name)
+    name, reason = client_info.write_logo(
+        logo if logo is not None else (look or {}).get("logo"), out
+    )
+    if reason:
+        print(f"changelog: {reason}; the page has none", file=sys.stderr)
     _write(out / "index.html", render(load(path), data, look, name), 0o644)
 
 

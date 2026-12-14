@@ -3,18 +3,24 @@
     python3 client_info.py check CLIENT_TOML KNOWLEDGE_MD
     python3 client_info.py seed-env CLIENT_TOML RETENTION
     python3 client_info.py page CLIENT_TOML TEMPLATE CHAT_ORIGIN WEBSITE_TOKEN RETENTION
+    python3 client_info.py logo OUT_DIR [LOGO]
 
 ``check`` exits 1 with a reason when the configuration cannot run in the bundle.
 ``seed-env`` prints shell assignments (quoted for ``eval``) of the names Chatwoot
 is seeded with. ``page`` prints the visitor's page for that client. RETENTION is
 the sentence, without its full stop, that the widget's tagline and the page's
 banner say about keeping conversations (demo.sh's, from DEMO_RESET_DAYS).
+``logo`` puts the logo in OUT_DIR, the visitor page's directory, and prints the
+name it is served by there; it prints nothing when there is no logo or it
+cannot be used, and says why on stderr.
 
 A page.toml beside client.toml, when there is one, gives the visitor's page the
 client's own look: colours, fonts, a line above the heading and a link to the
 client's website (docs/demo.md). It may also name a logo and a font for the
 organisation's word mark, which the deploy's changelog page (changelog.py)
-shows beside the name. It is read here alone, never by the service, whose
+shows beside the name. The logo also brands Chatwoot: the seed shows it, with
+the organisation's name, in the owner's dashboard and the widget. It is read
+here alone, never by the service, whose
 configuration refuses keys it does not know. Without it the page keeps the
 demo's own look.
 
@@ -27,9 +33,11 @@ seed and the page show; the service itself validates the whole configuration.
 from __future__ import annotations
 
 import html
+import os
 import re
 import shlex
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -71,6 +79,9 @@ _FONT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 -]{0,63}")
 # reach a logo elsewhere in the client's repository but never an absolute path.
 _RELATIVE = re.compile(r"(?:\.\./)*[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*")
 LOGO_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+MAX_LOGO_BYTES = 1024 * 1024
+# The first bytes of each kind of logo the pages show, and its file suffix.
+_IMAGES = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"))
 _URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~:/?#@!$&*+,;=%-]*)?")
 
 
@@ -162,8 +173,8 @@ def _logo(path: Path, logo: str, where: str) -> Path | None:
     """The logo page.toml names, beside page.toml; None without one.
 
     It need not be there: the deploy agent keeps the logo it fetched elsewhere
-    and names that file to the changelog, which shows the page without a logo
-    when it cannot read one.
+    and names that file to the changelog and to demo.sh (DEMO_LOGO), which
+    leave the logo out when they cannot read one.
     """
     if not logo:
         return None
@@ -232,7 +243,9 @@ def seed_values(
     """The names, texts and widget colour Chatwoot is seeded with for this client.
 
     The chat bubble takes the brand colour of the client's page.toml, or
-    Chatwoot's own without one.
+    Chatwoot's own without one. LOGO_FILE is the logo page.toml names and
+    BRAND_URL its website, each empty without one: demo.sh serves the logo
+    beside the visitor's page and the seed brands the dashboard with it.
     """
     name = str(data["organisation"]["name"]).strip()
     delivery = data.get("delivery") or {}
@@ -251,7 +264,56 @@ def seed_values(
         "FALLBACK_TEXT": fallback,
         "BUSINESS_TIMEZONE": str(delivery.get("timezone", "UTC")).strip() or "UTC",
         "WIDGET_COLOR": look["colors"]["brand"] if look else DEFAULT_WIDGET_COLOR,
+        "LOGO_FILE": str(look["logo"]) if look and look["logo"] else "",
+        "BRAND_URL": look["website"] if look else "",
     }
+
+
+def image_suffix(content: bytes) -> str | None:
+    """The file suffix of a PNG, JPEG or WebP image; None for anything else."""
+    for magic, suffix in _IMAGES:
+        if content.startswith(magic):
+            return suffix
+    if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _read_logo(source: Path) -> tuple[bytes, str, str]:
+    """The logo's bytes and file suffix, or why it cannot be used."""
+    try:
+        if source.stat().st_size > MAX_LOGO_BYTES:
+            return b"", "", f"the logo {source} is over {MAX_LOGO_BYTES} bytes"
+        content = source.read_bytes()
+    except OSError:
+        return b"", "", f"no logo at {source}"
+    suffix = image_suffix(content)
+    if suffix is None:
+        return b"", "", f"the logo {source} is not a PNG, JPEG or WebP image"
+    return content, suffix, ""
+
+
+def write_logo(source: Path | None, out: Path) -> tuple[str, str]:
+    """Put the logo in out as logo.<suffix>: that name, and why there is none.
+
+    The name is empty without a usable logo, and the reason empty unless one
+    was named: a logo that is missing, over MAX_LOGO_BYTES, or not a PNG, JPEG
+    or WebP image is left out. The suffix is the image's kind, read from its
+    first bytes, so the page server names its type. Every other logo.* in out,
+    from an earlier logo, is removed, so a logo taken away is no longer served.
+    """
+    content, suffix, reason = _read_logo(source) if source is not None else (b"", "", "")
+    name = f"logo.{suffix}" if suffix else ""
+    for old in out.glob("logo.*"):
+        if old.name != name:
+            old.unlink()
+    if name:
+        descriptor, temporary = tempfile.mkstemp(dir=out, prefix=".logo.")
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, out / name)
+    return name, reason
 
 
 def _look_parts(look: dict[str, Any] | None, name: str) -> dict[str, str]:
@@ -397,6 +459,11 @@ def main(argv: list[str]) -> int:
                 values = seed_values(load(Path(config)), retention, load_look(Path(config)))
                 for key, value in values.items():
                     print(f"{key}={shlex.quote(value)}")
+            case ["logo", out, *logo] if len(logo) <= 1:
+                name, reason = write_logo(Path(logo[0]) if logo and logo[0] else None, Path(out))
+                if reason:
+                    print(f"{reason}; the dashboard keeps Chatwoot's logo", file=sys.stderr)
+                print(name)
             case ["page", config, template, chat_origin, website_token, retention]:
                 text = Path(template).read_text(encoding="utf-8")
                 look = load_look(Path(config))

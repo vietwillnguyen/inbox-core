@@ -163,6 +163,16 @@ The service builds it at start-up when the section is there, linking each notifi
 The image includes the `notify` extra.
 With the `reminder` event, `python -m inbox_core.chatwoot remind` sends one reminder for each hand-off and held draft still waiting after `remind_after_minutes`, and prints a JSON report of counts; run it every few minutes from cron or a scheduler.
 
+**Where a person finds a conversation: the folder for the assistant.**
+A hand-off or a held draft is opened and assigned, so it is in the assignee's open conversations ("Mine").
+A conversation the bot answered is not: Chatwoot keeps it pending, the bot's queue, assigned to nobody, on every channel alike.
+The dashboard opens its conversation list on the "Mine" tab with the status it keeps in the person's settings, which is "Open" until they pick another (`ChatList.vue`, `conversations_filter_by`), and no tab of open conversations lists a pending one.
+So without more, everything the assistant answered is out of sight, and an owner trying the website chat, Messenger or Instagram sees nothing arrive.
+The seed gives every person it sets up, and the person on call (`HANDOFF_ASSIGNEE_EMAIL`), a folder in the sidebar named **With the assistant**: Chatwoot's saved filter (`custom_filters`) for status pending, written as the dashboard writes one.
+Opening it lists every conversation the bot has; the list's status menu (Pending, or All) shows them too, and Chatwoot keeps the choice.
+The folder is the seed's: each run sets its filter again, and makes it again if it was deleted or renamed, so a person who wants another view saves a folder of their own.
+The other way, the service opening every conversation it answered, is not taken: open means a person has something to do, so inbox auto-assignment would give each answered question to an agent online and notify them, and the open queues would mix what needs a person with what does not.
+
 **What was verified, against Chatwoot v4.20.3.**
 In the local stack's end-to-end suite (`tests/e2e/test_6_assignment_alerts.py` and `test_2_draft.py`), with both ways configured to different people:
 
@@ -174,6 +184,7 @@ In the demo bundle's end-to-end suite (`tests/demo_e2e/test_7_prices_and_alerts.
 - a hand-off is assigned to the owner by the rule (the assignee is a user, not the bot), and the owner has exactly one `conversation_assignment` notification for it, read back through Chatwoot's notifications API;
 - a held draft is assigned and notified the same way, and nothing reaches the visitor;
 - an answered question is assigned to nobody and notifies nobody;
+- an answered question is pending, in none of the "Mine", "Unassigned" and "All" tabs of open conversations, and in the owner's **With the assistant** folder, read back as the dashboard reads it (the owner's saved filters, then Chatwoot's filter API with the folder's query);
 - the inbox has the configured hours, timezone and message;
 - with today set to closed, a visitor gets the out-of-office message once, and the assistant's answer as well; with today set to open, no out-of-office message.
 

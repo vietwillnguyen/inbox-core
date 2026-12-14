@@ -533,7 +533,7 @@ def test_a_logo_over_the_size_limit_is_left_out(
     tmp_path: Path, config: Path, recorded: Path
 ) -> None:
     fetched = tmp_path / "fetched-logo"
-    fetched.write_bytes(PNG + b"\x00" * changelog.MAX_LOGO_BYTES)
+    fetched.write_bytes(PNG + b"\x00" * changelog.client_info.MAX_LOGO_BYTES)
     out = tmp_path / "changelog"
     changelog.write_page(recorded, config, out, fetched)
     assert "<img" not in (out / "index.html").read_text(encoding="utf-8")

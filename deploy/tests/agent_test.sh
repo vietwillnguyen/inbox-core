@@ -337,6 +337,7 @@ expect_eq "$(cat "$TEST_CLIENT_SEEN")" 'name = "v1"
 ## v1 answers' "the client up was given"
 grep -qx "DEMO_CLIENT_DIR=$STATE/client" "$work/etc/demo.env" || fail "demo.env does not name the client"
 grep -qx "DEMO_KNOWLEDGE=$STATE/client/knowledge.md" "$work/etc/demo.env" || fail "demo.env does not name the knowledge file"
+grep -qx "DEMO_LOGO=$STATE/client/logo" "$work/etc/demo.env" || fail "demo.env does not name the client's logo"
 expect_eq "$(field client)" "$client_url@$c1:inbox" "status client"
 ok "the client's files come from the pinned commit, not the newest on its branch"
 

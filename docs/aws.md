@@ -390,6 +390,7 @@ A password changed there is in Chatwoot's database: it survives every redeploy, 
 | The owner dashboard (Chatwoot) | `https://inbox-core-chat.vnlabs.dev` |
 | Its reports: conversations, response times, what the bot resolved or handed off | `https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview` and `.../reports/bot`, signed in |
 | The draft tab, opened from a conversation in the dashboard | `https://inbox-core-bot.vnlabs.dev/tab` |
+| The conversations the assistant answered, on every channel | The folder **With the assistant** in the dashboard's sidebar: the conversation list opens on open conversations, and Chatwoot keeps these pending ([docs/demo.md](demo.md#how-it-behaves)) |
 | The dashboard sign-in | `/opt/inbox-core/deploy/demo/.local/people.env` on the instance, read through the `shell` command; never in Terraform or Parameter Store |
 | The model's key and the tunnel token | Parameter Store, under the names in `terraform output secret_parameters` |
 | Your AWS sign-in | The `vnlabs` profile in `~/.aws/config`, signed in with `aws login --profile vnlabs`; the instance keeps no AWS key, it uses its instance role |
@@ -566,6 +567,7 @@ The file is on the instance only, so a replaced instance starts a new changelog;
 
 The page takes its colours, fonts and website link from the client's `page.toml`, and shows the logo it names beside the client's name, in the font `fonts.wordmark` names ([docs/demo.md](demo.md#the-pages-look)).
 The agent takes that logo from anywhere in the client's repository at the same commit (a PNG, JPEG or WebP image of at most 1 MiB); without one, or with one it cannot take, the page shows the name alone.
+It also names the logo to `demo.sh` as `DEMO_LOGO`, which shows it with the client's name in the owner's dashboard and the widget ([docs/demo.md](demo.md#the-dashboards-logo)); an agent installed before that names none, and the dashboard keeps Chatwoot's logo until the agent is installed in place as above.
 Without a `page.toml`, as for the shop, the page keeps the demo's own look.
 
 ### An instance made before set-mode
@@ -654,7 +656,7 @@ demo_client = {
 Vietnam Hearts commits only its hand-written `answers.md`; its synced knowledge file (the website and the public Drive folder) is built outside the repository, so the demo answers from the hand-written entries alone.
 
 Before every deploy, the agent fetches exactly that commit by its id, never a branch, so a push to the client's repository changes nothing until you name a newer commit, unless the instance follows the branch ([Follow the client's branch](#follow-the-clients-branch)); git checks every object it receives against its id.
-It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, with the client's `page.toml` when the commit has one, and the logo it names ([The changelog](#the-changelog)), and keeps the fetched commit, so a redeploy needs no network.
+It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, with the client's `page.toml` when the commit has one, and the logo it names for the dashboard and the changelog ([The changelog](#the-changelog)), and keeps the fetched commit, so a redeploy needs no network.
 If the commit cannot be fetched or lacks either file, the deploy stops before anything changes: the running release keeps running with its settings, the status says `failed` (the journal has the reason), and the tag is tried again on the next run.
 `sudo inbox-core-deploy status` names the client the host deploys.
 
