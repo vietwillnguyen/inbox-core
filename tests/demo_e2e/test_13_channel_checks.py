@@ -53,6 +53,14 @@ def ruby_json(script: str) -> Any:
     return json.loads(rails(script).strip().splitlines()[-1])
 
 
+def check_leftovers() -> dict[str, int]:
+    """How many contacts, and links to an inbox, are named as the smoke test names its own."""
+    return ruby_json(
+        "puts({ links: ContactInbox.where('source_id LIKE ?', 'inbox-core-check-%').count,"
+        " contacts: Contact.where('name LIKE ?', 'inbox-core-check-%').count }.to_json)"
+    )
+
+
 def load_smoke() -> ModuleType:
     spec = importlib.util.spec_from_file_location("demo_smoke", DEPLOY / "smoke.py")
     assert spec is not None
@@ -98,7 +106,7 @@ puts({{ messenger: messenger.id, instagram: instagram.id, previous: previous }}.
         + f"""
 Inbox.where(id: [{made["messenger"]}, {made["instagram"]}]).each(&:destroy!)
 config = InstallationConfig.find_by(name: 'FB_APP_SECRET')
-previous = {json.dumps(made["previous"])}
+previous = {"nil" if made["previous"] is None else json.dumps(made["previous"])}
 previous.nil? ? config&.destroy! : config.update!(value: previous)
 GlobalConfig.clear_cache
 """
@@ -109,6 +117,9 @@ def test_the_smoke_test_asks_on_messenger_and_instagram_and_leaves_nothing_behin
     bundle: dict[str, str], meta_inboxes: dict[str, Any]
 ) -> None:
     refill_message_limit(bundle)
+    # Other tests leave their own check-named visitors (test_7's), so what the
+    # smoke test leaves is the difference its run makes.
+    before = check_leftovers()
     # Chatwoot takes an Instagram webhook signed with any Meta secret it has;
     # the smoke test signs as the seed configures it (Instagram Login here).
     done = run_demo(
@@ -126,11 +137,7 @@ def test_the_smoke_test_asks_on_messenger_and_instagram_and_leaves_nothing_behin
             "the check's conversation and contact are deleted",
         ):
             assert f"ok   {channel}: {check}" in lines, done.stdout
-    left = ruby_json(
-        "puts({ links: ContactInbox.where('source_id LIKE ?', 'inbox-core-check-%').count,"
-        " contacts: Contact.where('name LIKE ?', 'inbox-core-check-%').count }.to_json)"
-    )
-    assert left == {"links": 0, "contacts": 0}
+    assert check_leftovers() == before
 
 
 def test_without_the_app_secret_the_strict_meta_checks_fail_and_say_which_setting(
