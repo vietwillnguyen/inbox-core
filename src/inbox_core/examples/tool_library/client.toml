@@ -80,6 +80,14 @@ timezone = "Europe/London"
 # [delivery.still_waiting] replaces that note by language, and
 # [delivery.identity] (en, vi) the answer to "are you a bot?".
 # reengage_after_hours = 12
+# Off by default. With [delivery.disclosure] set (one line per language, the
+# default language's required), the first automatic reply in a conversation
+# starts with it, and so does the first after a person had the conversation or
+# after this many hours without one (0: only those two). Held drafts never
+# get it. For example:
+#   [delivery.disclosure]
+#   en = "You are talking to the Brambleford Tool Library bot."
+# disclosure_after_hours = 24
 
 [delivery.holding]
 en = "Thanks for writing to the Brambleford Tool Library. A volunteer will read your message and reply here."

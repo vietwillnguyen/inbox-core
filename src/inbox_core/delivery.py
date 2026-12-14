@@ -18,6 +18,12 @@ hand-off, written in the client's configuration, never by a model) is sent in
 caps: draft mode and the language sign-off exist to stop the model's words,
 and a visitor handed to a person must be told so. ``off`` still sends nothing.
 
+A ``preface`` given to :meth:`Delivery.deliver` (the client's line saying the
+replies are automated; see :mod:`inbox_core.pipeline`) goes before the reply's
+text, after a blank line, only when the reply is sent: a held reply is a draft
+a person sends as their own, so it is held, and later released, without it.
+It is part of the text the sink sends, so a channel's length limit counts it.
+
 :class:`ReplySink` is what a channel implements. Its ``send_to_public`` is
 called from exactly one place in this package, ``Delivery._send``, which is
 reached from two methods only: :meth:`Delivery.deliver`, after the route has
@@ -30,7 +36,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, tzinfo
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
@@ -102,13 +108,15 @@ class DeliveryResult:
 
     ``provider_ref`` is whatever id the channel returned (a draft id, a
     message id). ``held_because`` says why a reply was not sent, as a short
-    fixed phrase.
+    fixed phrase. ``prefaced`` says the reply was sent with a ``preface``
+    before it (see :meth:`Delivery.deliver`).
     """
 
     route: Route
     action: DeliveryAction
     provider_ref: str | None = None
     held_because: str = ""
+    prefaced: bool = False
 
 
 @dataclass(frozen=True)
@@ -296,11 +304,14 @@ class Delivery:
         requires_approval: bool = False,
         approval_reason: str = HANDLER_APPROVAL,
         fixed_text: bool = False,
+        preface: str = "",
     ) -> DeliveryResult:
         """Route ``reply`` and deliver it. A failed send propagates and is not counted.
 
         ``fixed_text`` says the reply is the client's own fixed text, not a
         model's (see :func:`choose_route`); the caps still apply to it.
+        ``preface`` is put before the text, after a blank line, only if the
+        reply is sent; a held reply never has it.
         """
         route, why = choose_route(
             self.mode,
@@ -318,9 +329,11 @@ class Delivery:
                 route, why = Route.HOLD, f"{decision.cap} cap reached"
         if route is Route.HOLD:
             return DeliveryResult(Route.HOLD, "held", self.sink.hold_for_review(reply), why)
+        if preface:
+            reply = replace(reply, text=f"{preface}\n\n{reply.text}")
         ref = self._send(reply)
         self.caps.record_send(sender_key, reply.thread_key)
-        return DeliveryResult(Route.SEND, "sent", ref, "")
+        return DeliveryResult(Route.SEND, "sent", ref, "", prefaced=bool(preface))
 
     def release_approved(self, reply: OutboundReply, *, sender_key: str) -> DeliveryResult:
         """Send a held draft a person approved. Refused only when delivery is ``off``.

@@ -131,6 +131,13 @@ prices = "published_prices_only"   # or "always_hand_off" (the default), or "dra
 published_money_topics = ["how to give money, from inside or outside the country"]
 # General money questions on these topics may be answered from the knowledge base.
 
+[delivery]
+disclosure_after_hours = 24        # a stretch this quiet ends; the next automatic reply says it again (0: only start and hand-back)
+
+[delivery.disclosure]              # put before the first automatic reply of each stretch, by language
+en = "You are talking to the Example Tool Library bot."
+es = "Está hablando con el bot de Example Tool Library."
+
 [notifications]                    # needs the notify extra
 urls = ["${INBOX_CORE_NOTIFY_URL}"]   # Apprise URLs; every secret in a ${VARIABLE} from the environment
 events = ["hand_off", "draft_held", "reminder"]
@@ -159,6 +166,12 @@ Its style is written below every answer rule, as style those rules always win ov
 The tone is at most 400 characters, and the sign-off is one line of at most 60 with no digit, address, link, currency, payment detail or acceptance in it.
 Templates and holding messages are sent as written.
 Measure a voice before using it with `groundedness --voice` (see [Evaluating](#evaluating)).
+
+The disclosure is one line per language, at most 200 characters, and the default language must have one.
+It goes before the assistant's first automatic reply in a conversation (an answer, the holding message or the still-waiting note) and again when a new stretch of automatic replies starts: after a hand-off or a person's reply, after a person sent a held draft, and after `disclosure_after_hours` without an automatic reply.
+The answer to "are you a bot?" says it already and is sent as written, and a held draft never gets the line, because a person who sends a draft sends it as their own.
+The line is part of the text sent, so it counts toward Instagram's 1,000-byte and Messenger's 2,000-character limits, and a reply it takes over the limit goes out in parts.
+See "Saying the assistant is automated" in [`docs/design.md`](docs/design.md#saying-the-assistant-is-automated).
 
 A notification carries the event, the category, tier and reason, and a link to the conversation; never what the sender wrote, their name, email address or phone number.
 A failed notification is recorded in the audit record and changes nothing else.
