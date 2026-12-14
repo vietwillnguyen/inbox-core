@@ -353,7 +353,11 @@ client_look() {
     log "no logo: ${logo}"
     return 0
   fi
-  [ -n "$logo" ] && plain_path "$logo" || return 0
+  [ -n "$logo" ] || return 0
+  if ! plain_path "$logo"; then
+    log "no logo: ${logo} is not a path of plain names"
+    return 0
+  fi
   size=$(client_git cat-file -s "${commit}:${logo}" 2>/dev/null) || size=""
   if [[ ! "$size" =~ ^[0-9]+$ ]] || [ "$size" -gt "$LOGO_MAX_BYTES" ]; then
     log "no logo: ${logo} is not in the client at ${commit}, or is over ${LOGO_MAX_BYTES} bytes"
