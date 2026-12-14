@@ -9,10 +9,12 @@ route falls back to the next, is deploy/tests/model_routes_test.sh's.
 
 from __future__ import annotations
 
+import json
 import subprocess
+import sys
 from collections.abc import Callable
 
-from tests.demo_e2e.bundle import Visitor, compose, demo, until
+from tests.demo_e2e.bundle import DEPLOY, Visitor, compose, demo, until
 
 
 def container(service: str) -> dict[str, str]:
@@ -58,3 +60,31 @@ def test_models_names_the_routes_and_what_the_gateway_serves() -> None:
     assert out.startswith("assistant: stand-in, at most ")
     assert "the gateway serves, first route first:" in out
     assert "order 10   stand-in     standin/quillmoor" in out
+
+
+def test_the_service_waits_long_enough_for_every_provider_route_to_time_out() -> None:
+    """A hanging first route is passed over only after its own timeout.
+
+    If the running service gave up on a model call before every provider
+    route's timeout together, a hanging first route would hand the visitor to a
+    person before the next route answered.
+    """
+    rendered = subprocess.run(  # noqa: S603 - our own script
+        [sys.executable, "-I", str(DEPLOY / "litellm" / "routes.py"), "gemini", "openrouter"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    body = json.loads("\n".join(line for line in rendered.splitlines() if not line.startswith("#")))
+    route_waits = sum(d["litellm_params"]["timeout"] for d in body["model_list"])
+
+    service_wait = compose(
+        "exec",
+        "-T",
+        "inbox-core",
+        "/app/.venv/bin/python",
+        "-c",
+        "import os; print(os.environ['INBOX_CORE_MODEL_TIMEOUT'])",
+    ).strip()
+
+    assert route_waits < float(service_wait)

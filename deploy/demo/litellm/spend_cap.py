@@ -74,10 +74,12 @@ class DailySpendCap(CustomLogger):
         cost = float(logged.get("response_cost") or kwargs.get("response_cost") or 0)
         if cost <= 0:
             return
-        client = self._client()
-        await client.incrbyfloat(KEY, cost)
-        # The window starts at the first spend: set its end only once.
-        await client.expire(KEY, WINDOW_SECONDS, nx=True)
+        # The window starts at the first spend: set its end only once, in the
+        # same transaction as the spend, so the key never outlives its window.
+        async with self._client().pipeline(transaction=True) as pipe:
+            pipe.incrbyfloat(KEY, cost)
+            pipe.expire(KEY, WINDOW_SECONDS, nx=True)
+            await pipe.execute()
 
 
 cap = DailySpendCap()

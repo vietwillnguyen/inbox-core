@@ -125,22 +125,3 @@ def test_the_command_line_prints_the_file_or_refuses() -> None:
     assert refused.returncode == 2
     assert refused.stdout == ""
     assert "routes.py: unknown route 'gpt'" in refused.stderr
-
-
-def test_the_service_waits_long_enough_for_every_route_to_time_out() -> None:
-    """A route that hangs is passed over only after its timeout.
-
-    The service gives up on a model call after INBOX_CORE_MODEL_TIMEOUT, so if
-    that were shorter than every route's timeout together, a hanging first
-    route would hand the visitor to a person before the next route answered.
-    """
-    demo = (ROOT / "deploy" / "demo" / "demo.sh").read_text()
-    settings = [
-        line.split("=", 1)[1]
-        for line in demo.splitlines()
-        if line.startswith("INBOX_CORE_MODEL_TIMEOUT=")
-    ]
-    assert len(settings) == 1
-    waits = [route["timeout"] for route in routes.ROUTES.values() if "timeout" in route]
-    assert waits, "every provider route has its own timeout"
-    assert sum(waits) < float(settings[0])

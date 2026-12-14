@@ -4,9 +4,8 @@
 # on the same call; a new order takes effect with a restart of the gateway's
 # container alone (same image, nothing rebuilt); when every route fails the
 # call fails, so inbox-core hands the message to a person as before; a route
-# that hangs is passed over within the service's own wait
-# (INBOX_CORE_MODEL_TIMEOUT in demo.sh); and the daily cap is one total across
-# the routes.
+# that hangs is passed over within every route's timeout together; and the
+# daily cap is one total across the routes.
 #
 # Runs the bundle's LiteLLM image with the bundle's config and routes.py against
 # one stand-in server for both Gemini's and OpenRouter's APIs, whose answer
@@ -181,17 +180,22 @@ ask
 ok "when every route fails the call fails ($status), so inbox-core hands off as before"
 
 # A first route that hangs: the gateway gives up on it after its timeout and
-# asks the next, inside the time the service waits for one call.
-service_wait=$(sed -n 's/^INBOX_CORE_MODEL_TIMEOUT=\([0-9]*\)$/\1/p' "$demo/demo.sh")
-[ -n "$service_wait" ] || fail "no INBOX_CORE_MODEL_TIMEOUT in demo.sh"
+# asks the next, inside every route's timeout together (the service's own wait
+# outlasts that sum: tests/demo_e2e/test_14_model_reload.py).
+route_wait=$(python3 -I -c '
+import json, sys
+lines = [line for line in open(sys.argv[1]) if not line.startswith("#")]
+deployments = json.loads("".join(lines))["model_list"]
+print(int(sum(d["litellm_params"]["timeout"] for d in deployments)))
+' "$work/routes/assistant.yaml")
 answer 200 0
 started=$(date +%s)
 ask
 took=$(( $(date +%s) - started ))
 [ "$status" = 200 ] && [ "$replied" = "from openrouter" ] && [ "$asked" = "gemini openrouter" ] \
-  && [ "$took" -lt "$service_wait" ] \
-  || fail "a hanging route: status $status, reply '$replied', called '$asked', ${took}s of ${service_wait}s"
-ok "a first route that hangs falls back in ${took}s, inside the service's ${service_wait}s wait"
+  && [ "$took" -lt "$route_wait" ] \
+  || fail "a hanging route: status $status, reply '$replied', called '$asked', ${took}s of ${route_wait}s"
+ok "a first route that hangs falls back in ${took}s, inside the routes' ${route_wait}s together"
 
 # The cap: smaller than one call. A call on Gemini spends it; with Gemini then
 # failing, the call is refused before OpenRouter, which has spent nothing.
