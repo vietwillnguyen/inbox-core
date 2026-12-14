@@ -11,6 +11,15 @@
 # for the draft tab's access checks) and widget attachments, and limits the
 # pages that may embed the widget.
 #
+# The client's logo (docs/demo.md, "The dashboard's logo"); left as it is unless
+# BRAND_LOGO_URL is set, as demo.sh always sets it:
+#   BRAND_LOGO_URL, BRAND_URL
+#                           the logo's address and the client's website. The
+#                           dashboard, its sign-in page and the widget then
+#                           show the logo and the organisation's name, and
+#                           Chatwoot's "Powered by" leads to BRAND_URL. An
+#                           empty BRAND_LOGO_URL puts Chatwoot's own back.
+#
 # Telling people, with Chatwoot's own features (docs/chatwoot.md, "Telling a
 # person"); each is off unless its variable is set:
 #   HANDOFF_ASSIGNEE_EMAIL  an automation rule assigns every hand-off and held
@@ -22,6 +31,8 @@
 #                           The seed makes this person a member of the website
 #                           inbox and every Messenger and Instagram inbox, since Chatwoot only
 #                           assigns a member of the conversation's inbox.
+#                           They also get the folder "With the assistant"
+#                           (below), as every person the seed makes does.
 #   BUSINESS_HOURS          the inbox's working hours, such as
 #                           "tue-fri 08:00-18:00, sat 09:00-16:00", or
 #                           "sun-sat all-day" for always open; days not named
@@ -264,6 +275,46 @@ end
 # the top.
 install_settings(instagram) if instagram
 
+# The client's name and logo on the dashboard, its sign-in page and the widget,
+# as Super Admin > Settings writes branding on editions that offer it. The
+# community edition has no page for it, and nothing in it puts Chatwoot's back
+# (the enterprise edition resets these for its free plan): the dashboard reads
+# them from the installation config like any other setting.
+if ENV.key?('BRAND_LOGO_URL')
+  brand_logo = ENV.fetch('BRAND_LOGO_URL')
+  branding = if brand_logo.empty?
+               # Chatwoot's own, as config/installation_config.yml ships them.
+               names = %w[INSTALLATION_NAME BRAND_NAME LOGO LOGO_DARK LOGO_THUMBNAIL BRAND_URL
+                          WIDGET_BRAND_URL DISPLAY_MANIFEST]
+               ConfigLoader.new.general_configs.select { |c| names.include?(c['name']) }
+                           .to_h { |c| [c['name'], c['value']] }
+             else
+               brand_url = ENV.fetch('BRAND_URL', '')
+               raise 'BRAND_LOGO_URL must be an http(s) address' unless brand_logo.match?(%r{\Ahttps?://\S+\z})
+               raise 'BRAND_URL must be an http(s) address' unless brand_url.match?(%r{\Ahttps?://\S+\z})
+
+               {
+                 # The tab's title, the sign-in page's heading and the widget's
+                 # "Powered by", which reads Chatwoot's name from it.
+                 'INSTALLATION_NAME' => org_name,
+                 # The name in Chatwoot's emails.
+                 'BRAND_NAME' => org_name,
+                 # The sign-in page, light and dark: one logo for both.
+                 'LOGO' => brand_logo,
+                 'LOGO_DARK' => brand_logo,
+                 # The sidebar, the tab's icon and the widget's "Powered by".
+                 'LOGO_THUMBNAIL' => brand_logo,
+                 # Where "Powered by" leads, in the widget and the emails.
+                 'BRAND_URL' => brand_url,
+                 'WIDGET_BRAND_URL' => brand_url,
+                 # Off: Chatwoot's own icons, which the tab would show instead
+                 # of the logo, and its upgrade notices.
+                 'DISPLAY_MANIFEST' => false
+               }
+             end
+  install_settings(branding)
+end
+
 # Every Messenger and Instagram inbox the owner has connected is answered by
 # the bot too. Chatwoot creates one through Facebook Login, or Unified Login or
 # Instagram Login, in the dashboard, so this takes effect on the first seed run
@@ -316,10 +367,10 @@ rule.update!(
 # itself right after opening it. So when both are configured the service's
 # assignee wins and nobody is notified twice.
 handoff_rule = AutomationRule.find_or_initialize_by(account: account, name: 'inbox-core hand-off')
-if handoff_assignee_email.empty?
+on_call = User.find_by!(email: handoff_assignee_email) unless handoff_assignee_email.empty?
+if on_call.nil?
   handoff_rule.destroy if handoff_rule.persisted?
 else
-  on_call = User.find_by!(email: handoff_assignee_email)
   ([inbox] + page_inboxes + instagram_inboxes).each { |member_of| InboxMember.find_or_create_by!(user: on_call, inbox: member_of) }
   handoff_rule.update!(
     description: 'Assign a hand-off or a held draft nobody has to the person on call, so Chatwoot notifies them',
@@ -338,6 +389,22 @@ else
   setting.selected_email_flags = (setting.selected_email_flags | [:email_conversation_assignment])
   setting.selected_push_flags = (setting.selected_push_flags | [:push_conversation_assignment])
   setting.save!
+end
+
+# Where a person finds what the assistant answered. Chatwoot keeps a
+# conversation the bot answered pending (the bot's queue) and assigned to
+# nobody, and the dashboard opens its conversation list on "Mine" with the
+# status kept in the person's settings, "Open" until they pick another
+# (ChatList.vue), so no tab shows one. A folder in the sidebar, Chatwoot's
+# saved filter for status pending, written as the dashboard writes one
+# (filterQueryGenerator.js), lists them for every person here and the person on
+# call. The folder is the seed's: each run sets its filter again, and makes it
+# again if it was deleted or renamed (docs/chatwoot.md, "Telling a person").
+assistant_folder = { 'payload' => [{ 'attribute_key' => 'status', 'filter_operator' => 'equal_to',
+                                     'values' => ['pending'], 'query_operator' => nil }] }
+(people + [on_call]).compact.uniq.each do |user|
+  CustomFilter.find_or_initialize_by(account: account, user: user, filter_type: :conversation,
+                                     name: 'With the assistant').update!(query: assistant_folder)
 end
 
 # Business hours and the out-of-office reply: Chatwoot's per-inbox working

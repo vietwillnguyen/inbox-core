@@ -3,8 +3,10 @@
 The shop answers the prices its knowledge base lists (``triage.prices``), and
 the seed configures Chatwoot to tell a person (``deploy/chatwoot/seed.rb``):
 an automation rule assigns every hand-off and held draft to the owner once it
-is open, which makes Chatwoot notify them, and the inbox's business hours send
-an out-of-office message to a visitor who writes while the shop is closed.
+is open, which makes Chatwoot notify them, a folder lists the conversations
+the assistant answered, which the dashboard's open conversations never show,
+and the inbox's business hours send an out-of-office message to a visitor who
+writes while the shop is closed.
 """
 
 from __future__ import annotations
@@ -48,6 +50,14 @@ def assigned_to(owner: Owner, conversation_id: int) -> int | None:
     if meta.get("assignee_type") != "User":
         return None
     return int(meta["assignee"]["id"])
+
+
+def listed(owner: Owner, method: str, path: str, body: Any = None) -> set[int]:
+    """The conversations one of the dashboard's lists shows, asked for as it asks."""
+    response = owner.call(method, path, body)
+    response.raise_for_status()
+    found = response.json()
+    return {int(c["id"]) for c in found.get("data", found)["payload"]}
 
 
 class TestPrices:
@@ -145,6 +155,33 @@ class TestTellingAPerson:
         conversation_id = person.conversation_id or 0
         assert assigned_to(owner, conversation_id) is None
         assert not [n for n in notifications(owner) if n["primary_actor_id"] == conversation_id]
+
+
+class TestWhereTheOwnerFindsIt:
+    """An answered conversation stays pending, the bot's queue, and assigned to nobody.
+
+    The dashboard opens its conversation list on open conversations (the status
+    it keeps in the owner's settings, open until they pick another), and no tab
+    of those lists a pending one; the seed gives the owner a folder that does.
+    """
+
+    def test_an_answered_question_is_in_the_owners_folder_for_the_assistant(
+        self, visitor: Callable[[], Visitor], owner: Owner
+    ) -> None:
+        person = visitor()
+        person.say("Where is the shop exactly?")
+        until(person.replies)
+        conversation_id = person.conversation_id or 0
+        assert owner.conversation(conversation_id)["status"] == "pending"
+        for tab in ("me", "unassigned", "all"):
+            opened = listed(owner, "GET", f"/conversations?assignee_type={tab}&status=open")
+            assert conversation_id not in opened
+        folders = owner.call("GET", "/custom_filters?filter_type=conversation")
+        folders.raise_for_status()
+        (folder,) = [f for f in folders.json() if f["name"] == "With the assistant"]
+        # What the dashboard asks when the owner opens the folder in the sidebar.
+        shown = listed(owner, "POST", "/conversations/filter?page=1", folder["query"])
+        assert conversation_id in shown
 
 
 CHECK_PREFIX = "inbox-core-check-"

@@ -102,6 +102,20 @@ TOML
 refuses "a page.toml with unreadable colours" "muted on background has a contrast of" \
   DEMO_CLIENT_DIR=bad-look
 
+# The logo the dashboard and the widget show: none for the bundled shop, the
+# one page.toml names, or DEMO_LOGO instead (the deploy agent's), from where
+# demo.sh is run.
+mkdir -p "$work/logo-look"
+cp "$work/other/"* "$work/logo-look/"
+sed -e 's/^muted = .*/muted = "#5e6a57"/' -e 's|^website = .*|&\nlogo = "../static/club-logo.png"|' \
+  "$work/bad-look/page.toml" > "$work/logo-look/page.toml"
+says "the bundled shop has no logo" "logo: none"
+says "the logo page.toml names, beside it" "logo: $work/logo-look/../static/club-logo.png" \
+  DEMO_CLIENT_DIR=logo-look
+says "DEMO_LOGO instead, from where demo.sh is run" "logo: $work/elsewhere/fetched" \
+  DEMO_CLIENT_DIR=logo-look DEMO_LOGO=elsewhere/fetched
+says "DEMO_LOGO for the bundled shop" "logo: $work/elsewhere/fetched" DEMO_LOGO=elsewhere/fetched
+
 # `up` in a project that is running for another client: refused before it
 # writes .local/ or touches a container. A copy of deploy/demo runs against a
 # stand-in docker that answers only the two questions the check asks (is the
