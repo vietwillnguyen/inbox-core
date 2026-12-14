@@ -250,6 +250,10 @@ Write down for each step what happened and when.
 - **Messages arrive in Chatwoot but the bot never answers:** the bot is not attached to the inbox; run the redeploy or seed of step 4.
 - **The visitor gets two replies to each message:** another tool or a Business Suite automation still answers the Page ([Before you start](#before-you-start)).
 
+After that, the demo's smoke test checks the Page on every deploy and every day, without Meta: it posts Chatwoot's `/bot` a message signed with the App Secret as Meta would, from a sender id no Facebook account can have, and checks that the bot answers it in the Page's inbox ([docs/aws.md](aws.md#check-every-channel-on-demand-and-every-day)).
+Chatwoot asks Meta nothing about that sender and sends it no reply.
+It cannot show that Meta still delivers real messages and accepts the replies: send one by hand after changing the app or the Page.
+
 ## The 24-hour rule
 
 Meta accepts a Page's reply only within 24 hours of the person's last message.

@@ -13,6 +13,7 @@ from inbox_core.config import (
     ClientConfig,
     ConfigError,
     Organisation,
+    SmokeCheck,
     TriagePolicy,
     load_config,
 )
@@ -393,3 +394,44 @@ class TestShowSources:
         assert problem in problems_of(
             lambda: ClientConfig.from_mapping(self.with_delivery({"links_label": labels}))
         )
+
+
+class TestSmokeQuestion:
+    """The [smoke] table: the known question the demo's smoke test asks on every channel."""
+
+    def data(self, smoke: object) -> dict[str, Any]:
+        data = tomllib.loads(ORIGIN.read_text(encoding="utf-8"))
+        data["smoke"] = smoke
+        return data
+
+    def test_it_is_optional(self) -> None:
+        assert load_config(ORIGIN).smoke is None
+
+    def test_it_loads_the_question_and_the_phrases(self) -> None:
+        config = ClientConfig.from_mapping(
+            self.data({"question": "When do you open?", "answer_contains": ["Monday", "9"]})
+        )
+        assert config.smoke == SmokeCheck("When do you open?", ("Monday", "9"))
+
+    @pytest.mark.parametrize(
+        ("smoke", "problem"),
+        [
+            ({"answer_contains": ["x"]}, "smoke.question must be a non-empty string"),
+            ({"question": " ", "answer_contains": ["x"]}, "smoke.question must be a non-empty"),
+            ({"question": "q" * 501, "answer_contains": ["x"]}, "at most 500 characters"),
+            ({"question": "q"}, "smoke.answer_contains must be a list of at least one"),
+            ({"question": "q", "answer_contains": []}, "smoke.answer_contains must be a list"),
+            ({"question": "q", "answer_contains": [""]}, "smoke.answer_contains must be a list"),
+            ({"question": "q", "answer_contains": "x"}, "smoke.answer_contains must be a list"),
+            ({"question": "q", "answer_contains": ["x"], "expect": 1}, "unknown key 'expect'"),
+            ("q", "smoke must be a table"),
+        ],
+    )
+    def test_a_wrong_table_is_refused(self, smoke: object, problem: str) -> None:
+        assert problem in problems_of(lambda: ClientConfig.from_mapping(self.data(smoke)))
+
+    def test_the_bundled_shop_has_one(self) -> None:
+        demo = Path(__file__).parents[1] / "deploy" / "demo" / "client" / "client.toml"
+        smoke = load_config(demo).smoke
+        assert smoke is not None
+        assert smoke.question == "What are your opening hours?"

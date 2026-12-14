@@ -66,6 +66,10 @@ class IncomingMessage:
     voice note, a sticker). The core never reads a file, only whether there
     was one: a message that is only an attachment goes to a person.
 
+    ``check`` marks a deployment check's own message (the demo bundle's smoke
+    test): it is handled like any other, but a hand-off or held draft it
+    causes sends no notification and is assigned to no one by the pipeline.
+
     ``text``, ``subject`` and ``sender_address`` are hidden from ``repr`` so
     that logging or raising with a message object cannot leak what it says.
     """
@@ -80,6 +84,7 @@ class IncomingMessage:
     received_at: datetime | None = None
     extension: ChannelExtension | None = None
     attachments: int = 0
+    check: bool = False
 
     def __post_init__(self) -> None:
         _require(

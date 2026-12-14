@@ -9,7 +9,8 @@
 #
 # It installs Docker Engine with the compose plugin (from Docker's apt
 # repository), git, Python 3 and automatic security updates; bounds the logs;
-# adds a swap file; installs the agent with its systemd timer; writes
+# adds a swap file; installs the agent with its systemd timers (a deploy check
+# every few minutes, and a check of every channel once a day); writes
 # /etc/inbox-core/deploy.conf; and starts the first deploy without waiting for it.
 #
 # Options (defaults in brackets):
@@ -84,7 +85,7 @@ while [ $# -gt 0 ]; do
     --no-packages) packages=no; shift ;;
     --no-start) start=no; shift ;;
     --root) root=$2; shift 2 ;;
-    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -206,6 +207,8 @@ install_agent() {
   install -m 0644 "$here/systemd/inbox-core-deploy.service" "${root}/etc/systemd/system/"
   sed "s|^OnUnitInactiveSec=.*|OnUnitInactiveSec=${interval}|" "$here/systemd/inbox-core-deploy.timer" \
     | write_file 0644 /etc/systemd/system/inbox-core-deploy.timer
+  install -m 0644 "$here/systemd/inbox-core-check.service" "$here/systemd/inbox-core-check.timer" \
+    "${root}/etc/systemd/system/"
   install -m 0644 "$here/logrotate.conf" "${root}/etc/logrotate.d/inbox-core-deploy"
   write_file 0644 /etc/inbox-core/deploy.conf <<CONF
 # Written by deploy/gitops/bootstrap.sh; see deploy/gitops/deploy.conf.example.
@@ -244,6 +247,7 @@ start_agent() {
   systemctl restart systemd-journald
   systemctl enable --now docker.service
   systemctl enable --now inbox-core-deploy.timer
+  systemctl enable --now inbox-core-check.timer
   if [ "$start" = yes ]; then
     # Not waited for: the first bring-up takes a while. Watch it with
     # journalctl -u inbox-core-deploy -f

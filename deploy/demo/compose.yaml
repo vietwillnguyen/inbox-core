@@ -29,6 +29,8 @@ x-chatwoot: &chatwoot
     INSTALLATION_ENV: docker
   volumes:
     - storage_data:/app/storage
+    # The channel checks' Messenger and Instagram messages never reach Meta.
+    - ../chatwoot/check_traffic.rb:/app/config/initializers/inbox_core_check_traffic.rb:ro
   depends_on: [postgres, redis]
   restart: unless-stopped
   logging: *logging

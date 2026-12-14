@@ -3,8 +3,10 @@
 # CLI, the host is lost, and the backup is restored onto a fresh one.
 #
 # Host A: the agent deploys this checkout as a release (local mode, the
-# stand-in model, conversations kept), the smoke test makes a conversation and
-# an audit record, and a file is stored in Chatwoot. inbox-core-deploy backup
+# stand-in model, conversations kept) past the smoke test, which deletes the
+# conversations it makes; two visitors each ask a question on the website chat,
+# which makes their conversations and audit records, and a file is stored in
+# Chatwoot. inbox-core-deploy backup
 # hands the archive to deploy/aws/files/backup-s3.sh, which uploads it with the
 # AWS CLI to a local S3 (moto, standing in for the backup bucket). Then host A
 # is lost: its containers, volumes, checkout and state are deleted.
@@ -160,6 +162,25 @@ new_host a
 agent run || fail "host A's first deploy"
 expect_eq "$(field outcome status)" deployed "host A's first deploy"
 demo smoke >/dev/null 2>&1 || fail "a second smoke test on host A"
+# Two visitors, through the widget's own API as the smoke test asks, each
+# answered by the bot; unlike the smoke test's, their conversations are kept.
+for _ in 1 2; do
+  (
+    set -a
+    # shellcheck source=/dev/null
+    . "$work/a/checkout/deploy/demo/.local/bundle.env"
+    # shellcheck source=/dev/null
+    . "$work/a/checkout/deploy/demo/.local/tokens.env"
+    python3 -I - "$work/a/checkout/deploy/demo" <<'VISITOR'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import smoke
+visitor = smoke.Visitor(os.environ["CHAT_ORIGIN"], os.environ["CHATWOOT_WEBSITE_TOKEN"])
+if visitor.ask("What are your opening hours?") is None or not smoke.until(visitor.replies, 60):
+    sys.exit(f"no answer: {visitor.refused}")
+VISITOR
+  ) >/dev/null 2>&1 || fail "a visitor's question on host A"
+done
 compose exec -T rails bundle exec rails runner - >/dev/null 2>&1 <<'RUBY' || fail "could not store a file in Chatwoot"
 ActiveStorage::Blob.create_and_upload!(io: StringIO.new("a made-up attachment"), filename: "made-up.txt")
 RUBY

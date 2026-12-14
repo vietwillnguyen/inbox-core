@@ -48,6 +48,7 @@ __all__ = [
     "MAX_PUBLISHED_MONEY_TOPICS",
     "MAX_REENGAGE_AFTER_HOURS",
     "MAX_SIGN_OFF",
+    "MAX_SMOKE_QUESTION",
     "MAX_VOICE_TONE",
     "NOTIFY_EVENTS",
     "PRICE_POLICIES",
@@ -68,6 +69,7 @@ __all__ = [
     "Organisation",
     "PricePolicy",
     "QuietHours",
+    "SmokeCheck",
     "TriagePolicy",
     "VoiceEmoji",
     "VoiceFormality",
@@ -1252,6 +1254,48 @@ class VoicePolicy:
         return self.style if override is None else override.over(self.style)
 
 
+MAX_SMOKE_QUESTION = 500
+"""The longest smoke question, in characters: one short question, as a visitor writes it."""
+
+
+@dataclass(frozen=True)
+class SmokeCheck:
+    """One known question, and what a correct answer to it must say.
+
+    The demo bundle's smoke test (``deploy/demo/demo.sh smoke``, which gates
+    every deploy) asks ``question`` on the website chat and on every connected
+    Messenger and Instagram inbox, and passes only when each answer contains
+    every phrase in ``answer_contains`` (ignoring case, accents and spacing)
+    and the service kept the knowledge it answered from. Pick a question the
+    knowledge answers plainly, and phrases any correct wording of the answer
+    keeps, such as the days it names rather than how it writes the hours. The
+    core itself never reads it.
+    """
+
+    question: str
+    answer_contains: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        phrases: object = self.answer_contains
+        if isinstance(phrases, list):
+            phrases = tuple(phrases)
+            object.__setattr__(self, "answer_contains", phrases)
+        problems = []
+        question: object = self.question
+        if not isinstance(question, str) or not question.strip():
+            problems.append("smoke.question must be a non-empty string")
+        elif len(question) > MAX_SMOKE_QUESTION:
+            problems.append(f"smoke.question must be at most {MAX_SMOKE_QUESTION} characters")
+        if (
+            not isinstance(phrases, tuple)
+            or not phrases
+            or not all(isinstance(p, str) and p.strip() for p in phrases)
+        ):
+            problems.append("smoke.answer_contains must be a list of at least one non-empty string")
+        if problems:
+            raise ConfigError(problems)
+
+
 @dataclass(frozen=True)
 class ClientConfig:
     """Everything a client configures about the core, as one validated object.
@@ -1261,6 +1305,8 @@ class ClientConfig:
     handler. ``notifications`` is off by default. ``knowledge`` names the
     sources a knowledge file is synced from; it is empty by default.
     ``voice`` is how replies read (:class:`VoicePolicy`); it is unset by default.
+    ``smoke`` is the known question the demo bundle's smoke test asks
+    (:class:`SmokeCheck`); None when the client names none.
     """
 
     organisation: Organisation
@@ -1270,6 +1316,7 @@ class ClientConfig:
     notifications: NotificationPolicy = field(default_factory=NotificationPolicy)
     knowledge: KnowledgePolicy = field(default_factory=KnowledgePolicy)
     voice: VoicePolicy = field(default_factory=VoicePolicy)
+    smoke: SmokeCheck | None = None
 
     def __post_init__(self) -> None:
         frozen = {
@@ -1452,6 +1499,7 @@ class _Reader:
             "notifications",
             "knowledge",
             "voice",
+            "smoke",
         )
         root = self.table(data, "the configuration", sections)
         if root is None:
@@ -1462,6 +1510,7 @@ class _Reader:
         notifications = self.notifications(root.get("notifications", {}))
         knowledge = self.knowledge(root.get("knowledge", {}))
         voice = self.voice(root.get("voice", {}))
+        smoke = self.smoke(root["smoke"]) if "smoke" in root else None
         templates = root.get("templates", {})
         if not isinstance(templates, Mapping):
             self.problems.append("templates must be a table of template tables")
@@ -1473,6 +1522,7 @@ class _Reader:
             or notifications is None
             or knowledge is None
             or voice is None
+            or ("smoke" in root and smoke is None)
         ):
             return None
         return self._build(
@@ -1484,7 +1534,19 @@ class _Reader:
                 notifications=notifications,
                 knowledge=knowledge,
                 voice=voice,
+                smoke=smoke,
             )
+        )
+
+    def smoke(self, data: object) -> SmokeCheck | None:
+        table = self.table(data, "smoke", ("question", "answer_contains"))
+        if table is None:
+            return None
+        phrases = self.strings(table.get("answer_contains", []), "smoke.answer_contains")
+        if phrases is None:
+            return None
+        return self._build(
+            lambda: SmokeCheck(question=table.get("question", ""), answer_contains=phrases)
         )
 
     def voice(self, data: object) -> VoicePolicy | None:
