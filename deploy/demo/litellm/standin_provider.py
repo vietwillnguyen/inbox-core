@@ -2,7 +2,7 @@
 
 The gateway loads this file through ``custom_provider_map`` in config.yaml, so
 the demo bundle runs end to end with no model key and no network: the
-``stand-in`` model group answers from keyword rules and the retrieved passages
+``stand-in`` route answers from keyword rules and the retrieved passages
 (``inbox_core.testing.standin_model``, mounted beside this file). It reports
 token usage like a real provider, so the gateway prices its calls and the
 daily spend cap is exercised exactly as it is for the real model.
