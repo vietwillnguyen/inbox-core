@@ -561,6 +561,7 @@ Once a tag that has it is deployed, install that tag's agent in place, as for [f
 ```sh
 sudo install -m 0755 /opt/inbox-core/deploy/gitops/inbox-core-deploy /usr/local/sbin/inbox-core-deploy
 ```
+
 The file is on the instance only, so a replaced instance starts a new changelog; backups do not keep it.
 
 The page takes its colours, fonts and website link from the client's `page.toml`, and shows the logo it names beside the client's name, in the font `fonts.wordmark` names ([docs/demo.md](demo.md#the-pages-look)).
