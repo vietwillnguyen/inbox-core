@@ -248,6 +248,7 @@ Switching to the real model, Gemini Flash-Lite through OpenRouter, is one settin
 With no `deploy/demo/.env` it runs on your own machine at http://demo.localhost:3930, over plain HTTP; to have Gemini answer there, pass `DEMO_MODEL=openrouter` and `OPENROUTER_API_KEY` in the command's environment, never in a file in the repository (or `DEMO_MODEL=gemini` and `GEMINI_API_KEY` to call Google directly; [Running it locally](docs/demo.md#running-it-locally)).
 [`docs/demo.md`](docs/demo.md) is the runbook: sizing, DNS, settings, bring-up, smoke test, reset and teardown.
 [`docs/aws.md`](docs/aws.md) runs it on AWS with Terraform, behind a Cloudflare Tunnel with no inbound port, deployed by pushing a release tag that the server pulls and smoke-tests.
+[`docs/user-guide.md`](docs/user-guide.md) is for the person looking after the hosted demo day to day: every page to look at, what it shows, and what to do when something looks wrong.
 
 ## A worked example
 

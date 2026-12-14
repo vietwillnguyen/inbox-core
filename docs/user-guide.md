@@ -1,0 +1,278 @@
+# Operator's guide to the hosted demo
+
+This guide is for the person who looks after the hosted Vietnam Hearts demo day to day.
+It lists every place you can look, what each one shows, and what to do when something looks wrong.
+It assumes no engineering knowledge for the everyday parts; the few steps that need a shell on the server say so, and link to the runbook that has the details.
+
+How to run and deploy the stack is in [demo.md](demo.md) and [aws.md](aws.md); this guide does not repeat it.
+
+## The places at a glance
+
+| What | Where | Use it to |
+|---|---|---|
+| The visitor's page | https://inbox-core.vnlabs.dev | See what a visitor sees, and ask the assistant a question yourself |
+| The owner dashboard (Chatwoot) | https://inbox-core-chat.vnlabs.dev | Read every conversation, on the website chat, Messenger and Instagram; take over; approve drafts |
+| Reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview | Count conversations, response and resolution times |
+| Bot reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/bot | See how many conversations the assistant resolved or handed to a person |
+| The draft tab | The `inbox-core drafts` tab inside a conversation in the dashboard (served from https://inbox-core-bot.vnlabs.dev/tab) | Send, edit or discard a reply the assistant is holding |
+| The changelog | https://inbox-core.vnlabs.dev/changelog/ | See what changed in each deploy, in plain sentences |
+| OpenRouter credits | https://openrouter.ai/settings/credits | Check the credit balance that pays for the model, and top it up |
+| OpenRouter activity | https://openrouter.ai/activity | See model calls and spend by day |
+| OpenRouter keys | https://openrouter.ai/settings/keys | See the demo key's own credit limit and usage |
+| Discord alerts | The Discord channel whose webhook is set up for the demo | Hear about hand-offs, held drafts, model outages and failed deploys without watching the dashboard |
+| Audit records and the trace page | Exported from the server, then opened on your own computer | Check exactly what the assistant decided for a message, and why |
+
+You need to sign in to the dashboard, the reports and OpenRouter; the visitor's page and the changelog are public.
+
+## Signing in
+
+### The dashboard
+
+Sign in at https://inbox-core-chat.vnlabs.dev with the administrator's email and password.
+
+- The first password is generated on the server, in the file `/opt/inbox-core/deploy/demo/.local/people.env` (`CHATWOOT_ADMIN_EMAIL` and `CHATWOOT_ADMIN_PASSWORD`).
+  [aws.md, "Watch the first boot"](aws.md#3-watch-the-first-boot) shows how to copy it to a private file on your computer without it appearing on screen.
+- Once signed in, change the password (your avatar, **Profile settings**) and keep the new one in your password manager.
+  A changed password survives every deploy and mode change, but not a replacement of the server, which starts with a new generated one.
+- This guide never contains a password, and none should be pasted into chats, tickets or screenshots.
+
+If the sign-in page just stays where it is, Chatwoot has locked sign-ins after too many tries (5 in 5 minutes from one address).
+Usually a browser filled in an old saved password.
+Type or paste the password instead of letting the browser fill it in, wait a few minutes, and if it still refuses, see [demo.md, "When the dashboard refuses your sign-in"](demo.md#when-the-dashboard-refuses-your-sign-in) (it needs a shell on the server).
+
+### The draft tab
+
+The draft tab has its own sign-in, once per browser session: paste your personal Chatwoot access token, which is under your avatar, **Profile settings**, **Access token**.
+Treat that token like a password.
+
+### OpenRouter
+
+Sign in at https://openrouter.ai with the account that holds the demo's credit.
+The demo's key itself is never shown anywhere in the dashboard or in this repository; on the server it is read from AWS Parameter Store.
+
+## The dashboard, day to day
+
+### Finding conversations: Open, Pending and the "With the assistant" folder
+
+Chatwoot sorts conversations by status, and this matters, because the list opens on **Open** conversations only.
+
+- **Open** means a person has something to do: the assistant handed the conversation off, or it is holding a draft for approval.
+  These are assigned to you, and Chatwoot notifies you (the bell in the dashboard, and browser push notifications if you allowed them).
+- **Pending** means the assistant has it: it answered, and nobody needs to act.
+  These are assigned to nobody and notify nobody.
+- **Resolved** means finished; if the visitor writes again, the conversation goes back to the assistant as Pending.
+
+So a question the assistant answered never shows under Open.
+To see them, open the folder **With the assistant** in the sidebar (it lists every Pending conversation, on every channel), or pick **Pending** or **All** in the conversation list's status menu.
+If you try the website chat, Messenger or Instagram yourself and "nothing arrives", look there first.
+
+The demo's own channel checks ([below](#checking-the-channels-end-to-end)) delete their conversations when they finish, so they leave nothing in the dashboard.
+
+### What the labels mean
+
+| Label | Meaning |
+|---|---|
+| `inbox-core` | The assistant processed this conversation |
+| `handoff` | The assistant passed it to a person |
+| `draft-pending` | A reply is waiting for you in the draft tab |
+| `inbox-core-unavailable` | The assistant could not process a message (for example the model was unreachable), so the visitor got the holding message |
+| a category name | What the assistant decided the message was about, from Vietnam Hearts' own list of categories |
+
+### Reading the private notes
+
+The assistant leaves private notes in the conversation, which only staff see; the visitor never does.
+They are built from fixed phrases, category names and numbers, never from what the visitor wrote.
+
+- **An answer:** `inbox-core answered this message automatically.`, then the category and tier, then `Sources:` with the knowledge entries the answer was based on.
+- **A held draft:** `inbox-core drafted a reply and is holding it for review in the draft tab.`, then the category and tier, `Held because:` and the sources.
+- **A hand-off:** `inbox-core handed this conversation to a person.`, then the category and tier, then a **Reason** line.
+- **The assistant could not process a message:** `inbox-core could not process the latest message, so it was not answered.`, then a Reason line with the failure.
+
+The **tier** says how sensitive the message is: `auto_answer` may be answered, `needs_admin` goes to a person, and `needs_executive` goes to a person because it touches money, a commitment or something the organisation treats as senior.
+
+The **Reason** line says why the assistant did not answer.
+The common ones:
+
+| Reason | What it means | What to do |
+|---|---|---|
+| `executive category ...` or `category ... is handled by a person` | The organisation's settings send this kind of message to a person | Reply yourself; this is working as intended |
+| `mentions money or a commitment` | The visitor mentioned money, a payment or a promise | Reply yourself |
+| `the sender asked for a person` | The visitor asked to talk to someone | Reply yourself |
+| `unsupported language ...` | The message is in a language the assistant is not set up for | Reply yourself |
+| `confidence 0.xx below threshold 0.yy` | The assistant was not sure what the message was about | Reply yourself; if it happens often for a simple question, the knowledge may need an entry |
+| `no knowledge entry scored at least ...` | Nothing in the knowledge base matched the question | Reply yourself, and consider adding an entry to the knowledge |
+| `the generator found the context insufficient` or `the answer cited no knowledge entry` | The knowledge base had something close, but not enough to answer | Same as above |
+| `the reply states a price that no knowledge entry it cites states`, `the reply gives payment details ...` | The drafted answer contained a price or payment detail the knowledge does not state, so it was never sent | Reply yourself; nothing wrong was sent |
+| `classifier unavailable`, `generator ... failed (...)` | The model could not be reached or failed; `generator ... failed (APIConnectionError)` is what an OpenRouter account out of credit looks like today | Check OpenRouter credits first; see [Credits ran out](#credits-ran-out-or-the-model-stopped-answering) below |
+| `attachment with no text` | The visitor sent a photo, voice note or sticker | Look at it and reply yourself |
+| starts with `nobody replied within N hours of the hand-off` | A handed-off conversation sat unanswered and the visitor wrote again; the assistant stepped back in for that message | Reply, so the visitor is not left waiting |
+
+Once you reply in a conversation, the assistant stays silent there until the conversation is resolved or marked Pending, which gives it back to the assistant.
+
+### Approving drafts
+
+When the assistant holds a reply (label `draft-pending`), open the conversation and its **inbox-core drafts** tab, beside Messages.
+It shows the draft with its sources and why it was held; send it as it is, edit and send, or discard it.
+A note in the conversation records who did what.
+A draft nobody approves is never sent.
+
+On Messenger and Instagram, a reply can only go out within 24 hours of the visitor's last message.
+After that the tab refuses to send and says so; if the visitor writes again, reply in Chatwoot.
+
+Whether the assistant answers on its own or holds every answer for you depends on the delivery mode.
+Vietnam Hearts' own configuration is in `draft` mode, where every answer waits in the draft tab, unless the mode was changed on the server; [aws.md](aws.md#switch-draft-and-auto-or-update-the-knowledge-in-place) explains how to check and change it.
+
+### Reports
+
+Chatwoot's own statistics, signed in:
+
+- **Overview** (https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview): conversations, first response and resolution times, over a period you choose.
+- **Bot** (https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/bot): how many conversations the assistant resolved, and how many it handed to a person.
+
+The reports count only conversations that are still kept: the demo deletes old conversations if its retention setting (`DEMO_RESET_DAYS`) says so, and the visitor's page states the period in force (today it says conversations are kept until deleted on request).
+
+## The model's credit: OpenRouter
+
+The assistant's model (Gemini Flash-Lite) is paid from the OpenRouter account's credit, not from AWS.
+Two limits protect it:
+
+1. The demo's own daily cap, 1 US dollar a day unless changed (`DEMO_DAILY_BUDGET_USD`).
+   Once it is spent, every visitor gets the holding message until the 24-hour window rolls over.
+2. A credit limit on the OpenRouter key itself, as a second line.
+
+Where to look:
+
+- **Credits** (https://openrouter.ai/settings/credits): the balance left.
+  When it reaches zero the assistant stops answering, so top it up before then.
+- **Activity** (https://openrouter.ai/activity): every model call and its cost, by day.
+  A visitor message is one or two calls, a fraction of a cent.
+- **Keys** (https://openrouter.ai/settings/keys): the demo key's credit limit and how much of it is used.
+- **Privacy** (https://openrouter.ai/settings/privacy): keep prompt logging and endpoints that may train on prompts turned off.
+
+The demo's own spend counter has no web page on the hosted demo.
+The gateway's dashboard (LiteLLM) only runs in a local copy on your own computer, never on the server ([demo.md](demo.md#the-litellm-dashboard)).
+
+## Alerts
+
+With the Discord webhook set up ([aws.md, step 8](aws.md#8-alerts-to-discord-optional-any-time)), these reach the Discord channel:
+
+| Alert | When |
+|---|---|
+| A conversation was handed to a person, or a drafted reply is waiting | Every hand-off and held draft, with a link to the conversation; never for the channel checks' own questions |
+| The daily model budget is used up, or the model cannot be reached | Once a day, on the first message the model refuses |
+| A deploy failed, was rolled back or reverted | Once per outcome, and once more when a deploy works again |
+| A deploy passed with a warning (`smoke-warned`): a Messenger or Instagram inbox needs reconnecting, or has no app secret | Once while the same warning lasts |
+| The check of every channel failed (`check-failed`), or passes again | Once while the daily check, or an on-demand check, keeps failing; once more when one passes |
+| A backup failed | Once while it keeps failing, and once when it works again |
+| An address is down, or back up | From the uptime check on GitHub, when the state changes |
+
+Alerts never contain what a visitor wrote, their name or their address.
+
+The uptime check only runs once the `UPTIME_URLS` repository variable is set ([aws.md, step 8](aws.md#8-alerts-to-discord-optional-any-time)).
+Until then its scheduled runs on GitHub show as skipped, and nothing tells you an address is down.
+
+Chatwoot's own notifications (the bell, and browser push) work either way; the demo sends no email.
+
+## The changelog
+
+https://inbox-core.vnlabs.dev/changelog/ gets one entry each time a deploy ships something: a new version of inbox-core, or a new version of Vietnam Hearts' knowledge or settings.
+Each entry is named by the date it went live, such as `2026.12.14`, and lists the changes a visitor or the organisation would notice, in plain sentences.
+Nobody writes it by hand.
+A change of mode, a redeploy or a rollback ships nothing new, so it adds no entry.
+
+## Checking the channels end to end
+
+The server checks every channel by itself, so you do not have to.
+On every deploy, every day at about 07:00 UTC, and whenever someone runs it, the smoke test asks one known question on each channel:
+
+- **The website chat**, as a new visitor, through the same public address and Cloudflare tunnel a real visitor uses.
+- **Messenger and Instagram**, for each inbox connected in the dashboard: a message sent to Chatwoot in Meta's own format and signed with the Meta app's secret, as Meta sends one.
+
+On each channel it checks that the answer contains the words the organisation expects (the question and those words are the `[smoke]` table in Vietnam Hearts' `client.toml`), names no knowledge source to the visitor, and lands in the right inbox in the dashboard; in `draft` mode, that the answer is held for a person instead.
+Then it deletes its own conversation, so the checks leave nothing in the dashboard, and its questions raise no hand-off alert and are assigned to no one.
+
+What happens when a check fails:
+
+| When | What happens | Where you hear about it |
+|---|---|---|
+| A deploy's check fails on any channel | The new version is rolled back, and the previous one keeps running | A Discord alert: `rolled-back` |
+| A deploy finds a Messenger or Instagram inbox that needs reconnecting, or has no app secret | The deploy goes ahead, since the new version did not cause it | A Discord alert: `smoke-warned`, once while it lasts; see [Meta needs a reconnect](#meta-needs-a-reconnect) |
+| The daily check fails, for any reason, a reconnect included | Nothing changes on the server | A Discord alert: `check-failed`, once while it keeps failing, and once more when it passes |
+
+To run the check on demand, in a shell on the server: `sudo inbox-core-deploy check`, then `sudo inbox-core-deploy status`, whose `check_outcome` and `check_detail` say what the last check found ([aws.md](aws.md#check-every-channel-on-demand-and-every-day)).
+The daily check and the on-demand command need a server whose deploy agent has them; aws.md says how to install them in place on an older one.
+
+What the checks cannot see is Meta itself: the Messenger and Instagram messages never go through Meta, because Meta has no way to send a message as a test user.
+So after changing anything about the Meta app, the Page or the Instagram account, send the Page or the account a question the knowledge base answers from your own account, and look for it in the **With the assistant** folder (or, in draft mode, as an open conversation with a draft waiting).
+
+## Tracing a decision: audit records and the trace page
+
+Every message the assistant handles writes one audit record on the server: what it decided, the category and tier, the knowledge entries it found with their scores, the checks it ran, what was delivered and which alerts were sent.
+It holds ids and decisions only, never what the visitor wrote.
+
+There is no live trace web page.
+Tracing is two steps: export the records from the server, then turn them into a page on your own computer with the trace viewer.
+Both need a terminal, so this is the most technical part of the guide.
+
+1. Export the records, in a shell on the server ([aws.md, "Shell access"](aws.md#shell-access)):
+
+   ```sh
+   cd /opt/inbox-core && sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env ./deploy/demo/demo.sh audit > /tmp/audit.jsonl
+   ```
+
+2. Copy `/tmp/audit.jsonl` to your computer, then, in a checkout of this repository, build the page and open it in a browser:
+
+   ```sh
+   uv run python -m inbox_core.evals view audit.jsonl --knowledge <the client's knowledge file> --out live.html
+   ```
+
+   For Vietnam Hearts the knowledge file is `inbox/answers.md` in its own repository; with it, the page shows each entry's title beside its id.
+
+The page groups each conversation's messages, and each message opens into what was decided at each step.
+To find a conversation, use its number from the dashboard's address bar (`.../conversations/<number>`).
+The records are kept across deploys and restarts, and are in every backup.
+
+## Something looks wrong
+
+### A question was handed off
+
+1. Open the conversation (it is in your Open conversations, assigned to you).
+2. Read the private note's **Reason** line ([the table above](#reading-the-private-notes)).
+3. Reply to the visitor yourself.
+4. If the reason was `no knowledge entry scored at least ...` or the context was insufficient, and the question is one the organisation wants answered automatically, add or improve an entry in Vietnam Hearts' knowledge (`inbox/answers.md` in its repository).
+   Once the change is merged, it reaches the demo within a few minutes if the server follows the client's branch ([aws.md](aws.md#follow-the-clients-branch)), and appears in the changelog.
+
+### A channel stopped answering
+
+1. Check the visitor's page loads at https://inbox-core.vnlabs.dev.
+   Cloudflare's **error 1033** means the server is not connected: it is normal for 15 to 20 minutes after a new server, and a problem after that.
+2. Ask the website chat a simple question, then look in the **With the assistant** folder.
+3. Look at the newest conversations: the label `inbox-core-unavailable` or a holding message on every conversation means the assistant itself cannot answer; go on to [Credits ran out](#credits-ran-out-or-the-model-stopped-answering).
+4. If the website answers but Messenger or Instagram does not, the channel's connection is the likely cause; see [Meta needs a reconnect](#meta-needs-a-reconnect).
+5. Check Discord for a failed or rolled-back deploy, or a `check-failed` alert, which names the channel the daily check found broken.
+   If you see one, whoever maintains the server can read `sudo inbox-core-deploy status` ([aws.md](aws.md#what-happens-when-one-fails)).
+
+### Credits ran out, or the model stopped answering
+
+Signs: every visitor gets the holding message, conversations are handed off with `classifier unavailable` or a `generator ... failed` reason, and Discord says `the daily model budget is used up` or `the model cannot be reached`.
+
+When the OpenRouter account runs out of credit, OpenRouter refuses the call as out of credit (HTTP 402), but the hand-off note's Reason line currently reads `generator ... failed (APIConnectionError)`, as if the network had failed.
+So read that Reason line as "check OpenRouter credits first".
+
+1. Open https://openrouter.ai/settings/credits.
+   If the balance is zero, add credit; the assistant answers again on the next message, with no restart.
+2. Open https://openrouter.ai/settings/keys and check the demo key has not reached its own credit limit; raise it if so.
+3. If both are fine, the demo's own daily cap is probably spent: it clears by itself within 24 hours.
+   Raising it is a server setting (`demo_daily_budget_usd` in [aws.md, "Settings and secrets"](aws.md#settings-and-secrets)), and it replaces the server, so it is not a quick fix.
+4. Hand-offs made while the model was down are still in your Open conversations: answer them yourself.
+
+### Meta needs a reconnect
+
+Messenger and Instagram reach the demo through Chatwoot's connection to Meta.
+If Chatwoot shows that an inbox needs to be connected again (its token expired, or the account's access to the app was removed), Discord has a `smoke-warned` or `check-failed` alert about Messenger or Instagram, or messages stop arriving from one channel only:
+
+1. In the dashboard, open **Settings**, **Inboxes**, the Messenger or Instagram inbox, and reconnect it from its settings ([messenger.md, step 4](messenger.md#4-connect-the-page-in-chatwoot), [instagram.md, step 5](instagram.md#5-connect-the-account-in-chatwoot)).
+2. A newly connected inbox has no assistant until the bot is attached again: on the server, `sudo inbox-core-deploy redeploy` does it, or by hand, the inbox's settings, **Bot Configuration**, choose the bot.
+3. Send the Page or account a test question and check the answer arrives.
+
+A replaced server always needs this: its Chatwoot starts empty, so both inboxes are connected again ([aws.md, "Before a replacement"](aws.md#before-a-replacement)).

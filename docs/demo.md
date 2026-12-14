@@ -62,7 +62,7 @@ To run another client's configuration and knowledge in the bundle instead, on yo
   This is Chatwoot's own automation rule and assignment notifications, set up by the seed; the bundle does not set `INBOX_CORE_ASSIGNEE_ID`, the other way to do it; see "Telling a person" in [chatwoot.md](chatwoot.md).
 - A conversation the assistant answered stays with it: Chatwoot keeps it pending (the bot's queue), assigned to nobody, and notifies nobody.
   The dashboard's conversation list opens on open conversations, which shows none of these, so the seed gives the owner a folder in the sidebar, **With the assistant**, that lists them; picking Pending or All in the list's status menu shows them too.
-  The smoke test's question (`demo.sh smoke`, which the AWS demo's deploy agent runs after every deploy) is listed there too once it is answered, from a contact named `Smoke test`.
+  The smoke test's questions (`demo.sh smoke`, which the AWS demo's deploy agent runs after every deploy) are not: it deletes each conversation and contact it made once its checks are done.
   See "Where a person finds a conversation", under "Telling a person" in [chatwoot.md](chatwoot.md).
 - The inbox has the shop's business hours (Tuesday to Friday 8am to 6pm, Saturday 9am to 4pm, UK time).
   A visitor who writes while the shop is closed gets Chatwoot's out-of-office message once a day, saying when a person will be back, and the assistant still answers what it can.
