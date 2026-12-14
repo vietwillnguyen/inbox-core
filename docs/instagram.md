@@ -24,7 +24,7 @@ The steps are in order, and each says what to check before going on:
 2. [Set up Unified Login in the Meta app](#1-set-up-unified-login-in-the-meta-app)
 3. [Give Chatwoot the settings](#2-give-chatwoot-the-settings)
 4. [Point Instagram's webhook at Chatwoot](#3-point-instagrams-webhook-at-chatwoot)
-5. [Publish the app without Advanced Access](#4-publish-the-app-without-advanced-access)
+5. [Publish the app after App Review](#4-publish-the-app-after-app-review)
 6. [Connect the account in Chatwoot](#5-connect-the-account-in-chatwoot)
 7. [The one-hour live test](#6-the-one-hour-live-test)
 8. [Hand-offs and adding people](#hand-offs-and-adding-people)
@@ -148,15 +148,15 @@ Chatwoot subscribes the account itself to these fields when it is connected in s
 Chatwoot v4.20.3 checks the verify token, so a wrong one fails here.
 Meta's signature on every event, checked with the Meta app secret, is what Chatwoot uses to accept or refuse each message.
 
-## 4. Publish the app without Advanced Access
+## 4. Publish the app after App Review
 
-Meta's Instagram webhook documentation says an app must be **Live** to receive notifications, and Chatwoot's guide says the same, so publish before connecting the account rather than after.
-If the app is already Live for Messenger, there is nothing to do.
+Instagram is published with Messenger, through the same route: Business Verification, then App Review with screencasts, then publish ([messenger.md, step 5](messenger.md#5-business-verification-app-review-then-publish)).
+As of 2026-12-14, Meta's App Dashboard will not publish the app until App Review approves it, and will not start App Review until Business Verification is done.
+If the app is already Live for Messenger with the Instagram permissions approved, there is nothing to do.
 
-1. In the app dashboard, switch **App Mode** from Development to **Live** (the toggle at the top, or **Publish**).
-   Meta checks that the privacy policy URL, the data deletion URL, the icon and the category are filled in.
-2. Do **not** request Advanced Access for any permission, and do not start App Review.
-   Leave `instagram_basic` and `instagram_manage_messages` at Standard Access, which the app got when the configuration was saved.
+The submission includes `instagram_basic` and `instagram_manage_messages` (the second needs the first), with `business_management`, which Meta lists as a dependency of `instagram_manage_messages` when the Instagram account belongs to a business portfolio.
+The Instagram screencast records step 5's login from signed out, so connect the account in Chatwoot while the app is still in Development, and record it then.
+Meta's Instagram webhook documentation says an app must be **Live** to receive notifications, and Chatwoot's guide says the same, so the check at the end of step 5 may only pass once the app is published.
 
 ### What Standard and Advanced Access mean here
 
@@ -167,15 +167,17 @@ Meta grants each permission at one of two levels:
 - **Advanced Access** is for connecting "clients who don't have a role on your app", in Meta's words: Instagram professional accounts the developer does not own or manage; it requires App Review and Business Verification.
 
 The "people with roles" here are the app's users: the account owners who connect their account (Vietnam Hearts, an Instagram Tester), not the visitors who write to the account.
-This setup is one organisation's own app serving its own account, so on most of Meta's pages Standard Access is enough.
-But Meta's Instagram webhook setup page lists Business Verification as "Required for production access" for every setup, without saying whether that applies to an app serving only its own account.
-Only a real message from someone with no role settles it, which is step 6.
+
+**Superseded on 2026-12-14:** this step used to say to publish without App Review and leave both permissions at Standard Access, because Meta's pages disagreed.
+Most say Standard Access is enough for one organisation's own app serving its own account, but Meta's Instagram webhook setup page lists Business Verification as "Required for production access" for every setup.
+What the dashboard now enforces settles it: no publishing without App Review, and no App Review without Business Verification.
 
 ### Business Verification
 
-If the live test shows Advanced Access is needed, the route goes through Business Verification of Vietnam Hearts in Meta Business Suite, which needs registration documents in the organisation's legal name (a certificate of incorporation or registration, a business licence, a government tax document or a business bank statement).
-An initiative that is not registered anywhere cannot complete it, as far as Meta's documents say, and so cannot get Advanced Access; Instagram would then stay answered by hand in the Instagram app.
-See [messenger.md, step 6](messenger.md#6-the-one-hour-live-test) for the rest of that route; it is the same for both channels.
+Business Verification needs registration documents in the organisation's legal name (a certificate of incorporation or registration, a business licence, a government tax document or a business bank statement).
+An unregistered volunteer initiative such as Vietnam Hearts cannot pass it as itself.
+The routes are to verify under a registered entity that owns the business portfolio (such as the operator's own registered business), to use a provider whose Meta app is already reviewed, or to answer Instagram by hand in the Instagram app.
+See [messenger.md, step 5](messenger.md#business-verification) for the details; they are the same for both channels.
 
 ## 5. Connect the account in Chatwoot
 
@@ -206,6 +208,7 @@ This tells you the setup works; it does not yet tell you whether the public can 
 
 ## 6. The one-hour live test
 
+Run it once the app is Live (step 4).
 You need an Instagram account with **no role on the app** (not an admin, developer or Instagram Tester) and **no role on the Vietnam Hearts account**: a friend's, or a family member's.
 It can be the same person who does Messenger's live test, in the same hour.
 
@@ -234,10 +237,11 @@ Write down for each step what happened and when.
 
 **What the outcome means:**
 
-- **It works** (step 1's message reaches Chatwoot and the answer reaches the visitor): real visitors can use Instagram direct messages now, under Standard Access.
+- **It works** (step 1's message reaches Chatwoot and the answer reaches the visitor): real visitors can use Instagram direct messages now.
   Replies must still go out within 24 hours of the visitor's last message (below).
-  Keep the app Live; nothing else from Meta is needed.
-- **It fails** (messages from your own tester account still arrive, but the no-role account's messages never appear in Chatwoot, while the webhook is still accepted in step 3): Meta delivers only messages for app users with a role, so the public needs **Advanced Access**, which needs App Review and [Business Verification](#business-verification).
+  Keep the app Live.
+- **It fails** (messages from your own tester account still arrive, but the no-role account's messages never appear in Chatwoot, while the webhook is still accepted in step 3): Meta delivers only messages for app users with a role, which is what happens without **Advanced Access**.
+  Check that the app is Live and that App Review approved `instagram_basic` and `instagram_manage_messages` (step 4).
 - **Nothing arrives, not even from your own account:** the setup is wrong, not the access level.
   Check the account's **Allow access to messages** setting ([Before you start](#before-you-start)), step 3's webhook, that the app is Live (step 4), and Chatwoot's logs.
 - **Messages arrive in Chatwoot but the bot never answers:** the bot is not attached to the inbox; run the redeploy or seed of step 5.

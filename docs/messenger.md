@@ -12,7 +12,7 @@ The steps are in order, and each says what to check before going on:
 3. [Give Chatwoot the app's settings](#2-give-chatwoot-the-apps-settings)
 4. [Point Meta's webhook at Chatwoot](#3-point-metas-webhook-at-chatwoot)
 5. [Connect the Page in Chatwoot](#4-connect-the-page-in-chatwoot)
-6. [Publish the app without Advanced Access](#5-publish-the-app-without-advanced-access)
+6. [Business Verification, App Review, then publish](#5-business-verification-app-review-then-publish)
 7. [The one-hour live test](#6-the-one-hour-live-test)
 8. [Hand-offs and adding people](#hand-offs-and-adding-people)
 
@@ -46,7 +46,7 @@ Where a label below does not match what you see, look for the nearest equivalent
 3. **Use case:** choose **"Engage with customers on Messenger from Meta"**.
 4. **Business portfolio:** connect the app to Vietnam Hearts' business portfolio, making one in Meta Business Suite if there is none (it needs no documents).
    Instagram's setup for new apps ("API setup with Unified login", [instagram.md](instagram.md)) only appears for an app a business portfolio owns.
-   Business Verification is a different thing, and only needed if the live test in step 6 fails.
+   Business Verification is a different thing, which App Review needs before the app can be published (step 5).
 5. Finish creating the app.
    Its mode starts as **Development**.
 6. In **App settings > Basic**, fill in:
@@ -176,7 +176,7 @@ Chatwoot's **Continue with Facebook** asks for five permissions and runs Meta's 
 
 - **Permissions:** in **Use cases > "Engage with customers on Messenger from Meta" > Customize > Permissions**, add any of `pages_messaging`, `pages_manage_metadata`, `pages_show_list`, `pages_read_engagement` and `business_management` that is missing.
   A new app may lack `pages_read_engagement`, and the dialog then stops with "Invalid Scopes: pages_read_engagement".
-  Leave each at Standard Access (step 5).
+  Each stays at Standard Access until App Review approves it (step 5).
 - **Facebook Login settings** (**Facebook Login > Settings**): turn **Login with the JavaScript SDK** on, and put `https://<chat host>` in both **Allowed Domains for the JavaScript SDK** and **Valid OAuth Redirect URIs**, then save.
   Without them, Facebook reports that the domain or the URL is not allowed.
 
@@ -196,21 +196,79 @@ Then:
 The question appears in Chatwoot's Messenger inbox and the bot's answer reaches you in Messenger within a minute.
 Your account has a role, so this works in Development mode; it does not yet tell you whether the public can reach the bot.
 
-## 5. Publish the app without Advanced Access
+## 5. Business Verification, App Review, then publish
 
-1. In the app dashboard, switch **App Mode** from Development to **Live** (the toggle at the top, or **Publish**).
-   Meta checks that the privacy policy URL, the data deletion URL, the icon and the category are filled in.
-   While the app is in Development, only people with a role on it reach the bot.
-2. Do **not** request Advanced Access for any permission, and do not start App Review.
-   Leave every permission at Standard Access.
+As of 2026-12-14, Meta's App Dashboard enforces this order for the app, Messenger and Instagram together:
 
-Meta's own pages disagree about what happens next.
-Its Messenger Platform overview says App Review is "not required if you only send and receive messages for your own Facebook Page".
-Its webhooks page says messages from people with no role on the app need Advanced Access, which needs App Review and Business Verification.
-Only a real message settles it, which is step 6.
+1. **Business Verification** of the business portfolio that owns the app.
+2. **App Review** of the permissions Chatwoot uses, with screencasts.
+3. **Publish**: switch **App Mode** from Development to **Live**.
+
+The dashboard's assistant says App Review is required before the app can be published, and that Business Verification is a mandatory prerequisite for App Review.
+Until the app is Live, only people with a role on it reach the bot.
+
+### Business Verification
+
+Business Verification is done in Meta Business Suite (**Settings > Business info > Business verification**).
+It needs registration documents in the organisation's legal name (a certificate of incorporation or registration, a business licence, a government-issued tax document, or a business bank statement) and a working HTTPS website; Meta takes up to 14 business days.
+
+An unregistered volunteer initiative such as Vietnam Hearts cannot pass it as itself.
+The routes are:
+
+- **Verify under a registered entity that owns the business portfolio**, for example the operator's own registered business, with the app, the Page and the Instagram account in that portfolio.
+- **Use a provider whose Meta app is already reviewed**, and connect the Page and the Instagram account to it instead of to this app.
+- **Answer Meta channels by hand**, in Meta Business Suite and the Instagram app, while the website chat keeps the bot.
+
+### App Review
+
+The submission wizard has five sections: **Verification**, **App settings**, **Allowed usage**, **Data handling** and **Reviewer instructions**.
+**Submit for review** stays disabled until every one is complete.
+
+The submission covers both channels' permissions:
+
+| Permission | Used by | Needs |
+|---|---|---|
+| `public_profile` | Facebook Login | |
+| `business_management` | Chatwoot's Facebook login | |
+| `pages_show_list` | Messenger | |
+| `pages_read_engagement` | Messenger | `pages_show_list` |
+| `pages_manage_metadata` | Messenger | `pages_show_list` |
+| `pages_messaging` | Messenger | |
+| `instagram_basic` | Instagram | |
+| `instagram_manage_messages` | Instagram | `instagram_basic` |
+
+`business_management` cannot be dropped from the submission.
+Chatwoot's **Continue with Facebook** requests it (it is in Chatwoot's `FACEBOOK_PAGE_SCOPES` list), and Meta lists it as a dependency of `pages_messaging`, `pages_show_list` and `instagram_manage_messages` when the Page and the Instagram account belong to a business portfolio.
+
+A permission rejected in an earlier request shows as rejected in the dashboard; it is still part of this submission.
+Meta answers within about a week per round, and a first rejection is common, so plan for 2 to 6 weeks from the start of Business Verification.
+
+**The screencasts:**
+
+- One video for Messenger and one for Instagram; every permission in the submission needs a recording of it in use.
+- Each starts signed out and shows the whole login, from **Continue with Facebook** (Messenger, step 4) or **Continue** (Instagram, [instagram.md, step 5](instagram.md#5-connect-the-account-in-chatwoot)).
+- The app's interface in English.
+- 1080p, with no audio; captions explain each step.
+- Never show an access token or the App Secret.
+
+### The WhatsApp use case
+
+A use case cannot be removed once it is added to an app ([Meta](https://developers.facebook.com/docs/development/create-an-app/)), so a WhatsApp use case added by mistake stays.
+It does not need setting up.
+The dashboard's "Review use cases and App Review approvals before publishing" is a reminder, not a blocker.
+
+### Publish
+
+Once App Review approves the permissions, switch **App Mode** from Development to **Live** in the app dashboard (the toggle at the top, or **Publish**).
+Meta checks that the privacy policy URL, the data deletion URL, the icon and the category are filled in.
+
+**Superseded on 2026-12-14:** this step used to say to publish without App Review and leave every permission at Standard Access, because Meta's own pages disagreed.
+Its Messenger Platform overview says App Review is "not required if you only send and receive messages for your own Facebook Page"; its webhooks page says messages from people with no role on the app need Advanced Access, which needs App Review and Business Verification.
+What the dashboard now enforces settles it: no publishing without App Review.
 
 ## 6. The one-hour live test
 
+Run it once the app is Live (step 5).
 You need a Facebook account with **no role on the app** (not an admin, developer or tester) and **no role on the Page**: a friend's, or a family member's.
 
 Before the test, set the deployment's delivery mode to `auto` if it is in `draft`, so answers go out at once; put it back afterwards if you want drafts.
@@ -235,16 +293,11 @@ Write down for each step what happened and when.
 
 **What the outcome means:**
 
-- **It works** (step 1's message reaches Chatwoot and the answer reaches the visitor): real visitors can use Messenger now, under Standard Access.
+- **It works** (step 1's message reaches Chatwoot and the answer reaches the visitor): real visitors can use Messenger now.
   Replies must still go out within 24 hours of the visitor's last message (below).
-  Keep the app Live; nothing else from Meta is needed.
-- **It fails** (messages from your own account still arrive, as in the check after "Connect the Page", but the no-role account's messages never appear in Chatwoot, and Meta's webhook "Test" still succeeds): Meta delivers only messages from people with a role on the app, so the public needs **Advanced Access**.
-  That route is:
-  1. **Business Verification** of Vietnam Hearts in Meta Business Suite (Settings > Business info > Business verification).
-     It needs registration documents in the organisation's legal name (a certificate of incorporation or registration, a business licence, a government-issued tax document, or a business bank statement) and a working HTTPS website; Meta takes up to 14 business days.
-     An organisation that is not registered anywhere cannot complete it, as far as Meta's documents say.
-  2. **App Review** for `pages_messaging`, `pages_manage_metadata`, `pages_show_list` and `business_management`, each with a screen recording of the permission in use and test instructions; Meta answers within about a week per round, and a first rejection is common.
-  Plan for 2 to 6 weeks in all.
+  Keep the app Live.
+- **It fails** (messages from your own account still arrive, as in the check after "Connect the Page", but the no-role account's messages never appear in Chatwoot, and Meta's webhook "Test" still succeeds): Meta delivers only messages from people with a role on the app, which is what happens without **Advanced Access**.
+  Check that the app is Live and that App Review approved every Messenger permission in step 5; a permission still at Standard Access needs another round of App Review.
 - **Nothing arrives, not even from your own account:** the setup is wrong, not the access level.
   Check step 3's webhook test, that the app is subscribed to the Page (Chatwoot does this when the inbox is created in step 4), and Chatwoot's logs.
 - **Messages arrive in Chatwoot but the bot never answers:** the bot is not attached to the inbox; run the redeploy or seed of step 4.
