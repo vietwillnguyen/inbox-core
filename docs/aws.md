@@ -490,9 +490,12 @@ A tag from before this change refuses the table as an unknown key, so add it to 
 The Messenger and Instagram messages never reach Meta and no person: each comes from a sender id that starts with `inbox-core-check-`, which no Meta account can have (Meta's ids are digits), and `deploy/chatwoot/check_traffic.rb`, which the bundle loads into Chatwoot, has Chatwoot ask Meta nothing about such a sender: no profile lookup, and the bot's replies are kept in the conversation unsent.
 Chatwoot fails to start rather than run without it if an upgrade renames what it changes.
 The website check's visitor is named with the same prefix.
-A check's hand-off or held draft sends no alert and is assigned to nobody: the service sends no Apprise notification and makes no assignment for a contact named that way, and the patch keeps Chatwoot's automation rules from assigning one.
+For a contact named that way, the service sends no Apprise alert about a hand-off or held draft and assigns it to no one.
+The same patch keeps Chatwoot from assigning such a conversation: not by an automation rule (the seed's hand-off rule), and not by the inbox's auto-assignment to an agent online, in either of Chatwoot's assignment versions.
+So Chatwoot sends no assignment notification about a check.
+Chatwoot's other notifications still follow each agent's own settings, such as one for every new conversation in an inbox, if an agent turned it on.
 The decision, the audit record and the reply in Chatwoot are as for anyone else, so the check still proves the real path.
-The trade-off: a website visitor who gives themselves a name starting `inbox-core-check-` quiets the alerts about their own conversation, which still waits in the dashboard.
+The trade-off: a website visitor who gives themselves a name starting `inbox-core-check-` quiets the alerts about their own conversation, which still waits, unassigned, in the dashboard.
 What the check cannot cover is Meta delivering a real person's message to Chatwoot and Chatwoot's reply to Meta: Meta has no API to send as a user, so check that by hand, from an account with a role on the Meta app, after changing anything about the app or the page.
 
 On demand, on the host:

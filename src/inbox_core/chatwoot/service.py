@@ -122,9 +122,11 @@ SEEN_LABEL = "inbox-core"
 CHECK_CONTACT_PREFIX = "inbox-core-check-"
 """How the demo's channel checks name their contact (``deploy/demo/smoke.py``).
 
-Their hand-offs and held drafts notify nobody and are assigned to nobody
-(:attr:`inbox_core.messages.IncomingMessage.check`). A visitor who gives
-themselves such a name only quiets the alerts about their own conversation.
+The service sends no notification about their hand-offs and held drafts and
+assigns them to no one (:attr:`inbox_core.messages.IncomingMessage.check`);
+``deploy/chatwoot/check_traffic.rb`` keeps Chatwoot from assigning them. A
+visitor who gives themselves such a name only quiets the alerts about their
+own conversation.
 """
 RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
 SECURITY_HEADERS = {

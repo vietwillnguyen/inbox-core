@@ -68,7 +68,7 @@ class IncomingMessage:
 
     ``check`` marks a deployment check's own message (the demo bundle's smoke
     test): it is handled like any other, but a hand-off or held draft it
-    causes notifies nobody and is assigned to nobody.
+    causes sends no notification and is assigned to no one by the pipeline.
 
     ``text``, ``subject`` and ``sender_address`` are hidden from ``repr`` so
     that logging or raising with a message object cannot leak what it says.

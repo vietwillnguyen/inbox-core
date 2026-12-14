@@ -136,13 +136,17 @@ def unique(phrase: str) -> str:
 
 @dataclass
 class Visitor:
-    """One visitor in the website widget, through the proxy and the widget's own API."""
+    """One visitor in the website widget, through the proxy and the widget's own API.
+
+    ``name`` names the visitor's contact with their first message; none by default.
+    """
 
     chat: str
     website_token: str
     token: str = ""
     conversation_id: int | None = None
     said: list[str] = field(default_factory=list)
+    name: str = ""
 
     def __post_init__(self) -> None:
         config = httpx.post(
@@ -162,7 +166,10 @@ class Visitor:
                 f"{self.chat}/api/v1/widget/conversations",
                 params=params,
                 headers=headers,
-                json={"message": {"content": text, "timestamp": stamp}},
+                json={
+                    "message": {"content": text, "timestamp": stamp},
+                    **({"contact": {"name": self.name}} if self.name else {}),
+                },
                 timeout=20,
             )
             if response.status_code == 200:

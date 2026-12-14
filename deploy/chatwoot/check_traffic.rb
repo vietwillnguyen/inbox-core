@@ -11,20 +11,26 @@
 # signature check to the bot's answer, runs as Chatwoot's own code.
 #
 # Every check's contact, on the website chat too, is named with that prefix.
-# Chatwoot's automation rules assign no such conversation to anyone, so the
-# seed's hand-off rule notifies nobody about a check (the service itself
-# neither assigns nor alerts about one). A visitor who gives themselves such a
-# name only quiets the alerts about their own conversation, which still waits
-# in the dashboard.
+# Chatwoot assigns no such conversation to anyone: not by an automation rule
+# (the seed's hand-off rule), and not by the inbox's auto-assignment to an
+# agent online, in either of Chatwoot's ways of doing it. So no assignment
+# notification is sent about a check (the service itself neither assigns nor
+# alerts about one). A visitor who gives themselves such a name only quiets
+# the alerts about their own conversation, which still waits, unassigned, in
+# the dashboard.
 #
 # Each method replaced here is looked up when Chatwoot starts: if an upgrade
 # renamed one, Chatwoot fails to start (and so the deploy fails) rather than
-# send check traffic to Meta.
+# send check traffic to Meta or assign it to someone.
 module InboxCoreCheckTraffic
   PREFIX = 'inbox-core-check-'.freeze
 
   def self.sender?(id)
     id.to_s.start_with?(PREFIX)
+  end
+
+  def self.conversation?(conversation)
+    sender?(conversation&.contact&.name)
   end
 
   # Messages::Facebook::MessageBuilder looks the sender's Messenger profile up
@@ -63,9 +69,34 @@ module InboxCoreCheckTraffic
   # whose assignment is what notifies the person on call.
   module RuleAssignment
     def assign_agent(agent_ids = [])
-      return super unless InboxCoreCheckTraffic.sender?(@conversation&.contact&.name)
+      return super unless InboxCoreCheckTraffic.conversation?(@conversation)
 
       Rails.logger.info("inbox-core channel check: conversation #{@conversation.display_id} not assigned")
+    end
+  end
+
+  # Conversation's AutoAssignmentHandler decides whether the inbox's
+  # auto-assignment runs as a conversation opens (assignment V1, and the job
+  # assignment V2 enqueues).
+  module OpenAssignment
+    private
+
+    def should_run_auto_assignment?
+      return false if InboxCoreCheckTraffic.conversation?(self)
+
+      super
+    end
+  end
+
+  # AutoAssignment::AssignmentService is assignment V2's job, which assigns
+  # every open, unassigned conversation in the inbox to an available agent.
+  module BulkAssignment
+    private
+
+    def assignable?(conversation)
+      return false if InboxCoreCheckTraffic.conversation?(conversation)
+
+      super
     end
   end
 
@@ -74,7 +105,9 @@ module InboxCoreCheckTraffic
     'Instagram::MessageText' => [InstagramProfile, :fetch_instagram_user],
     'Instagram::Messenger::MessageText' => [InstagramProfile, :fetch_instagram_user],
     'SendReplyJob' => [Reply, :perform],
-    'AutomationRules::ActionService' => [RuleAssignment, :assign_agent]
+    'AutomationRules::ActionService' => [RuleAssignment, :assign_agent],
+    'Conversation' => [OpenAssignment, :should_run_auto_assignment?],
+    'AutoAssignment::AssignmentService' => [BulkAssignment, :assignable?]
   }.freeze
 
   def self.install

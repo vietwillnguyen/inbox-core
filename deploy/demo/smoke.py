@@ -30,12 +30,13 @@ A Messenger or Instagram check comes from a sender id that starts with
 Chatwoot asks Meta nothing about it (deploy/chatwoot/check_traffic.rb): no
 profile lookup, and the bot's replies stay in Chatwoot, unsent. The website
 check's visitor is named with the same prefix. A check's hand-off or held
-draft notifies nobody and is assigned to nobody, by the service or by
-Chatwoot's automation rules. The app secret comes from the environment, chosen
-as the seed configures Chatwoot (FB_APP_SECRET for Messenger; for Instagram,
-INSTAGRAM_UNIFIED_APP_SECRET or else FB_APP_SECRET with
-INSTAGRAM_CONFIGURATION_ID set, INSTAGRAM_APP_SECRET without it), as does the
-dashboard's administrator token (CHATWOOT_ADMIN_TOKEN): never an argument,
+draft sends no Apprise alert from the service, and is assigned to no one: not
+by the service, nor by Chatwoot's automation rules or the inbox's
+auto-assignment, so Chatwoot sends no assignment notification. The app secret
+comes from the environment, chosen as the seed configures Chatwoot
+(FB_APP_SECRET for Messenger; for Instagram, INSTAGRAM_UNIFIED_APP_SECRET or
+else FB_APP_SECRET with INSTAGRAM_CONFIGURATION_ID set, INSTAGRAM_APP_SECRET
+without it), as does the dashboard's administrator token (CHATWOOT_ADMIN_TOKEN): never an argument,
 which other processes can read.
 
 An inbox that Chatwoot needs reconnected to Meta, or whose app secret is not

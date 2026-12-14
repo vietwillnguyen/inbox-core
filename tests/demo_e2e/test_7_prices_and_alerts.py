@@ -10,12 +10,13 @@ an out-of-office message to a visitor who writes while the shop is closed.
 from __future__ import annotations
 
 import json
+import secrets
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
 
-from tests.demo_e2e.bundle import Owner, Visitor, audit_for, rails, until
+from tests.demo_e2e.bundle import Owner, Visitor, audit_for, quiet_for, rails, until
 
 HOLDING = "This one needs a person"
 AWAY = "The Quillmoor Cycle Works team is away right now"
@@ -31,6 +32,14 @@ def notifications(owner: Owner) -> list[dict[str, Any]]:
     response.raise_for_status()
     found: list[dict[str, Any]] = response.json()["data"]["payload"]
     return found
+
+
+def assignment_notified(owner: Owner, conversation_id: int) -> bool:
+    return any(
+        n["primary_actor_id"] == conversation_id
+        and n["notification_type"] == "conversation_assignment"
+        for n in notifications(owner)
+    )
 
 
 def assigned_to(owner: Owner, conversation_id: int) -> int | None:
@@ -136,6 +145,94 @@ class TestTellingAPerson:
         conversation_id = person.conversation_id or 0
         assert assigned_to(owner, conversation_id) is None
         assert not [n for n in notifications(owner) if n["primary_actor_id"] == conversation_id]
+
+
+CHECK_PREFIX = "inbox-core-check-"
+"""How the smoke test names its visitors (deploy/demo/smoke.py, check_traffic.rb)."""
+HAND_OFF = "Can I book my bike in for a service next Thursday morning?"
+HELD = "How often should I oil my chain?"
+
+
+@pytest.fixture
+def owner_online(bundle: dict[str, str]) -> Iterator[None]:
+    """The owner online in the dashboard, so the inbox's auto-assignment can pick them."""
+    account, admin = int(bundle["CHATWOOT_ACCOUNT_ID"]), int(bundle["CHATWOOT_ADMIN_USER_ID"])
+    # Chatwoot counts an agent online while their presence's time is recent:
+    # one far ahead holds for the test, as the dashboard's heartbeat would.
+    rails(
+        f"::Redis::Alfred.zadd(OnlineStatusTracker.presence_key({account}, 'User'),"
+        f" Time.now.to_i + 900, {admin})\n"
+        f"OnlineStatusTracker.set_status({account}, {admin}, 'online')"
+    )
+    yield
+    rails(
+        f"::Redis::Alfred.zadd(OnlineStatusTracker.presence_key({account}, 'User'), 0, {admin})\n"
+        f"OnlineStatusTracker.set_status({account}, {admin}, 'offline')"
+    )
+
+
+@pytest.fixture
+def without_the_hand_off_rule() -> Iterator[None]:
+    """The seed's hand-off rule off, so only the inbox's auto-assignment can assign."""
+    rails("AutomationRule.find_by!(name: 'inbox-core hand-off').update!(active: false)")
+    yield
+    rails("AutomationRule.find_by!(name: 'inbox-core hand-off').update!(active: true)")
+
+
+class TestAChannelCheckTellsNobody:
+    """The smoke test's own conversations are assigned to no one, so no one is notified.
+
+    Its visitor is named ``inbox-core-check-...``; anyone else, in the same
+    hand-off or held draft, is assigned and notified (``TestTellingAPerson``).
+    """
+
+    def check_visitor(self, bundle: dict[str, str]) -> Visitor:
+        return Visitor(
+            bundle["CHAT_ORIGIN"],
+            bundle["CHATWOOT_WEBSITE_TOKEN"],
+            name=CHECK_PREFIX + secrets.token_hex(8),
+        )
+
+    def assert_told_nobody(self, owner: Owner, conversation_id: int) -> None:
+        quiet_for(
+            lambda: (
+                assigned_to(owner, conversation_id) is not None
+                or assignment_notified(owner, conversation_id)
+            ),
+            20,
+        )
+
+    @pytest.mark.parametrize("question", [HAND_OFF, HELD])
+    def test_the_hand_off_rule_assigns_no_check(
+        self, bundle: dict[str, str], owner: Owner, question: str
+    ) -> None:
+        person = self.check_visitor(bundle)
+        person.say(question)
+        conversation_id = until(lambda: person.conversation_id)
+        record = only_record(person)
+        assert record["decision"] == ("handed_off" if question == HAND_OFF else "answer_held")
+        assert record["notifications"] == []
+        conversation = owner.conversation(conversation_id)
+        assert conversation["meta"]["sender"]["name"].startswith(CHECK_PREFIX)
+        assert until(lambda: owner.conversation(conversation_id)["status"] == "open")
+        self.assert_told_nobody(owner, conversation_id)
+
+    @pytest.mark.usefixtures("owner_online", "without_the_hand_off_rule")
+    def test_auto_assignment_gives_a_check_to_no_one_online(
+        self, bundle: dict[str, str], visitor: Callable[[], Visitor], owner: Owner
+    ) -> None:
+        admin = int(bundle["CHATWOOT_ADMIN_USER_ID"])
+        anyone = visitor()
+        anyone.say(HAND_OFF)
+        assert until(
+            lambda: assigned_to(owner, anyone.conversation_id or 0) == admin, timeout=60
+        ), "the inbox's auto-assignment gave an ordinary hand-off to no one online"
+        person = self.check_visitor(bundle)
+        person.say(HAND_OFF)
+        conversation_id = until(lambda: person.conversation_id)
+        assert only_record(person)["decision"] == "handed_off"
+        assert until(lambda: owner.conversation(conversation_id)["status"] == "open")
+        self.assert_told_nobody(owner, conversation_id)
 
 
 HOURS = """
