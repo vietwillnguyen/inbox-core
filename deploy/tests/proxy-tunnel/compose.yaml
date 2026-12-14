@@ -1,7 +1,8 @@
 # The demo's real proxy service (command, flags, dynamic.yaml) in tunnel mode,
-# in front of stand-in upstreams, for deploy/tests/proxy_tunnel_test.sh. The
-# stand-ins answer as page, rails and inbox-core; /cgi-bin/headers echoes what
-# reached the upstream.
+# in front of stand-in upstreams, for deploy/tests/proxy_tunnel_test.sh. A
+# static server answers as page and inbox-core, refusing any method but GET as
+# the real page server does; Chatwoot's stand-in answers every request with
+# its own name and what reached it.
 name: inboxcore-proxytest
 
 services:
@@ -18,12 +19,16 @@ services:
     command:
       - sh
       - -c
-      - httpd -p 8080 -h /www && httpd -p 3000 -h /www && exec httpd -f -p 8000 -h /www
+      - httpd -p 8080 -h /www && exec httpd -f -p 8000 -h /www
     volumes:
       - ./www:/www:ro
     networks:
       default:
-        aliases: [page, rails, inbox-core]
+        aliases: [page, inbox-core]
+
+  rails:
+    image: traefik/whoami:v1.11.0
+    command: ["--port", "3000", "--name", "chatwoot"]
 
 volumes:
   certificates:

@@ -76,8 +76,13 @@ http:
 
     # No file uploads from visitors, whatever the widget is told, and no
     # instance administration from the internet (use the server's shell).
+    # The dashboard's own uploads (a photo in a conversation, the owner's
+    # avatar, an inbox's picture) are multipart requests to the account and
+    # profile APIs, which Chatwoot answers only for a signed-in person, so
+    # those two pass; a multipart request anywhere else is refused, as are both
+    # direct-upload endpoints a visitor could reach without signing in.
     chatwoot-refused:
-      rule: "Host(`{{ $chat }}`) && (HeaderRegexp(`Content-Type`, `(?i)^multipart/`) || PathPrefix(`/super_admin`) || PathPrefix(`/monitoring`) || PathPrefix(`/rails/active_storage/direct_uploads`))"
+      rule: "Host(`{{ $chat }}`) && ((HeaderRegexp(`Content-Type`, `(?i)^multipart/`) && !PathPrefix(`/api/v1/accounts/`) && !Path(`/api/v1/profile`)) || PathPrefix(`/super_admin`) || PathPrefix(`/monitoring`) || PathPrefix(`/rails/active_storage/direct_uploads`) || PathPrefix(`/api/v1/widget/direct_uploads`))"
       priority: 200
       entryPoints: ["{{ $entry }}"]
       service: page

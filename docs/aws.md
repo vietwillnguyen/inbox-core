@@ -931,7 +931,7 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
 - `deploy/tests/uptime_test.sh`: the uptime check against local servers: which answers are up, and that it posts only when the state changes.
 - `deploy/tests/release_test.sh`: the release script against a local remote: the next version in version order, and refusals off `main`, on a dirty tree, ahead of the remote, or on an existing or older tag.
 - `deploy/tests/bootstrap_test.sh`: the bootstrap on a fresh Ubuntu 24.04 container, packages included.
-- `deploy/tests/proxy_tunnel_test.sh`: the bundle's proxy in tunnel mode.
+- `deploy/tests/proxy_tunnel_test.sh`: the bundle's proxy in tunnel mode, and which uploads it lets reach Chatwoot: the dashboard's, and no visitor's.
 - `deploy/tests/tunnel_e2e.sh`: the agent deploys the real bundle in tunnel mode behind a local TLS edge that stands in for Cloudflare, the smoke test passes over https through it, and a release whose smoke test fails is rolled back.
 
 The configuration also works with OpenTofu 1.11 or later, except that OpenTofu's support for the write-only value used with `manage_cloudflare` should be checked first.
