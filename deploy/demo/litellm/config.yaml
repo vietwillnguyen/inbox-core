@@ -1,94 +1,48 @@
-# The demo's LiteLLM gateway. inbox-core reaches every model through it
-# (INBOX_CORE_MODEL=litellm_proxy/<group>), and it is never published outside
-# the compose network.
+# The demo's LiteLLM gateway. inbox-core reaches every model through it, and
+# always asks for one model name, "assistant" (INBOX_CORE_MODEL=
+# litellm_proxy/assistant), never a provider's route. The gateway is never
+# published outside the compose network.
 #
-# Three model groups, chosen by DEMO_MODEL in the bundle's .env:
-#   stand-in    the default. A deterministic stand-in served by
-#               standin_provider.py: no key, no network, not a model.
-#   openrouter  the recommended real model: Gemini Flash-Lite through
-#               OpenRouter (DEMO_OPENROUTER_MODEL, by default
-#               openrouter/google/gemini-3.5-flash-lite) with OPENROUTER_API_KEY,
-#               paid from the OpenRouter account's credit. demo.sh accepts any
-#               free (:free) slug and, of the paid ones, only those it lists.
-#               Every call asks OpenRouter to skip providers that store data
-#               non-transiently and may train on it, and to use only endpoints
-#               with a zero data retention policy; a free model may then find
-#               no endpoint. Free models are for fake data only.
-#   gemini      Gemini Flash-Lite straight from Google with GEMINI_API_KEY,
-#               paid from that key's Google billing.
+# "assistant" is an ordered list of routes, from DEMO_MODELS in the bundle's
+# settings (for example gemini,openrouter): demo.sh writes them, with
+# routes.py, to .local/litellm/assistant.yaml, included below. Every call goes
+# to the first route; if it fails (out of credit, an outage, a rate limit), the
+# gateway tries the next one on the same call. The routes are:
+#   stand-in    a deterministic stand-in served by standin_provider.py: no key,
+#               no network, not a model. The default for a local run.
+#   gemini      Gemini Flash-Lite straight from Google with GEMINI_API_KEY.
+#   openrouter  Gemini Flash-Lite through OpenRouter (DEMO_OPENROUTER_MODEL)
+#               with OPENROUTER_API_KEY. Every call asks OpenRouter to skip
+#               providers that store data non-transiently and may train on it,
+#               and to use only endpoints with a zero data retention policy.
+# To change the routes or their order, change DEMO_MODELS and run
+# `demo.sh reload-models`, which restarts this gateway alone (docs/demo.md).
 #
-# The spend cap is LiteLLM's deployment budget: max_budget US dollars per
-# budget_duration, counted in Redis so a restart does not reset it. Once it is
+# The spend cap is spend_cap.py: DEMO_DAILY_BUDGET_USD US dollars a day across
+# every route, counted in Redis so a restart does not reset it. Once it is
 # reached the gateway refuses the call, inbox-core's classifier is then
 # unavailable, and the core fails closed: the visitor gets the shop's fixed
-# holding message and the conversation goes to a person. No model is called
-# again until the window rolls over.
-#
-# The prices below are set explicitly rather than read from LiteLLM's model
-# map, so the cap counts even for a model the bundled map does not know, and
-# they are deliberately pessimistic: check them against Google's and
-# OpenRouter's current price lists (Gemini 3.5 Flash-Lite on OpenRouter is
-# 0.30 and 2.50 US dollars per million input and output tokens) and lower them
-# only on purpose. A paid model added to demo.sh's list needs prices here at or
-# above its own. The stand-in is given the same prices,
-# so the cap is tested the way it runs.
-
-model_list:
-  - model_name: stand-in
-    litellm_params:
-      model: standin/quillmoor
-      input_cost_per_token: 0.0000005
-      output_cost_per_token: 0.000004
-      max_budget: os.environ/DEMO_DAILY_BUDGET_USD
-      budget_duration: 1d
-  - model_name: gemini
-    litellm_params:
-      model: os.environ/DEMO_GEMINI_MODEL
-      api_key: os.environ/GEMINI_API_KEY
-      # Without it Gemini Flash-Lite can spend tokens on a thought summary.
-      reasoning_effort: none
-      timeout: 20
-      # Gemini's own requests-per-minute bound for this deployment.
-      rpm: 30
-      input_cost_per_token: 0.0000005
-      output_cost_per_token: 0.000004
-      max_budget: os.environ/DEMO_DAILY_BUDGET_USD
-      budget_duration: 1d
-  - model_name: openrouter
-    litellm_params:
-      model: os.environ/DEMO_OPENROUTER_MODEL
-      api_key: os.environ/OPENROUTER_API_KEY
-      timeout: 20
-      # OpenRouter's provider routing: data_collection deny skips providers
-      # that store user data non-transiently and may train on it; zdr keeps to
-      # endpoints with a zero data retention policy.
-      extra_body:
-        provider:
-          data_collection: deny
-          zdr: true
-      # OpenRouter's limit for free models is 20 requests a minute; the same
-      # bound keeps a paid model's burst small.
-      rpm: 20
-      # At or above Gemini Flash-Lite's OpenRouter price; a free model is
-      # counted the same way, so the cap runs as it does on the paid one.
-      input_cost_per_token: 0.0000005
-      output_cost_per_token: 0.000004
-      max_budget: os.environ/DEMO_DAILY_BUDGET_USD
-      budget_duration: 1d
+# holding message and the conversation goes to a person. The prices it counts
+# are in routes.py.
+include:
+  - routes/assistant.yaml
 
 litellm_settings:
   custom_provider_map:
     - provider: standin
       custom_handler: standin_provider.standin
+  callbacks:
+    - spend_cap.cap
   drop_params: true
   telemetry: false
   # Keep prompts and replies out of LiteLLM's logs and callbacks.
   turn_off_message_logging: true
-  # No retries of a refused call: a refusal is the cap working.
+  # No retries of a refused call on the same route: a refusal is the cap
+  # working, and a route that fails is left for the next one in the order.
   num_retries: 0
 
 router_settings:
-  # Where the deployment budgets are counted, so they survive a restart.
+  # Where rate limits and cooldowns are counted, so they survive a restart.
   redis_host: redis
   redis_port: 6379
   redis_password: os.environ/REDIS_PASSWORD

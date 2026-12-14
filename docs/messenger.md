@@ -105,7 +105,7 @@ Where the values come from depends on how the stack runs.
 They are secrets: they go where the other secrets already go, never into a file in the repository.
 
 **On the AWS deployment** ([aws.md](aws.md)), through Parameter Store.
-Create one SecureString parameter per value from `meta.env`, with `put_secret` ([aws.md, step 6](aws.md#6-the-models-key-in-parameter-store)), which keeps each value off the command line; `aws ssm put-parameter --value "$value"` would put it in the process's arguments:
+Create one SecureString parameter per value from `meta.env`, with `put_secret` ([aws.md, step 6](aws.md#6-the-model-keys-in-parameter-store)), which keeps each value off the command line; `aws ssm put-parameter --value "$value"` would put it in the process's arguments:
 
 ```sh
 set -a; . ~/.config/inbox-core/meta.env; set +a

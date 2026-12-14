@@ -65,6 +65,14 @@ class TestTheKind:
     def test_the_gateways_budget_refusal_is_the_budget(self) -> None:
         assert model_failure_kind(BUDGET) == "model_budget"
 
+    def test_the_shared_daily_caps_refusal_is_the_budget(self) -> None:
+        # deploy/demo/litellm/spend_cap.py, counted across every route.
+        refusal = TriageUnavailable(
+            "LiteLLM classification failed for msg-1: RateLimitError (HTTP 429): "
+            "the daily model budget is spent: 1.0021 of 1.00 US dollars"
+        )
+        assert model_failure_kind(refusal) == "model_budget"
+
     def test_anything_else_is_the_model_being_unavailable(self) -> None:
         assert model_failure_kind(DOWN) == "model_unavailable"
         assert model_failure_kind(KeyError("category")) == "model_unavailable"

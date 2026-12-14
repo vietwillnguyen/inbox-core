@@ -4,8 +4,9 @@
 # LiteLLM dashboard").
 #
 # LiteLLM merges each included file over this one in order, replacing every
-# top-level section except lists, so the models, routing and budgets are
-# config.yaml's and only general_settings comes from dashboard-settings.yaml.
+# top-level section except lists, so the "assistant" routes (which config.yaml
+# includes from DEMO_MODELS), routing and the daily cap are config.yaml's and
+# only general_settings comes from dashboard-settings.yaml.
 include:
   - config.yaml
   - dashboard-settings.yaml

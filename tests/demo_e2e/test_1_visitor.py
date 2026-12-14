@@ -36,7 +36,7 @@ def test_a_question_the_shop_covers_gets_a_grounded_answer_through_the_gateway(
         "answered",
     )
     # The model was reached through the LiteLLM gateway, not called directly.
-    assert record["classifier"] == "litellm:litellm_proxy/stand-in"
+    assert record["classifier"] == "litellm:litellm_proxy/assistant"
     assert record["sources"][0] == "QCW-01"  # type: ignore[index]
     assert "handoff" not in owner.conversation(person.conversation_id or 0)["labels"]
     notes = until(lambda: owner.notes(person.conversation_id or 0))

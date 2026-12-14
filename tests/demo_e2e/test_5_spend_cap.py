@@ -1,8 +1,11 @@
 """The daily spend cap: once the model's budget is spent, visitors get the holding message.
 
 The test restarts the gateway with a budget smaller than one call, then puts the
-bundle's own budget back. The gateway counts spend per deployment, and a new
-budget is a new deployment, so neither run inherits the other's spend.
+bundle's own budget back. The gateway counts one total across every route of
+"assistant" (deploy/demo/litellm/spend_cap.py), kept in Redis through restarts,
+so what the earlier tests spent already counts against the tiny budget: the
+first visitor may be refused too, and the second always is. Back on the
+bundle's own budget, that spend is far below it.
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the demo's gateway asks of OpenRouter: the openrouter group sends the
+# What the demo's gateway asks of OpenRouter: the openrouter route sends the
 # provider preferences data_collection: deny (skip providers that store user
 # data non-transiently and may train on it) and zdr: true (only endpoints with
 # a zero data retention policy). OpenRouter's request format is the oracle:
@@ -22,12 +22,17 @@ net=inboxcore-ortest-net
 redis_password=$(python3 -c "import secrets; print(secrets.token_hex(16))")
 master_key="sk-$(python3 -c "import secrets; print(secrets.token_hex(16))")"
 containers=(inboxcore-ortest-gateway inboxcore-ortest-openrouter inboxcore-ortest-redis)
+routes=$(mktemp -d)
 cleanup() {
   docker rm -f "${containers[@]}" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
+  rm -rf "$routes"
 }
 trap cleanup EXIT
-cleanup
+docker rm -f "${containers[@]}" >/dev/null 2>&1 || true
+docker network rm "$net" >/dev/null 2>&1 || true
+# The routes file demo.sh writes for DEMO_MODELS=openrouter.
+python3 -I "$demo/litellm/routes.py" openrouter > "$routes/assistant.yaml"
 passed=0
 fail() {
   echo "FAIL: $*" >&2
@@ -69,6 +74,8 @@ docker run -d --name inboxcore-ortest-gateway --network "$net" -p 127.0.0.1::400
   -e LITELLM_LOCAL_MODEL_COST_MAP=True \
   -v "$demo/litellm/config.yaml:/etc/litellm/config.yaml:ro" \
   -v "$demo/litellm/standin_provider.py:/etc/litellm/standin_provider.py:ro" \
+  -v "$demo/litellm/spend_cap.py:/etc/litellm/spend_cap.py:ro" \
+  -v "$routes:/etc/litellm/routes:ro" \
   -v "$root/src/inbox_core/testing/standin_model.py:/etc/litellm/standin_model.py:ro" \
   -v "$demo/client/standin.toml:/etc/litellm/standin.toml:ro" \
   "$litellm_image" --config /etc/litellm/config.yaml --port 4000 --num_workers 1 >/dev/null
@@ -79,7 +86,7 @@ for _ in $(seq 90); do
 done
 curl -fsS "$gateway/health/liveliness" >/dev/null || fail "the gateway did not start"
 
-# The body OpenRouter received for one call to a gateway group.
+# The body OpenRouter received for one call to a gateway model name.
 body_for() {
   local group=$1 before
   before=$(docker logs inboxcore-ortest-openrouter 2>&1 | grep -c '^BODY ' || true)
@@ -98,7 +105,7 @@ for k in sys.argv[2:]:
 print(json.dumps(v))' "$@"
 }
 
-sent=$(body_for openrouter)
+sent=$(body_for assistant)
 [ -n "$sent" ] || fail "openrouter: OpenRouter got no call"
 [ "$(field "$sent" model)" = '"google/gemini-3.5-flash-lite"' ] || fail "openrouter: model in $sent"
 ok "the gateway calls the scored model"

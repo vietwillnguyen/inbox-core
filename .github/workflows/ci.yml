@@ -169,6 +169,8 @@ jobs:
         run: ./deploy/tests/demo_stack_cap_test.sh
       - name: What the gateway asks of OpenRouter
         run: ./deploy/tests/openrouter_privacy_test.sh
+      - name: The gateway's model routes, fallback and shared daily cap
+        run: ./deploy/tests/model_routes_test.sh
       - name: demo.sh and stack.sh against a database volume from an earlier bring-up
         run: ./deploy/tests/stale_volume_test.sh
       - name: Chatwoot's encryption keys are made once and kept

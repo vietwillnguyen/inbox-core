@@ -328,7 +328,7 @@ Leave `INSTAGRAM_CONFIGURATION_ID` unset, which would choose Unified Login, and 
 | `INSTAGRAM_VERIFY_TOKEN` | the Instagram verify token you made up |
 | `INSTAGRAM_API_VERSION` | optional, as above |
 
-They are secrets: on AWS, create one SecureString parameter per value with `put_secret` ([aws.md, step 6](aws.md#6-the-models-key-in-parameter-store)), typing each at its prompt, and name them in `terraform.tfvars` beside Messenger's, in the same `terraform apply` (changing `secret_parameters` replaces the instance, [aws.md](aws.md#settings-and-secrets)):
+They are secrets: on AWS, create one SecureString parameter per value with `put_secret` ([aws.md, step 6](aws.md#6-the-model-keys-in-parameter-store)), typing each at its prompt, and name them in `terraform.tfvars` beside Messenger's, in the same `terraform apply` (changing `secret_parameters` replaces the instance, [aws.md](aws.md#settings-and-secrets)):
 
 ```sh
 for name in instagram-app-id instagram-app-secret instagram-verify-token; do

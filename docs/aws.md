@@ -43,29 +43,31 @@ flowchart TB
     end
 
     subgraph aws["AWS project vnlabs, ap-southeast-2"]
-        ssm[("Parameter Store, SecureString<br/>OpenRouter key, tunnel token")]
+        ssm[("Parameter Store<br/>model keys and routes, tunnel token")]
         backups[("Backup bucket, S3<br/>encrypted, never public, 30 days")]
         budget["Budget<br/>50 USD a month"]
         subgraph vpc["VPC, one public subnet"]
             sg["Security group<br/>no inbound rule<br/>outbound only to 80, 443, 7844"]
             subgraph instance["Instance t4g.medium, Ubuntu 24.04"]
-                hardening["No SSH key: Session Manager only<br/>IMDSv2 hop limit 1, encrypted disk<br/>role reads only the two parameters"]
+                hardening["No SSH key: Session Manager only<br/>IMDSv2 hop limit 1, encrypted disk<br/>role reads only the demo's parameters"]
                 agent["Deploy agent<br/>systemd timer, every 5 minutes"]
                 subgraph bundle["Demo bundle, docker compose"]
                     cloudflared["cloudflared"]
                     traefik["Traefik<br/>rate limits, loopback only"]
                     apps["Chatwoot, the page,<br/>inbox-core service"]
-                    litellm["LiteLLM gateway<br/>daily spend cap"]
+                    litellm["LiteLLM gateway<br/>routes in order, daily spend cap"]
                 end
             end
         end
     end
 
+    google["Gemini API, Google<br/>Gemini 3.5 Flash-Lite,<br/>paid from the key's billing"]
     openrouter["OpenRouter<br/>Gemini 3.5 Flash-Lite,<br/>paid from the account's credit"]
 
     visitor -- https --> dns --> tunnel
     cloudflared -- "connects out, port 7844" --> tunnel
-    cloudflared --> traefik --> apps --> litellm -- https --> openrouter
+    cloudflared --> traefik --> apps --> litellm -- "https, 1st route" --> google
+    litellm -. "https, when the 1st fails" .-> openrouter
 
     owner -- "git push a demo-v* tag" --> repo
     agent -- "fetch tags" --> repo
@@ -103,7 +105,7 @@ The budget is 50 USD (`budget_limit_usd`), so the 80% alert (40 USD) means somet
   An idle demo stays far below the baseline; the first boot's image build is slower for it.
   `cpu_credits = "unlimited"` removes the throttle, and bills a load held above the baseline.
 - A one-year Savings Plan or a smaller instance lowers the instance line; `t4g.small` (2 GB) is too small for the bundle.
-- The model spend is not on the AWS bill: it is on the OpenRouter account's credit (or, with `demo_model = "gemini"`, the Gemini key's billing account), and capped by `DEMO_DAILY_BUDGET_USD` (1 USD a day by default, so at most about 30 USD a month).
+- The model spend is not on the AWS bill: it is on the Gemini key's Google billing account and, when the demo falls back to it, the OpenRouter account's credit, and capped by `DEMO_DAILY_BUDGET_USD` across both (1 USD a day by default, so at most about 30 USD a month).
 - The budget alerts; it stops nothing.
   If a mail arrives you did not expect, stop the instance ([Teardown](#teardown)).
 - The budget covers the whole AWS account, not only these resources.
@@ -173,7 +175,7 @@ read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN    # paste, then En
 
 Terraform then creates the tunnel, the three hostnames and the records, reads the tunnel's token and writes it to Parameter Store itself.
 The trade-off: the tunnel token is then in Terraform's state, which is in the encrypted, private, versioned state bucket.
-In return, the only secret you put into Parameter Store by hand is the model's key.
+In return, the only secrets you put into Parameter Store by hand are the model keys.
 `unset CLOUDFLARE_API_TOKEN` when you are done.
 
 **In the dashboard** (`manage_cloudflare = false`; nothing Cloudflare-side in Terraform, and no Cloudflare secret in the state):
@@ -192,38 +194,36 @@ Cloudflare adds the DNS records itself.
 The chat and bot names are one level below the zone on purpose: Cloudflare's free certificate covers `*.vnlabs.dev` but not `*.inbox-core.vnlabs.dev`.
 Terraform makes the same three hostnames, for the same reason.
 
-### 5. The model's key
+### 5. The model keys
 
-The demo runs on Gemini 3.5 Flash-Lite through OpenRouter (`demo_model = "openrouter"`, the default): an API key from [OpenRouter](https://openrouter.ai/) on an account with credit.
-On OpenRouter, also put a credit limit on the key, as a second line behind `DEMO_DAILY_BUDGET_USD`.
+The assistant always asks the gateway for one model name, and the gateway tries the routes in the `models` parameter in order, each next one taking over on the same message when the one before fails ([demo.md](demo.md#switching-the-model)).
+By default that is Gemini 3.5 Flash-Lite straight from Google first, then the same model through OpenRouter (`gemini,openrouter`), so the demo needs two keys:
 
-Give the live demo a key of its own, never the one in `~/.config/inbox-core/dev.env` that your own machine uses for evaluations and local runs of the bundle ([demo.md](demo.md#with-gemini-through-openrouter)).
+- `gemini`: a paid-tier key from [Google AI Studio](https://aistudio.google.com/), on a project with billing turned on and a budget alert on its billing account.
+  Google's free tier is not enough for a public demo: it allows `gemini-3.5-flash-lite` 15 requests a minute and `gemini-3.5-flash` (the evaluation judge) 20 a day, and Google may use free-tier prompts to improve its products.
+- `openrouter`: an API key from [OpenRouter](https://openrouter.ai/) on an account with credit, with a credit limit on the key as a second line behind `DEMO_DAILY_BUDGET_USD`.
+  Visitors' messages go to OpenRouter when it answers, so in its [privacy settings](https://openrouter.ai/settings/privacy) turn off logging of prompts and the endpoints that may train on them; the gateway also sends, on every call, OpenRouter's provider preferences `data_collection: deny`, which skips providers that store user data non-transiently and may train on it, and `zdr: true`, which keeps to endpoints with a zero data retention policy.
+  OpenRouter's free models are not used, are for fake data only, and may find no endpoint under those preferences: they allow about 50 requests a day without credit, and the free model tried missed a must-go-to-a-person case ([demo.md](demo.md#with-a-free-openrouter-model)).
+
+Both keys are optional parameters: a route whose key is missing is skipped with a warning in the deploy's log, and the deploy fails only when no route in the `models` parameter has its key.
+Give the live demo keys of its own, never the ones in `~/.config/inbox-core/dev.env` that your own machine uses for evaluations and local runs of the bundle ([demo.md](demo.md#with-gemini-through-openrouter)).
 Put a separate spend limit on each key, so local runs and evaluations cannot use up the live assistant's limit and leave visitors with only the holding message.
-The live key is kept only in Parameter Store ([step 6](#6-the-models-key-in-parameter-store)), never in a local file.
-Visitors' messages go to OpenRouter, so in its [privacy settings](https://openrouter.ai/settings/privacy) turn off logging of prompts and the endpoints that may train on them; the gateway also sends, on every call, OpenRouter's provider preferences `data_collection: deny`, which skips providers that store user data non-transiently and may train on it, and `zdr: true`, which keeps to endpoints with a zero data retention policy.
-OpenRouter's free models are not used, are for fake data only, and may find no endpoint under those preferences: they allow about 50 requests a day without credit, and the free model tried missed a must-go-to-a-person case ([demo.md](demo.md#with-a-free-openrouter-model)).
-
-To call Gemini straight from Google instead, set `demo_model = "gemini"` and name its key in `secret_parameters`:
-
-```hcl
-demo_model = "gemini"
-secret_parameters = {
-  GEMINI_API_KEY    = "gemini-api-key"
-  DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token"
-}
-```
-
-That key must be a paid-tier one: an API key from [Google AI Studio](https://aistudio.google.com/) on a project with billing turned on, with a budget alert on its billing account.
-Google's free tier is not enough for a public demo: it allows `gemini-3.5-flash-lite` 15 requests a minute and `gemini-3.5-flash` (the evaluation judge) 20 a day, and Google may use free-tier prompts to improve its products.
-`terraform plan` refuses a `demo_model` whose key is not in `secret_parameters`.
+The live keys are kept only in Parameter Store ([step 6](#6-the-model-keys-in-parameter-store)), never in a local file.
 
 Before you go public with a model, score it on the shop's golden set ([demo.md](demo.md#before-you-start-prove-the-real-model)).
 
-### 6. The model's key in Parameter Store
+### 6. The model keys in Parameter Store
 
-The instance reads two SecureString parameters (names from the `secret_parameters` variable): the model's key and the tunnel token.
-With `manage_cloudflare = true` Terraform writes the tunnel token, so the model's key is the only one you create (the `parameters_to_create` output, shown by `terraform plan`, lists what is left to you).
-Create it before `terraform apply`; if it is missing when the instance boots, the first deploy waits and retries every five minutes.
+The instance reads, before every deploy:
+
+| Parameter | Type | Who writes it |
+|---|---|---|
+| `/inbox-core/demo/cloudflare-tunnel-token` | SecureString, required | Terraform with `manage_cloudflare = true` (the `parameters_to_create` output lists it otherwise) |
+| `/inbox-core/demo/models` | String, required | Terraform, once, from `demo_models` (`gemini,openrouter`); after that only you ([Switch or reorder the model](#switch-or-reorder-the-model)) |
+| `/inbox-core/demo/gemini-api-key`, `/inbox-core/demo/openrouter-api-key` | SecureString, optional | You (the `optional_parameters` output) |
+| `/inbox-core/demo/alert-url` | SecureString, optional | You ([step 8](#8-alerts-to-discord-optional-any-time)) |
+
+Create the model keys before `terraform apply`; if no route has its key when the instance boots, the first deploy fails and is tried again every five minutes.
 
 Keep every secret off the command line: `aws ssm put-parameter --value "$value"` puts the value in the process's arguments, which any process on your machine can read while it runs (`ps`, `/proc`).
 The AWS CLI (2.43.3, at least) refuses `--cli-input-json file:///dev/stdin`, so the way round it is a request file only you can read.
@@ -246,14 +246,15 @@ json.dump({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True, "Valu
 Then:
 
 ```sh
-put_secret /inbox-core/demo/openrouter-api-key    # prints the parameter's new version number
+put_secret /inbox-core/demo/gemini-api-key        # prints the parameter's new version number
+put_secret /inbox-core/demo/openrouter-api-key
 ```
 
-With `demo_model = "gemini"`, put the Gemini key at `/inbox-core/demo/gemini-api-key` the same way.
 With the dashboard tunnel (`manage_cloudflare = false`), put its token at `/inbox-core/demo/cloudflare-tunnel-token` the same way.
 
-Why the model's key is not in Terraform: a parameter whose value Terraform manages is read back into the state on every refresh, even with `ignore_changes`.
-Here Terraform only knows the parameter's name, to scope the instance role; the value goes from your prompt to Parameter Store, and from there to the instance.
+Why the model keys are not in Terraform: a parameter whose value Terraform manages is read back into the state on every refresh, even with `ignore_changes`.
+Here Terraform only knows each key's parameter name, to scope the instance role; the value goes from your prompt to Parameter Store, and from there to the instance.
+The `models` parameter is the other way round on purpose: it holds no secret, so Terraform writes its first value and then ignores it, and the value you set later is in the state, harmlessly.
 It is never in git, in the user data or in the state.
 The tunnel token is the one exception: Terraform reads it from Cloudflare, so it is in the state, and writes it to Parameter Store as a write-only value.
 
@@ -291,7 +292,7 @@ The agent does not check tag signatures today; requiring signed tags and verifyi
 ### 8. Alerts to Discord (optional, any time)
 
 Alerts go to a Discord channel through a webhook: in Discord, the channel's settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.
-The URL is a secret (anyone with it can post to the channel), so it goes into Parameter Store at the optional parameter `/inbox-core/demo/alert-url` (the `optional_parameters` output), with `put_secret` from [step 6](#6-the-models-key-in-parameter-store):
+The URL is a secret (anyone with it can post to the channel), so it goes into Parameter Store at the optional parameter `/inbox-core/demo/alert-url` (the `optional_parameters` output), with `put_secret` from [step 6](#6-the-model-keys-in-parameter-store):
 
 ```sh
 put_secret /inbox-core/demo/alert-url
@@ -396,7 +397,8 @@ A password changed there is in Chatwoot's database: it survives every redeploy, 
 | The draft tab, opened from a conversation in the dashboard | `https://inbox-core-bot.vnlabs.dev/tab` |
 | The conversations the assistant answered, on every channel | The folder **With the assistant** in the dashboard's sidebar: the conversation list opens on open conversations, and Chatwoot keeps these pending ([docs/demo.md](demo.md#how-it-behaves)) |
 | The dashboard sign-in | `/opt/inbox-core/deploy/demo/.local/people.env` on the instance, read through the `shell` command; never in Terraform or Parameter Store |
-| The model's key and the tunnel token | Parameter Store, under the names in `terraform output secret_parameters` |
+| The model routes in use, first route first | `sudo inbox-core-deploy models` in a shell on the instance (and `models=` in `status`); the setting itself is the `models` parameter in Parameter Store ([Switch or reorder the model](#switch-or-reorder-the-model)) |
+| The model keys and the tunnel token | Parameter Store, under the names in `terraform output optional_parameters` and `secret_parameters` |
 | Your AWS sign-in | The `vnlabs` profile in `~/.aws/config`, signed in with `aws login --profile vnlabs`; the instance keeps no AWS key, it uses its instance role |
 | The Cloudflare API token, for `terraform apply` only | `~/.config/inbox-core/infra.env` on your machine ([step 4](#4-the-cloudflare-tunnel)) |
 
@@ -559,6 +561,43 @@ The settings live on the instance only: replacing the instance (any `terraform a
 
 The Messenger live test asks for `auto` for an hour ([messenger.md](messenger.md)): `set-mode auto`, then `set-mode draft` (or `default`) afterwards.
 
+### Switch or reorder the model
+
+The model routes and their order are the `models` parameter, such as `gemini,openrouter`: Gemini straight from Google first, and OpenRouter when Gemini fails, on the same message ([demo.md](demo.md#switching-the-model)).
+The parameter is not in the user data, so changing it never replaces the instance, and nothing is rebuilt or redeployed: only the gateway restarts, in seconds to a minute.
+
+1. Set the parameter, from your own machine (signed in as in [step 2](#2-sign-in-with-aws-login)), or in the console under *Systems Manager, Parameter Store*:
+
+   ```sh
+   aws ssm put-parameter --region ap-southeast-2 --name /inbox-core/demo/models --type String --overwrite --value openrouter,gemini
+   ```
+
+   The routes are `gemini`, `openrouter` and `stand-in`, each at most once, comma separated with no spaces; each needs its key in Parameter Store, except the stand-in.
+2. In a shell on the instance ([Shell access](#shell-access)):
+
+   ```sh
+   sudo inbox-core-deploy reload-models    # reads the parameters again, restarts the gateway alone, then the smoke test
+   sudo inbox-core-deploy models           # what the gateway serves now, first route first
+   ```
+
+`reload-models` takes the deploy lock, writes the bundle's settings again from Parameter Store (the routes, and any new or changed model key), restarts the LiteLLM gateway's container and runs the smoke test as the gate.
+Its outcome is `reconfigured`; or `reverted`, when the smoke test fails: the settings before it are put back and the gateway restarted with them, and the tag is not marked failed; or `failed`, when Parameter Store cannot be read, and nothing changes.
+Without `reload-models`, the next deploy (a new tag, or `redeploy`) picks the parameter up anyway.
+A new model key is applied the same way: put it into Parameter Store, then `reload-models`.
+
+`sudo inbox-core-deploy models` prints what the gateway serves, for example:
+
+```text
+assistant: gemini, then openrouter, at most 1.00 US dollars a day across them
+the gateway serves, first route first:
+  order 10   gemini       gemini/gemini-3.5-flash-lite
+  order 20   openrouter   openrouter/google/gemini-3.5-flash-lite
+```
+
+Which route answered a given message is in the gateway's log (`sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env /opt/inbox-core/deploy/demo/demo.sh logs | grep litellm`); a route passed over for the next one is logged there with its error, such as OpenRouter's `402` when the account is out of credit.
+The parameter is in Parameter Store, not on the instance, so a replacement keeps it.
+LiteLLM's own dashboard, where a route can also be reordered live, runs only in a local bundle ([demo.md](demo.md#the-litellm-dashboard)), never on AWS.
+
 ### Follow the client's branch
 
 Following a branch, the instance takes each new commit on the client's branch (Vietnam Hearts' `main`) by itself, so a merged knowledge change reaches the demo without anyone naming its commit: the merge is the review.
@@ -655,14 +694,30 @@ It takes one replacement to move on, after which every change above is in place:
 
 The conversations, the generated secrets and the dashboard password of the old instance are lost, once, unless backups are set up on it first ([Set it up on the running instance](#set-it-up-on-the-running-instance), which also installs the newer agent): then step 1 is a backup, and a restore on the new instance brings them back ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)).
 
+### An instance made before the models parameter
+
+On an instance made before the `models` parameter, the model is fixed in the user data (`DEMO_MODEL`), and the instance may read only the one key it was made with.
+It keeps working as it is after every later tag: one route, no fallback, and changing the model or adding the second key means replacing it.
+`sudo grep -c DEMO_MODELS /etc/inbox-core/ssm-secrets.conf` prints `0` on such an instance.
+
+It takes one replacement, with its data kept, to move on; after it the model is switched as [above](#switch-or-reorder-the-model), with no replacement:
+
+1. Put both model keys into Parameter Store ([step 6](#6-the-model-keys-in-parameter-store)); the existing `openrouter-api-key` stays as it is.
+2. In `terraform.tfvars`, take out `demo_model`, and take `OPENROUTER_API_KEY` or `GEMINI_API_KEY` out of `secret_parameters` if you set it there (a key named there stays required, so its route can never be skipped); set `demo_models` if the order should not be `gemini,openrouter`.
+   Carry the instance's own settings over as for any replacement ([Before a replacement](#before-a-replacement)).
+3. Follow [Replace the instance, keeping its data](#replace-the-instance-keeping-its-data): `pause` and `backup` on the old instance, then `initial_tag` (a release tag that has this change), `backups_from_first_boot = true` and `terraform apply`, whose `plan` creates the `models` parameter, changes the role to read it and both keys, and says `must be replaced` for the instance; then `restore` the backup on the new instance.
+4. On the new instance, `sudo inbox-core-deploy models` shows both routes, Gemini first.
+
+That rollout is a decision of its own: until it is made, the old instance runs on as before.
+
 ### Settings and secrets
 
-- A new model key: put it into Parameter Store as above, then `sudo inbox-core-deploy redeploy` on the instance (the secrets are read again before every deploy).
-- Another model (`demo_model`, and its key in `secret_parameters`): create the new key's parameter first, then `terraform apply`, which replaces the instance as for any bundle setting below.
-  An instance made before the default became `openrouter` moves from Gemini-direct to OpenRouter this way; afterwards the old `/inbox-core/demo/gemini-api-key` parameter is unused and can be deleted.
+- A new model key, another model or another order: put the key or the routes into Parameter Store, then `sudo inbox-core-deploy reload-models` on the instance, which restarts the gateway alone ([Switch or reorder the model](#switch-or-reorder-the-model)).
+  An instance made before the `models` parameter needs one replacement first ([above](#an-instance-made-before-the-models-parameter)).
 - A new tunnel token: with `manage_cloudflare = true`, `terraform apply -replace='cloudflare_zero_trust_tunnel_cloudflared.demo[0]'` makes a new tunnel, points the records at it and writes its token to Parameter Store (the parameter is replaced with the tunnel); then `sudo inbox-core-deploy redeploy`.
   With the dashboard tunnel, put the new token into Parameter Store as above, then redeploy.
 - The delivery mode and the client's commit are changed on the instance, without a new one ([above](#switch-draft-and-auto-or-update-the-knowledge-in-place)).
+  So are the model routes, in Parameter Store ([above](#switch-or-reorder-the-model)).
 - An alert webhook: create or change `/inbox-core/demo/alert-url` ([step 8](#8-alerts-to-discord-optional-any-time)), then `sudo inbox-core-deploy redeploy`.
 - Instagram's Unified Login configuration ID ([instagram.md](instagram.md#2-give-chatwoot-the-settings)) is not a secret, so it is a host setting rather than a parameter.
   On a running instance, add it to `/etc/inbox-core/demo.settings`, which the agent reads before every deploy, and redeploy, in a shell on the instance ([Shell access](#shell-access)):
@@ -698,6 +753,8 @@ Before any `terraform apply` whose `plan` says `must be replaced`, carry it into
 4. `initial_tag`: the `current` tag in the status, so the new instance starts at a tag that passes the smoke test ([step 7](#7-the-first-release-tag)).
 5. Export the audit records ([Audit records](#audit-records)) and any conversation you need.
 
+The model routes need nothing: they are in the `models` parameter, which a replacement keeps.
+
 ```hcl
 initial_tag         = "demo-v<the current tag's version>"
 demo_extra_settings = { DEMO_MODE = "draft", INSTAGRAM_CONFIGURATION_ID = "<the configuration ID>" }
@@ -732,7 +789,7 @@ If the commit cannot be fetched or lacks either file, the deploy stops before an
 
 The client's own configuration applies, its delivery mode included, unless `set-mode` chose another: Vietnam Hearts is in `draft` mode, so every answer waits in the draft tab for you to send.
 The service checks the rest of the configuration as it starts, against the inbox-core version of the tag being deployed; a configuration it refuses fails the deploy like a failing release.
-Give it a real model (`openrouter` or `gemini`): the stand-in's keyword rules are the shop's, so it would hand every message to a person.
+Give it real models (`gemini`, `openrouter` or both in the `models` parameter): the stand-in's keyword rules are the shop's, so it would hand every message to a person.
 
 Setting or changing `demo_client` **replaces the instance**, as for every bundle setting above; to move a running instance to a newer commit of the same client, use `sudo inbox-core-deploy set-client` instead ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)).
 The new instance boots at `initial_tag`, so that tag must have this option: its `deploy/gitops/bootstrap.sh --help` lists `--client-repository`.
@@ -791,7 +848,7 @@ With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-
 | Alert | From | When |
 |---|---|---|
 | A conversation was handed to a person; a drafted reply is waiting for approval | The service (Apprise), with a link to the conversation in the dashboard | Every hand-off and every held draft, except the smoke test's own |
-| The daily model budget is used up, or the model cannot be reached | The service | The first message of the UTC day that the model refuses; until it answers again every visitor gets the holding message |
+| The daily model budget is used up, or no model route can be reached | The service | The first message of the UTC day that the gateway refuses (the cap) or that every route fails; until a route answers again every visitor gets the holding message. One route failing while the next answers sends nothing: the visitor is answered |
 | A deploy `failed`, was `rolled-back`, `rollback-failed`, `reverted` or `revert-failed` | The deploy agent, on the host | Once for each outcome, also while the timer repeats it; and once more when a deploy succeeds again |
 | A check of every channel failed (`check-failed`), or passes again | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the daily check, or `inbox-core-deploy check`, keeps failing; once more when one passes |
 | A deploy's smoke test passed with a warning (`smoke-warned`): a Messenger or Instagram inbox to reconnect, or with no app secret | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the same warning lasts |
@@ -856,7 +913,7 @@ Each backup is one archive (`demo.sh backup`) of everything a restore onto a fre
 - The dashboard sign-in (`.local/people.env`).
 
 The database is dumped in one transaction and the service's SQLite database copied through SQLite's backup API, so the demo keeps running while it is backed up.
-A backup does not hold what Parameter Store holds (the model's key, the tunnel token, the Meta settings, the alert webhook), nor the host settings in the user data, nor `set-mode` and `set-client`'s choices ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)): a new instance gets those as before.
+A backup does not hold what Parameter Store holds (the model keys and routes, the tunnel token, the Meta settings, the alert webhook), nor the host settings in the user data, nor `set-mode` and `set-client`'s choices ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)): a new instance gets those as before.
 
 | What | Choice, and why |
 |---|---|
@@ -946,11 +1003,11 @@ DEMO_DOMAIN=inbox-core-staging.vnlabs.dev
 DEMO_CHAT_HOST=inbox-core-staging-chat.vnlabs.dev
 DEMO_BOT_HOST=inbox-core-staging-bot.vnlabs.dev
 DEMO_TUNNEL=on
-DEMO_MODEL=openrouter
+DEMO_MODELS=gemini,openrouter
 DEMO_DAILY_BUDGET_USD=0.50
 EOF
 sudo install -m 600 /dev/null /etc/inbox-core/secrets.env
-sudoedit /etc/inbox-core/secrets.env     # OPENROUTER_API_KEY=... and DEMO_TUNNEL_TOKEN=...
+sudoedit /etc/inbox-core/secrets.env     # GEMINI_API_KEY=..., OPENROUTER_API_KEY=... and DEMO_TUNNEL_TOKEN=...
 sudo /opt/inbox-core/deploy/gitops/bootstrap.sh --checkout /opt/inbox-core \
   --settings /etc/inbox-core/demo.settings --secrets-file /etc/inbox-core/secrets.env \
   --tag-pattern 'staging-v*' --swap-size 0 --auto-reboot off
@@ -968,15 +1025,15 @@ To remove everything (signed in as in [step 2](#2-sign-in-with-aws-login)):
 ```sh
 cd deploy/aws
 set -a; . ~/.config/inbox-core/infra.env; set +a
-terraform destroy          # the instance, network, role, budget, the tunnel, its records and the tunnel-token parameter
+terraform destroy          # the instance, network, role, budget, the tunnel, its records, the tunnel-token and models parameters
 unset CLOUDFLARE_API_TOKEN
-aws ssm delete-parameters --region ap-southeast-2 --names /inbox-core/demo/openrouter-api-key
+aws ssm delete-parameters --region ap-southeast-2 --names /inbox-core/demo/gemini-api-key /inbox-core/demo/openrouter-api-key
 ```
 
 With the dashboard tunnel, also delete `/inbox-core/demo/cloudflare-tunnel-token` the same way and the tunnel in the Cloudflare dashboard.
-Delete `/inbox-core/demo/gemini-api-key` and `/inbox-core/demo/alert-url` the same way if you made them, and the webhook in Discord.
+Delete `/inbox-core/demo/alert-url` the same way if you made it, and the webhook in Discord.
 Turn the uptime check off by deleting the `UPTIME_URLS` repository variable.
-Revoke the model's key if it was made for the demo, and the Cloudflare API token once nothing else needs it.
+Revoke the model keys if they were made for the demo, and the Cloudflare API token once nothing else needs it.
 `terraform destroy` stops at the backup bucket while it holds backups, with `BucketNotEmpty`, after removing everything else: backups are never deleted with the rest.
 To delete them too, delete every object version in the bucket (the console's *Empty* does it), then run `terraform destroy` again; otherwise they expire by themselves within about 38 days and the empty bucket can be destroyed then.
 The state bucket stays (`prevent_destroy`); to remove it too, delete every object version in it, take `prevent_destroy` out of `deploy/aws/state-bucket/main.tf` and run `terraform destroy` there.
@@ -987,8 +1044,8 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
 
 - `terraform fmt`, `validate`, `tflint` (with the AWS rules) and `terraform test` with mock providers, for both configurations.
   The tests assert that the security group has no inbound rule, IMDSv2 is required, the root volume is encrypted, the role reads only the named parameters, the budget exists, the user data carries no secret, and the region and instance type follow their variables.
-  With `manage_cloudflare`, they assert that the token Terraform writes is the parameter the role may read and the instance fetches, under any prefix and name, and that the model's key is then the only parameter left to create by hand.
-  They also assert that the instance fetches the key its `demo_model` needs, and that `plan` refuses a model whose key is not named.
+  With `manage_cloudflare`, they assert that the token Terraform writes is the parameter the role may read and the instance fetches, under any prefix and name, and that no required parameter is then left to create by hand.
+  They also assert that the model routes are the `models` parameter and never the user data, that a later `demo_models` never overwrites the parameter, that both model keys are read as optional parameters (and as required ones when `secret_parameters` names them), and that `plan` refuses an unknown or repeated route and a model setting in `demo_extra_settings`.
   With `demo_client`, they assert that the host is told the client's repository, commit, directory and knowledge file, and the branch to follow only when one is named, and that `plan` refuses a branch for the commit, a non-https repository, a path outside the repository and a branch name git would not take.
   For backups, they assert that the bucket blocks public access, encrypts, refuses plain HTTP, keeps versions and expires backups after 30 days; that the instance role may put, get and list under the prefix and never delete; that the user data does not change unless `backups_from_first_boot` is on, and then sets the backups up.
 - `checkov` over `deploy/aws`; each skipped check carries its reason next to the resource.
@@ -998,12 +1055,14 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
   A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and tried again on the next runs, and given up on with an alert after three reverts (a newer commit starts the count again), a revert that fails records nothing against the commit, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, `CLIENT_BRANCH` in `deploy.conf` follows from the first run, and `set-client default` goes to its newest commit in one redeploy, or to the commit when the branch cannot be read or its newest commit fails the smoke test.
   An optional parameter is used when it exists and skipped when it does not.
+  `reload-models` applies the routes read again with the gateway alone and the smoke test as the gate, puts the settings before it back when that fails, and changes nothing without its secrets or beside a deploy.
   `check` runs the smoke test alone on the tag running, waits for a deploy, alerts once while it fails and once when it passes again, and never changes the deploy's status, tag or failed tags.
   A gate's smoke test that warns about an inbox to reconnect deploys and alerts once while the warning lasts, and `check` fails on it.
 - `deploy/tests/backup_agent_test.sh`: the agent's `backup`, `backups` and `restore` against stand-ins: a backup's archive reaches the backup command under a dated name and nothing is left on the host; a failed or hung backup, or a failed upload, is reported and alerted once, and the recovery once; a backup waits for a deploy and never runs beside one; a restore needs `--yes` without a terminal, fetches the backup, backs the demo up as it is before changing anything (and refuses if that fails), is gated on the smoke test, and deletes `before-restore.tar` whatever the outcome.
   Also the S3 command's calls with a stand-in AWS CLI, and `enable-backups.sh` and the bootstrap's `--backup-command` on a scratch root.
 - `deploy/tests/backup_e2e.sh`: the agent backs the real bundle up with the real AWS CLI to a local S3 (moto), the host is deleted, and a fresh host restores it: Chatwoot's conversations, messages, users, stored file and the bot secret its encryption keys protect, the service's data and audit records, and the dashboard sign-in all come back, past the smoke test.
 - `tests/demo/test_backup_archive.py`: the archive's format, its checks (a damaged or unknown archive is refused before anything changes), a consistent copy of a live SQLite database, and that nothing is extracted outside its directory.
+- `deploy/tests/model_routes_test.sh`: the gateway from the bundle's image against a stand-in for Google's and OpenRouter's APIs: a call goes to the first route, an out-of-credit OpenRouter (`402`) falls back to Gemini on the same call, a new order takes effect with a restart of the gateway's container alone (same image), a call fails when every route fails, and the daily cap is one total across the routes that a restart does not reset.
 - `deploy/tests/uptime_test.sh`: the uptime check against local servers: which answers are up, and that it posts only when the state changes.
 - `deploy/tests/release_test.sh`: the release script against a local remote: the next version in version order, and refusals off `main`, on a dirty tree, ahead of the remote, or on an existing or older tag.
 - `deploy/tests/bootstrap_test.sh`: the bootstrap on a fresh Ubuntu 24.04 container, packages included, and the daily check's timer.

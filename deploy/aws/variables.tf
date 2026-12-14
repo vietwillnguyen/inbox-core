@@ -203,23 +203,26 @@ variable "demo_bot_host" {
   }
 }
 
-variable "demo_model" {
-  description = "The bundle's model: openrouter (Gemini Flash-Lite through OpenRouter, with OPENROUTER_API_KEY), gemini (straight from Google, with GEMINI_API_KEY), or stand-in (no key, not a model)."
+variable "demo_models" {
+  description = "The model routes behind the assistant, first route first, comma separated: gemini (Gemini Flash-Lite straight from Google, with GEMINI_API_KEY), openrouter (through OpenRouter, with OPENROUTER_API_KEY) or stand-in (no key, not a model). Each next route takes over when the one before fails. Only the first value of the models parameter: Terraform writes it once and never again, and the instance reads the parameter at every deploy, so change the routes or their order in Parameter Store, never here (docs/aws.md)."
   type        = string
-  default     = "openrouter"
+  default     = "gemini,openrouter"
 
   validation {
-    condition     = contains(["openrouter", "gemini", "stand-in"], var.demo_model)
-    error_message = "demo_model must be openrouter, gemini or stand-in."
+    condition = (can(regex("^(stand-in|gemini|openrouter)(,(stand-in|gemini|openrouter))*$", var.demo_models))
+    && length(distinct(split(",", var.demo_models))) == length(split(",", var.demo_models)))
+    error_message = "demo_models must name stand-in, gemini or openrouter, each at most once, comma separated with no spaces, such as gemini,openrouter."
   }
+}
 
-  # demo.sh refuses to start a real model without its key, so the instance must fetch it.
+variable "models_parameter" {
+  description = "The parameter under parameter_prefix that holds the model routes in order (DEMO_MODELS). Terraform creates it from demo_models and then leaves its value to you."
+  type        = string
+  default     = "models"
+
   validation {
-    condition = (
-      (var.demo_model != "openrouter" || contains(keys(var.secret_parameters), "OPENROUTER_API_KEY")) &&
-      (var.demo_model != "gemini" || contains(keys(var.secret_parameters), "GEMINI_API_KEY"))
-    )
-    error_message = "secret_parameters must name the model's key: OPENROUTER_API_KEY for openrouter, GEMINI_API_KEY for gemini."
+    condition     = can(regex("^[A-Za-z0-9_.-]+$", var.models_parameter))
+    error_message = "models_parameter must be a plain parameter name."
   }
 }
 
@@ -252,9 +255,9 @@ variable "demo_extra_settings" {
 
   validation {
     condition = alltrue([for k, v in var.demo_extra_settings :
-      k == "INSTAGRAM_CONFIGURATION_ID" ? can(regex("^[0-9]+$", v)) : (can(regex("^DEMO_[A-Z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/@-]*$", v)) && !contains(["DEMO_TUNNEL_TOKEN", "DEMO_ALERT_URL", "DEMO_ENV_FILE", "DEMO_CLIENT_DIR", "DEMO_KNOWLEDGE"], k))
+      k == "INSTAGRAM_CONFIGURATION_ID" ? can(regex("^[0-9]+$", v)) : (can(regex("^DEMO_[A-Z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/@-]*$", v)) && !contains(["DEMO_TUNNEL_TOKEN", "DEMO_ALERT_URL", "DEMO_ENV_FILE", "DEMO_CLIENT_DIR", "DEMO_KNOWLEDGE", "DEMO_MODEL", "DEMO_MODELS"], k))
     ])
-    error_message = "demo_extra_settings keys must be DEMO_* names, or INSTAGRAM_CONFIGURATION_ID with a digits-only value (not the secrets DEMO_TUNNEL_TOKEN and DEMO_ALERT_URL, which come from Parameter Store, nor DEMO_CLIENT_DIR or DEMO_KNOWLEDGE: name a client with demo_client) and values plain words."
+    error_message = "demo_extra_settings keys must be DEMO_* names, or INSTAGRAM_CONFIGURATION_ID with a digits-only value (not the secrets DEMO_TUNNEL_TOKEN and DEMO_ALERT_URL, which come from Parameter Store, nor DEMO_CLIENT_DIR or DEMO_KNOWLEDGE: name a client with demo_client, nor DEMO_MODEL or DEMO_MODELS: the models parameter holds the routes) and values plain words."
   }
 
   # demo.sh refuses it behind the tunnel as well; this stops it before an
@@ -279,11 +282,10 @@ variable "parameter_prefix" {
 }
 
 variable "secret_parameters" {
-  description = "The bundle's secrets: environment variable name => parameter name under parameter_prefix. Create each one as a SecureString yourself (docs/aws.md), except DEMO_TUNNEL_TOKEN with manage_cloudflare, which Terraform writes. Name the model's key: OPENROUTER_API_KEY with demo_model openrouter, GEMINI_API_KEY with gemini."
+  description = "The bundle's secrets that every deploy needs: environment variable name => parameter name under parameter_prefix. Create each one as a SecureString yourself (docs/aws.md), except DEMO_TUNNEL_TOKEN with manage_cloudflare, which Terraform writes. The model keys are optional_secret_parameters, so a route without its key is skipped rather than stopping the deploy."
   type        = map(string)
   default = {
-    OPENROUTER_API_KEY = "openrouter-api-key"
-    DEMO_TUNNEL_TOKEN  = "cloudflare-tunnel-token"
+    DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token"
   }
 
   validation {
@@ -297,13 +299,20 @@ variable "secret_parameters" {
     condition     = contains(keys(var.secret_parameters), "DEMO_TUNNEL_TOKEN")
     error_message = "secret_parameters must include DEMO_TUNNEL_TOKEN: the instance is reachable only through the tunnel."
   }
+
+  validation {
+    condition     = !contains(keys(var.secret_parameters), "DEMO_MODELS")
+    error_message = "secret_parameters must not name DEMO_MODELS: the instance reads it from models_parameter."
+  }
 }
 
 variable "optional_secret_parameters" {
-  description = "Secrets the bundle uses only when they exist, named as in secret_parameters. A parameter that is missing, empty or still REPLACE_ME is skipped, so a deploy never waits for one; create it whenever you like and it is read at the next deploy. DEMO_ALERT_URL is the Discord webhook URL that alerts go to (docs/aws.md)."
+  description = "Secrets the bundle uses only when they exist, named as in secret_parameters. A parameter that is missing, empty or still REPLACE_ME is skipped, so a deploy never waits for one; create it whenever you like and it is read at the next deploy (or sudo inbox-core-deploy reload-models, for a model key). GEMINI_API_KEY and OPENROUTER_API_KEY are the model routes' keys: a route whose key is missing is skipped with a warning, and the deploy fails only when no route in the models parameter has its key. DEMO_ALERT_URL is the Discord webhook URL that alerts go to (docs/aws.md)."
   type        = map(string)
   default = {
-    DEMO_ALERT_URL = "alert-url"
+    DEMO_ALERT_URL     = "alert-url"
+    GEMINI_API_KEY     = "gemini-api-key"
+    OPENROUTER_API_KEY = "openrouter-api-key"
   }
 
   validation {
@@ -314,8 +323,8 @@ variable "optional_secret_parameters" {
   }
 
   validation {
-    condition     = length(setintersection(keys(var.optional_secret_parameters), keys(var.secret_parameters))) == 0
-    error_message = "optional_secret_parameters must not name a variable that secret_parameters already requires."
+    condition     = !contains(keys(var.optional_secret_parameters), "DEMO_MODELS")
+    error_message = "optional_secret_parameters must not name DEMO_MODELS: the instance reads it from models_parameter."
   }
 }
 

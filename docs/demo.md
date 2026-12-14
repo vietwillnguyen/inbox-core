@@ -8,7 +8,7 @@ Going live needs only:
 
 1. a server with Ubuntu 24.04, amd64 or arm64, and 4 GB of memory plus a 2 GB swap file (or 6 GB without swap, see [Sizing](#sizing));
 2. a domain name you can add DNS records to;
-3. an OpenRouter API key on an account with credit, for Gemini Flash-Lite (or a paid-tier Gemini API key from Google instead, see [aws.md](aws.md#5-the-models-key)), with a daily spend you are comfortable with.
+3. a paid-tier Gemini API key from Google and an OpenRouter API key on an account with credit, for Gemini Flash-Lite from either, the second taking over when the first fails (either one alone works too; see [aws.md](aws.md#5-the-model-keys)), with a daily spend you are comfortable with.
 
 Everything else, including every secret, is generated on the server by the bring-up command.
 
@@ -23,7 +23,7 @@ To run it on AWS with no inbound port at all, behind a Cloudflare Tunnel, and de
 | `rails`, `sidekiq` | `chatwoot/chatwoot:v4.20.3-ce` | Chatwoot Community Edition: the widget's API and the owner's dashboard |
 | `postgres`, `redis` | `pgvector/pgvector:pg16`, `redis:7-alpine` | Chatwoot's database and queue; Redis also keeps the model spend counter |
 | `inbox-core` | built from this repository | The Chatwoot connection ([chatwoot.md](chatwoot.md)) with the shop's configuration, reaching the model through the gateway |
-| `litellm` | `ghcr.io/berriai/litellm:v1.103.2` | The model gateway, with the daily spend cap. Never published, except its dashboard in a local run ([The LiteLLM dashboard](#the-litellm-dashboard)) |
+| `litellm` | `ghcr.io/berriai/litellm:v1.103.2` | The model gateway: the one model name inbox-core asks for, `assistant`, mapped to the routes in `DEMO_MODELS` with fallback, and the daily spend cap. Never published, except its dashboard in a local run ([The LiteLLM dashboard](#the-litellm-dashboard)) |
 | `page` | `busybox:1.37` | The visitor's page with the widget, and the 404 for everything else |
 | `reset` | the inbox-core image | Deletes conversations and contacts older than a day (`DEMO_RESET_DAYS`), every hour; with `DEMO_RESET_DAYS=off`, nothing |
 
@@ -112,12 +112,12 @@ uv run python -m inbox_core.evals groundedness --config deploy/demo/client/clien
 ```
 
 These direct calls do not send the demo's provider preferences (`data_collection: deny` and `zdr: true`, see [With Gemini through OpenRouter](#with-gemini-through-openrouter)), so OpenRouter may serve them from a different endpoint than the demo uses.
-To score the route the demo runs, send the triage through a gateway started from the bundle's LiteLLM image with `deploy/demo/litellm/config.yaml` and the same `OPENROUTER_API_KEY`, using its group name and address:
+To score the route the demo runs, send the triage through a gateway started from the bundle's LiteLLM image with `deploy/demo/litellm/config.yaml`, the routes file for OpenRouter alone (`python3 -I deploy/demo/litellm/routes.py openrouter`, written to `routes/assistant.yaml` beside the config) and the same `OPENROUTER_API_KEY`, using the model name `assistant` and its address:
 
 ```sh
 export LITELLM_PROXY_API_KEY=...    # the gateway's master key
 uv run python -m inbox_core.evals triage --config deploy/demo/client/client.toml \
-    --golden deploy/demo/client/golden.toml --model litellm_proxy/openrouter \
+    --golden deploy/demo/client/golden.toml --model litellm_proxy/assistant \
     --api-base <gateway URL> --out triage.json
 ```
 
@@ -172,11 +172,13 @@ Fill in `deploy/demo/.env`:
 | `DEMO_DOMAIN` | the page's host name, such as `demo.example.com` |
 | `DEMO_ACME_EMAIL` | your address, for Let's Encrypt's expiry notices |
 | `DEMO_ADMIN_EMAIL` | your sign-in for the Chatwoot dashboard |
-| `DEMO_MODEL` | `openrouter` (or `stand-in` to start without a key) |
-| `OPENROUTER_API_KEY` | the key; on OpenRouter, also set a credit limit on it as a second line, and turn off prompt logging and training in the account's [privacy settings](https://openrouter.ai/settings/privacy) |
-| `DEMO_DAILY_BUDGET_USD` | the most the demo may spend on the model in a day, such as `1.00` |
+| `DEMO_MODELS` | the model routes, first one first: `gemini,openrouter` (or `stand-in` to start without a key); see [Switching the model](#switching-the-model) |
+| `GEMINI_API_KEY` | Google's key, for the `gemini` route; in Google AI Studio or Cloud, set a quota or budget alert on it |
+| `OPENROUTER_API_KEY` | OpenRouter's key, for the `openrouter` route; on OpenRouter, also set a credit limit on it as a second line, and turn off prompt logging and training in the account's [privacy settings](https://openrouter.ai/settings/privacy) |
+| `DEMO_DAILY_BUDGET_USD` | the most the demo may spend on the models in a day, across every route, such as `1.00` |
 
-To call Gemini straight from Google instead, set `DEMO_MODEL=gemini` and `GEMINI_API_KEY` (in Google AI Studio or Cloud, set a quota or budget alert on that key).
+A route whose key is empty is skipped with a warning, and the others run; `up` refuses only when no route is left.
+`DEMO_MODEL`, which names one route, still works when `DEMO_MODELS` is not set.
 The rate limits and the reset period have sensible defaults, listed in the file.
 `DEMO_RESET_DAYS` is a whole number of days, at least 1 (the default), or `off`; see [Keeping conversations](#keeping-conversations).
 `deploy/demo/.env` and everything in `deploy/demo/.local/` are gitignored; never commit either.
@@ -256,10 +258,12 @@ The bundle sets up no email server, so the notification is the dashboard's own (
 
 ### The spend cap
 
-The gateway counts what the model costs in Redis and refuses further calls once `DEMO_DAILY_BUDGET_USD` is spent in the current 24-hour window.
+The gateway counts what the models cost in Redis, as one total across every route, and refuses further calls once `DEMO_DAILY_BUDGET_USD` is spent in the current 24-hour window, which starts with the window's first spend (`deploy/demo/litellm/spend_cap.py`).
+A call that fell back from one route to another is counted once, at the route that answered, so a fallback never doubles the cap.
 inbox-core then cannot classify, fails closed, and every visitor gets the holding message until the window rolls over.
-The prices it counts with are set in `deploy/demo/litellm/config.yaml` and are deliberately pessimistic; check them against Google's current price list.
-Changing the budget or a price starts a fresh count, because the gateway keys the count on the deployment's settings.
+The prices it counts with are set in `deploy/demo/litellm/routes.py` and are deliberately pessimistic; check them against Google's and OpenRouter's current price lists.
+The count is kept through restarts, `reload-models` and a change of the budget: a new budget applies to what the window has spent so far.
+If Redis cannot be read, the gateway refuses the call rather than spend unseen.
 One call already in flight when the cap is reached still completes, so the cap can be passed by at most a call or two.
 With `DEMO_ALERT_URL` set, the first refusal of the day is announced there ([Alerts](#alerts)).
 
@@ -276,7 +280,8 @@ It is a secret: keep it in the settings file, never in a repository.
 With it set, the service sends there, from fixed phrases and with a link to the conversation in the dashboard, never anything the visitor wrote:
 
 - every hand-off and every held draft, as the client's own `[notifications]` would (and to the client's own URLs as well, if it has any);
-- once a day, that the model stopped answering: `the daily model budget is used up` when the gateway refuses because of [the spend cap](#the-spend-cap), or `the model cannot be reached` for any other failure, such as OpenRouter running out of credit; until then every visitor gets the holding message.
+- once a day, that the model stopped answering: `the daily model budget is used up` when the gateway refuses because of [the spend cap](#the-spend-cap), or `the model cannot be reached` for any other failure of every route in `DEMO_MODELS`, such as each provider refusing or being down; until then every visitor gets the holding message.
+  One route failing while the next one answers is not announced: the visitor is answered.
 
 A notification that cannot be sent is recorded in the audit record and changes nothing else.
 Alerts are best effort: a value that is not one URL, or that Apprise cannot read, turns them off with a warning in `up`'s output or the service's log, and the demo runs without them.
@@ -444,17 +449,42 @@ It grows by about a kilobyte per message and is never trimmed; how long to keep 
 
 ### Switching the model
 
-Set `DEMO_MODEL=openrouter` and `OPENROUTER_API_KEY` (or `DEMO_MODEL=gemini` and `GEMINI_API_KEY`, or back to `stand-in`) in `deploy/demo/.env` and run `demo.sh up` again.
-On your own machine, with no `.env`, see [With Gemini through OpenRouter](#with-gemini-through-openrouter).
-That is the whole switch: inbox-core always calls the gateway, and the gateway's model groups (`stand-in`, `openrouter` and `gemini`) answer the same calls.
+inbox-core always asks the gateway for one model name, `assistant`, never a provider's route.
+The gateway maps that name to an ordered list of routes, `DEMO_MODELS`, such as `gemini,openrouter`: every call goes to the first route, and if it fails (out of credit, an outage, a rate limit) the gateway tries the next one on the same call, so the visitor is answered and never notices.
+The routes are `gemini` (Gemini Flash-Lite straight from Google, with `GEMINI_API_KEY`), `openrouter` (the same model through OpenRouter, with `OPENROUTER_API_KEY`) and `stand-in` (no key, not a model).
 
 ```mermaid
 flowchart LR
-    core["inbox-core<br/>litellm_proxy/DEMO_MODEL"] --> gateway["LiteLLM gateway<br/>daily spend cap"]
-    gateway -- "stand-in" --> standin["Stand-in<br/>in the gateway, no key"]
-    gateway -- "openrouter (recommended)<br/>OPENROUTER_API_KEY" --> openrouter["OpenRouter<br/>data_collection deny, zdr"] --> flash["Gemini 3.5 Flash-Lite"]
-    gateway -- "gemini<br/>GEMINI_API_KEY" --> google["Gemini API, Google"] --> flash
+    core["inbox-core<br/>litellm_proxy/assistant"] --> gateway["LiteLLM gateway<br/>DEMO_MODELS in order,<br/>one daily spend cap"]
+    gateway -- "1st: gemini<br/>GEMINI_API_KEY" --> google["Gemini API, Google"] --> flash["Gemini 3.5 Flash-Lite"]
+    gateway -. "2nd, when the 1st fails:<br/>openrouter, OPENROUTER_API_KEY" .-> openrouter["OpenRouter<br/>data_collection deny, zdr"] --> flash
 ```
+
+To switch the model or change the order, change `DEMO_MODELS` (or a key) in the settings file and run:
+
+```sh
+./deploy/demo/demo.sh reload-models
+```
+
+It writes the gateway's routes again (`deploy/demo/.local/litellm/assistant.yaml`, from `deploy/demo/litellm/routes.py`) and restarts the gateway's container alone: nothing is rebuilt, inbox-core and Chatwoot keep running, and it takes seconds to a minute.
+It then prints what the gateway serves, first route first; `./deploy/demo/demo.sh models` prints the same at any time:
+
+```text
+assistant: gemini, then openrouter, at most 1.00 US dollars a day across them
+the gateway serves, first route first:
+  order 10   gemini       gemini/gemini-3.5-flash-lite
+  order 20   openrouter   openrouter/google/gemini-3.5-flash-lite
+```
+
+`up` applies the settings the same way, with everything else.
+On AWS, the routes are a Parameter Store parameter and `sudo inbox-core-deploy reload-models` applies them ([aws.md](aws.md#switch-or-reorder-the-model)).
+In a local run with [the LiteLLM dashboard](#the-litellm-dashboard), a route can also be added or reordered live on its Models page.
+
+What fallback covers: a route that refuses or errors (OpenRouter's `402` when the account is out of credit, a `429` rate limit or a spent free allowance, a `5xx` outage, a connection that fails) is passed over at once, and the same call goes to the next route.
+A route that hangs is passed over after its own timeout, 10 seconds (`ROUTE_TIMEOUT` in `routes.py`), so the answer comes that much later; inbox-core waits up to 25 seconds for each call (`INBOX_CORE_MODEL_TIMEOUT`), which leaves room for both routes.
+The gateway asks the first route first on every message, unless that route keeps failing under steady traffic or answers `429`, when it is set aside for a few seconds.
+When every route fails, inbox-core fails closed as before: the visitor gets the holding message and the conversation goes to a person ([Alerts](#alerts)).
+The audit record's `classifier` is always `litellm:litellm_proxy/assistant`; which route answered a call is in the gateway's log (`./deploy/demo/demo.sh logs`) and, in a local run with the dashboard, on its Logs page.
 
 ### Upgrading
 
@@ -502,14 +532,16 @@ Keep the key in a file outside the repository, readable only by you, with the li
 ```sh
 mkdir -p ~/.config/inbox-core
 install -m 600 /dev/null ~/.config/inbox-core/dev.env   # then add OPENROUTER_API_KEY=... with an editor
-(set -a && . ~/.config/inbox-core/dev.env && set +a && DEMO_MODEL=openrouter ./deploy/demo/demo.sh up)
+(set -a && . ~/.config/inbox-core/dev.env && set +a && DEMO_MODELS=openrouter ./deploy/demo/demo.sh up)
 ```
 
+With both keys in `dev.env`, `DEMO_MODELS=gemini,openrouter` runs Gemini from Google first and OpenRouter when it fails, as the AWS demo does.
+
 `dev.env` holds the keys for your own machine, for evaluations and local runs alike.
-The live demo uses a different key, with its own spend limit, kept only in Parameter Store ([aws.md](aws.md#5-the-models-key)), so local runs cannot use up its limit.
+The live demo uses different keys, each with its own spend limit, kept only in Parameter Store ([aws.md](aws.md#5-the-model-keys)), so local runs cannot use up their limits.
 The parentheses keep the key in that one command's environment.
 `demo.sh` hands it to the gateway container through compose's environment; it is not written into `deploy/demo/.local/`, the repository or any log.
-Run `up` the same way every time: `DEMO_MODEL=openrouter` without the key refuses to start, and a plain `up` switches the bundle back to the stand-in.
+Run `up` and `reload-models` the same way every time: `DEMO_MODELS=openrouter` without the key refuses to start, and a plain `up` switches the bundle back to the stand-in.
 
 The model is `DEMO_OPENROUTER_MODEL`, by default `openrouter/google/gemini-3.5-flash-lite`, paid from the OpenRouter account's credit (0.30 and 2.50 US dollars per million input and output tokens; a visitor message is one or two calls, the triage call and then the answer, so a fraction of a cent).
 The gateway's daily cap, `DEMO_DAILY_BUDGET_USD`, counts it at a higher price than that, so the real spend stays below the cap.
@@ -517,9 +549,10 @@ Every call sends OpenRouter's provider preferences `data_collection: deny`, whic
 A live call through the gateway with both preferences was verified on 2026-12-04: OpenRouter served Gemini 3.5 Flash-Lite from Google Vertex (`google-vertex/global`).
 On the account itself, in OpenRouter's [privacy settings](https://openrouter.ai/settings/privacy), also turn off logging of prompts and the endpoints that may train on them; credit on the account does not do that by itself.
 `demo.sh` accepts any free model (`openrouter/<slug>:free`), but of the paid ones only those it lists, so a mistyped or unreviewed slug cannot run up a bill: today the list is Gemini 3.5 Flash-Lite alone.
-To add one, score it as in [Before you start](#before-you-start-prove-the-real-model), add it to the list in `demo.sh`, and check that the prices in `deploy/demo/litellm/config.yaml` are at or above its own.
+To add one, score it as in [Before you start](#before-you-start-prove-the-real-model), add it to the list in `demo.sh`, and check that the prices in `deploy/demo/litellm/routes.py` are at or above its own.
 
-If OpenRouter refuses the call (the account is out of credit, or the key's limit is reached), inbox-core fails closed, and every visitor gets the shop's holding message and is handed to a person; `demo.sh smoke` then fails on every channel, first with "website: the question is answered".
+If OpenRouter refuses the call (the account is out of credit, or the key's limit is reached) and it is the last route left, inbox-core fails closed, and every visitor gets the shop's holding message and is handed to a person; `demo.sh smoke` then fails on every channel, first with "website: the question is answered".
+With another route after it in `DEMO_MODELS`, that route answers instead.
 The gateway's log says why (`./deploy/demo/demo.sh logs`, look for `litellm` lines with `402` or `429`).
 
 Then run `./deploy/demo/demo.sh smoke` and open http://demo.localhost:3930.
@@ -529,7 +562,7 @@ Then run `./deploy/demo/demo.sh smoke` and open http://demo.localhost:3930.
 The gateway can also call Gemini straight from Google, with `GEMINI_API_KEY=...` in the same file:
 
 ```sh
-(set -a && . ~/.config/inbox-core/dev.env && set +a && DEMO_MODEL=gemini ./deploy/demo/demo.sh up)
+(set -a && . ~/.config/inbox-core/dev.env && set +a && DEMO_MODELS=gemini ./deploy/demo/demo.sh up)
 ```
 
 The key is handled like OpenRouter's, and must be able to call `DEMO_GEMINI_MODEL` (`gemini/gemini-3.5-flash-lite` by default) within its project's quota or billing; if it cannot, the demo fails closed in the same way.
@@ -540,7 +573,7 @@ To try the real-model path at no cost, name a free model, with the same OpenRout
 
 ```sh
 (set -a && . ~/.config/inbox-core/dev.env && set +a && \
-  DEMO_MODEL=openrouter DEMO_OPENROUTER_MODEL=openrouter/nvidia/nemotron-3.5-super-vl:free ./deploy/demo/demo.sh up)
+  DEMO_MODELS=openrouter DEMO_OPENROUTER_MODEL=openrouter/nvidia/nemotron-3.5-super-vl:free ./deploy/demo/demo.sh up)
 ```
 
 Free models are for fake data only, and may stop answering: the gateway sends the same `data_collection: deny` and `zdr: true` preferences, and a free model often has no endpoint that meets them, or, once the account's privacy settings exclude endpoints that may train on prompts, none of its endpoints may qualify; OpenRouter then refuses the call and the assistant hands every message to a person.
@@ -559,7 +592,7 @@ Give it a real model: the stand-in's keyword rules are the shop's, so with anoth
 python -m inbox_core.knowledge sync --config ../my-client/client.toml --out /tmp/my-knowledge.md
 (set -a && . ~/.config/inbox-core/dev.env && set +a && \
   DEMO_PROJECT=my-client DEMO_CLIENT_DIR=../my-client DEMO_KNOWLEDGE=/tmp/my-knowledge.md \
-  DEMO_MODEL=openrouter ./deploy/demo/demo.sh up)
+  DEMO_MODELS=openrouter ./deploy/demo/demo.sh up)
 DEMO_PROJECT=my-client ./deploy/demo/demo.sh smoke
 ```
 
@@ -640,7 +673,7 @@ Nothing else in the dashboard changes: its menus list the same items with and wi
 
 ### The LiteLLM dashboard
 
-To see how the gateway ties the demo together (its model groups and routing, the daily budgets, its keys, and every model call's spend, latency and errors), run a local bundle with `DEMO_LITELLM_UI=on`, on every `demo.sh` command:
+To see how the gateway ties the demo together (the `assistant` routes and their order, its keys, and every model call's spend, latency and errors), and to switch or reorder the model live, run a local bundle with `DEMO_LITELLM_UI=on`, on every `demo.sh` command:
 
 ```sh
 DEMO_LITELLM_UI=on ./deploy/demo/demo.sh up
@@ -657,13 +690,17 @@ Copy it from the file into the sign-in form; do not paste it into chats, tickets
 What changes with it on:
 
 - The gateway gets its own `litellm` database and role in the demo's Postgres, next to Chatwoot's, created on `up` when missing; its password is `LITELLM_DB_PASSWORD` in `deploy/demo/.local/secrets.env`.
-- The gateway starts from `deploy/demo/litellm/dashboard.yaml`, which is `config.yaml` with `dashboard-settings.yaml`'s `general_settings`: the same models, routing and budgets, plus the database and one spend-log row per model call.
+- The gateway starts from `deploy/demo/litellm/dashboard.yaml`, which is `config.yaml` with `dashboard-settings.yaml`'s `general_settings`: the same routes, fallback and daily cap, plus the database, one spend-log row per model call, and models kept in the database (`store_model_in_db`).
 - The proxy routes `llm.DEMO_DOMAIN` to the gateway, on the same loopback port as the rest of the local bundle.
 
 What you see:
 
-- **Models**: the three groups from `config.yaml` (`stand-in`, `gemini`, `openrouter`), what each routes to, its prices, its requests-per-minute bound and its daily budget (`DEMO_DAILY_BUDGET_USD`, `budget_duration: 1d`).
-- **Logs**: one row per model call, with the model group, the deployment, input and output tokens, the cost at `config.yaml`'s prices, the latency and the status; a refused or failed call shows its error.
+- **Models**: the `assistant` routes from `DEMO_MODELS`, each with its order (10 for the first, 20 for the second, and so on), what it calls, its prices and its requests-per-minute bound.
+  These come from the config file: change them with `DEMO_MODELS` and `reload-models`.
+  To switch or reorder live, with no restart, add a model here named `assistant` with an `order` in its LiteLLM parameters: 5 puts it before every route, 15 between the first and the second.
+  It is served at once and kept in the gateway's database; edit its order or delete it here to change it back.
+  Give it input and output prices at or above the model's own, or the daily cap counts it as free, and add OpenRouter's provider preferences yourself for an OpenRouter model: neither is added for you.
+- **Logs**: one row per model call, with the route that answered, input and output tokens, the cost at `routes.py`'s prices, the latency and the status; a refused or failed call, and a route passed over for the next one, shows its error.
 - **Usage**: spend by day, model and key.
 - **Virtual keys**: none; inbox-core calls the gateway with the master key, so its calls are counted under it.
 
@@ -724,10 +761,11 @@ uv run pytest -m demo_e2e tests/demo_e2e
 
 A bundle brought up under another `DEMO_PROJECT` is found by the suite from `.local/bundle.env`; export the same `DEMO_PROJECT` and binds when running it, because the reset and smoke tests call `demo.sh` again.
 It is marked `demo_e2e`, which the default run deselects, and skips itself if the bundle is not up; CI runs it on every push.
-Run it on the stand-in: its spend-cap test restarts the gateway with `docker compose` alone, which does not carry the model's key.
+Run it on the stand-in: its spend-cap test restarts the gateway with `docker compose` alone, which does not carry the model's key, and its reload test applies the settings' `DEMO_MODELS` again.
 It posts more than one visitor would from one address, so it runs with raised rate limits and checks that the raised limit holds.
 Everything a visitor or the owner does goes through the proxy.
-It covers: a listed price answered with its page, and a discount and a haggle passed to a person; a hand-off and a held draft assigned to the owner by Chatwoot's rule, each with an assignment notification, and an answered question assigned to nobody, in none of the dashboard's open conversations and listed in the owner's folder for the assistant; the smoke test's own hand-off and held draft assigned to no one and notified to no one, by the rule or, with the owner online, by the inbox's auto-assignment; the inbox's business hours, the out-of-office message once a day while closed (with the assistant still answering) and none while open; a grounded answer reached through the gateway, ending with its public link and with no source id or title shown to the visitor, and its sources in a private note and the audit record; the smoke test itself, and its Messenger and Instagram checks against a made-up page and account in Chatwoot, with no word to Meta; off-topic questions, a booking and a prompt-injection refund demand passed to a person with the holding message; a visitor who ends the chat in the widget and writes again, later or at once, answered by the bot again; a message left for a person opening the conversation, so the widget shows the visitor no typing indicator; repair advice held with its link line, then sent edited from the tab, and another discarded; what is stored on a contact; the owner's name, which the seed takes from the organisation and never takes from an owner who changed it; a logo served beside the page and shown with the organisation's name on the dashboard, its sign-in page and the widget, and Chatwoot's own back without one; the owner's profile photo and a photo in a conversation uploaded through the proxy, and a visitor's uploads refused; which routes are public; the widget's embedding policy; sign-up closed; the reset deleting old conversations and contacts and keeping recent ones; the spend cap failing closed once spent; no visitor text in any container's log; and the rate limit.
+It covers: a listed price answered with its page, and a discount and a haggle passed to a person; a hand-off and a held draft assigned to the owner by Chatwoot's rule, each with an assignment notification, and an answered question assigned to nobody, in none of the dashboard's open conversations and listed in the owner's folder for the assistant; the smoke test's own hand-off and held draft assigned to no one and notified to no one, by the rule or, with the owner online, by the inbox's auto-assignment; the inbox's business hours, the out-of-office message once a day while closed (with the assistant still answering) and none while open; a grounded answer reached through the gateway, ending with its public link and with no source id or title shown to the visitor, and its sources in a private note and the audit record; the smoke test itself, and its Messenger and Instagram checks against a made-up page and account in Chatwoot, with no word to Meta; off-topic questions, a booking and a prompt-injection refund demand passed to a person with the holding message; a visitor who ends the chat in the widget and writes again, later or at once, answered by the bot again; a message left for a person opening the conversation, so the widget shows the visitor no typing indicator; repair advice held with its link line, then sent edited from the tab, and another discarded; what is stored on a contact; the owner's name, which the seed takes from the organisation and never takes from an owner who changed it; a logo served beside the page and shown with the organisation's name on the dashboard, its sign-in page and the widget, and Chatwoot's own back without one; the owner's profile photo and a photo in a conversation uploaded through the proxy, and a visitor's uploads refused; which routes are public; the widget's embedding policy; sign-up closed; the reset deleting old conversations and contacts and keeping recent ones; the spend cap failing closed once spent; `reload-models` restarting the gateway alone, from the same image, with inbox-core left running; no visitor text in any container's log; and the rate limit.
+`deploy/tests/model_routes_test.sh` runs the gateway alone against a stand-in for Google's and OpenRouter's APIs: the first route answers, an out-of-credit OpenRouter (`402`) falls back to Gemini on the same call, a new order takes effect with a restart of the gateway's container alone, a call fails when every route fails, and the daily cap is one total across the routes that a restart does not reset.
 
 ### The stand-in model
 

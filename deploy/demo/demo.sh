@@ -7,9 +7,10 @@
 # names under demo.localhost, and the stand-in model, so it needs no key and no
 # network beyond pulling images. With a .env copied from .env.example (on the
 # server) it serves DEMO_DOMAIN on ports 80 and 443 with certificates from
-# Let's Encrypt, and the model named by DEMO_MODEL. With DEMO_TUNNEL=on in that
-# .env it publishes no port at all: a Cloudflare Tunnel connects out to the
-# proxy and Cloudflare serves the certificates. DEMO_ENV_FILE names a settings
+# Let's Encrypt, and the models DEMO_MODELS names, first one first, each next
+# one taking over when one fails. With DEMO_TUNNEL=on in that .env it publishes
+# no port at all: a Cloudflare Tunnel connects out to the proxy and Cloudflare
+# serves the certificates. DEMO_ENV_FILE names a settings
 # file other than deploy/demo/.env. DEMO_CLIENT_DIR names another client's
 # directory (its client.toml, and knowledge.md unless DEMO_KNOWLEDGE names the
 # knowledge file) to run instead of the made-up shop in client/; such a client's
@@ -42,6 +43,11 @@
 #                   the website chat and every Messenger and Instagram inbox: the
 #                   answer, its audit record and its conversation (then deleted);
 #                   an inbox to reconnect or with no app secret warns, or fails with --strict
+#   models          the routes behind the model name "assistant", first route first,
+#                   and what the running gateway serves
+#   reload-models   apply DEMO_MODELS (the routes and their order) and the model keys
+#                   now, restarting the LiteLLM gateway alone: no rebuild, nothing
+#                   else restarts
 #   status          what is running
 #   metrics         inbox-core's counters by reason (numbers only)
 #   audit           the audit records, one JSON object a line (no message text)
@@ -93,6 +99,62 @@ hex() { python3 -c "import secrets,sys; print(secrets.token_hex(int(sys.argv[1])
 die() { echo "demo.sh: $*" >&2; exit 1; }
 absolute() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$CALLER_DIR" "$1" ;; esac; }
 
+# The routes behind the one model name inbox-core asks for, "assistant", in the
+# order DEMO_MODELS names them (comma separated, such as gemini,openrouter): the
+# gateway tries each in turn on the same call (litellm/config.yaml). Without
+# DEMO_MODELS, DEMO_MODEL names one route, as before it existed; with neither,
+# the stand-in. A route whose key is not set is skipped with a warning, so a
+# missing optional key never stops the rest; with no route left, it stops.
+# Sets MODEL_ROUTES.
+model_routes() {
+  local named=DEMO_MODELS list route missing=() item items=()
+  if [ -n "${DEMO_MODELS:-}" ]; then
+    list=$DEMO_MODELS
+  else
+    named=DEMO_MODEL list=${DEMO_MODEL:-stand-in}
+  fi
+  MODEL_ROUTES=()
+  IFS=, read -r -a items <<< "${list// /}"
+  for item in "${items[@]}"; do
+    [ -n "$item" ] || continue
+    route=$item
+    case " ${MODEL_ROUTES[*]} ${missing[*]} " in *" ${route} "*) die "${named} names ${route} twice" ;; esac
+    case "$route" in
+      stand-in) ;;
+      gemini)
+        if [ -z "${GEMINI_API_KEY:-}" ]; then
+          missing+=("$route")
+          echo "demo.sh: skipping the gemini route: it needs GEMINI_API_KEY, in ${ENV_FILE} or in this command's environment" >&2
+          continue
+        fi ;;
+      openrouter)
+        if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+          missing+=("$route")
+          echo "demo.sh: skipping the openrouter route: it needs OPENROUTER_API_KEY, in ${ENV_FILE} or in this command's environment" >&2
+          continue
+        fi
+        # Any free model, or a paid one named here: a slug without :free costs
+        # money, so a paid model is added to this list on purpose, after it has
+        # been scored and its price checked against the gateway's (litellm/routes.py).
+        case "$DEMO_OPENROUTER_MODEL" in
+          openrouter/*:free) ;;
+          openrouter/google/gemini-3.5-flash-lite) ;;
+          *) die "DEMO_OPENROUTER_MODEL must be a free OpenRouter model (openrouter/<slug>:free) or openrouter/google/gemini-3.5-flash-lite" ;;
+        esac ;;
+      *)
+        if [ "$named" = DEMO_MODEL ]; then die "DEMO_MODEL must be stand-in, gemini or openrouter"; fi
+        die "DEMO_MODELS: ${route} is not a route: name stand-in, gemini or openrouter, comma separated" ;;
+    esac
+    MODEL_ROUTES+=("$route")
+  done
+  if [ "${#MODEL_ROUTES[@]}" -eq 0 ]; then
+    [ "${#missing[@]}" -eq 0 ] || die "no model route can run: ${missing[*]} needs its key (GEMINI_API_KEY for gemini, OPENROUTER_API_KEY for openrouter)"
+    die "${named} names no route: name stand-in, gemini or openrouter, comma separated"
+  fi
+}
+# The routes for people: "gemini, then openrouter".
+routes_text() { local IFS=,; printf '%s' "${MODEL_ROUTES[*]}" | sed 's/,/, then /g'; }
+
 # --- settings: the owner's .env on a server, local defaults otherwise -------
 load_settings() {
   DEMO_TUNNEL=${DEMO_TUNNEL:-off}
@@ -125,7 +187,6 @@ load_settings() {
     DEMO_HTTP_BIND=${DEMO_HTTP_BIND:-127.0.0.1:3930}
     DEMO_HTTPS_BIND=${DEMO_HTTPS_BIND:-127.0.0.1:3931}
   fi
-  DEMO_MODEL=${DEMO_MODEL:-stand-in}
   DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL:-gemini/gemini-3.5-flash-lite}
   DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL:-openrouter/google/gemini-3.5-flash-lite}
   DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD:-1.00}
@@ -160,21 +221,7 @@ load_settings() {
     echo "demo.sh: DEMO_ALERT_URL is not one Apprise URL, such as https://discord.com/api/webhooks/<id>/<token>; alerts are off" >&2
     DEMO_ALERT_URL=
   fi
-  case "$DEMO_MODEL" in
-    stand-in) ;;
-    gemini) [ -n "${GEMINI_API_KEY:-}" ] || die "DEMO_MODEL=gemini needs GEMINI_API_KEY, in ${ENV_FILE} or in this command's environment" ;;
-    openrouter)
-      [ -n "${OPENROUTER_API_KEY:-}" ] || die "DEMO_MODEL=openrouter needs OPENROUTER_API_KEY, in ${ENV_FILE} or in this command's environment"
-      # Any free model, or a paid one named here: a slug without :free costs
-      # money, so a paid model is added to this list on purpose, after it has
-      # been scored and its price checked against the gateway's (litellm/config.yaml).
-      case "$DEMO_OPENROUTER_MODEL" in
-        openrouter/*:free) ;;
-        openrouter/google/gemini-3.5-flash-lite) ;;
-        *) die "DEMO_OPENROUTER_MODEL must be a free OpenRouter model (openrouter/<slug>:free) or openrouter/google/gemini-3.5-flash-lite" ;;
-      esac ;;
-    *) die "DEMO_MODEL must be stand-in, gemini or openrouter" ;;
-  esac
+  model_routes
   # Another client's configuration and knowledge, instead of the bundled shop's.
   # The stand-in's rules stay the shop's.
   CLIENT_TOML="" CLIENT_KNOWLEDGE=""
@@ -364,17 +411,7 @@ WEB_CONCURRENCY=0
 RAILS_MAX_THREADS=5
 SIDEKIQ_CONCURRENCY=5
 ENV
-  cat > .local/litellm.env <<ENV
-LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
-REDIS_PASSWORD=${REDIS_PASSWORD}
-DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD}
-DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL}
-DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL}
-ENV
-  # The model keys are never written here: compose hands them from this
-  # command's environment (the settings file, or the caller's) to the gateway.
-  export GEMINI_API_KEY=${GEMINI_API_KEY:-}
-  export OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+  write_gateway
   if [ "$DEMO_LITELLM_UI" = on ]; then
     # Its own password, added to a secrets file made before the dashboard existed.
     if ! grep -q '^LITELLM_DB_PASSWORD=' .local/secrets.env; then
@@ -383,6 +420,47 @@ ENV
     fi
     printf 'DATABASE_URL=postgresql://litellm:%s@postgres:5432/litellm\n' "$LITELLM_DB_PASSWORD" > .local/litellm-ui.env
   fi
+}
+
+# The gateway's settings and its "assistant" routes, from the settings now and
+# .local/secrets.env (already read). What up and reload-models write.
+write_gateway() {
+  umask 077
+  cat > .local/litellm.env <<ENV
+LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
+REDIS_PASSWORD=${REDIS_PASSWORD}
+DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD}
+DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL}
+DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL}
+ENV
+  # A directory the gateway mounts whole, so it sees a new file when it alone
+  # restarts. The file names each key, never its value.
+  mkdir -p .local/litellm
+  python3 -I litellm/routes.py "${MODEL_ROUTES[@]}" > .local/litellm/assistant.yaml.new
+  mv .local/litellm/assistant.yaml.new .local/litellm/assistant.yaml
+  # The model keys are never written here: compose hands them from this
+  # command's environment (the settings file, or the caller's) to the gateway.
+  export GEMINI_API_KEY=${GEMINI_API_KEY:-}
+  export OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+}
+
+# What the gateway serves now for "assistant", first route first: from its own
+# model list, read inside its container with the master key it already has.
+gateway_routes() {
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  "${COMPOSE[@]}" exec -T litellm sh -c 'exec python -c "$0"' '
+import json, os, urllib.request
+request = urllib.request.Request("http://127.0.0.1:4000/v1/model/info",
+    headers={"Authorization": "Bearer " + os.environ["LITELLM_MASTER_KEY"]})
+models = json.load(urllib.request.urlopen(request, timeout=10))["data"]
+rows = sorted((m["litellm_params"].get("order") or 0, (m.get("model_info") or {}).get("id") or "", m["litellm_params"].get("model") or "")
+    for m in models if m.get("model_name") == "assistant")
+for order, ident, model in rows:
+    route = ident[len("assistant-"):] if ident.startswith("assistant-") else "added in the dashboard (" + ident + ")"
+    print(f"  order {order:<4} {route:<12} {model}")
+if not rows:
+    print("  none: the gateway serves no assistant route")
+'
 }
 
 write_service_env() {
@@ -400,9 +478,12 @@ INBOX_CORE_TAB_SECRET=${INBOX_CORE_TAB_SECRET}
 INBOX_CORE_ENCRYPTION_KEYS=${INBOX_CORE_ENCRYPTION_KEYS}
 INBOX_CORE_DATABASE_URL=sqlite:////data/inbox-core.db
 INBOX_CORE_CLASSIFIER=litellm
-INBOX_CORE_MODEL=litellm_proxy/${DEMO_MODEL}
+# Always the one name; the gateway maps it to the routes (litellm/config.yaml).
+INBOX_CORE_MODEL=litellm_proxy/assistant
 INBOX_CORE_MODEL_API_BASE=http://litellm:4000
 INBOX_CORE_MODEL_API_KEY=${LITELLM_MASTER_KEY}
+# Room for the gateway to try both provider routes (10 s each, routes.py).
+INBOX_CORE_MODEL_TIMEOUT=25
 INBOX_CORE_CONFIG=/config/client.toml
 INBOX_CORE_KNOWLEDGE=/config/knowledge.md
 INBOX_CORE_MODE=${DEMO_MODE}
@@ -739,7 +820,7 @@ print_urls() {
   if [ -n "$LLM_ORIGIN" ]; then
     echo "  LiteLLM dashboard  ${LLM_ORIGIN}/ui (user admin, password LITELLM_MASTER_KEY in ${here}/.local/secrets.env)"
   fi
-  echo "  Model              ${DEMO_MODEL}, at most ${DEMO_DAILY_BUDGET_USD} US dollars a day"
+  echo "  Model              $(routes_text), at most ${DEMO_DAILY_BUDGET_USD} US dollars a day ($(rerun) models)"
   if [ -n "$CLIENT_TOML" ]; then echo "  Client             ${CLIENT_TOML}"; fi
   echo "From $(cd ../.. && pwd):"
   echo "  Counters           ${run} metrics"
@@ -883,8 +964,8 @@ case "${1:-help}" in status|metrics|audit|memory|reset|logs|down|destroy|backup)
 case "${1:-help}" in
   up)
     check_client
-    if [ -n "$CLIENT_TOML" ] && [ "$DEMO_MODEL" = stand-in ]; then
-      echo "demo.sh: the stand-in model's rules are the bundled shop's, so with another client it hands every message to a person; set DEMO_MODEL to openrouter or gemini" >&2
+    if [ -n "$CLIENT_TOML" ] && [ "${MODEL_ROUTES[0]}" = stand-in ]; then
+      echo "demo.sh: the stand-in model's rules are the bundled shop's, so with another client it hands every message to a person; set DEMO_MODELS to gemini, openrouter or both" >&2
     fi
     client_values
     recorded_same_client
@@ -936,8 +1017,9 @@ case "${1:-help}" in
     echo "chat:            ${CHAT_ORIGIN}"
     echo "bot:             ${BOT_ORIGIN}"
     echo "published ports: ${DEMO_HTTP_BIND} ${DEMO_HTTPS_BIND}"
-    echo "model:           ${DEMO_MODEL}"
-    if [ "$DEMO_MODEL" = openrouter ]; then echo "openrouter:      ${DEMO_OPENROUTER_MODEL}"; fi
+    echo "models:          $(routes_text)"
+    case " ${MODEL_ROUTES[*]} " in *" gemini "*) echo "gemini:          ${DEMO_GEMINI_MODEL}" ;; esac
+    case " ${MODEL_ROUTES[*]} " in *" openrouter "*) echo "openrouter:      ${DEMO_OPENROUTER_MODEL}" ;; esac
     echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
     echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
     echo "logo:            ${LOGO_FILE:-none}"
@@ -976,6 +1058,28 @@ case "${1:-help}" in
       --website-token "$CHATWOOT_WEBSITE_TOKEN" --mode "$smoke_mode" --client-toml "$smoke_toml" \
       --account-id "$CHATWOOT_ACCOUNT_ID" --inbox-id "$CHATWOOT_INBOX_ID" \
       --compose-project "$PROJECT" --compose-env-file .local/bundle.env "${smoke_strict[@]}"
+    ;;
+  models)
+    # The routes the settings name, and what the running gateway serves.
+    across=""
+    [ "${#MODEL_ROUTES[@]}" -lt 2 ] || across=" across them"
+    echo "assistant: $(routes_text), at most ${DEMO_DAILY_BUDGET_USD} US dollars a day${across}"
+    if [ -f .local/secrets.env ] && [ -f .local/bundle.env ]; then
+      echo "the gateway serves, first route first:"
+      gateway_routes || echo "  unknown: the gateway is not running (${PROJECT})"
+    fi
+    ;;
+  reload-models)
+    # The settings' routes, order and keys, with a restart of the gateway alone:
+    # nothing is rebuilt and nothing else restarts.
+    [ -f .local/secrets.env ] && [ -f .local/bundle.env ] || die "the demo is not set up: run ./deploy/demo/demo.sh up first"
+    set -a; . .local/secrets.env; set +a
+    write_gateway
+    "${COMPOSE[@]}" up -d --force-recreate --no-deps litellm
+    wait_for "the LiteLLM gateway" 60 gateway_up
+    echo "assistant: $(routes_text)"
+    echo "the gateway serves, first route first:"
+    gateway_routes
     ;;
   status) "${COMPOSE[@]}" ps ;;
   metrics)
@@ -1018,5 +1122,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,62p' "$(basename "$0")" ;;
+  *) sed -n '2,68p' "$(basename "$0")" ;;
 esac

@@ -16,3 +16,9 @@ general_settings:
   store_prompts_in_spend_logs: false
   # Rows older than a day are deleted, as the demo deletes its conversations.
   maximum_spend_logs_retention_period: 1d
+  # Models added on the dashboard's Models page are kept in its database and
+  # served at once, with no restart: add one named assistant with an order to
+  # put it before the routes from DEMO_MODELS (order 5), between them (15) or
+  # after them, and edit or delete it there. The routes from DEMO_MODELS are
+  # the config file's and change with demo.sh reload-models (docs/demo.md).
+  store_model_in_db: true

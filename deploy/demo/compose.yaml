@@ -120,6 +120,10 @@ services:
     volumes:
       - ./litellm/config.yaml:/etc/litellm/config.yaml:ro
       - ./litellm/standin_provider.py:/etc/litellm/standin_provider.py:ro
+      - ./litellm/spend_cap.py:/etc/litellm/spend_cap.py:ro
+      # The "assistant" routes in DEMO_MODELS' order, written by demo.sh. A
+      # directory, so a new file is seen when the gateway alone restarts.
+      - ./.local/litellm:/etc/litellm/routes:ro
       - ../../src/inbox_core/testing/standin_model.py:/etc/litellm/standin_model.py:ro
       - ./client/standin.toml:/etc/litellm/standin.toml:ro
     depends_on: [redis]

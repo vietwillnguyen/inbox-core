@@ -14,7 +14,10 @@ Classifiers by ``INBOX_CORE_CLASSIFIER``:
   (Gemini Flash-Lite by default); ``INBOX_CORE_MODEL_API_BASE`` and
   ``INBOX_CORE_MODEL_API_KEY`` point both at a LiteLLM gateway instead of the
   provider, for example ``litellm_proxy/<model group>`` behind
-  ``http://litellm:4000`` with the gateway's key.
+  ``http://litellm:4000`` with the gateway's key. ``INBOX_CORE_MODEL_TIMEOUT``
+  is how many seconds each model call may take (10 for the classifier and 15
+  for the answer unless set): a gateway that falls back from one route to the
+  next needs room for every route's own timeout.
 - ``example-keywords``: the worked example's deterministic keyword stand-in
   and an extractive generator. Not a model and not accurate; for local runs
   and the end-to-end suite, which need no network beyond Chatwoot.
@@ -30,6 +33,7 @@ service still starts.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -166,6 +170,32 @@ DEFAULT_MIN_SCORE = 2.0
 """The service's minimum retrieval score when neither the operator nor the client sets one."""
 
 
+MAX_MODEL_TIMEOUT = 300.0
+"""The longest ``INBOX_CORE_MODEL_TIMEOUT`` accepted, in seconds."""
+
+
+def model_timeout(raw: str) -> float | None:
+    """``INBOX_CORE_MODEL_TIMEOUT`` in seconds, or ``None`` when it is not set.
+
+    Raises :class:`SettingsError` for anything but a number above zero and at
+    most :data:`MAX_MODEL_TIMEOUT`, so a typo fails at start rather than turning
+    every model call into an instant hand-off or an endless wait.
+    """
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        seconds = math.nan
+    if not 0 < seconds <= MAX_MODEL_TIMEOUT:
+        raise SettingsError(
+            f"INBOX_CORE_MODEL_TIMEOUT must be a number of seconds above 0 "
+            f"and at most {MAX_MODEL_TIMEOUT:g}"
+        )
+    return seconds
+
+
 def default_handlers(
     config: ClientConfig,
     retriever: InMemoryRetriever,
@@ -256,7 +286,9 @@ def build_service(
             generator = ExtractiveGenerator()
         elif kind == "litellm":
             from inbox_core.adapters.litellm import (
+                CLASSIFIER_TIMEOUT,
                 DEFAULT_MODEL,
+                GENERATOR_TIMEOUT,
                 LiteLLMClassifier,
                 LiteLLMGenerator,
             )
@@ -264,10 +296,21 @@ def build_service(
             model = source.get("INBOX_CORE_MODEL", "").strip() or DEFAULT_MODEL
             api_base = source.get("INBOX_CORE_MODEL_API_BASE", "").strip() or None
             api_key = source.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None
+            # Unset keeps each call's own default wait.
+            timeout = model_timeout(source.get("INBOX_CORE_MODEL_TIMEOUT", ""))
             classifier = classifier or LiteLLMClassifier(
-                config, model=model, api_base=api_base, api_key=api_key
+                config,
+                model=model,
+                api_base=api_base,
+                api_key=api_key,
+                timeout=timeout or CLASSIFIER_TIMEOUT,
             )
-            generator = LiteLLMGenerator(model=model, api_base=api_base, api_key=api_key)
+            generator = LiteLLMGenerator(
+                model=model,
+                api_base=api_base,
+                api_key=api_key,
+                timeout=timeout or GENERATOR_TIMEOUT,
+            )
         else:
             raise SettingsError("INBOX_CORE_CLASSIFIER must be litellm or example-keywords")
         handlers = handlers or default_handlers(config, retriever, generator)

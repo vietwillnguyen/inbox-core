@@ -16,13 +16,16 @@ How to run and deploy the stack is in [demo.md](demo.md) and [aws.md](aws.md); t
 | Bot reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/bot | See how many conversations the assistant resolved or handed to a person |
 | The draft tab | The `inbox-core drafts` tab inside a conversation in the dashboard (served from https://inbox-core-bot.vnlabs.dev/tab) | Send, edit or discard a reply the assistant is holding |
 | The changelog | https://inbox-core.vnlabs.dev/changelog/ | See what changed in each deploy, in plain sentences |
-| OpenRouter credits | https://openrouter.ai/settings/credits | Check the credit balance that pays for the model, and top it up |
+| The model in use | `sudo inbox-core-deploy models` in a shell on the server ([below](#the-model-which-one-answers-and-fallback)) | See which model answers first and which takes over when it fails |
+| Google AI Studio keys | https://aistudio.google.com/apikey | See the Gemini key the demo calls first, and its project |
+| Google Cloud billing | https://console.cloud.google.com/billing | Check the billing account that pays for Gemini, and its budget alert |
+| OpenRouter credits | https://openrouter.ai/settings/credits | Check the credit balance that pays for the fallback model, and top it up |
 | OpenRouter activity | https://openrouter.ai/activity | See model calls and spend by day |
 | OpenRouter keys | https://openrouter.ai/settings/keys | See the demo key's own credit limit and usage |
 | Discord alerts | The Discord channel whose webhook is set up for the demo | Hear about hand-offs, held drafts, model outages and failed deploys without watching the dashboard |
 | Audit records and the trace page | Exported from the server, then opened on your own computer | Check exactly what the assistant decided for a message, and why |
 
-You need to sign in to the dashboard, the reports and OpenRouter; the visitor's page and the changelog are public.
+You need to sign in to the dashboard, the reports, Google and OpenRouter; the visitor's page and the changelog are public.
 
 ## Signing in
 
@@ -45,10 +48,10 @@ Type or paste the password instead of letting the browser fill it in, wait a few
 The draft tab has its own sign-in, once per browser session: paste your personal Chatwoot access token, which is under your avatar, **Profile settings**, **Access token**.
 Treat that token like a password.
 
-### OpenRouter
+### Google and OpenRouter
 
-Sign in at https://openrouter.ai with the account that holds the demo's credit.
-The demo's key itself is never shown anywhere in the dashboard or in this repository; on the server it is read from AWS Parameter Store.
+Sign in to https://aistudio.google.com with the Google account that owns the demo's Gemini key, and to https://openrouter.ai with the account that holds the demo's credit.
+The demo's keys themselves are never shown anywhere in the dashboard or in this repository; on the server they are read from AWS Parameter Store.
 
 ## The dashboard, day to day
 
@@ -103,7 +106,7 @@ The common ones:
 | `no knowledge entry scored at least ...` | Nothing in the knowledge base matched the question | Reply yourself, and consider adding an entry to the knowledge |
 | `the generator found the context insufficient` or `the answer cited no knowledge entry` | The knowledge base had something close, but not enough to answer | Same as above |
 | `the reply states a price that no knowledge entry it cites states`, `the reply gives payment details ...` | The drafted answer contained a price or payment detail the knowledge does not state, so it was never sent | Reply yourself; nothing wrong was sent |
-| `classifier unavailable`, `generator ... failed (...)` | The model could not be reached or failed; `generator ... failed (APIConnectionError)` is what an OpenRouter account out of credit looks like today | Check OpenRouter credits first; see [Credits ran out](#credits-ran-out-or-the-model-stopped-answering) below |
+| `classifier unavailable`, `generator ... failed (...)` | No model could be reached: every route failed, or the daily cap is spent; `generator ... failed (APIConnectionError)` is what a provider refusing the call looks like today, such as OpenRouter out of credit | See [Credits ran out](#credits-ran-out-or-the-model-stopped-answering) below |
 | `attachment with no text` | The visitor sent a photo, voice note or sticker | Look at it and reply yourself |
 | starts with `nobody replied within N hours of the hand-off` | A handed-off conversation sat unanswered and the visitor wrote again; the assistant stepped back in for that message | Reply, so the visitor is not left waiting |
 
@@ -131,23 +134,64 @@ Chatwoot's own statistics, signed in:
 
 The reports count only conversations that are still kept: the demo deletes old conversations if its retention setting (`DEMO_RESET_DAYS`) says so, and the visitor's page states the period in force (today it says conversations are kept until deleted on request).
 
-## The model's credit: OpenRouter
+## The model: which one answers, and fallback
 
-The assistant's model (Gemini Flash-Lite) is paid from the OpenRouter account's credit, not from AWS.
-Two limits protect it:
+The assistant's model is Gemini Flash-Lite, reached two ways, in an order:
 
-1. The demo's own daily cap, 1 US dollar a day unless changed (`DEMO_DAILY_BUDGET_USD`).
+1. Straight from Google, paid from the Gemini key's Google Cloud billing account.
+2. Through OpenRouter, paid from the OpenRouter account's credit.
+
+Every message goes to the first.
+If it fails (out of credit, an outage, a rate limit), the same message goes to the second at once, and the visitor is answered as usual, without noticing; nothing reaches Discord or the dashboard.
+Only when both fail does the visitor get the holding message and the conversation go to a person ([Credits ran out](#credits-ran-out-or-the-model-stopped-answering)).
+A provider that hangs rather than refusing is given 10 seconds before the other takes over, so answers come that much later while it lasts.
+
+### See which model is in use
+
+In a shell on the server ([aws.md, "Shell access"](aws.md#shell-access)):
+
+```sh
+sudo inbox-core-deploy models
+```
+
+```text
+assistant: gemini, then openrouter, at most 1.00 US dollars a day across them
+the gateway serves, first route first:
+  order 10   gemini       gemini/gemini-3.5-flash-lite
+  order 20   openrouter   openrouter/google/gemini-3.5-flash-lite
+```
+
+The first line is the setting, the lines below it are what the model gateway actually serves, first one first.
+`sudo inbox-core-deploy status` also shows the setting, as `models=`.
+
+### Switch or reorder
+
+The order is one setting in AWS Parameter Store, `/inbox-core/demo/models`, such as `gemini,openrouter` or `openrouter,gemini`; `gemini` or `openrouter` alone turns fallback off.
+Changing it needs no new server, no rebuild and no deploy: change the parameter, then, in a shell on the server, `sudo inbox-core-deploy reload-models`, which restarts only the model gateway and checks every channel, in about a minute.
+If the check fails, the order before it is put back by itself.
+[aws.md, "Switch or reorder the model"](aws.md#switch-or-reorder-the-model) has the commands.
+
+Switch when one provider is down or out of money for longer than a day, or when you want to spend from the other account first.
+
+### Spend limits
+
+Three limits protect the money:
+
+1. The demo's own daily cap, 1 US dollar a day unless changed (`DEMO_DAILY_BUDGET_USD`), counted across both routes together.
    Once it is spent, every visitor gets the holding message until the 24-hour window rolls over.
-2. A credit limit on the OpenRouter key itself, as a second line.
+2. A budget alert on the Gemini key's Google Cloud billing account.
+3. A credit limit on the OpenRouter key itself.
 
 Where to look:
 
-- **Credits** (https://openrouter.ai/settings/credits): the balance left.
-  When it reaches zero the assistant stops answering, so top it up before then.
-- **Activity** (https://openrouter.ai/activity): every model call and its cost, by day.
+- **Google AI Studio** (https://aistudio.google.com/apikey): the demo's Gemini key and the Google Cloud project it bills to.
+- **Google Cloud billing** (https://console.cloud.google.com/billing): what Gemini has cost, and the budget alert.
+- **OpenRouter credits** (https://openrouter.ai/settings/credits): the balance left.
+  When it reaches zero, OpenRouter refuses, which matters only while it is the first route or Gemini is also failing; top it up before then.
+- **OpenRouter activity** (https://openrouter.ai/activity): every model call that went through OpenRouter, and its cost, by day.
   A visitor message is one or two calls, a fraction of a cent.
-- **Keys** (https://openrouter.ai/settings/keys): the demo key's credit limit and how much of it is used.
-- **Privacy** (https://openrouter.ai/settings/privacy): keep prompt logging and endpoints that may train on prompts turned off.
+- **OpenRouter keys** (https://openrouter.ai/settings/keys): the demo key's credit limit and how much of it is used.
+- **OpenRouter privacy** (https://openrouter.ai/settings/privacy): keep prompt logging and endpoints that may train on prompts turned off.
 
 The demo's own spend counter has no web page on the hosted demo.
 The gateway's dashboard (LiteLLM) only runs in a local copy on your own computer, never on the server ([demo.md](demo.md#the-litellm-dashboard)).
@@ -159,7 +203,7 @@ With the Discord webhook set up ([aws.md, step 8](aws.md#8-alerts-to-discord-opt
 | Alert | When |
 |---|---|
 | A conversation was handed to a person, or a drafted reply is waiting | Every hand-off and held draft, with a link to the conversation; never for the channel checks' own questions |
-| The daily model budget is used up, or the model cannot be reached | Once a day, on the first message the model refuses |
+| The daily model budget is used up, or the model cannot be reached | Once a day, on the first message the model refuses; only when every route fails, never when one fails and the next answers |
 | A deploy failed, was rolled back or reverted | Once per outcome, and once more when a deploy works again |
 | A deploy passed with a warning (`smoke-warned`): a Messenger or Instagram inbox needs reconnecting, or has no app secret | Once while the same warning lasts |
 | The check of every channel failed (`check-failed`), or passes again | Once while the daily check, or an on-demand check, keeps failing; once more when one passes |
@@ -256,15 +300,20 @@ The records are kept across deploys and restarts, and are in every backup.
 
 Signs: every visitor gets the holding message, conversations are handed off with `classifier unavailable` or a `generator ... failed` reason, and Discord says `the daily model budget is used up` or `the model cannot be reached`.
 
-When the OpenRouter account runs out of credit, OpenRouter refuses the call as out of credit (HTTP 402), but the hand-off note's Reason line currently reads `generator ... failed (APIConnectionError)`, as if the network had failed.
-So read that Reason line as "check OpenRouter credits first".
+With two routes this means both failed, or the daily cap is spent.
+A provider that refuses for money (OpenRouter out of credit answers HTTP 402) still shows in the hand-off note's Reason line as `generator ... failed (APIConnectionError)`, as if the network had failed, so read that line as "check both accounts".
 
-1. Open https://openrouter.ai/settings/credits.
-   If the balance is zero, add credit; the assistant answers again on the next message, with no restart.
-2. Open https://openrouter.ai/settings/keys and check the demo key has not reached its own credit limit; raise it if so.
-3. If both are fine, the demo's own daily cap is probably spent: it clears by itself within 24 hours.
+1. Run `sudo inbox-core-deploy models` to see which routes are in use.
+2. For Gemini: check the Google Cloud billing account is active and the project has not reached a quota (https://console.cloud.google.com/billing, and the key's project in https://aistudio.google.com/apikey).
+3. For OpenRouter: open https://openrouter.ai/settings/credits, and add credit if the balance is zero; open https://openrouter.ai/settings/keys and check the demo key has not reached its own credit limit.
+   The assistant answers again on the next message after a fix, with no restart.
+4. If one provider cannot be fixed quickly, put the working one first ([Switch or reorder](#switch-or-reorder)).
+5. If both accounts are fine, the demo's own daily cap is probably spent: it clears by itself within 24 hours.
    Raising it is a server setting (`demo_daily_budget_usd` in [aws.md, "Settings and secrets"](aws.md#settings-and-secrets)), and it replaces the server, so it is not a quick fix.
-4. Hand-offs made while the model was down are still in your Open conversations: answer them yourself.
+6. Hand-offs made while the model was down are still in your Open conversations: answer them yourself.
+
+One provider failing while the other answers sends no alert.
+To notice it before both fail, check the Google billing account and the OpenRouter credit balance now and then.
 
 ### Meta needs a reconnect
 

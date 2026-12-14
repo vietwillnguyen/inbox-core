@@ -253,6 +253,51 @@ class TestWiring:
             assert "api_key" not in call
         stack.parts.store.close()
 
+    def test_the_model_timeout_comes_from_the_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A gateway that falls back needs longer than one provider's wait."""
+        calls: list[dict[str, Any]] = []
+
+        def completion(**kwargs: Any) -> dict[str, Any]:
+            calls.append(kwargs)
+            raise ConnectionError("no network in tests")
+
+        monkeypatch.setattr("inbox_core.adapters.litellm.load_completion", lambda: completion)
+        stack = build_stack(
+            tmp_path,
+            env={"INBOX_CORE_CLASSIFIER": "litellm", "INBOX_CORE_MODEL_TIMEOUT": "25"},
+        )
+        stack.visitor_says(42, 1, "When are you open?")
+        assert calls
+        assert all(call["timeout"] == 25.0 for call in calls)
+        stack.parts.store.close()
+
+    def test_without_a_model_timeout_the_defaults_hold(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[dict[str, Any]] = []
+
+        def completion(**kwargs: Any) -> dict[str, Any]:
+            calls.append(kwargs)
+            raise ConnectionError("no network in tests")
+
+        monkeypatch.setattr("inbox_core.adapters.litellm.load_completion", lambda: completion)
+        stack = build_stack(tmp_path, env={"INBOX_CORE_CLASSIFIER": "litellm"})
+        stack.visitor_says(43, 1, "When are you open?")
+        assert calls[0]["timeout"] == 10.0
+        stack.parts.store.close()
+
+    @pytest.mark.parametrize("value", ["soon", "0", "-5", "nan", "inf", "301"])
+    def test_a_model_timeout_that_is_not_a_sensible_number_is_refused(
+        self, tmp_path: Path, value: str
+    ) -> None:
+        with pytest.raises(SettingsError, match="INBOX_CORE_MODEL_TIMEOUT"):
+            build_service(
+                settings(tmp_path),
+                env={"INBOX_CORE_CLASSIFIER": "litellm", "INBOX_CORE_MODEL_TIMEOUT": value},
+            )
+
     def test_a_client_config_and_knowledge_from_files(self, tmp_path: Path) -> None:
         from inbox_core.examples.demo import EXAMPLE_DIR
 

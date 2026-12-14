@@ -8,23 +8,31 @@ locals {
 
   # The bundle's settings, not secret (deploy/demo/.env.example's names). The
   # secrets are appended on the host from Parameter Store before every deploy.
+  # The model routes are not among them: they are in the models parameter, so
+  # changing them never changes the user data, which would replace the instance.
   demo_settings = merge(
     {
       DEMO_DOMAIN           = var.demo_domain
       DEMO_CHAT_HOST        = var.demo_chat_host
       DEMO_BOT_HOST         = var.demo_bot_host
       DEMO_TUNNEL           = "on"
-      DEMO_MODEL            = var.demo_model
       DEMO_DAILY_BUDGET_USD = var.demo_daily_budget_usd
       DEMO_ADMIN_EMAIL      = var.demo_admin_email
     },
     var.demo_extra_settings,
   )
 
-  secret_parameters = join(" ", [for key in sort(keys(var.secret_parameters)) :
-  "${key}=${var.parameter_prefix}/${var.secret_parameters[key]}"])
-  optional_parameters = join(" ", [for key in sort(keys(var.optional_secret_parameters)) :
-  "${key}=${var.parameter_prefix}/${var.optional_secret_parameters[key]}"])
+  # What every deploy reads from Parameter Store: the secrets it needs and the
+  # model routes, then the ones it uses only when they exist. A name in both
+  # maps is needed.
+  required_parameters = merge(var.secret_parameters, { DEMO_MODELS = var.models_parameter })
+  optional_by_name = { for key, name in var.optional_secret_parameters : key => name
+  if !contains(keys(var.secret_parameters), key) }
+
+  secret_parameters = join(" ", [for key in sort(keys(local.required_parameters)) :
+  "${key}=${var.parameter_prefix}/${local.required_parameters[key]}"])
+  optional_parameters = join(" ", [for key in sort(keys(local.optional_by_name)) :
+  "${key}=${var.parameter_prefix}/${local.optional_by_name[key]}"])
 
   user_data = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
     region              = var.region
@@ -46,6 +54,22 @@ locals {
       script_b64 = filebase64("${path.module}/files/backup-s3.sh")
     } : null
   })
+}
+
+# The model routes in order, read by the instance at every deploy (DEMO_MODELS).
+# Terraform writes the first value only: after that the value is yours, changed
+# in Parameter Store and applied on the host with inbox-core-deploy
+# reload-models, with a restart of the gateway alone (docs/aws.md).
+resource "aws_ssm_parameter" "models" {
+  #checkov:skip=CKV2_AWS_34:the route names are not secret, and a plain String reads as it is in the console where it is changed
+  name        = "${var.parameter_prefix}/${var.models_parameter}"
+  description = "inbox-core demo: the model routes behind the assistant, first route first (not secret)"
+  type        = "String"
+  value       = var.demo_models
+
+  lifecycle {
+    ignore_changes = [value]
+  }
 }
 
 data "aws_ssm_parameter" "ami" {

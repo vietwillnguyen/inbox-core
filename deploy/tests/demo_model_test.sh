@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# demo.sh's model guard: which DEMO_MODEL and DEMO_OPENROUTER_MODEL settings it
-# starts with and which it refuses; the same for the delivery mode (DEMO_MODE)
+# demo.sh's model guard: which DEMO_MODELS (the routes behind "assistant", in
+# order), DEMO_MODEL (one route, the setting before it) and DEMO_OPENROUTER_MODEL
+# settings it starts with, skips or refuses; the same for the delivery mode (DEMO_MODE)
 # and the alert URL (DEMO_ALERT_URL); and where the audit records go. Runs
 # `demo.sh settings`, which reads the settings and starts nothing: no Docker,
 # no network, no key (a dummy is given).
@@ -57,6 +58,33 @@ refuses "a listed slug with a suffix" "must be a free OpenRouter model" \
 refuses "a model outside OpenRouter on the OpenRouter route" "must be a free OpenRouter model" \
   DEMO_MODEL=openrouter OPENROUTER_API_KEY=dummy DEMO_OPENROUTER_MODEL=gemini/gemini-3.5-flash-lite
 refuses "an unknown model group" "DEMO_MODEL must be" DEMO_MODEL=gpt
+
+# DEMO_MODELS: the routes in order, each taking over when the one before fails.
+says "the stand-in by default" "models: stand-in"
+says "one route named the old way" "models: gemini" DEMO_MODEL=gemini GEMINI_API_KEY=dummy
+says "two routes in order" "models: gemini, then openrouter" \
+  DEMO_MODELS=gemini,openrouter GEMINI_API_KEY=dummy OPENROUTER_API_KEY=dummy
+says "the other order" "models: openrouter, then gemini" \
+  DEMO_MODELS=openrouter,gemini GEMINI_API_KEY=dummy OPENROUTER_API_KEY=dummy
+says "spaces around the commas" "models: gemini, then openrouter" \
+  "DEMO_MODELS=gemini, openrouter" GEMINI_API_KEY=dummy OPENROUTER_API_KEY=dummy
+says "DEMO_MODELS wins over DEMO_MODEL" "models: gemini" \
+  DEMO_MODELS=gemini DEMO_MODEL=openrouter GEMINI_API_KEY=dummy
+says "each route's model is shown" "gemini: gemini/gemini-3.5-flash-lite" \
+  DEMO_MODELS=gemini,openrouter GEMINI_API_KEY=dummy OPENROUTER_API_KEY=dummy
+out=$(run DEMO_MODELS=gemini,openrouter OPENROUTER_API_KEY=dummy) || fail "a route without its key stopped the rest: $out"
+grep -qxE 'models: +openrouter' <<<"$out" || fail "the route without its key was not skipped: $out"
+[[ "$out" == *"skipping the gemini route: it needs GEMINI_API_KEY"* ]] || fail "the skipped route is not reported: $out"
+ok "a route without its key is skipped with a warning, and the rest run"
+refuses "no route with its key" "no model route can run: gemini openrouter needs its key" \
+  DEMO_MODELS=gemini,openrouter
+refuses "a route named twice" "DEMO_MODELS names gemini twice" \
+  DEMO_MODELS=gemini,gemini GEMINI_API_KEY=dummy
+refuses "an unknown route" "DEMO_MODELS: gpt is not a route" DEMO_MODELS=gemini,gpt GEMINI_API_KEY=dummy
+refuses "no route at all" "DEMO_MODELS names no route" DEMO_MODELS=,
+refuses "a paid OpenRouter model not on the list, in a list" "must be a free OpenRouter model" \
+  DEMO_MODELS=gemini,openrouter GEMINI_API_KEY=dummy OPENROUTER_API_KEY=dummy \
+  DEMO_OPENROUTER_MODEL=openrouter/google/gemini-3.5-pro
 
 # The delivery mode: the client's own unless DEMO_MODE names one.
 says "the client's own mode by default" "delivery mode: the client's own"

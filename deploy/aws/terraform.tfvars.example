@@ -23,7 +23,7 @@ cloudflare_zone_id    = "0123456789abcdef0123456789abcdef"
 # demo_domain         = "inbox-core.vnlabs.dev"
 # demo_chat_host      = "inbox-core-chat.vnlabs.dev"
 # demo_bot_host       = "inbox-core-bot.vnlabs.dev"
-# demo_model          = "openrouter"   # or "gemini", with GEMINI_API_KEY in secret_parameters
+# demo_models         = "gemini,openrouter"   # the first value of the models parameter only; later, change it in Parameter Store
 # demo_daily_budget_usd = "1.00"
 # tag_pattern         = "demo-v*"
 

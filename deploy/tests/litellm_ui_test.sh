@@ -49,7 +49,6 @@ DEMO_BOT_HOST=demo-bot.example.com
 DEMO_CHAT_HOST=demo-chat.example.com
 DEMO_DAILY_BUDGET_USD=1.00
 DEMO_DOMAIN=demo.example.com
-DEMO_MODEL=stand-in
 DEMO_TUNNEL=on
 DEMO_TUNNEL_TOKEN=dummy
 ENV
@@ -107,6 +106,10 @@ assert "postgres" in ui["litellm"]["depends_on"]
 assert "DATABASE_URL" not in default["litellm"]["environment"]
 assert ui["litellm"]["environment"]["DATABASE_URL"] == "postgresql://test"
 assert ui["litellm"]["environment"]["LITELLM_MASTER_KEY"] == "sk-test"
+# The routes demo.sh writes, and the daily cap, with and without the dashboard.
+for config in (default, ui):
+    targets = {v["target"] for v in config["litellm"]["volumes"]}
+    assert {"/etc/litellm/routes", "/etc/litellm/spend_cap.py"} <= targets, targets
 PY
   ok "the gateway has a database only with the dashboard"
 else
@@ -114,28 +117,36 @@ else
 fi
 
 # The settings the gateway runs with on the dashboard: dashboard.yaml's
-# includes merged as LiteLLM merges them (each included file in order, lists
-# extended, every other top-level key replaced whole). The rows are metadata
-# only, the master key is kept, and the text stays out of LiteLLM's logs.
-python3 - "$here/litellm/dashboard.yaml" <<'PY' || fail "the dashboard's merged settings"
+# includes merged as LiteLLM merges them (each included file in order, nested
+# includes first, lists extended, every other top-level key replaced whole),
+# with the routes file demo.sh writes for the stand-in. The rows are metadata
+# only, the master key is kept, the text stays out of LiteLLM's logs, and the
+# routes and the daily cap are config.yaml's.
+python3 -I "$here/litellm/routes.py" stand-in > "$work/assistant.yaml"
+python3 - "$here/litellm/dashboard.yaml" "$work/assistant.yaml" <<'PY' || fail "the dashboard's merged settings"
 import os, sys, yaml
-main = sys.argv[1]
-with open(main) as f:
-    merged = yaml.safe_load(f)
-for name in merged.pop("include"):
-    with open(os.path.join(os.path.dirname(main), name)) as f:
-        for key, value in yaml.safe_load(f).items():
-            if isinstance(value, list) and isinstance(merged.get(key), list):
-                merged[key] = merged[key] + value
+main, routes = sys.argv[1], sys.argv[2]
+def load(path):
+    with open(path) as f:
+        config = yaml.safe_load(f)
+    for name in config.pop("include", []):
+        included = load(routes if name == "routes/assistant.yaml" else os.path.join(os.path.dirname(path), name))
+        for key, value in included.items():
+            if isinstance(value, list) and isinstance(config.get(key), list):
+                config[key] = config[key] + value
             else:
-                merged[key] = value
+                config[key] = value
+    return config
+merged = load(main)
 general, settings = merged["general_settings"], merged["litellm_settings"]
 assert general["store_prompts_in_spend_logs"] is False, general
 assert general["master_key"] == "os.environ/LITELLM_MASTER_KEY", general
 assert general["database_url"] == "os.environ/DATABASE_URL", general
+assert general["store_model_in_db"] is True, general
 assert settings["turn_off_message_logging"] is True, settings
-assert {m["model_name"] for m in merged["model_list"]} == {"stand-in", "gemini", "openrouter"}
+assert settings["callbacks"] == ["spend_cap.cap"], settings
+assert [(m["model_name"], m["litellm_params"]["order"]) for m in merged["model_list"]] == [("assistant", 10)]
 PY
-ok "the dashboard keeps prompts and replies out"
+ok "the dashboard keeps prompts and replies out, and serves the routes and cap of config.yaml"
 
 echo "all ${passed} checks passed"
