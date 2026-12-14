@@ -88,6 +88,7 @@ from starlette.concurrency import run_in_threadpool
 
 from inbox_core.chatwoot._service_api.routes import build_router
 from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, ConversationFacts, MessageFacts
+from inbox_core.chatwoot.email import EmailMessage, read_email
 from inbox_core.chatwoot.meta import read_message
 from inbox_core.chatwoot.settings import ChatwootSettings
 from inbox_core.chatwoot.tab_auth import (
@@ -258,11 +259,14 @@ class ChatwootService:
                 self._count("ignored", event.why_ignored)
                 return {"status": "ignored"}
             self._count("accepted", event.kind)
-            attributes = payload.get("content_attributes")
-            text, _ = read_message(
-                payload.get("content"), attributes if isinstance(attributes, dict) else {}, 0
-            )
-            self._submit(lambda: self._handle(event, text))
+            found = payload.get("content_attributes")
+            attributes = found if isinstance(found, dict) else {}
+            email = read_email(attributes)
+            content = payload.get("content")
+            if email is not None and email.text is not None:
+                content = email.text
+            text, _ = read_message(content, attributes, 0)
+            self._submit(lambda: self._handle(event, text, email))
             return {"status": "accepted"}
         except Exception as exc:
             # Answer 200 whatever happened: a 500 makes Chatwoot log the payload.
@@ -272,7 +276,7 @@ class ChatwootService:
 
     # ---- the worker -------------------------------------------------------
 
-    def _handle(self, event: WebhookEvent, text: str) -> None:
+    def _handle(self, event: WebhookEvent, text: str, email: EmailMessage | None = None) -> None:
         if event.kind == "conversation_resolved":
             self._resolved(event)
             return
@@ -281,7 +285,7 @@ class ChatwootService:
         failure = ""
         for attempt, delay in enumerate((*RETRY_DELAYS, None)):
             try:
-                record = self._handle_once(event, text)
+                record = self._handle_once(event, text, email)
             except _Refused as refused:
                 self._count("rejected", refused.reason)
                 logger.warning(
@@ -312,7 +316,9 @@ class ChatwootService:
                 conversation_id, failure, holding_delivered=delivered in ("sent", "held")
             )
 
-    def _handle_once(self, event: WebhookEvent, text: str) -> AuditRecord:
+    def _handle_once(
+        self, event: WebhookEvent, text: str, email: EmailMessage | None = None
+    ) -> AuditRecord:
         conversation_id, message_id = event.conversation_id or 0, event.message_id or 0
         # The signature already proved Chatwoot sent this. Re-reading the
         # conversation (the one read a bot token may make) confirms it is in
@@ -326,10 +332,13 @@ class ChatwootService:
         if latest is None or message_id > latest.id:
             raise _Refused(0, "", "message not found in Chatwoot")
         attachments = event.attachments
+        subject = email.subject if email is not None else ""
+        details = email.details if email is not None else None
         if latest.id == message_id:
             self._check_facts(event, latest)
             text = latest.content
             attachments = latest.attachments
+            subject, details = latest.subject, latest.email
         if SEEN_LABEL not in conversation.labels:
             # Marks the conversation as one this service has seen, which is
             # what keeps Chatwoot's service-down rule (opened with no labels)
@@ -358,7 +367,9 @@ class ChatwootService:
                 sender_key=sender_key,
                 sender_address=f"chatwoot-conversation:{conversation_id}",
                 text=text,
+                subject=subject,
                 received_at=datetime.fromtimestamp(self._clock(), tz=UTC),
+                extension=details,
                 attachments=attachments,
                 check=conversation.contact_name.startswith(CHECK_CONTACT_PREFIX),
             )
