@@ -66,7 +66,7 @@ So a question the assistant answered never shows under Open.
 To see them, open the folder **With the assistant** in the sidebar (it lists every Pending conversation, on every channel), or pick **Pending** or **All** in the conversation list's status menu.
 If you try the website chat, Messenger or Instagram yourself and "nothing arrives", look there first.
 
-The demo's own smoke test asks one question after every deploy, as a contact named `Smoke test`; you will see it in the folder, or among Open conversations with a draft waiting when answers are held for approval.
+The demo's own channel checks ([below](#checking-the-channels-end-to-end)) delete their conversations when they finish, so they leave nothing in the dashboard.
 
 ### What the labels mean
 
@@ -158,9 +158,11 @@ With the Discord webhook set up ([aws.md, step 8](aws.md#8-alerts-to-discord-opt
 
 | Alert | When |
 |---|---|
-| A conversation was handed to a person, or a drafted reply is waiting | Every hand-off and held draft, with a link to the conversation |
+| A conversation was handed to a person, or a drafted reply is waiting | Every hand-off and held draft, with a link to the conversation; never for the channel checks' own questions |
 | The daily model budget is used up, or the model cannot be reached | Once a day, on the first message the model refuses |
 | A deploy failed, was rolled back or reverted | Once per outcome, and once more when a deploy works again |
+| A deploy passed with a warning (`smoke-warned`): a Messenger or Instagram inbox needs reconnecting, or has no app secret | Once while the same warning lasts |
+| The check of every channel failed (`check-failed`), or passes again | Once while the daily check, or an on-demand check, keeps failing; once more when one passes |
 | A backup failed | Once while it keeps failing, and once when it works again |
 | An address is down, or back up | From the uptime check on GitHub, when the state changes |
 
@@ -180,10 +182,28 @@ A change of mode, a redeploy or a rollback ships nothing new, so it adds no entr
 
 ## Checking the channels end to end
 
-After every deploy, the server asks the website assistant one question and checks it was handled correctly before keeping the new version; a deploy that fails this smoke test is rolled back, and the Discord alert says so.
+The server checks every channel by itself, so you do not have to.
+On every deploy, every day at about 07:00 UTC, and whenever someone runs it, the smoke test asks one known question on each channel:
 
-Automatic end-to-end checks of the website, Messenger and Instagram together, run on every deploy and on demand, are coming in https://github.com/vietwillnguyen/inbox-core/pull/54 and are not part of the demo yet.
-Until then, to check a channel by hand: send the Page on Messenger, or the Instagram account, a question the knowledge base answers, and look for it in the **With the assistant** folder (or, in draft mode, as an open conversation with a draft waiting).
+- **The website chat**, as a new visitor, through the same public address and Cloudflare tunnel a real visitor uses.
+- **Messenger and Instagram**, for each inbox connected in the dashboard: a message sent to Chatwoot in Meta's own format and signed with the Meta app's secret, as Meta sends one.
+
+On each channel it checks that the answer contains the words the organisation expects (the question and those words are the `[smoke]` table in Vietnam Hearts' `client.toml`), names no knowledge source to the visitor, and lands in the right inbox in the dashboard; in `draft` mode, that the answer is held for a person instead.
+Then it deletes its own conversation, so the checks leave nothing in the dashboard, and its questions raise no hand-off alert and are assigned to no one.
+
+What happens when a check fails:
+
+| When | What happens | Where you hear about it |
+|---|---|---|
+| A deploy's check fails on any channel | The new version is rolled back, and the previous one keeps running | A Discord alert: `rolled-back` |
+| A deploy finds a Messenger or Instagram inbox that needs reconnecting, or has no app secret | The deploy goes ahead, since the new version did not cause it | A Discord alert: `smoke-warned`, once while it lasts; see [Meta needs a reconnect](#meta-needs-a-reconnect) |
+| The daily check fails, for any reason, a reconnect included | Nothing changes on the server | A Discord alert: `check-failed`, once while it keeps failing, and once more when it passes |
+
+To run the check on demand, in a shell on the server: `sudo inbox-core-deploy check`, then `sudo inbox-core-deploy status`, whose `check_outcome` and `check_detail` say what the last check found ([aws.md](aws.md#check-every-channel-on-demand-and-every-day)).
+The daily check and the on-demand command need a server whose deploy agent has them; aws.md says how to install them in place on an older one.
+
+What the checks cannot see is Meta itself: the Messenger and Instagram messages never go through Meta, because Meta has no way to send a message as a test user.
+So after changing anything about the Meta app, the Page or the Instagram account, send the Page or the account a question the knowledge base answers from your own account, and look for it in the **With the assistant** folder (or, in draft mode, as an open conversation with a draft waiting).
 
 ## Tracing a decision: audit records and the trace page
 
@@ -229,7 +249,7 @@ The records are kept across deploys and restarts, and are in every backup.
 2. Ask the website chat a simple question, then look in the **With the assistant** folder.
 3. Look at the newest conversations: the label `inbox-core-unavailable` or a holding message on every conversation means the assistant itself cannot answer; go on to [Credits ran out](#credits-ran-out-or-the-model-stopped-answering).
 4. If the website answers but Messenger or Instagram does not, the channel's connection is the likely cause; see [Meta needs a reconnect](#meta-needs-a-reconnect).
-5. Check Discord for a failed or rolled-back deploy.
+5. Check Discord for a failed or rolled-back deploy, or a `check-failed` alert, which names the channel the daily check found broken.
    If you see one, whoever maintains the server can read `sudo inbox-core-deploy status` ([aws.md](aws.md#what-happens-when-one-fails)).
 
 ### Credits ran out, or the model stopped answering
@@ -249,7 +269,7 @@ So read that Reason line as "check OpenRouter credits first".
 ### Meta needs a reconnect
 
 Messenger and Instagram reach the demo through Chatwoot's connection to Meta.
-If Chatwoot shows that an inbox needs to be connected again (its token expired, or the account's access to the app was removed), or messages stop arriving from one channel only:
+If Chatwoot shows that an inbox needs to be connected again (its token expired, or the account's access to the app was removed), Discord has a `smoke-warned` or `check-failed` alert about Messenger or Instagram, or messages stop arriving from one channel only:
 
 1. In the dashboard, open **Settings**, **Inboxes**, the Messenger or Instagram inbox, and reconnect it from its settings ([messenger.md, step 4](messenger.md#4-connect-the-page-in-chatwoot), [instagram.md, step 5](instagram.md#5-connect-the-account-in-chatwoot)).
 2. A newly connected inbox has no assistant until the bot is attached again: on the server, `sudo inbox-core-deploy redeploy` does it, or by hand, the inbox's settings, **Bot Configuration**, choose the bot.
