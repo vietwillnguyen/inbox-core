@@ -139,42 +139,92 @@ def test_a_meta_webhook_is_signed_the_way_meta_signs_it(monkeypatch: pytest.Monk
     assert (path, json.loads(body)["object"]) == ("/webhooks/instagram", "instagram")
 
 
-def test_each_channel_signs_with_its_own_app_secret(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("FB_APP_SECRET", "INSTAGRAM_APP_SECRET", "INSTAGRAM_UNIFIED_APP_SECRET"):
+META_SETTINGS = (
+    "FB_APP_SECRET",
+    "INSTAGRAM_APP_SECRET",
+    "INSTAGRAM_UNIFIED_APP_SECRET",
+    "INSTAGRAM_CONFIGURATION_ID",
+)
+
+
+def test_each_channel_signs_with_the_secret_the_seed_gives_chatwoot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # deploy/chatwoot/seed.rb: with INSTAGRAM_CONFIGURATION_ID, Unified Login with
+    # INSTAGRAM_UNIFIED_APP_SECRET or else FB_APP_SECRET; without it, Instagram Login.
+    for name in META_SETTINGS:
         monkeypatch.delenv(name, raising=False)
     assert smoke.meta_secret("Messenger") == ("", "FB_APP_SECRET")
     monkeypatch.setenv("FB_APP_SECRET", "fb")
+    monkeypatch.setenv("INSTAGRAM_APP_SECRET", "instagram-login")
     assert smoke.meta_secret("Messenger") == ("fb", "FB_APP_SECRET")
+    assert smoke.meta_secret("Instagram") == ("instagram-login", "INSTAGRAM_APP_SECRET")
+    monkeypatch.setenv("INSTAGRAM_CONFIGURATION_ID", "123456")
     assert smoke.meta_secret("Instagram") == ("fb", "FB_APP_SECRET")
     monkeypatch.setenv("INSTAGRAM_UNIFIED_APP_SECRET", "unified")
     assert smoke.meta_secret("Instagram") == ("unified", "INSTAGRAM_UNIFIED_APP_SECRET")
 
 
-def meta_run() -> Any:
+def meta_run(*, strict: bool = False) -> Any:
     """A run whose owner is never reached: the checks below stop before Chatwoot."""
-    args = argparse.Namespace(chat="http://127.0.0.1:9", timeout=1)
+    args = argparse.Namespace(chat="http://127.0.0.1:9", timeout=1, strict=strict)
     return smoke.Run(args, SHOP_AUTO, smoke.Owner("http://127.0.0.1:9", 1, "token"))
 
 
-def test_an_inbox_chatwoot_must_reconnect_to_meta_fails_and_says_so(
+RECONNECT = smoke.Inbox(2, "Page", "Messenger", "1234", reauthorization_required=True)
+
+
+def test_a_gate_warns_and_passes_on_an_inbox_chatwoot_must_reconnect_to_meta(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     run = meta_run()
-    smoke.meta(run, smoke.Inbox(2, "Page", "Messenger", "1234", reauthorization_required=True))
+    smoke.meta(run, RECONNECT)
+    assert run.results == [True]
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("warn Messenger (Page): ")
+    assert "Chatwoot needs it reconnected to Meta" in line
+
+
+def test_a_strict_check_fails_on_an_inbox_chatwoot_must_reconnect_to_meta(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run = meta_run(strict=True)
+    smoke.meta(run, RECONNECT)
     assert run.results == [False]
-    assert "Chatwoot needs it reconnected to Meta" in capsys.readouterr().out
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("FAIL Messenger (Page): ")
+    assert "Chatwoot needs it reconnected to Meta" in line
 
 
-def test_an_inbox_with_no_app_secret_to_sign_with_fails_and_names_the_setting(
+@pytest.mark.parametrize(
+    ("strict", "result", "start"), [(False, True, "warn"), (True, False, "FAIL")]
+)
+def test_an_inbox_with_no_app_secret_names_the_setting_and_fails_only_when_strict(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    strict: bool,
+    result: bool,
+    start: str,
+) -> None:
+    for name in META_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("INSTAGRAM_CONFIGURATION_ID", "123456")
+    run = meta_run(strict=strict)
+    smoke.meta(run, smoke.Inbox(3, "ig", "Instagram", "1784"))
+    assert run.results == [result]
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith(f"{start} Instagram (ig): ")
+    assert "no INSTAGRAM_UNIFIED_APP_SECRET or FB_APP_SECRET in the settings" in line
+
+
+def test_an_inbox_chatwoot_gives_no_meta_id_fails_even_in_a_gate(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    for name in ("FB_APP_SECRET", "INSTAGRAM_APP_SECRET", "INSTAGRAM_UNIFIED_APP_SECRET"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FB_APP_SECRET", "fb")
     run = meta_run()
-    smoke.meta(run, smoke.Inbox(3, "ig", "Instagram", "1784"))
+    smoke.meta(run, smoke.Inbox(4, "Page", "Messenger", ""))
     assert run.results == [False]
-    out = capsys.readouterr().out
-    assert "no INSTAGRAM_APP_SECRET or INSTAGRAM_UNIFIED_APP_SECRET or FB_APP_SECRET" in out
+    assert "Chatwoot gives no Meta id" in capsys.readouterr().out
 
 
 class Edge:

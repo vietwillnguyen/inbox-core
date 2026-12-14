@@ -10,6 +10,13 @@
 # conversation without being sent. Everything else, from the webhook's
 # signature check to the bot's answer, runs as Chatwoot's own code.
 #
+# Every check's contact, on the website chat too, is named with that prefix.
+# Chatwoot's automation rules assign no such conversation to anyone, so the
+# seed's hand-off rule notifies nobody about a check (the service itself
+# neither assigns nor alerts about one). A visitor who gives themselves such a
+# name only quiets the alerts about their own conversation, which still waits
+# in the dashboard.
+#
 # Each method replaced here is looked up when Chatwoot starts: if an upgrade
 # renamed one, Chatwoot fails to start (and so the deploy fails) rather than
 # send check traffic to Meta.
@@ -52,11 +59,22 @@ module InboxCoreCheckTraffic
     end
   end
 
+  # AutomationRules::ActionService runs the seed's "inbox-core hand-off" rule,
+  # whose assignment is what notifies the person on call.
+  module RuleAssignment
+    def assign_agent(agent_ids = [])
+      return super unless InboxCoreCheckTraffic.sender?(@conversation&.contact&.name)
+
+      Rails.logger.info("inbox-core channel check: conversation #{@conversation.display_id} not assigned")
+    end
+  end
+
   PATCHES = {
     'Messages::Facebook::MessageBuilder' => [MessengerProfile, :contact_params],
     'Instagram::MessageText' => [InstagramProfile, :fetch_instagram_user],
     'Instagram::Messenger::MessageText' => [InstagramProfile, :fetch_instagram_user],
-    'SendReplyJob' => [Reply, :perform]
+    'SendReplyJob' => [Reply, :perform],
+    'AutomationRules::ActionService' => [RuleAssignment, :assign_agent]
   }.freeze
 
   def self.install

@@ -470,7 +470,10 @@ The smoke test, on every deploy and whenever asked, asks one known question on e
 On each channel it waits for the service's audit record, checks the answer (it must contain each phrase the client expects, name no knowledge source, and keep its sources in the record; in `draft` mode, be held for a person), and checks through Chatwoot's API that the conversation is in the right inbox with the question and the reply.
 Then it deletes the conversation and its contact, so no check is left in the owner's dashboard; a deletion that fails fails the check.
 A failure on any channel stops a deploy like any other smoke failure: the tag is rolled back.
-A Messenger or Instagram inbox that Chatwoot needs reconnected to Meta fails the check, and says so, as does an inbox whose app secret is not in the settings.
+A Messenger or Instagram inbox that Chatwoot needs reconnected to Meta, or whose app secret is not in the settings, is not the deployed code's doing.
+In a deploy's gate (a deploy, a rollback, `set-mode`, `set-client` or a restore) it is a warning, and the deploy goes on; the warning reaches Discord ([Alerts and uptime](#alerts-and-uptime)) once while it lasts.
+The daily check and `inbox-core-deploy check` (which runs `demo.sh smoke --strict`) fail on it, and say so.
+For Instagram, the secret is the one the seed gives Chatwoot: `INSTAGRAM_UNIFIED_APP_SECRET`, or else `FB_APP_SECRET`, with `INSTAGRAM_CONFIGURATION_ID` set; `INSTAGRAM_APP_SECRET` without it.
 
 The question and what its answer must say are the client's own, in the `[smoke]` table of its `client.toml` (the shop's asks its opening hours and expects both days it names):
 
@@ -486,6 +489,10 @@ A tag from before this change refuses the table as an unknown key, so add it to 
 
 The Messenger and Instagram messages never reach Meta and no person: each comes from a sender id that starts with `inbox-core-check-`, which no Meta account can have (Meta's ids are digits), and `deploy/chatwoot/check_traffic.rb`, which the bundle loads into Chatwoot, has Chatwoot ask Meta nothing about such a sender: no profile lookup, and the bot's replies are kept in the conversation unsent.
 Chatwoot fails to start rather than run without it if an upgrade renames what it changes.
+The website check's visitor is named with the same prefix.
+A check's hand-off or held draft sends no alert and is assigned to nobody: the service sends no Apprise notification and makes no assignment for a contact named that way, and the patch keeps Chatwoot's automation rules from assigning one.
+The decision, the audit record and the reply in Chatwoot are as for anyone else, so the check still proves the real path.
+The trade-off: a website visitor who gives themselves a name starting `inbox-core-check-` quiets the alerts about their own conversation, which still waits in the dashboard.
 What the check cannot cover is Meta delivering a real person's message to Chatwoot and Chatwoot's reply to Meta: Meta has no API to send as a user, so check that by hand, from an account with a role on the Meta app, after changing anything about the app or the page.
 
 On demand, on the host:
@@ -774,10 +781,11 @@ With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-
 
 | Alert | From | When |
 |---|---|---|
-| A conversation was handed to a person; a drafted reply is waiting for approval | The service (Apprise), with a link to the conversation in the dashboard | Every hand-off and every held draft |
+| A conversation was handed to a person; a drafted reply is waiting for approval | The service (Apprise), with a link to the conversation in the dashboard | Every hand-off and every held draft, except the smoke test's own |
 | The daily model budget is used up, or the model cannot be reached | The service | The first message of the UTC day that the model refuses; until it answers again every visitor gets the holding message |
 | A deploy `failed`, was `rolled-back`, `rollback-failed`, `reverted` or `revert-failed` | The deploy agent, on the host | Once for each outcome, also while the timer repeats it; and once more when a deploy succeeds again |
 | A check of every channel failed (`check-failed`), or passes again | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the daily check, or `inbox-core-deploy check`, keeps failing; once more when one passes |
+| A deploy's smoke test passed with a warning (`smoke-warned`): a Messenger or Instagram inbox to reconnect, or with no app secret | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the same warning lasts |
 | An address is down, or back up | The uptime workflow on GitHub | When the state changes between two checks |
 
 The service's alerts carry fixed phrases, category and tier names and the link; never what a visitor wrote, their name or their address.
@@ -982,6 +990,7 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and tried again on the next runs, and given up on with an alert after three reverts (a newer commit starts the count again), a revert that fails records nothing against the commit, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, `CLIENT_BRANCH` in `deploy.conf` follows from the first run, and `set-client default` goes to its newest commit in one redeploy, or to the commit when the branch cannot be read or its newest commit fails the smoke test.
   An optional parameter is used when it exists and skipped when it does not.
   `check` runs the smoke test alone on the tag running, waits for a deploy, alerts once while it fails and once when it passes again, and never changes the deploy's status, tag or failed tags.
+  A gate's smoke test that warns about an inbox to reconnect deploys and alerts once while the warning lasts, and `check` fails on it.
 - `deploy/tests/backup_agent_test.sh`: the agent's `backup`, `backups` and `restore` against stand-ins: a backup's archive reaches the backup command under a dated name and nothing is left on the host; a failed or hung backup, or a failed upload, is reported and alerted once, and the recovery once; a backup waits for a deploy and never runs beside one; a restore needs `--yes` without a terminal, fetches the backup, backs the demo up as it is before changing anything (and refuses if that fails), is gated on the smoke test, and deletes `before-restore.tar` whatever the outcome.
   Also the S3 command's calls with a stand-in AWS CLI, and `enable-backups.sh` and the bootstrap's `--backup-command` on a scratch root.
 - `deploy/tests/backup_e2e.sh`: the agent backs the real bundle up with the real AWS CLI to a local S3 (moto), the host is deleted, and a fresh host restores it: Chatwoot's conversations, messages, users, stored file and the bot secret its encryption keys protect, the service's data and audit records, and the dashboard sign-in all come back, past the smoke test.

@@ -85,9 +85,17 @@ mode() { stat -c %a "$root$1"; }
 cmp -s "$root/usr/local/sbin/inbox-core-deploy" "$src/deploy/gitops/inbox-core-deploy" || fail "agent differs"
 [ -f "$root/etc/systemd/system/inbox-core-deploy.service" ] || fail "service unit missing"
 grep -qx "OnUnitInactiveSec=10min" "$root/etc/systemd/system/inbox-core-deploy.timer" || fail "timer interval not set"
-grep -qx "ExecStart=/usr/local/sbin/inbox-core-deploy check" "$root/etc/systemd/system/inbox-core-check.service" \
-  || fail "check service unit missing"
-grep -q "^OnCalendar=" "$root/etc/systemd/system/inbox-core-check.timer" || fail "daily check timer missing"
+for unit in inbox-core-check.service inbox-core-check.timer; do
+  cmp -s "$root/etc/systemd/system/$unit" "$src/deploy/gitops/systemd/$unit" || fail "$unit differs"
+done
+# What start_agent's systemctl enable does on a real host, done here by
+# systemctl itself on the files installed under --root.
+command -v systemctl >/dev/null || apt-get install -y -q systemd >/dev/null
+systemctl --root "$root" enable inbox-core-deploy.timer inbox-core-check.timer >/dev/null 2>&1 \
+  || fail "the timers cannot be enabled"
+# systemctl --root links to the unit's path on the host, not under DIR.
+[ "$(readlink "$root/etc/systemd/system/timers.target.wants/inbox-core-check.timer")" \
+  = /etc/systemd/system/inbox-core-check.timer ] || fail "the daily check timer is not enabled"
 [ -f "$root/etc/logrotate.d/inbox-core-deploy" ] || fail "logrotate config missing"
 logrotate --debug "$root/etc/logrotate.d/inbox-core-deploy" >/dev/null 2>&1 || fail "logrotate config does not parse"
 [ "$(mode /var/lib/inbox-core-deploy)" = 700 ] || fail "state directory not private"

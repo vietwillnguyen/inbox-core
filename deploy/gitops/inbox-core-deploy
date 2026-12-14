@@ -93,13 +93,16 @@
 # check-failed, in $STATE_DIR/check-status, history.log and the status
 # command. It waits for a deploy in progress (up to CHECK_LOCK_WAIT seconds)
 # rather than test a stack being restarted. Each check leaves no conversation
-# behind (deploy/demo/smoke.py deletes its own).
+# behind (deploy/demo/smoke.py deletes its own). Unlike a deploy's gate, which
+# only warns about them, check fails on a Messenger or Instagram inbox that
+# Chatwoot needs reconnected to Meta, or whose app secret is not in the settings.
 #
 # With DEMO_ALERT_URL among the settings or secrets (a Discord webhook URL,
 # https://discord.com/api/webhooks/<id>/<token>), every
 # failed, rolled-back or reverted deploy is announced there, once while it
 # repeats, and so is the next deploy that works. So is a failed check, once
-# while it repeats, and the next check that passes. The URL is read from the last
+# while it repeats, and the next check that passes; and a gate's smoke test that
+# passed with warnings, once while they last. The URL is read from the last
 # settings file written and is never logged.
 #
 # With BACKUP_COMMAND set, backup writes demo.sh backup's archive (Chatwoot's
@@ -205,6 +208,8 @@ BACKUP_ALERTED_FILE=$STATE_DIR/backup-alerted
 # And the last check, with the last alert about one.
 CHECK_STATUS_FILE=$STATE_DIR/check-status
 CHECK_ALERTED_FILE=$STATE_DIR/check-alerted
+# And the last warning a passing smoke test gave, once announced.
+SMOKE_WARNED_FILE=$STATE_DIR/smoke-warned
 CONF_CLIENT_COMMIT=$CLIENT_COMMIT
 CONF_CLIENT_BRANCH=$CLIENT_BRANCH
 MODE=""
@@ -488,10 +493,24 @@ write_env() {
 
 demo() { (cd "$CHECKOUT_DIR" && DEMO_ENV_FILE="$ENV_FILE" ./deploy/demo/demo.sh "$@"); }
 
+# smoke [--strict]: the smoke test, tried SMOKE_ATTEMPTS times. As a deploy's
+# gate (no --strict), a Messenger or Instagram inbox to reconnect, or with no
+# app secret, is not the deployed code's doing: demo.sh smoke prints a "warn"
+# line for it and passes, and the warnings are announced once while they last.
 smoke() {
-  local attempt
+  local attempt output warnings
   for attempt in $(seq "$SMOKE_ATTEMPTS"); do
-    if demo smoke; then return 0; fi
+    if output=$(demo smoke "$@" 2>&1); then
+      printf '%s\n' "$output"
+      warnings=$(sed -n 's/^warn //p' <<<"$output" | paste -sd ';' - | sed 's/;/; /g')
+      if [ -n "$warnings" ]; then
+        alert smoke-warned "" "the smoke test passed with warnings: ${warnings}" "$SMOKE_WARNED_FILE" || true
+      else
+        rm -f "$SMOKE_WARNED_FILE"
+      fi
+      return 0
+    fi
+    printf '%s\n' "$output"
     log "smoke test failed (attempt ${attempt} of ${SMOKE_ATTEMPTS})"
     [ "$attempt" -lt "$SMOKE_ATTEMPTS" ] && sleep "$SMOKE_RETRY_SECONDS"
   done
@@ -762,7 +781,7 @@ run_check() {
     return 0
   fi
   log "checking ${tag}"
-  if smoke; then
+  if smoke --strict; then
     record_check check-passed "every channel answered and the smoke test passed"
     return 0
   fi

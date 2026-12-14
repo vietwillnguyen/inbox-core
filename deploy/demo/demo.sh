@@ -35,9 +35,10 @@
 #                   when the file's changed since the seed, to the file's
 #                   (run it before the next up or seed, which would make a
 #                   second administrator with the new email)
-#   smoke           check every public route, and ask the client's [smoke] question on
+#   smoke [--strict] check every public route, and ask the client's [smoke] question on
 #                   the website chat and every Messenger and Instagram inbox: the
-#                   answer, its audit record and its conversation (then deleted)
+#                   answer, its audit record and its conversation (then deleted);
+#                   an inbox to reconnect or with no app secret warns, or fails with --strict
 #   status          what is running
 #   metrics         inbox-core's counters by reason (numbers only)
 #   audit           the audit records, one JSON object a line (no message text)
@@ -942,15 +943,22 @@ case "${1:-help}" in
     smoke_toml=${smoke_toml:-client/client.toml}
     # And the delivery mode the service runs with: draft and off hold answers.
     smoke_mode=$(sed -n 's/^INBOX_CORE_MODE=//p' .local/service.env 2>/dev/null | tail -n 1 || true)
+    smoke_strict=()
+    case "${2:-}" in
+      "") ;;
+      --strict) smoke_strict=(--strict) ;;
+      *) die "usage: demo.sh smoke [--strict]" ;;
+    esac
     # The administrator's token and Meta's app secrets (the Messenger and
     # Instagram checks sign their webhooks with them) go by environment only,
     # never on a command line other processes can read.
     CHATWOOT_ADMIN_TOKEN=$CHATWOOT_ADMIN_TOKEN FB_APP_SECRET=${FB_APP_SECRET:-} \
       INSTAGRAM_APP_SECRET=${INSTAGRAM_APP_SECRET:-} INSTAGRAM_UNIFIED_APP_SECRET=${INSTAGRAM_UNIFIED_APP_SECRET:-} \
+      INSTAGRAM_CONFIGURATION_ID=${INSTAGRAM_CONFIGURATION_ID:-} \
       python3 smoke.py --page "$PAGE_ORIGIN" --chat "$CHAT_ORIGIN" --bot "$BOT_ORIGIN" \
       --website-token "$CHATWOOT_WEBSITE_TOKEN" --mode "$smoke_mode" --client-toml "$smoke_toml" \
       --account-id "$CHATWOOT_ACCOUNT_ID" --inbox-id "$CHATWOOT_INBOX_ID" \
-      --compose-project "$PROJECT" --compose-env-file .local/bundle.env
+      --compose-project "$PROJECT" --compose-env-file .local/bundle.env "${smoke_strict[@]}"
     ;;
   status) "${COMPOSE[@]}" ps ;;
   metrics)
@@ -993,5 +1001,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,58p' "$(basename "$0")" ;;
+  *) sed -n '2,59p' "$(basename "$0")" ;;
 esac

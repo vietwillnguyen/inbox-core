@@ -109,7 +109,11 @@ def test_the_smoke_test_asks_on_messenger_and_instagram_and_leaves_nothing_behin
     bundle: dict[str, str], meta_inboxes: dict[str, Any]
 ) -> None:
     refill_message_limit(bundle)
-    done = run_demo("smoke", check=False, env={"FB_APP_SECRET": SECRET})
+    # Chatwoot takes an Instagram webhook signed with any Meta secret it has;
+    # the smoke test signs as the seed configures it (Instagram Login here).
+    done = run_demo(
+        "smoke", check=False, env={"FB_APP_SECRET": SECRET, "INSTAGRAM_APP_SECRET": SECRET}
+    )
     lines = done.stdout.splitlines()
     assert done.returncode == 0, done.stdout
     for channel in (f"Messenger ({MESSENGER_NAME})", f"Instagram ({INSTAGRAM_NAME})"):
@@ -129,10 +133,10 @@ def test_the_smoke_test_asks_on_messenger_and_instagram_and_leaves_nothing_behin
     assert left == {"links": 0, "contacts": 0}
 
 
-def test_without_the_app_secret_the_meta_checks_fail_and_say_which_setting(
+def test_without_the_app_secret_the_strict_meta_checks_fail_and_say_which_setting(
     meta_inboxes: dict[str, Any],
 ) -> None:
-    done = run_demo("smoke", check=False, env={"FB_APP_SECRET": ""})
+    done = run_demo("smoke", "--strict", check=False, env={"FB_APP_SECRET": ""})
     assert done.returncode == 1
     assert (
         f"FAIL Messenger ({MESSENGER_NAME}): a message can be sent the way Meta does"

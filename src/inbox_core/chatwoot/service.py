@@ -119,6 +119,13 @@ logger = logging.getLogger("inbox_core.chatwoot")
 CHANNEL = "chatwoot"
 SEEN_LABEL = "inbox-core"
 """Put on every conversation the service processes; see ``deploy/chatwoot/seed.rb``."""
+CHECK_CONTACT_PREFIX = "inbox-core-check-"
+"""How the demo's channel checks name their contact (``deploy/demo/smoke.py``).
+
+Their hand-offs and held drafts notify nobody and are assigned to nobody
+(:attr:`inbox_core.messages.IncomingMessage.check`). A visitor who gives
+themselves such a name only quiets the alerts about their own conversation.
+"""
 RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -351,6 +358,7 @@ class ChatwootService:
                 text=text,
                 received_at=datetime.fromtimestamp(self._clock(), tz=UTC),
                 attachments=attachments,
+                check=conversation.contact_name.startswith(CHECK_CONTACT_PREFIX),
             )
         )
         if record.decision == "left_for_person" and conversation.status == "pending":

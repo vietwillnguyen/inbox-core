@@ -49,6 +49,12 @@ if [ "$1" = up ]; then
   ) > "$TEST_CLIENT_SEEN"
   ( set -a; . "$DEMO_ENV_FILE"; echo "${DEMO_MODE:-client}" ) > "$TEST_MODE_SEEN"
 fi
+# An inbox to reconnect, as smoke.py reports it: a warning that passes, or a
+# failure with --strict.
+if [ "$1" = smoke ] && [ -f "$TEST_SMOKE_WARNS" ]; then
+  echo "warn Messenger (Example Page): the inbox is connected (Chatwoot needs it reconnected to Meta (Settings, Inboxes))"
+  [ "${2:-}" != --strict ] || exit 1
+fi
 case "$1" in
   up) [ ! -f "$here/UP_FAILS" ] ;;
   # A client whose files say BREAKS_SMOKE fails it too.
@@ -93,6 +99,7 @@ SECRETS
 chmod +x "$work/secrets.sh"
 
 export TEST_CALLS=$work/calls TEST_BREAK_ALL=$work/break-all TEST_SECRETS_FAIL=$work/secrets-fail
+export TEST_SMOKE_WARNS=$work/smoke-warns
 export TEST_CLIENT_SEEN=$work/client-seen TEST_MODE_SEEN=$work/mode-seen
 # Modes whose smoke test fails, one a line; the alert URL the secrets carry.
 export TEST_BAD_MODES=$work/bad-modes TEST_ALERT_URL=$work/alert-url
@@ -904,6 +911,36 @@ ok "a failing check is announced once and changes nothing else; so is the next c
 )
 : > "$TEST_ALERT_URL"
 ok "a check waits for a deploy, and fails and says so when one holds the lock too long"
+
+# A Messenger or Instagram inbox to reconnect is not the deployed code's doing:
+# the gate warns and deploys, the check fails.
+warned() { grep -c "smoke-warned" "$TEST_ALERTS" || true; }
+touch "$TEST_SMOKE_WARNS"
+echo "$hook" > "$TEST_ALERT_URL"
+: > "$TEST_ALERTS"
+configure warning demo-v0.16.0
+run_agent run
+expect_eq "$status" 0 "a deploy whose smoke test warns"
+expect_eq "$(field outcome)" deployed "a deploy whose smoke test warns"
+expect_eq "$(warned)" 1 "alerts for a smoke test that warns"
+[[ "$(tail -n 1 "$TEST_ALERTS")" == *"smoke-warned"*"Messenger (Example Page)"*"reconnected to Meta"* ]] \
+  || fail "the warning's alert: $(tail -n 1 "$TEST_ALERTS")"
+[[ "$(tail -n 1 "$TEST_ALERTS" | cut -f2)" != *"secret-token-abc"* ]] || fail "the alert's text holds the webhook's token"
+run_agent set-mode draft
+expect_eq "$(field outcome)" reconfigured "a change of mode whose smoke test warns"
+expect_eq "$(warned)" 1 "alerts for a warning that lasts"
+run_agent check
+expect_eq "$status" 1 "a check on an inbox to reconnect"
+expect_eq "$(check_field outcome)" check-failed "a check on an inbox to reconnect"
+rm "$TEST_SMOKE_WARNS"
+run_agent set-mode default
+expect_eq "$(warned)" 1 "alerts once the warning is gone"
+touch "$TEST_SMOKE_WARNS"
+run_agent set-mode draft
+expect_eq "$(warned)" 2 "alerts for a warning that comes back"
+rm "$TEST_SMOKE_WARNS"
+: > "$TEST_ALERT_URL"
+ok "a gate's smoke test that warns deploys and is announced once while it lasts; check fails on it"
 
 # --- the changelog -------------------------------------------------------------
 # After a deploy or a change of client passes the smoke test, the agent records

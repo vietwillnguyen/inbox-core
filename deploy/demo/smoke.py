@@ -28,11 +28,20 @@ message of a hand-off), naming no source.
 A Messenger or Instagram check comes from a sender id that starts with
 "inbox-core-check-": Meta's ids are digits, so no real person has it, and
 Chatwoot asks Meta nothing about it (deploy/chatwoot/check_traffic.rb): no
-profile lookup, and the bot's replies stay in Chatwoot, unsent. The app secret
-comes from the environment (FB_APP_SECRET for Messenger; INSTAGRAM_APP_SECRET,
-INSTAGRAM_UNIFIED_APP_SECRET or FB_APP_SECRET for Instagram), as does the
+profile lookup, and the bot's replies stay in Chatwoot, unsent. The website
+check's visitor is named with the same prefix. A check's hand-off or held
+draft notifies nobody and is assigned to nobody, by the service or by
+Chatwoot's automation rules. The app secret comes from the environment, chosen
+as the seed configures Chatwoot (FB_APP_SECRET for Messenger; for Instagram,
+INSTAGRAM_UNIFIED_APP_SECRET or else FB_APP_SECRET with
+INSTAGRAM_CONFIGURATION_ID set, INSTAGRAM_APP_SECRET without it), as does the
 dashboard's administrator token (CHATWOOT_ADMIN_TOKEN): never an argument,
 which other processes can read.
+
+An inbox that Chatwoot needs reconnected to Meta, or whose app secret is not
+in the settings, is not the deployed code's doing: it is a warning ("warn"
+line) that passes, unless --strict (the on-demand and daily check), where it
+fails.
 
 Every request carries the smoke test's own User-Agent. Cloudflare's Browser
 Integrity Check refuses Python's default one (Python-urllib/3.x) with 403 and
@@ -148,6 +157,14 @@ def check(name: str, ok: bool, why: str = "") -> bool:
     return ok
 
 
+def warn(name: str, why: str, strict: bool) -> bool:
+    """A problem the deployed code did not cause: a failure if ``strict``, else a warning."""
+    if strict:
+        return check(name, False, why)
+    print(f"warn {name} ({why})")
+    return True
+
+
 def skip(name: str, why: str) -> None:
     """Print a check that does not apply here, and why."""
     print(f"skip {name}: {why}")
@@ -197,7 +214,8 @@ def expectation(client_toml: str, mode: str) -> Expect:
     if client_toml:
         with open(client_toml, "rb") as handle:
             data = tomllib.load(handle)
-    delivery = data.get("delivery") if isinstance(data.get("delivery"), dict) else {}
+    found = data.get("delivery")
+    delivery: dict[str, Any] = found if isinstance(found, dict) else {}
     mode = mode or str(delivery.get("mode") or "off")
     smoke = data.get("smoke")
     if isinstance(smoke, dict) and smoke.get("question"):
@@ -331,7 +349,7 @@ class Visitor:
         """Why the question was not taken, once ``ask`` has returned None."""
 
     def ask(self, question: str) -> int | None:
-        """Start a conversation with ``question``: its id, or None if refused."""
+        """Start a conversation with ``question``, as a check's visitor: its id, or None."""
         config = fetch("POST", f"{self.chat}/api/v1/widget/config{self.query}")
         if config.status != 200:
             self.refused = config.why()
@@ -342,7 +360,7 @@ class Visitor:
             "POST",
             f"{self.chat}/api/v1/widget/conversations{self.query}",
             {
-                "contact": {"name": "Smoke test"},
+                "contact": {"name": CHECK_SENDER_PREFIX + secrets.token_hex(8)},
                 "message": {"content": question, "timestamp": stamp},
             },
             self.auth,
@@ -585,12 +603,17 @@ def website(run: Run) -> None:
 
 
 def meta_secret(channel: str) -> tuple[str, str]:
-    """The app secret to sign ``channel``'s webhook with, and the setting it came from."""
-    names = (
-        ("FB_APP_SECRET",)
-        if channel == "Messenger"
-        else ("INSTAGRAM_APP_SECRET", "INSTAGRAM_UNIFIED_APP_SECRET", "FB_APP_SECRET")
-    )
+    """The app secret to sign ``channel``'s webhook with, and the setting it came from.
+
+    The one deploy/chatwoot/seed.rb gives Chatwoot: for Instagram, Unified
+    Login's when INSTAGRAM_CONFIGURATION_ID is set, else Instagram Login's.
+    """
+    if channel == "Messenger":
+        names: tuple[str, ...] = ("FB_APP_SECRET",)
+    elif os.environ.get("INSTAGRAM_CONFIGURATION_ID"):
+        names = ("INSTAGRAM_UNIFIED_APP_SECRET", "FB_APP_SECRET")
+    else:
+        names = ("INSTAGRAM_APP_SECRET",)
     for name in names:
         if os.environ.get(name):
             return os.environ[name], name
@@ -625,22 +648,32 @@ def meta(run: Run, inbox: Inbox) -> None:
     if run.owner is None:
         return
     channel = f"{inbox.channel} ({inbox.name or inbox.id})"
+    strict = run.args.strict
     if inbox.reauthorization_required:
         run.results.append(
-            check(
+            warn(
                 f"{channel}: the inbox is connected",
-                False,
                 "Chatwoot needs it reconnected to Meta (Settings, Inboxes)",
+                strict,
             )
         )
         return
     secret, setting = meta_secret(inbox.channel)
-    if not secret or not inbox.meta_id:
+    if not secret:
+        run.results.append(
+            warn(
+                f"{channel}: a message can be sent the way Meta does",
+                f"no {setting} in the settings",
+                strict,
+            )
+        )
+        return
+    if not inbox.meta_id:
         run.results.append(
             check(
                 f"{channel}: a message can be sent the way Meta does",
                 False,
-                f"no {setting} in the settings" if not secret else "Chatwoot gives no Meta id",
+                "Chatwoot gives no Meta id",
             )
         )
         return
@@ -671,8 +704,9 @@ def meta(run: Run, inbox: Inbox) -> None:
         )
         if conversation_id is None:
             return
-        record = run.decided(channel, conversation_id, lambda: owner.replies(conversation_id))
-        run.landed(channel, conversation_id, inbox, record)
+        started: int = conversation_id
+        record = run.decided(channel, started, lambda: owner.replies(started))
+        run.landed(channel, started, inbox, record)
     finally:
         if contact_id is None:
             # Chatwoot may have been slower than the wait: one last look, so a
@@ -684,7 +718,7 @@ def meta(run: Run, inbox: Inbox) -> None:
 
 
 def main() -> int:
-    """Run every check; exit 1 if any failed."""
+    """Run every check; exit 1 if any failed (a warning passes)."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--page", required=True)
     parser.add_argument("--chat", required=True)
@@ -703,6 +737,11 @@ def main() -> int:
         choices=("", "off", "draft", "auto"),
         default="",
         help="the bundle's delivery mode (DEMO_MODE); empty for the client's own",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="fail, rather than warn, on an inbox to reconnect or with no app secret",
     )
     args = parser.parse_args()
 
