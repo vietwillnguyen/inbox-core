@@ -182,7 +182,12 @@ def install_settings(values)
   GlobalConfig.clear_cache
 end
 
-admin = person(admin_email, admin_password, 'Example Admin', 'SuperAdmin')
+# The owner is named after the organisation. An owner the seed made before
+# that still has its old placeholder name and is renamed; a name the owner
+# chose in Profile settings is theirs and is kept.
+admin_name = "#{org_name} Admin"
+admin = person(admin_email, admin_password, admin_name, 'SuperAdmin')
+admin.update!(name: admin_name) if admin.name == 'Example Admin'
 # Made once: a password changed since (in Profile settings) or given anew is
 # not set here, so the scripts can say the one given does not sign in.
 admin_password_kept = !admin.valid_password?(admin_password)
