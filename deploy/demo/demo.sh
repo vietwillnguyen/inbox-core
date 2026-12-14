@@ -1018,5 +1018,5 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,59p' "$(basename "$0")" ;;
+  *) sed -n '2,62p' "$(basename "$0")" ;;
 esac
