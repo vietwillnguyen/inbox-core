@@ -16,7 +16,7 @@ Meta offers two ways for an app to connect an Instagram account, and Chatwoot su
   This guide follows it: Vietnam Hearts' app is one of these.
 - **Instagram Login** ("Instagram API with Instagram Login", or Instagram Business Login): an older app may still show **API setup with Instagram login**, with its own Instagram app ID and Instagram app secret.
   Meta says existing integrations keep working, with no end date yet.
-  If that is the tab you see, follow [Instagram Login, for an app that still has it](#instagram-login-for-an-app-that-still-has-it) for steps 1 to 3 and step 5, and the rest of this guide as written.
+  If that is the tab you see, follow [Instagram Login, for an app that still has it](#instagram-login-for-an-app-that-still-has-it) for steps 1 to 5, and the rest of this guide as written.
 
 The steps are in order, and each says what to check before going on:
 
@@ -308,12 +308,12 @@ What it cannot cover is in [the live test](#6-the-one-hour-live-test).
 ## Instagram Login, for an app that still has it
 
 A Meta app made before Meta closed Instagram Login to new apps may still show **API setup with Instagram login** in its Instagram use case.
-Chatwoot supports it as before; only steps 1, 2, 3 and 5 differ.
+Chatwoot supports it as before; only steps 1, 2, 3, 4 and 5 differ.
 
 **Step 1.**
 In the Instagram use case, choose **API setup with Instagram login**.
 
-1. **Permissions:** add `instagram_business_basic` and `instagram_business_manage_messages`, the two Chatwoot asks for; leave them at Standard Access.
+1. **Permissions:** add `instagram_business_basic` and `instagram_business_manage_messages`, the two Chatwoot asks for.
 2. **Add the Instagram account as a tester** while the app is in Development mode: **App roles > Roles > Add People**, choose the role **Instagram Tester**, and enter the Vietnam Hearts Instagram username.
    Then accept the invitation from the Instagram account: on the web, **instagram.com > Settings > Apps and websites > Tester invites**.
    Chatwoot's connection fails with "Failed to exchange token" when this is missing.
@@ -351,6 +351,9 @@ secret_parameters = {
 
 **Step 3.**
 The webhook is set up under **API setup with Instagram login > Configure webhooks**, with the same callback URL, fields and check; Meta signs events with the Instagram app secret.
+
+**Step 4.**
+The App Review submission includes `instagram_business_basic` and `instagram_business_manage_messages` in place of `instagram_basic` and `instagram_manage_messages`.
 
 **Step 5.**
 **Add Inbox > Instagram > Continue with Instagram** asks you to sign in to Instagram itself: sign in as the Vietnam Hearts account and allow both permissions.

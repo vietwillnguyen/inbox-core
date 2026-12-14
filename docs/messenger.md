@@ -230,12 +230,12 @@ The submission covers both channels' permissions:
 |---|---|---|
 | `public_profile` | Facebook Login | |
 | `business_management` | Chatwoot's Facebook login | |
-| `pages_show_list` | Messenger | |
+| `pages_show_list` | Messenger | `business_management` (business portfolio) |
 | `pages_read_engagement` | Messenger | `pages_show_list` |
 | `pages_manage_metadata` | Messenger | `pages_show_list` |
-| `pages_messaging` | Messenger | |
+| `pages_messaging` | Messenger | `business_management` (business portfolio) |
 | `instagram_basic` | Instagram | |
-| `instagram_manage_messages` | Instagram | `instagram_basic` |
+| `instagram_manage_messages` | Instagram | `instagram_basic`, `business_management` (business portfolio) |
 
 `business_management` cannot be dropped from the submission.
 Chatwoot's **Continue with Facebook** requests it (it is in Chatwoot's `FACEBOOK_PAGE_SCOPES` list), and Meta lists it as a dependency of `pages_messaging`, `pages_show_list` and `instagram_manage_messages` when the Page and the Instagram account belong to a business portfolio.
