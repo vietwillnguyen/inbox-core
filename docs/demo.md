@@ -402,6 +402,7 @@ With `off`, delete a conversation someone asks about in the dashboard, or delete
 
 `demo.sh backup FILE` writes one archive, mode 600, of everything a restore onto a new server needs: Chatwoot's database and stored files, the service's data volume with its audit records, and the generated `.local/secrets.env` and `.local/people.env`.
 The secrets matter as much as the database: Chatwoot encrypts the Messenger and Instagram tokens and the agent bot's secret with the Active Record keys in `secrets.env`, and a database restored without them cannot read those columns.
+A Gmail inbox's Google tokens are the exception: Chatwoot v4.20.3 keeps them unencrypted ([chatwoot.md, "Email"](chatwoot.md#email)), so an archive from a demo with one can read and send that mailbox's mail.
 The demo keeps running while it is backed up.
 With no generated secrets or no running database there is nothing to back up, and it exits with status 3.
 

@@ -1,0 +1,171 @@
+"""An email inbox against the real local stack, with no mail sent or received.
+
+The demo's email inbox is a Gmail mailbox that Chatwoot reads over IMAP and
+answers through Gmail's SMTP, signed in with Google. Here the mailbox is the
+only part replaced: each test hands a raw email to ``Imap::ImapMailbox#process``,
+the step Chatwoot v4.20.3 runs on every message it fetches from the mailbox,
+in a ``rails runner`` process. Chatwoot then records the message as it would
+a fetched one, tells the inbox-core service, and records the service's reply.
+
+The inbox is a plain ``Channel::Email`` with no IMAP, no SMTP and no Google
+sign-in, and the stack sets no ``SMTP_ADDRESS``, so Chatwoot has nowhere to
+send a reply (``ConversationReplyMailer#email_reply``): nothing leaves the
+machine. What only a live mailbox can show: Google's sign-in, the polling, and
+that Gmail delivers the reply in the thread (docs/chatwoot.md, "Email").
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import uuid
+from typing import Any
+
+import pytest
+
+from inbox_core.chatwoot.email import escape_liquid
+from tests.e2e.stack import Agent, audit_for, quiet_for, rails, read_env, stack, until
+
+MODE = "auto"
+pytestmark = pytest.mark.usefixtures("mode")
+
+MAILBOX = "hello@brambleford-tools.example"
+QUESTION = "What are your opening hours?"
+# The library's earlier answer, quoted back under the visitor's reply as mail
+# clients do. Its money words would send the message to a person if they were
+# read as the visitor's.
+QUOTED = (
+    "On Mon, Dec 7, 2026 at 9:00 AM Brambleford Tool Library\n"
+    "<hello@brambleford-tools.example> wrote:\n"
+    "> Membership costs $5 a year; pay at the desk.\n"
+)
+
+
+def ruby_json(script: str) -> Any:
+    """The last line ``script`` prints, read as JSON (Chatwoot logs before it)."""
+    return json.loads(rails(script).strip().splitlines()[-1])
+
+
+@pytest.fixture(scope="module")
+def inbox(account: int) -> int:
+    """An email inbox, answered by the bot because the seed attaches it to every one."""
+    inbox_id = int(
+        ruby_json(f"""
+account = Account.find({account})
+channel = Channel::Email.find_by(account: account, email: '{MAILBOX}') ||
+          Channel::Email.create!(account: account, email: '{MAILBOX}')
+inbox = channel.inbox || Inbox.create!(account: account, name: 'Email', channel: channel)
+puts({{ id: inbox.id }}.to_json)
+""")["id"]
+    )
+    stack("seed")
+    assert str(inbox_id) in read_env("tokens.env")["CHATWOOT_EMAIL_INBOX_IDS"].split(",")
+    attached = ruby_json(
+        f"puts({{ bot: AgentBotInbox.find_by(inbox_id: {inbox_id})&.active? }}.to_json)"
+    )
+    assert attached == {"bot": True}
+    return inbox_id
+
+
+def deliver(inbox_id: int, *, subject: str, body: str, headers: str = "") -> dict[str, Any]:
+    """Chatwoot reads one email from the mailbox; its conversation and the stored message."""
+    message_id = f"{uuid.uuid4().hex}@mail.example.org"
+    raw = (
+        f"From: An Visitor <visitor-{uuid.uuid4().hex[:8]}@example.org>\r\n"
+        f"To: {MAILBOX}\r\n"
+        f"Subject: {subject}\r\n"
+        f"Message-ID: <{message_id}>\r\n"
+        "Date: Mon, 14 Dec 2026 09:00:00 +0000\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: text/plain; charset=UTF-8\r\n"
+        f"{headers}"
+        "\r\n"
+        f"{body.replace(chr(10), chr(13) + chr(10))}"
+    )
+    encoded = base64.b64encode(raw.encode()).decode()
+    found: dict[str, Any] = ruby_json(f"""
+channel = Inbox.find({inbox_id}).channel
+Imap::ImapMailbox.new.process(Mail.new(Base64.decode64('{encoded}')), channel)
+message = channel.inbox.messages.find_by!(source_id: '{message_id}')
+puts({{ conversation: message.conversation.display_id, content: message.content,
+        processed: message.processed_message_content,
+        auto_reply: message.content_attributes.dig('email', 'auto_reply') }}.to_json)
+""")
+    return found
+
+
+def public_replies(admin: Agent, conversation_id: int) -> list[str]:
+    return [
+        str(m.get("content") or "")
+        for m in admin.messages(conversation_id)
+        if m["message_type"] == 1 and not m["private"]
+    ]
+
+
+def test_a_reply_is_answered_from_the_visitors_words_not_the_quoted_thread(
+    inbox: int, admin: Agent
+) -> None:
+    stored = deliver(
+        inbox, subject="Re: Opening hours", body=f"{QUESTION}\n\nThanks,\nAn\n\n{QUOTED}"
+    )
+    # Chatwoot keeps the whole email as the content, quoted thread and all.
+    assert "$5 a year" in stored["content"]
+    assert "$5 a year" not in stored["processed"]
+    conversation_id = stored["conversation"]
+    record = until(lambda: audit_for(conversation_id), timeout=30)[-1]
+    assert record["decision"] == "answered"
+    (answer,) = until(lambda: public_replies(admin, conversation_id), timeout=30)
+    assert "Wednesdays from 5pm to 8pm" in answer
+
+
+def test_an_automatic_reply_is_not_answered(inbox: int, admin: Agent) -> None:
+    stored = deliver(
+        inbox,
+        subject="Automatic reply: Opening hours",
+        body="I am out of the office until Monday.",
+        headers="Auto-Submitted: auto-replied\r\n",
+    )
+    assert stored["auto_reply"] is True
+    conversation_id = stored["conversation"]
+    record = until(lambda: audit_for(conversation_id), timeout=30)[-1]
+    assert (record["decision"], record["reason"]) == ("dropped", "auto-submitted message")
+    quiet_for(lambda: bool(public_replies(admin, conversation_id)), 3)
+
+
+def test_a_question_only_in_the_subject_is_answered(inbox: int, admin: Agent) -> None:
+    stored = deliver(inbox, subject="How do I become a member?", body="")
+    conversation_id = stored["conversation"]
+    record = until(lambda: audit_for(conversation_id), timeout=30)[-1]
+    assert record["decision"] == "answered"
+    assert until(lambda: public_replies(admin, conversation_id), timeout=30)
+
+
+def test_a_reply_with_liquid_is_sent_as_written(
+    inbox: int, admin: Agent, tokens: dict[str, str], account: int
+) -> None:
+    conversation_id = deliver(inbox, subject="Forms", body="Which form do I fill in?")[
+        "conversation"
+    ]
+    until(lambda: audit_for(conversation_id), timeout=30)
+    text = "Write {{ contact.name }} at the top. {% if x %}Thanks{% endif %}"
+    # Posted as Chatwoot's API takes it, Chatwoot renders the Liquid itself.
+    admin.reply(conversation_id, text)
+    # Escaped as the connection posts every message, it arrives as written,
+    # in the email too.
+    Agent(tokens["CHATWOOT_BOT_TOKEN"], account).reply(conversation_id, escape_liquid(text))
+
+    def outgoing() -> list[dict[str, Any]] | None:
+        found = [
+            m
+            for m in admin.messages(conversation_id)
+            if m["message_type"] == 1 and not m["private"] and "at the top" in (m["content"] or "")
+        ]
+        return found if len(found) == 2 else None
+
+    raw, escaped = until(outgoing, timeout=30)
+    assert raw["content"] != text
+    assert "{{" not in raw["content"]
+    assert escaped["content"] == text
+    email = escaped["content_attributes"]["email"]
+    assert email["text_content"]["full"] == text
+    assert "{{ contact.name }}" in email["html_content"]["full"]

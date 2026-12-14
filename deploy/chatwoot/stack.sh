@@ -8,7 +8,7 @@
 # here touches any other container, volume or network.
 #
 #   up                 write local secrets if missing, start everything, seed, wait
-#   seed               run the seed again (after connecting a Messenger or Instagram inbox)
+#   seed               run the seed again (after connecting a Messenger, Instagram or email inbox)
 #   mode off|draft|auto   restart the service in that delivery mode
 #   sources on|off     restart the service with delivery.show_sources on or off
 #   stop-service       stop only the inbox-core service (to see Chatwoot's fallback)

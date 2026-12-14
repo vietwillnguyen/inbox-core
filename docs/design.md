@@ -256,8 +256,8 @@ The core ships three channel-neutral guards:
 - `SenderFloodGuard` drops messages from one sender beyond a limit within a sliding window, counted by `sender_key` and forgotten when the window passes.
 
 The extension point for channel-specific guards is the same `Guard` protocol.
-A channel guard reads its own extension, for example `message.extension_as(EmailDetails).headers`, and is passed to the pipeline after `default_guards()`.
-`tests/test_guards.py` includes an email auto-reply guard written that way.
+A channel guard reads its own extension, for example `message.extension_as(EmailDetails).headers`, and is passed to the pipeline with `default_guards()`.
+`channels.email.AutoSubmittedGuard` is one: it drops an automatic email (`Auto-Submitted` other than `no`, or `X-Autoreply: yes`), and the Chatwoot service runs it before the defaults, since an out-of-office message needs no person whatever its size.
 A guard that raises fails closed to `hand_off`, and its reason keeps only the exception's type name.
 Verdict reasons are capped at 120 characters and must be fixed phrases, because they reach the audit record.
 
