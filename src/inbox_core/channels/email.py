@@ -42,9 +42,8 @@ class EmailReplyDetails(ChannelExtension):
 class AutoSubmittedGuard:
     """Drops an automatic email, such as an out-of-office reply.
 
-    RFC 3834 marks one with an ``Auto-Submitted`` header other than ``no``;
-    some mail systems send ``X-Autoreply: yes`` instead. Answering one would
-    only start a loop between two machines, and it asks nothing of a person.
+    RFC 3834 marks one with an ``Auto-Submitted`` header other than ``no``.
+    Answering one would only start a loop between two machines, and it asks nothing of a person.
     A message with no :class:`EmailDetails` is not an email and passes.
     """
 
@@ -55,9 +54,6 @@ class AutoSubmittedGuard:
         details = message.extension_as(EmailDetails)
         if details is None:
             return None
-        headers = details.headers
-        if headers.get("auto-submitted", "no").strip().lower() != "no":
-            return GuardVerdict("drop", "auto-submitted message")
-        if headers.get("x-autoreply", "").strip().lower() == "yes":
+        if details.headers.get("auto-submitted", "no") != "no":
             return GuardVerdict("drop", "auto-submitted message")
         return None

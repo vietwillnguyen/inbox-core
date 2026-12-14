@@ -162,7 +162,7 @@ Chatwoot keeps the access Google grants (a refresh token for the whole mailbox) 
      Locally it is `http://127.0.0.1:3910/google/callback`.
    - Keep the client ID and the client secret; the secret is shown once.
 2. **Give Chatwoot the client.** Its ID (ending in `.apps.googleusercontent.com`) and secret are `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`:
-   - on AWS, as the optional parameters `/inbox-core/demo/google-oauth-client-id` and `/inbox-core/demo/google-oauth-client-secret` (the `optional_parameters` output), created with `put_secret` ([aws.md, step 6](aws.md#6-the-models-key-in-parameter-store)), then `sudo inbox-core-deploy redeploy` on the instance;
+   - on AWS, as the optional parameters `/inbox-core/demo/google-oauth-client-id` and `/inbox-core/demo/google-oauth-client-secret` (the `optional_parameters` output), created with `put_secret` ([aws.md, step 6](aws.md#6-the-model-keys-in-parameter-store)), then `sudo inbox-core-deploy redeploy` on the instance;
    - with the demo bundle elsewhere, in `deploy/demo/.env`, then `demo.sh up`;
    - locally, in the environment of `stack.sh up`.
 

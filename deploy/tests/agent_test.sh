@@ -1215,4 +1215,54 @@ printf '{"Parameters": [], "InvalidParameters": ["/inbox-core/demo/cloudflare-tu
 if PATH="$work/bin:$PATH" "$fetch" >/dev/null 2>&1; then fail "a missing required parameter passed beside an optional one"; fi
 ok "an optional parameter is used when it is there and skipped when not; a required one still fails"
 
+# More than 10 names: GetParameters takes at most 10 a call, as this stand-in
+# enforces, so the fetch asks in batches and merges the answers.
+cat > "$work/bin/aws" <<'AWS'
+#!/usr/bin/env bash
+# Stand-in for the AWS CLI that answers from $TEST_SSM_STORE (name=value lines)
+# like Parameter Store: unknown names are InvalidParameters, more than 10 fail.
+echo x >> "$TEST_AWS_CALLS"
+[ "$(wc -l < "$TEST_AWS_CALLS")" != "${TEST_AWS_FAIL_CALL:-0}" ] || { echo "throttled" >&2; exit 254; }
+exec python3 -I -c '
+import json, os, sys
+args = sys.argv[1:]
+start = args.index("--names") + 1
+end = next((i for i in range(start, len(args)) if args[i].startswith("--")), len(args))
+names = args[start:end]
+if len(names) > 10:
+    sys.exit("ValidationException: at most 10 names")
+with open(os.environ["TEST_SSM_STORE"]) as f:
+    store = dict(line.split("=", 1) for line in f.read().splitlines())
+print(json.dumps({"Parameters": [{"Name": n, "Value": store[n]} for n in names if n in store],
+                  "InvalidParameters": [n for n in names if n not in store]}))
+' "$@"
+AWS
+export TEST_SSM_STORE=$work/ssm.store TEST_AWS_CALLS=$work/aws-calls
+required="" optional="" store="" want=""
+for i in $(seq 1 11); do
+  required+=" KEY_$i=/p/$i"; store+="/p/$i=v$i"$'\n'; want+="KEY_$i=v$i"$'\n'
+done
+for i in 12 13; do optional+=" OPT_$i=/p/$i"; done
+store+="/p/12=v12"$'\n'; want+="OPT_12=v12"
+printf 'AWS_REGION=eu-west-1\nSECRET_PARAMETERS="%s"\nOPTIONAL_PARAMETERS="%s"\n' "$required" "$optional" > "$work/ssm.conf"
+printf '%s' "$store" > "$TEST_SSM_STORE"
+: > "$TEST_AWS_CALLS"
+got=$(PATH="$work/bin:$PATH" "$fetch" 2>/dev/null)
+expect_eq "$got" "$want" "secrets fetched across batches"
+expect_eq "$(wc -l < "$TEST_AWS_CALLS")" 2 "calls for 13 names"
+ok "more than 10 parameters are fetched in batches of 10"
+
+sed -i '/^\/p\/11=/d' "$TEST_SSM_STORE"
+: > "$TEST_AWS_CALLS"
+if out=$(PATH="$work/bin:$PATH" "$fetch" 2>&1); then fail "a missing required parameter in the second batch passed"; fi
+[[ "$out" == *"missing parameters: /p/11"* ]] || fail "missing parameter message: $out"
+[[ "$out" == *"KEY_1="* ]] && fail "printed a secret when failing"
+ok "a missing required parameter in a later batch still fails"
+
+printf '%s' "$store" > "$TEST_SSM_STORE"
+: > "$TEST_AWS_CALLS"
+if out=$(TEST_AWS_FAIL_CALL=2 PATH="$work/bin:$PATH" "$fetch" 2>/dev/null); then fail "a failed batch passed"; fi
+expect_eq "$out" "" "output when a batch fails"
+ok "a failed batch fails the fetch and prints nothing"
+
 echo "all ${passed} agent and secrets checks passed"

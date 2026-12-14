@@ -18,6 +18,7 @@ website chat, and these tests cover each:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -191,22 +192,56 @@ class TestReadEmail:
         assert "Secret" not in repr(found)
 
 
+# What Chatwoot's Liquid rendering does to a message, for the only output tags
+# a safe message may hold: ones that print a quoted string. Liquidable first
+# wraps each `code` span in {% raw %}, so the span is left as it is; Liquid's
+# tokenizer (Liquid::Tokenizer, `{%.*?%}|{{.*?}}?` or a bare `{{` / `{%`)
+# then splits the rest into text and tags. Any other tag would make Chatwoot
+# substitute or run something, so it fails the test.
+_CODE_SPAN = re.compile(r"`.*?`", re.DOTALL)
+_LIQUID_TAG = re.compile(r"\{%.*?%\}|\{\{.*?\}\}?|\{\{|\{%", re.DOTALL)
+_PRINTS_A_STRING = re.compile(r"""\{\{\s*(?:"([^"]*)"|'([^']*)')\s*\}\}""")
+
+
+def _render_text(text: str) -> str:
+    def literal(tag: re.Match[str]) -> str:
+        printed = _PRINTS_A_STRING.fullmatch(tag.group(0))
+        assert printed, f"Liquid would interpret {tag.group(0)!r}"
+        return printed.group(1) if printed.group(1) is not None else printed.group(2)
+
+    return _LIQUID_TAG.sub(literal, text)
+
+
+def chatwoot_renders(text: str) -> str:
+    parts: list[str] = []
+    start = 0
+    for span in _CODE_SPAN.finditer(text):
+        parts += [_render_text(text[start : span.start()]), span.group(0)]
+        start = span.end()
+    parts.append(_render_text(text[start:]))
+    return "".join(parts)
+
+
 class TestLiquid:
     @pytest.mark.parametrize(
-        ("text", "escaped"),
+        "text",
         [
-            ("No braces here.", "No braces here."),
-            ("Hi {{ contact.name }}", 'Hi {{ "{" }}{ contact.name }}'),
-            ("{% if x %}y{% endif %}", '{{ "{" }}% if x %}y{{ "{" }}% endif %}'),
-            ("{{{", '{{ "{" }}{{ "{" }}{'),
-            ("a { b } c", "a { b } c"),
-            # Chatwoot never renders inside `code`: it wraps each span in
-            # {% raw %} first (Liquidable#modified_liquid_content).
-            ("Type `{{ name }}` then {{ x }}", 'Type `{{ name }}` then {{ "{" }}{ x }}'),
+            "No braces here.",
+            "Hi {{ contact.name }}",
+            "{% if x %}y{% endif %}",
+            "{{{",
+            "{%%}}",
+            "a { b } c",
+            "Type `{{ name }}` then {{ x }}",
+            "`{% raw %}` and {{ '}' }}",
         ],
     )
-    def test_escapes_every_tag_outside_code(self, text: str, escaped: str) -> None:
-        assert escape_liquid(text) == escaped
+    def test_chatwoot_renders_the_escaped_text_back_to_itself(self, text: str) -> None:
+        assert chatwoot_renders(escape_liquid(text)) == text
+
+    @pytest.mark.parametrize("text", ["No braces here.", "a { b } c", "Type `{{ name }}`."])
+    def test_text_liquid_leaves_alone_is_unchanged(self, text: str) -> None:
+        assert escape_liquid(text) == text
 
     def test_a_reply_reaches_chatwoot_escaped(self, stack: Stack) -> None:
         stack.chatwoot.conversation(46, channel=EMAIL)
@@ -214,10 +249,10 @@ class TestLiquid:
         (sent,) = [
             body["content"] for kind, cid, body in stack.chatwoot.writes if kind == "message"
         ]
-        assert sent == 'Write {{ "{" }}{ your name }} on the form.'
+        assert chatwoot_renders(sent) == "Write {{ your name }} on the form."
 
     def test_a_note_reaches_chatwoot_escaped(self, stack: Stack) -> None:
         stack.chatwoot.conversation(46, channel=EMAIL)
         stack.parts.api.add_private_note(46, "{% comment %}")
         (sent,) = stack.chatwoot.notes(46)
-        assert sent == '{{ "{" }}% comment %}'
+        assert chatwoot_renders(sent) == "{% comment %}"
