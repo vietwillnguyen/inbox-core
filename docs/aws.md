@@ -876,7 +876,7 @@ The service's alerts carry fixed phrases, category and tier names and the link; 
 The agent's carry the outcome, the tag, the client's commit and the mode.
 An alert that cannot be sent is logged and changes nothing else; the webhook URL is never logged.
 A URL that cannot be used at all turns alerts off with a warning, never the service or a deploy ([step 8](#8-alerts-to-discord-optional-any-time)).
-Chatwoot's own notifications (the bell, browser push) still work beside them, and Chatwoot itself sends no email: the bundle sets up no mail server.
+Chatwoot's own notifications (the bell, browser push) still work beside them, and Chatwoot itself sends no notification email: the bundle sets up no mail server.
 
 The uptime check (`.github/workflows/uptime.yml`, `deploy/uptime/check.sh`) asks the three addresses in `UPTIME_URLS` every ten minutes from GitHub's runners, so it sees what a visitor sees, Cloudflare and the tunnel included; an address is up when it answers 2xx or 3xx within 20 seconds, after two retries.
 A run fails while anything is down, so the Actions page shows it too.

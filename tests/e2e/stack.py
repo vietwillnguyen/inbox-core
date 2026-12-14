@@ -198,7 +198,11 @@ def audit_records() -> list[dict[str, Any]]:
     # A freshly started service writes the file with its first record; until
     # then there are no records, rather than an error that ends a test's wait.
     raw = compose(
-        "exec", "-T", "inbox-core", "sh", "-c",
+        "exec",
+        "-T",
+        "inbox-core",
+        "sh",
+        "-c",
         "[ ! -f /data/audit.jsonl ] || cat /data/audit.jsonl",
     )
     return [json.loads(line) for line in raw.splitlines() if line.strip()]
