@@ -173,8 +173,8 @@ def _logo(path: Path, logo: str, where: str) -> Path | None:
     """The logo page.toml names, beside page.toml; None without one.
 
     It need not be there: the deploy agent keeps the logo it fetched elsewhere
-    and names that file to the changelog, which shows the page without a logo
-    when it cannot read one.
+    and names that file to the changelog and to demo.sh (DEMO_LOGO), which
+    leave the logo out when they cannot read one.
     """
     if not logo:
         return None
