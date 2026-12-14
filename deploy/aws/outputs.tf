@@ -19,8 +19,13 @@ output "hostnames" {
 }
 
 output "secret_parameters" {
-  description = "The SecureString parameters the instance reads."
+  description = "The SecureString parameters the instance needs at every deploy."
   value       = { for key, name in var.secret_parameters : key => "${var.parameter_prefix}/${name}" }
+}
+
+output "models_parameter" {
+  description = "The parameter that holds the model routes in order (DEMO_MODELS), such as gemini,openrouter. Change it in Parameter Store, then run sudo inbox-core-deploy reload-models on the instance (docs/aws.md)."
+  value       = aws_ssm_parameter.models.name
 }
 
 output "parameters_to_create" {
@@ -30,8 +35,8 @@ output "parameters_to_create" {
 }
 
 output "optional_parameters" {
-  description = "The SecureString parameters the instance reads when they exist (DEMO_ALERT_URL: the Discord webhook for alerts). Create them by hand whenever you like; no apply is needed."
-  value       = { for key, name in var.optional_secret_parameters : key => "${var.parameter_prefix}/${name}" }
+  description = "The SecureString parameters the instance reads when they exist: the model keys (GEMINI_API_KEY, OPENROUTER_API_KEY; create the key of every route in the models parameter) and DEMO_ALERT_URL, the Discord webhook for alerts. Create them by hand whenever you like; no apply is needed."
+  value       = { for key, name in local.optional_by_name : key => "${var.parameter_prefix}/${name}" }
 }
 
 output "backup_bucket" {

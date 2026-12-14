@@ -2,9 +2,10 @@
 #
 # The stand-in is not a model and is not accurate. It lets the whole demo
 # bundle run, and its end-to-end suite pass, with no model key and no network:
-# the LiteLLM gateway serves it as the "stand-in" model group, and switching
-# DEMO_MODEL to "gemini" in the environment is the only change needed to use
-# the real model instead (docs/demo.md).
+# the LiteLLM gateway serves it as the "stand-in" route of the "assistant"
+# model, and naming the real routes in DEMO_MODELS (for example
+# gemini,openrouter) with their keys is the only change needed to use the real
+# model instead (docs/demo.md).
 #
 # Rules are tried in order, most serious first, and the first category with a
 # matching pattern wins. A message no rule matches is reported as

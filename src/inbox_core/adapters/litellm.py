@@ -24,7 +24,9 @@ from inbox_core.prompts import REFUSAL_SENTINEL, classifier_input, render_triage
 from inbox_core.triage import TriageSignals, TriageUnavailable, signals_from_payload
 
 __all__ = [
+    "CLASSIFIER_TIMEOUT",
     "DEFAULT_MODEL",
+    "GENERATOR_TIMEOUT",
     "LiteLLMClassifier",
     "LiteLLMGenerator",
     "describe_provider_error",
@@ -36,6 +38,12 @@ __all__ = [
 
 DEFAULT_MODEL = "gemini/gemini-3.5-flash-lite"
 """Gemini Flash-Lite, the default classifier model. Override with ``model``."""
+
+CLASSIFIER_TIMEOUT = 10.0
+"""Seconds the triage call may take by default."""
+
+GENERATOR_TIMEOUT = 15.0
+"""Seconds the answer call may take by default; an answer is longer than a triage."""
 
 Completion = Callable[..., Any]
 
@@ -200,7 +208,7 @@ class LiteLLMClassifier:
         completion: Completion | None = None,
         api_key: str | None = None,
         api_base: str | None = None,
-        timeout: float = 10.0,
+        timeout: float = CLASSIFIER_TIMEOUT,
         supports_temperature: Callable[[str], bool] = model_supports_temperature,
     ) -> None:
         self._policy = config.triage
@@ -312,7 +320,7 @@ class LiteLLMGenerator:
         completion: Completion | None = None,
         api_key: str | None = None,
         api_base: str | None = None,
-        timeout: float = 15.0,
+        timeout: float = GENERATOR_TIMEOUT,
         supports_temperature: Callable[[str], bool] = model_supports_temperature,
     ) -> None:
         self._model = model

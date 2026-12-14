@@ -14,8 +14,10 @@ With it set:
   ``[notifications]`` gets ``hand_off`` and ``draft_held``).
 - The pipeline calls :meth:`OperatorAlerts.model_unavailable` when the
   classifier cannot be reached. The model gateway's refusal once the daily
-  budget is spent (LiteLLM's "No deployments available - crossed budget") is
-  ``model_budget``; any other failure is ``model_unavailable``. Either way
+  budget is spent (any error that names the budget, such as the demo's "the
+  daily model budget is spent", or LiteLLM's own "crossed budget") is
+  ``model_budget``; any other failure is ``model_unavailable``, which behind a
+  gateway with fallback means every route failed. Either way
   every message then goes to a person with the holding message, which is what
   the alert says.
 

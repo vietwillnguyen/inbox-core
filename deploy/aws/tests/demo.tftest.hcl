@@ -95,10 +95,12 @@ run "defaults" {
       Resource = [
         "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/alert-url",
         "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/cloudflare-tunnel-token",
+        "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/gemini-api-key",
+        "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/models",
         "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/openrouter-api-key",
       ]
     }
-    error_message = "the role may read exactly the two named parameters and the optional alert URL"
+    error_message = "the role may read exactly the tunnel token, the models parameter, both model keys and the optional alert URL"
   }
   assert {
     condition = (
@@ -125,7 +127,7 @@ run "defaults" {
   assert {
     condition = alltrue([for needle in [
       "DEMO_DOMAIN=inbox-core.vnlabs.dev", "DEMO_CHAT_HOST=inbox-core-chat.vnlabs.dev", "DEMO_TUNNEL=on", "refs/tags/demo-v0.1.0",
-      "DEMO_MODEL=openrouter", "OPENROUTER_API_KEY=/inbox-core/demo/openrouter-api-key", "AWS_REGION=ap-southeast-2", "--secrets-command",
+      "DEMO_MODELS=/inbox-core/demo/models", "AWS_REGION=ap-southeast-2", "--secrets-command",
     ] : strcontains(aws_instance.demo.user_data, needle)])
     error_message = "the user data pins the initial tag, writes the settings and names the parameters"
   }
@@ -142,12 +144,30 @@ run "defaults" {
     error_message = "without demo_client the host runs the bundled shop"
   }
   assert {
-    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url\"")
-    error_message = "the alert webhook is read when its parameter exists, and skipped when not"
+    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url GEMINI_API_KEY=/inbox-core/demo/gemini-api-key OPENROUTER_API_KEY=/inbox-core/demo/openrouter-api-key\"")
+    error_message = "the alert webhook and both model keys are read when their parameters exist, and skipped when not"
   }
   assert {
-    condition     = output.optional_parameters == { DEMO_ALERT_URL = "/inbox-core/demo/alert-url" }
+    condition = output.optional_parameters == {
+      DEMO_ALERT_URL     = "/inbox-core/demo/alert-url"
+      GEMINI_API_KEY     = "/inbox-core/demo/gemini-api-key"
+      OPENROUTER_API_KEY = "/inbox-core/demo/openrouter-api-key"
+    }
     error_message = "the optional parameters are an output, apart from the ones to create"
+  }
+
+  # --- the model routes: a parameter, never the user data ----------------------
+  assert {
+    condition     = !can(regex("(?m)^\\s*DEMO_MODELS?=[a-z]", aws_instance.demo.user_data)) && !strcontains(aws_instance.demo.user_data, "gemini,openrouter")
+    error_message = "the model routes are not in the user data, so changing them never replaces the instance"
+  }
+  assert {
+    condition     = aws_ssm_parameter.models.name == "/inbox-core/demo/models" && aws_ssm_parameter.models.type == "String" && nonsensitive(aws_ssm_parameter.models.value) == "gemini,openrouter"
+    error_message = "Terraform writes the first value of the models parameter: Gemini direct first, OpenRouter after it"
+  }
+  assert {
+    condition     = output.models_parameter == "/inbox-core/demo/models"
+    error_message = "the models parameter is an output"
   }
 
   # --- the cost guard ------------------------------------------------------------
@@ -185,11 +205,8 @@ run "defaults" {
     error_message = "nothing is created in Cloudflare, and no parameter value is written, by default"
   }
   assert {
-    condition = output.parameters_to_create == {
-      DEMO_TUNNEL_TOKEN  = "/inbox-core/demo/cloudflare-tunnel-token"
-      OPENROUTER_API_KEY = "/inbox-core/demo/openrouter-api-key"
-    }
-    error_message = "without manage_cloudflare, both secrets are created by hand"
+    condition     = output.parameters_to_create == { DEMO_TUNNEL_TOKEN = "/inbox-core/demo/cloudflare-tunnel-token" }
+    error_message = "without manage_cloudflare, the tunnel token is the one required secret created by hand"
   }
 }
 
@@ -263,8 +280,8 @@ run "cloudflare_managed" {
     error_message = "the instance fetches the token from the parameter Terraform writes"
   }
   assert {
-    condition     = output.parameters_to_create == { OPENROUTER_API_KEY = "/inbox-core/demo/openrouter-api-key" }
-    error_message = "with manage_cloudflare, the OpenRouter key is the only secret created by hand"
+    condition     = output.parameters_to_create == {}
+    error_message = "with manage_cloudflare, no required secret is left to create by hand (the model keys are optional)"
   }
   assert {
     condition     = output.tunnel_id == "00000000-0000-4000-8000-000000000000"
@@ -280,7 +297,6 @@ run "cloudflare_managed_follows_the_parameter_names" {
     cloudflare_account_id = "0123456789abcdef0123456789abcdef"
     cloudflare_zone_id    = "fedcba9876543210fedcba9876543210"
     parameter_prefix      = "/demo/sydney"
-    demo_model            = "gemini"
     secret_parameters = {
       GEMINI_API_KEY    = "gemini"
       DEMO_TUNNEL_TOKEN = "tunnel"
@@ -295,6 +311,7 @@ run "cloudflare_managed_follows_the_parameter_names" {
   assert {
     condition = jsondecode(aws_iam_role_policy.read_secrets.policy).Statement[0].Resource == [
       "arn:aws:ssm:ap-southeast-2:123456789012:parameter/demo/sydney/gemini",
+      "arn:aws:ssm:ap-southeast-2:123456789012:parameter/demo/sydney/models",
       "arn:aws:ssm:ap-southeast-2:123456789012:parameter/demo/sydney/tunnel",
     ]
     error_message = "the role reads exactly the renamed parameters, and no optional one when there is none"
@@ -399,58 +416,85 @@ run "the_tunnel_token_is_required" {
   expect_failures = [var.secret_parameters]
 }
 
-run "gemini_direct_fetches_the_gemini_key" {
+run "the_model_routes_are_only_the_parameters_first_value" {
+  command = plan
+
+  # After the defaults run's apply wrote gemini,openrouter.
+  variables {
+    demo_models = "openrouter,gemini"
+  }
+
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.models.value) == "gemini,openrouter"
+    error_message = "a later demo_models never overwrites the parameter: its value is changed in Parameter Store"
+  }
+  assert {
+    condition     = !strcontains(aws_instance.demo.user_data, "openrouter,gemini")
+    error_message = "demo_models never reaches the user data"
+  }
+}
+
+run "an_unknown_route_is_refused" {
   command = plan
 
   variables {
-    demo_model = "gemini"
+    demo_models = "gemini,gpt"
+  }
+
+  expect_failures = [var.demo_models]
+}
+
+run "a_route_named_twice_is_refused" {
+  command = plan
+
+  variables {
+    demo_models = "gemini,gemini"
+  }
+
+  expect_failures = [var.demo_models]
+}
+
+run "the_model_routes_are_not_a_first_boot_setting" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { DEMO_MODEL = "gemini" }
+  }
+
+  expect_failures = [var.demo_extra_settings]
+}
+
+run "a_model_key_named_in_both_maps_is_required" {
+  command = plan
+
+  variables {
     secret_parameters = {
-      GEMINI_API_KEY    = "gemini-api-key"
-      DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token"
+      OPENROUTER_API_KEY = "openrouter-api-key"
+      DEMO_TUNNEL_TOKEN  = "cloudflare-tunnel-token"
     }
   }
 
   assert {
-    condition     = strcontains(aws_instance.demo.user_data, "DEMO_MODEL=gemini") && strcontains(aws_instance.demo.user_data, "GEMINI_API_KEY=/inbox-core/demo/gemini-api-key") && !strcontains(aws_instance.demo.user_data, "OPENROUTER_API_KEY")
-    error_message = "with demo_model gemini the instance fetches the Gemini key, and no OpenRouter key"
+    condition     = strcontains(aws_instance.demo.user_data, "SECRET_PARAMETERS=\"DEMO_MODELS=/inbox-core/demo/models DEMO_TUNNEL_TOKEN=/inbox-core/demo/cloudflare-tunnel-token OPENROUTER_API_KEY=/inbox-core/demo/openrouter-api-key\"")
+    error_message = "a key in secret_parameters is required, as an instance made before the keys were optional had it"
+  }
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url GEMINI_API_KEY=/inbox-core/demo/gemini-api-key\"")
+    error_message = "and it is not read a second time as an optional one"
   }
 }
 
-run "the_model_key_is_required" {
-  command = plan
-
-  variables {
-    demo_model = "gemini"
-  }
-
-  expect_failures = [var.demo_model]
-}
-
-run "the_openrouter_key_is_required" {
+run "the_models_parameter_is_not_a_secret_name" {
   command = plan
 
   variables {
     secret_parameters = {
-      GEMINI_API_KEY    = "gemini-api-key"
+      DEMO_MODELS       = "models"
       DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token"
     }
   }
 
-  expect_failures = [var.demo_model]
-}
-
-run "the_stand_in_needs_no_model_key" {
-  command = plan
-
-  variables {
-    demo_model        = "stand-in"
-    secret_parameters = { DEMO_TUNNEL_TOKEN = "cloudflare-tunnel-token" }
-  }
-
-  assert {
-    condition     = strcontains(aws_instance.demo.user_data, "DEMO_MODEL=stand-in")
-    error_message = "the stand-in runs with the tunnel token alone"
-  }
+  expect_failures = [var.secret_parameters]
 }
 
 run "a_client_pinned_to_a_commit" {
@@ -655,14 +699,17 @@ run "a_delivery_mode_is_a_first_boot_setting" {
   }
 }
 
-run "an_optional_parameter_may_not_also_be_required" {
+run "a_parameter_both_required_and_optional_is_required" {
   command = plan
 
   variables {
     optional_secret_parameters = { DEMO_TUNNEL_TOKEN = "another-tunnel-token" }
   }
 
-  expect_failures = [var.optional_secret_parameters]
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"\"") && strcontains(aws_instance.demo.user_data, "DEMO_TUNNEL_TOKEN=/inbox-core/demo/cloudflare-tunnel-token")
+    error_message = "a variable secret_parameters requires is read as required, once"
+  }
 }
 
 # --- backups (docs/aws.md#backups) ---------------------------------------------

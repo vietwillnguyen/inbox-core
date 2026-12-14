@@ -870,7 +870,7 @@ The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this 
 ### Models
 
 - The demo uses Gemini Flash-Lite through the LiteLLM gateway, with a daily spend cap that fails closed.
-- The public demo reaches Gemini through OpenRouter, paid from the account's credit (`DEMO_MODEL=openrouter`); calling Google directly with a paid-tier AI Studio key (`DEMO_MODEL=gemini`) works the same way.
+- The public demo asks its gateway for one model name, `assistant`, which the gateway maps to Gemini straight from Google with a paid-tier AI Studio key first and Gemini through OpenRouter, paid from the account's credit, when that fails (`DEMO_MODELS=gemini,openrouter`); the order is a setting, changed with a restart of the gateway alone ([demo.md](demo.md#switching-the-model)).
   Google's free tier is not used: its limits (15 requests a minute for Flash-Lite, 20 a day for Flash) are too low for visitors and the evaluation judge, and on it prompts may be used to improve Google's products.
   Any deployment handling real messages uses a billed account: Google's paid terms exclude that.
   On OpenRouter, credit alone does not decide it: the account's privacy settings (prompt logging and training turned off) and the provider preferences the gateway sends on every call do: `data_collection: deny` skips providers that store user data non-transiently and may train on it, and `zdr: true` keeps to endpoints with a zero data retention policy.

@@ -49,6 +49,10 @@ if [ "$1" = up ]; then
   ) > "$TEST_CLIENT_SEEN"
   ( set -a; . "$DEMO_ENV_FILE"; echo "${DEMO_MODE:-client}" ) > "$TEST_MODE_SEEN"
 fi
+# The model routes the gateway was restarted with.
+if [ "$1" = reload-models ]; then
+  ( set -a; . "$DEMO_ENV_FILE"; echo "${DEMO_MODELS:-}" ) > "$TEST_MODELS_SEEN"
+fi
 # An inbox to reconnect, as smoke.py reports it: a warning that passes, or a
 # failure with --strict.
 if [ "$1" = smoke ] && [ -f "$TEST_SMOKE_WARNS" ]; then
@@ -59,7 +63,8 @@ case "$1" in
   up) [ ! -f "$here/UP_FAILS" ] ;;
   # A client whose files say BREAKS_SMOKE fails it too.
   smoke) [ ! -f "$here/SMOKE_FAILS" ] && [ ! -f "$TEST_BREAK_ALL" ] && ! grep -qx "$(cat "$TEST_MODE_SEEN")" "$TEST_BAD_MODES" \
-    && ! grep -q BREAKS_SMOKE "$TEST_CLIENT_SEEN" ;;
+    && ! grep -q BREAKS_SMOKE "$TEST_CLIENT_SEEN" \
+    && ! { [ -s "$TEST_MODELS_SEEN" ] && grep -qxF "$(cat "$TEST_MODELS_SEEN")" "$TEST_BAD_MODELS"; } ;;
 esac
 STUB
 chmod +x "$work/dev/deploy/demo/demo.sh"
@@ -95,6 +100,8 @@ cat > "$work/secrets.sh" <<'SECRETS'
 echo "GEMINI_API_KEY='test-key'"
 echo "DEMO_TUNNEL_TOKEN='test-token'"
 [ ! -s "$TEST_ALERT_URL" ] || echo "DEMO_ALERT_URL='$(cat "$TEST_ALERT_URL")'"
+# The models parameter, when the test sets one.
+[ ! -s "$TEST_MODELS" ] || echo "DEMO_MODELS='$(cat "$TEST_MODELS")'"
 SECRETS
 chmod +x "$work/secrets.sh"
 
@@ -103,6 +110,12 @@ export TEST_SMOKE_WARNS=$work/smoke-warns
 export TEST_CLIENT_SEEN=$work/client-seen TEST_MODE_SEEN=$work/mode-seen
 # Modes whose smoke test fails, one a line; the alert URL the secrets carry.
 export TEST_BAD_MODES=$work/bad-modes TEST_ALERT_URL=$work/alert-url
+# The model routes the secrets carry, those reload-models applied, and those
+# whose smoke test fails.
+export TEST_MODELS=$work/models TEST_MODELS_SEEN=$work/models-seen TEST_BAD_MODELS=$work/bad-models
+: > "$TEST_MODELS"
+: > "$TEST_MODELS_SEEN"
+: > "$TEST_BAD_MODELS"
 : > "$TEST_BAD_MODES"
 : > "$TEST_MODE_SEEN"
 : > "$TEST_ALERT_URL"
@@ -527,6 +540,50 @@ expect_eq "$status" 2 "set-client with a knowledge file"
 run_agent set-mode
 expect_eq "$status" 2 "set-mode without a mode"
 ok "set-mode and set-client refuse what they cannot use, before changing anything"
+
+# reload-models: the model routes read again and applied with the gateway alone.
+tag=$(cat "$STATE/current")
+echo gemini,openrouter > "$TEST_MODELS"
+run_agent reload-models
+expect_eq "$status" 0 "reload-models exit status"
+expect_eq "$calls" "${tag} reload-models,${tag} smoke" "reload-models restarts the gateway alone, gated on the smoke test"
+expect_eq "$(cat "$TEST_MODELS_SEEN")" gemini,openrouter "the routes the gateway was given"
+expect_eq "$(field outcome)" reconfigured "status after reload-models"
+expect_eq "$(cat "$STATE/current")" "$tag" "current after reload-models"
+run_agent status
+[[ "$out" == *"models=gemini,openrouter"* ]] || fail "status does not show the models: $out"
+run_agent models
+expect_eq "$status" 0 "models exit status"
+expect_eq "$calls" "${tag} models" "models asks the bundle"
+ok "reload-models applies new model routes with the gateway alone, no redeploy, and status shows them"
+
+echo openrouter,gemini > "$TEST_MODELS"
+echo openrouter,gemini > "$TEST_BAD_MODELS"
+run_agent reload-models
+expect_eq "$status" 1 "reload-models whose smoke test fails"
+expect_eq "$calls" "${tag} reload-models,${tag} smoke,${tag} smoke,${tag} reload-models,${tag} smoke" "a failed reload is reverted"
+expect_eq "$(field outcome)" reverted "status after a reverted reload"
+expect_eq "$(cat "$TEST_MODELS_SEEN")" gemini,openrouter "the routes brought back"
+grep -qx "DEMO_MODELS='gemini,openrouter'" "$work/etc/demo.env" || fail "demo.env after a reverted reload"
+grep -qx "$tag" "$STATE/failed" && fail "a reverted reload marked the tag failed"
+: > "$TEST_BAD_MODELS"
+cp "$work/etc/demo.env" "$work/demo.env.before"
+touch "$TEST_SECRETS_FAIL"
+run_agent reload-models
+rm -f "$TEST_SECRETS_FAIL"
+expect_eq "$status" 1 "reload-models without its secrets"
+expect_eq "$calls" "" "reload-models without its secrets restarts nothing"
+cmp -s "$work/etc/demo.env" "$work/demo.env.before" || fail "reload-models without its secrets changed demo.env"
+(
+  exec 9>"$STATE/lock"
+  flock -n 9
+  run_agent reload-models
+  expect_eq "$status" 1 "reload-models while a deploy runs"
+  [[ "$out" == *"try again"* ]] || fail "reload-models while locked: $out"
+  true
+)
+: > "$TEST_MODELS"
+ok "a reload whose smoke test fails is reverted, one without its secrets or beside a deploy changes nothing"
 
 echo auto > "$STATE/mode"
 cat > "$STATE/client-commit" <<<"not-a-commit"
