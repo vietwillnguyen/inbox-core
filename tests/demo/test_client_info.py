@@ -69,6 +69,8 @@ def test_the_seed_takes_the_clients_names_categories_holding_message_and_timezon
         "FALLBACK_TEXT": "Thanks, a person from the club will reply.",
         "BUSINESS_TIMEZONE": "Asia/Ho_Chi_Minh",
         "WIDGET_COLOR": "#1f93ff",
+        "LOGO_FILE": "",
+        "BRAND_URL": "",
     }
 
 
@@ -349,6 +351,102 @@ def test_a_look_names_a_logo_and_a_word_mark_font_for_the_changelog(client: Path
     page = _render(client)
     assert "club-logo" not in page
     assert "Fraunces" not in page
+
+
+def test_the_seed_brands_the_dashboard_with_the_looks_logo_and_website(client: Path) -> None:
+    text = LOOK.replace("[page]\n", '[page]\nlogo = "../static/club-logo.png"\n', 1)
+    (client / "page.toml").write_text(text, encoding="utf-8")
+    config = client / "client.toml"
+    values = client_info.seed_values(
+        client_info.load(config), ONE_DAY, client_info.load_look(config)
+    )
+    assert values["LOGO_FILE"] == str(client / ".." / "static" / "club-logo.png")
+    assert values["BRAND_URL"] == "https://www.example.org/about"
+
+
+def test_a_look_without_a_logo_leaves_chatwoots_branding(themed: Path) -> None:
+    config = themed / "client.toml"
+    values = client_info.seed_values(
+        client_info.load(config), ONE_DAY, client_info.load_look(config)
+    )
+    assert values["LOGO_FILE"] == ""
+    assert values["BRAND_URL"] == "https://www.example.org/about"
+
+
+# The first bytes of each kind of logo, and the name it is served by.
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"\x00" * 8
+
+
+@pytest.mark.parametrize(
+    ("content", "name"), [(PNG, "logo.png"), (JPEG, "logo.jpg"), (WEBP, "logo.webp")]
+)
+def test_the_logo_is_served_beside_the_page_named_by_its_content(
+    tmp_path: Path, content: bytes, name: str
+) -> None:
+    source = tmp_path / "mark.png"
+    source.write_bytes(content)
+    page = tmp_path / "page"
+    page.mkdir()
+    (page / "logo.gif").write_bytes(b"from an earlier logo")
+    assert client_info.write_logo(source, page) == (name, "")
+    assert (page / name).read_bytes() == content
+    # The page server runs as another user.
+    assert (page / name).stat().st_mode & 0o777 == 0o644
+    assert sorted(p.name for p in page.iterdir()) == [name]
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (b"<svg onload=alert(1)>", "is not a PNG, JPEG or WebP image"),
+        (b"GIF89a" + b"\x00" * 8, "is not a PNG, JPEG or WebP image"),
+        (b"", "is not a PNG, JPEG or WebP image"),
+        (PNG + b"\x00" * client_info.MAX_LOGO_BYTES, "is over 1048576 bytes"),
+        (None, "no logo at"),
+    ],
+)
+def test_a_logo_that_cannot_be_used_is_left_out_with_the_reason(
+    tmp_path: Path, content: bytes | None, reason: str
+) -> None:
+    source = tmp_path / "mark.png"
+    if content is not None:
+        source.write_bytes(content)
+    page = tmp_path / "page"
+    page.mkdir()
+    (page / "logo.png").write_bytes(PNG)
+    name, why = client_info.write_logo(source, page)
+    assert name == ""
+    assert reason in why
+    # A logo served before is not left behind.
+    assert not list(page.glob("logo.*"))
+
+
+def test_without_a_logo_none_is_served(tmp_path: Path) -> None:
+    (tmp_path / "logo.png").write_bytes(PNG)
+    (tmp_path / "index.html").write_text("page", encoding="utf-8")
+    assert client_info.write_logo(None, tmp_path) == ("", "")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["index.html"]
+
+
+def test_the_logo_command_prints_the_name_demo_sh_serves_it_by(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "mark"
+    source.write_bytes(PNG)
+    page = tmp_path / "page"
+    page.mkdir()
+    assert client_info.main(["logo", str(page), str(source)]) == 0
+    assert capsys.readouterr().out == "logo.png\n"
+    # An empty name, as demo.sh passes without a logo, and a missing file.
+    assert client_info.main(["logo", str(page), ""]) == 0
+    assert capsys.readouterr().out == "\n"
+    assert client_info.main(["logo", str(page), str(tmp_path / "gone.png")]) == 0
+    printed = capsys.readouterr()
+    assert printed.out == "\n"
+    assert "no logo at" in printed.err
+    assert client_info.main(["logo", str(page), "a", "b"]) == 2
 
 
 def test_without_a_logo_or_word_mark_font_the_word_mark_takes_the_heading_font(

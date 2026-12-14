@@ -11,6 +11,15 @@
 # for the draft tab's access checks) and widget attachments, and limits the
 # pages that may embed the widget.
 #
+# The client's logo (docs/demo.md, "The dashboard's logo"); left as it is unless
+# BRAND_LOGO_URL is set, as demo.sh always sets it:
+#   BRAND_LOGO_URL, BRAND_URL
+#                           the logo's address and the client's website. The
+#                           dashboard, its sign-in page and the widget then
+#                           show the logo and the organisation's name, and
+#                           Chatwoot's "Powered by" leads to BRAND_URL. An
+#                           empty BRAND_LOGO_URL puts Chatwoot's own back.
+#
 # Telling people, with Chatwoot's own features (docs/chatwoot.md, "Telling a
 # person"); each is off unless its variable is set:
 #   HANDOFF_ASSIGNEE_EMAIL  an automation rule assigns every hand-off and held
@@ -265,6 +274,46 @@ end
 # Instagram direct messages, through Chatwoot's Instagram inbox; checked at
 # the top.
 install_settings(instagram) if instagram
+
+# The client's name and logo on the dashboard, its sign-in page and the widget,
+# as Super Admin > Settings writes branding on editions that offer it. The
+# community edition has no page for it, and nothing in it puts Chatwoot's back
+# (the enterprise edition resets these for its free plan): the dashboard reads
+# them from the installation config like any other setting.
+if ENV.key?('BRAND_LOGO_URL')
+  brand_logo = ENV.fetch('BRAND_LOGO_URL')
+  branding = if brand_logo.empty?
+               # Chatwoot's own, as config/installation_config.yml ships them.
+               names = %w[INSTALLATION_NAME BRAND_NAME LOGO LOGO_DARK LOGO_THUMBNAIL BRAND_URL
+                          WIDGET_BRAND_URL DISPLAY_MANIFEST]
+               ConfigLoader.new.general_configs.select { |c| names.include?(c['name']) }
+                           .to_h { |c| [c['name'], c['value']] }
+             else
+               brand_url = ENV.fetch('BRAND_URL', '')
+               raise 'BRAND_LOGO_URL must be an http(s) address' unless brand_logo.match?(%r{\Ahttps?://\S+\z})
+               raise 'BRAND_URL must be an http(s) address' unless brand_url.match?(%r{\Ahttps?://\S+\z})
+
+               {
+                 # The tab's title, the sign-in page's heading and the widget's
+                 # "Powered by", which reads Chatwoot's name from it.
+                 'INSTALLATION_NAME' => org_name,
+                 # The name in Chatwoot's emails.
+                 'BRAND_NAME' => org_name,
+                 # The sign-in page, light and dark: one logo for both.
+                 'LOGO' => brand_logo,
+                 'LOGO_DARK' => brand_logo,
+                 # The sidebar, the tab's icon and the widget's "Powered by".
+                 'LOGO_THUMBNAIL' => brand_logo,
+                 # Where "Powered by" leads, in the widget and the emails.
+                 'BRAND_URL' => brand_url,
+                 'WIDGET_BRAND_URL' => brand_url,
+                 # Off: Chatwoot's own icons, which the tab would show instead
+                 # of the logo, and its upgrade notices.
+                 'DISPLAY_MANIFEST' => false
+               }
+             end
+  install_settings(branding)
+end
 
 # Every Messenger and Instagram inbox the owner has connected is answered by
 # the bot too. Chatwoot creates one through Facebook Login, or Unified Login or

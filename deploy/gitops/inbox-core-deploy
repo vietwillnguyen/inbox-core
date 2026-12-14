@@ -46,8 +46,9 @@
 # are left alone, and the tag is tried again on the next run. The client's
 # page.toml (its look, docs/demo.md), when the commit has one, comes with them,
 # and so does the logo it names (a PNG, JPEG or WebP image anywhere in the
-# client's repository, at most 1 MiB), kept as $STATE_DIR/client/logo; a logo
-# that cannot be had is left out and changes nothing else.
+# client's repository, at most 1 MiB), kept as $STATE_DIR/client/logo and
+# named to demo.sh as DEMO_LOGO, for the owner's dashboard and the widget; a
+# logo that cannot be had is left out and changes nothing else.
 #
 # After each deploy or change of client that passes the smoke test, the
 # changelog (deploy/demo/changelog.py, from the tag now checked out) records
@@ -441,6 +442,9 @@ settings_and_secrets() {
   if [ -n "$CLIENT_REPOSITORY" ]; then
     echo "DEMO_CLIENT_DIR=${CLIENT_OUT}"
     echo "DEMO_KNOWLEDGE=${CLIENT_OUT}/knowledge.md"
+    # Named even before the client is fetched, or when it has no logo: demo.sh
+    # leaves out a logo that is not there.
+    echo "DEMO_LOGO=${CLIENT_OUT}/logo"
   fi
   # After the host's settings, so set-mode wins over a DEMO_MODE in them.
   if [ -n "$MODE" ]; then echo "DEMO_MODE=${MODE}"; fi
