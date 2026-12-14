@@ -101,6 +101,45 @@ class TestTheService:
         stack.parts.store.close()
 
 
+class TestTheChannelChecks:
+    """The demo's smoke test names its contacts ``inbox-core-check-...`` (deploy/demo/smoke.py).
+
+    Their hand-offs and held drafts must alert nobody and be assigned to nobody,
+    while everything else about them is as for any visitor.
+    """
+
+    @pytest.mark.parametrize(
+        ("mode", "text", "decision", "event"),
+        [
+            ("auto", DAMAGE, "handed_off", "hand_off"),
+            ("draft", QUESTION, "answer_held", "draft_held"),
+        ],
+    )
+    @pytest.mark.parametrize("name", ["Visitor", "inbox-core-check-0123abcd"])
+    def test_a_checks_hand_off_or_held_draft_alerts_and_assigns_nobody(
+        self, tmp_path: Path, mode: str, text: str, decision: str, event: str, name: str
+    ) -> None:
+        stack = build_stack(
+            tmp_path,
+            mode=mode,
+            env={"INBOX_CORE_CONFIG": str(notifying(tmp_path)), "CW_NOTIFY": "staff"},
+        )
+        stack.chatwoot.conversation(12, contact_name=name)
+        stack.visitor_says(12, 202, text)
+        record = stack.audit.records[-1]
+        assigned = [w for w in stack.chatwoot.writes if w[0] == "assign"]
+        statuses = [w[2] for w in stack.chatwoot.writes if w[0] == "status"]
+        assert record.decision == decision
+        assert "open" in statuses
+        if name.startswith("inbox-core-check-"):
+            assert (record.notifications, RECEIVED, assigned) == ((), [], [])
+        else:
+            assert record.notifications == (f"{event}:sent",)
+            assert len(RECEIVED) == 1
+            assert assigned == [("assign", 12, 5)]
+        stack.parts.store.close()
+
+
 class TestTheOperatorsAlertUrl:
     """``INBOX_CORE_ALERT_URL``: the operator hears of hand-offs, held drafts, a failing model."""
 

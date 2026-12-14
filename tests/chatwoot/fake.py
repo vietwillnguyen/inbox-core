@@ -83,6 +83,7 @@ class FakeChatwoot:
         contact: int = 50,
         account: int = ACCOUNT,
         channel: str = "Channel::WebWidget",
+        contact_name: str = "Visitor",
     ) -> None:
         self.conversations[conversation_id] = {
             "id": conversation_id,
@@ -92,6 +93,7 @@ class FakeChatwoot:
             "status": "pending",
             "labels": [],
             "contact": contact,
+            "contact_name": contact_name,
             "last_activity_at": 1_700_000_000,
             "created_at": 1_700_000_000,
         }
@@ -257,7 +259,7 @@ class FakeChatwoot:
             "created_at": conversation["created_at"],
             "can_reply": self._can_reply(conversation, mine),
             "meta": {
-                "sender": {"id": conversation["contact"], "name": "Visitor"},
+                "sender": {"id": conversation["contact"], "name": conversation["contact_name"]},
                 "channel": conversation["channel"],
             },
         }

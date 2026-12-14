@@ -1,0 +1,17 @@
+[Unit]
+Description=inbox-core demo: ask the client's question on every channel of what is running
+Documentation=https://github.com/vietwillnguyen/inbox-core/blob/main/docs/aws.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Every line goes to the journal (journalctl -u inbox-core-check); the outcome
+# also goes to /var/lib/inbox-core-deploy/check-status and history.log. A
+# failure leaves the unit failed (systemctl --failed) and alerts Discord.
+ExecStart=/usr/local/sbin/inbox-core-deploy check
+# The wait for a deploy has its own limit in the agent (CHECK_LOCK_WAIT), and
+# the smoke test takes a few minutes at most over its three attempts.
+TimeoutStartSec=90min
+Nice=5

@@ -1,0 +1,11 @@
+[Unit]
+Description=inbox-core demo: check every channel once a day
+
+[Timer]
+OnCalendar=*-*-* 07:00:00 UTC
+RandomizedDelaySec=30min
+# A run missed while the host was off happens at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1146,7 +1146,7 @@ class Pipeline:
         draft: _Draft,
     ) -> None:
         """Announce a finished hand-off or held draft. Best effort, after everything else."""
-        if self._notifications is None:
+        if self._notifications is None or message.check:
             return
         try:
             outcome = self._notifications.notify(
@@ -1244,7 +1244,8 @@ class Pipeline:
 
         Note, labels, open, then assign: an assignment made before the
         conversation is open may not be announced (Chatwoot does not notify
-        one made while a conversation is pending), so it comes after.
+        one made while a conversation is pending), so it comes after. A
+        check's message (:attr:`IncomingMessage.check`) is assigned to nobody.
         """
         category = draft.category or self._config.triage.fallback_category
         request = HandOffRequest(
@@ -1281,7 +1282,8 @@ class Pipeline:
             raise _Incomplete(
                 f"could not open the conversation for a person ({type(exc).__name__})"
             ) from None
-        self._best_effort("assign", actions.assign, request, message, draft)
+        if not message.check:
+            self._best_effort("assign", actions.assign, request, message, draft)
 
     @staticmethod
     def _best_effort(

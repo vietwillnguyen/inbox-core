@@ -89,3 +89,9 @@ timezone = "Europe/London"
 
 [delivery.holding]
 en = "Thanks for your message. This one needs a person, so I have passed it to the Quillmoor Cycle Works team. (This is a demo of a made-up shop, so a person may not reply.)"
+
+[smoke]
+# The deploy's smoke test (demo.sh smoke) asks this on the website chat and on
+# every connected Messenger and Instagram inbox; each answer must name both days.
+question = "What are your opening hours?"
+answer_contains = ["Tuesday", "Saturday"]

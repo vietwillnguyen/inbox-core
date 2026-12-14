@@ -159,7 +159,13 @@ sign_off = "- The tool library volunteers"   # added in code to the end of every
 [voice.languages.es]               # a language's own settings win over the ones above
 formality = "formal"
 sign_off = "- Los voluntarios de la biblioteca"
+
+[smoke]                            # the demo bundle's smoke test asks this on every channel
+question = "When are you open?"
+answer_contains = ["Saturday"]     # each must be in the answer (case, accents and spacing ignored)
 ```
+
+The core never reads `[smoke]`: the demo bundle's smoke test, which gates every deploy of the AWS demo, asks its question on the website chat and every Messenger and Instagram inbox, and checks each answer against it ([`docs/demo.md`](docs/demo.md#5-smoke-test)).
 
 A voice shapes only how a grounded reply reads.
 Its style is written below every answer rule, as style those rules always win over, so it cannot add a fact, a promise, a price or a place on the team, or stop a refusal; the classifier never sees it, so no tier or hand-off changes; and every check in code runs on the reply, sign-off included, as it does without one.

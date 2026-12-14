@@ -120,6 +120,7 @@ class ConversationFacts:
     whether a reply may still be sent: false once a channel's reply window
     (24 hours after the visitor's last message, on Messenger) has closed
     (``app/services/conversations/message_window_service.rb``).
+    ``contact_name`` is the contact's name, hidden from ``repr``.
     """
 
     id: int
@@ -131,6 +132,7 @@ class ConversationFacts:
     latest: MessageFacts | None = None
     channel: str = ""
     can_reply: bool = True
+    contact_name: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -345,11 +347,13 @@ class ChatwootApi:
         if inbox is None or found is None:
             raise ChatwootError("get conversation", int(response.status_code))
         contact = None
+        contact_name = ""
         channel = ""
         meta = parsed.meta
         if not isinstance(meta, Unset):
             sender = getattr(meta, "sender", UNSET)
             contact = _int(getattr(sender, "id", None))
+            contact_name = _str(getattr(sender, "name", None))
             channel = _str(meta.channel)
         labels = () if isinstance(parsed.labels, Unset) else tuple(parsed.labels)
         latest = parsed.last_non_activity_message
@@ -362,6 +366,7 @@ class ChatwootApi:
             contact_id=contact,
             latest=_message_facts(latest) if isinstance(latest, Message) else None,
             channel=channel,
+            contact_name=contact_name,
             # Only an explicit false closes the window: an older Chatwoot that
             # does not report it keeps today's behaviour.
             can_reply=parsed.can_reply is not False,

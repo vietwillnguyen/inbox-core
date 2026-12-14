@@ -75,9 +75,9 @@ STACK_SETTINGS = (
 
 
 def run_demo(
-    *args: str, timeout: float = 300, check: bool = True
+    *args: str, timeout: float = 300, check: bool = True, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """``demo.sh`` for the project and ports the bundle was brought up with."""
+    """``demo.sh`` for the project and ports the bundle was brought up with, and ``env``."""
     settings = read_env("bundle.env")
     chosen = {name: settings[name] for name in STACK_SETTINGS}
     return subprocess.run(  # noqa: S603 - our own script
@@ -86,7 +86,7 @@ def run_demo(
         text=True,
         timeout=timeout,
         check=check,
-        env={**os.environ, **chosen},
+        env={**os.environ, **chosen, **(env or {})},
     )
 
 
@@ -136,13 +136,17 @@ def unique(phrase: str) -> str:
 
 @dataclass
 class Visitor:
-    """One visitor in the website widget, through the proxy and the widget's own API."""
+    """One visitor in the website widget, through the proxy and the widget's own API.
+
+    ``name`` names the visitor's contact with their first message; none by default.
+    """
 
     chat: str
     website_token: str
     token: str = ""
     conversation_id: int | None = None
     said: list[str] = field(default_factory=list)
+    name: str = ""
 
     def __post_init__(self) -> None:
         config = httpx.post(
@@ -162,7 +166,10 @@ class Visitor:
                 f"{self.chat}/api/v1/widget/conversations",
                 params=params,
                 headers=headers,
-                json={"message": {"content": text, "timestamp": stamp}},
+                json={
+                    "message": {"content": text, "timestamp": stamp},
+                    **({"contact": {"name": self.name}} if self.name else {}),
+                },
                 timeout=20,
             )
             if response.status_code == 200:
