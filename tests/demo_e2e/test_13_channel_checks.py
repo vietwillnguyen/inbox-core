@@ -55,10 +55,11 @@ def ruby_json(script: str) -> Any:
 
 def check_leftovers() -> dict[str, int]:
     """How many contacts, and links to an inbox, are named as the smoke test names its own."""
-    return ruby_json(
+    counts: dict[str, int] = ruby_json(
         "puts({ links: ContactInbox.where('source_id LIKE ?', 'inbox-core-check-%').count,"
         " contacts: Contact.where('name LIKE ?', 'inbox-core-check-%').count }.to_json)"
     )
+    return counts
 
 
 def load_smoke() -> ModuleType:
