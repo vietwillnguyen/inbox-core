@@ -501,10 +501,12 @@ Keep the key in a file outside the repository, readable only by you, with the li
 
 ```sh
 mkdir -p ~/.config/inbox-core
-install -m 600 /dev/null ~/.config/inbox-core/eval.env   # then add OPENROUTER_API_KEY=... with an editor
-(set -a && . ~/.config/inbox-core/eval.env && set +a && DEMO_MODEL=openrouter ./deploy/demo/demo.sh up)
+install -m 600 /dev/null ~/.config/inbox-core/dev.env   # then add OPENROUTER_API_KEY=... with an editor
+(set -a && . ~/.config/inbox-core/dev.env && set +a && DEMO_MODEL=openrouter ./deploy/demo/demo.sh up)
 ```
 
+`dev.env` holds the keys for your own machine, for evaluations and local runs alike.
+The live demo uses a different key, with its own spend limit, kept only in Parameter Store ([aws.md](aws.md#5-the-models-key)), so local runs cannot use up its limit.
 The parentheses keep the key in that one command's environment.
 `demo.sh` hands it to the gateway container through compose's environment; it is not written into `deploy/demo/.local/`, the repository or any log.
 Run `up` the same way every time: `DEMO_MODEL=openrouter` without the key refuses to start, and a plain `up` switches the bundle back to the stand-in.
@@ -527,7 +529,7 @@ Then run `./deploy/demo/demo.sh smoke` and open http://demo.localhost:3930.
 The gateway can also call Gemini straight from Google, with `GEMINI_API_KEY=...` in the same file:
 
 ```sh
-(set -a && . ~/.config/inbox-core/eval.env && set +a && DEMO_MODEL=gemini ./deploy/demo/demo.sh up)
+(set -a && . ~/.config/inbox-core/dev.env && set +a && DEMO_MODEL=gemini ./deploy/demo/demo.sh up)
 ```
 
 The key is handled like OpenRouter's, and must be able to call `DEMO_GEMINI_MODEL` (`gemini/gemini-3.5-flash-lite` by default) within its project's quota or billing; if it cannot, the demo fails closed in the same way.
@@ -537,7 +539,7 @@ The key is handled like OpenRouter's, and must be able to call `DEMO_GEMINI_MODE
 To try the real-model path at no cost, name a free model, with the same OpenRouter key:
 
 ```sh
-(set -a && . ~/.config/inbox-core/eval.env && set +a && \
+(set -a && . ~/.config/inbox-core/dev.env && set +a && \
   DEMO_MODEL=openrouter DEMO_OPENROUTER_MODEL=openrouter/nvidia/nemotron-3.5-super-vl:free ./deploy/demo/demo.sh up)
 ```
 
@@ -555,7 +557,7 @@ Give it a real model: the stand-in's keyword rules are the shop's, so with anoth
 
 ```sh
 python -m inbox_core.knowledge sync --config ../my-client/client.toml --out /tmp/my-knowledge.md
-(set -a && . ~/.config/inbox-core/eval.env && set +a && \
+(set -a && . ~/.config/inbox-core/dev.env && set +a && \
   DEMO_PROJECT=my-client DEMO_CLIENT_DIR=../my-client DEMO_KNOWLEDGE=/tmp/my-knowledge.md \
   DEMO_MODEL=openrouter ./deploy/demo/demo.sh up)
 DEMO_PROJECT=my-client ./deploy/demo/demo.sh smoke
