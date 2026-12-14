@@ -24,6 +24,10 @@
 #                                  client's BRANCH, checked on every run (off:
 #                                  stay at the current commit; default:
 #                                  deploy.conf's CLIENT_BRANCH)
+#   inbox-core-deploy check        run the smoke test on what is running now: every
+#                                  public route, and the client's [smoke] question on
+#                                  the website chat and every Messenger and Instagram
+#                                  inbox (a timer runs it every day)
 #   inbox-core-deploy backup       back the running demo up through BACKUP_COMMAND
 #                                  (a timer runs it every few hours)
 #   inbox-core-deploy backups      the backups BACKUP_COMMAND keeps, newest first
@@ -84,10 +88,18 @@
 # records nothing. A branch or commit that cannot be read changes nothing and is
 # tried again on the next run. pause holds new commits as it holds new tags.
 #
+# check runs the same smoke test, with the same attempts, on the tag and client
+# running now, and changes nothing but its outcome: check-passed or
+# check-failed, in $STATE_DIR/check-status, history.log and the status
+# command. It waits for a deploy in progress (up to CHECK_LOCK_WAIT seconds)
+# rather than test a stack being restarted. Each check leaves no conversation
+# behind (deploy/demo/smoke.py deletes its own).
+#
 # With DEMO_ALERT_URL among the settings or secrets (a Discord webhook URL,
 # https://discord.com/api/webhooks/<id>/<token>), every
 # failed, rolled-back or reverted deploy is announced there, once while it
-# repeats, and so is the next deploy that works. The URL is read from the last
+# repeats, and so is the next deploy that works. So is a failed check, once
+# while it repeats, and the next check that passes. The URL is read from the last
 # settings file written and is never logged.
 #
 # With BACKUP_COMMAND set, backup writes demo.sh backup's archive (Chatwoot's
@@ -136,6 +148,7 @@ CLIENT_FETCH_TIMEOUT=${CLIENT_FETCH_TIMEOUT:-300}
 BACKUP_COMMAND=${BACKUP_COMMAND:-}
 BACKUP_TIMEOUT=${BACKUP_TIMEOUT:-1800}
 BACKUP_LOCK_WAIT=${BACKUP_LOCK_WAIT:-3600}
+CHECK_LOCK_WAIT=${CHECK_LOCK_WAIT:-3600}
 # The client's history fetched for the changelog: enough commits to reach back
 # to the commit before a change, in all but a long run of commits.
 CHANGELOG_DEPTH=100
@@ -189,6 +202,9 @@ ALERTED_FILE=$STATE_DIR/alerted
 # deploys', so a working deploy never stands for a working backup.
 BACKUP_STATUS_FILE=$STATE_DIR/backup-status
 BACKUP_ALERTED_FILE=$STATE_DIR/backup-alerted
+# And the last check, with the last alert about one.
+CHECK_STATUS_FILE=$STATE_DIR/check-status
+CHECK_ALERTED_FILE=$STATE_DIR/check-alerted
 CONF_CLIENT_COMMIT=$CLIENT_COMMIT
 CONF_CLIENT_BRANCH=$CLIENT_BRANCH
 MODE=""
@@ -281,7 +297,10 @@ alert() {
   [ "$(cat "$alerted" 2>/dev/null)" != "$key" ] || return 0
   webhook=$(discord_webhook)
   [ -n "$webhook" ] || return 0
-  case "$outcome" in backed-up|backup-failed|restored|restore-failed) what=backup ;; esac
+  case "$outcome" in
+    backed-up|backup-failed|restored|restore-failed) what=backup ;;
+    check-passed|check-failed) what=check ;;
+  esac
   text="inbox-core ${what} on $(uname -n): ${outcome}, tag ${tag:--}"
   [ -z "$(client_label)" ] || text+=", client commit ${CLIENT_COMMIT:0:12}"
   [ -z "$MODE" ] || text+=", mode ${MODE}"
@@ -715,6 +734,42 @@ record_backup() {
   esac
 }
 
+# One check's outcome: the history, the check's status file, and an alert
+# when it failed (once while it repeats) or passed after one.
+record_check() {
+  local outcome=$1 detail=$2 now
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  printf '%s outcome=%s tag=%s detail=%s\n' "$now" "$outcome" "$(current_tag)" "$detail" >> "$STATE_DIR/history.log"
+  printf 'time=%s\noutcome=%s\ntag=%s\ndetail=%s\n' "$now" "$outcome" "$(current_tag)" "$detail" \
+    > "${CHECK_STATUS_FILE}.new"
+  mv "${CHECK_STATUS_FILE}.new" "$CHECK_STATUS_FILE"
+  log "outcome=${outcome} tag=$(current_tag) ${detail}"
+  case "$outcome" in
+    check-failed) alert "$outcome" "$(current_tag)" "$detail" "$CHECK_ALERTED_FILE" || true ;;
+    check-passed)
+      if [ -s "$CHECK_ALERTED_FILE" ] && alert "$outcome" "$(current_tag)" "$detail" "$CHECK_ALERTED_FILE"; then
+        rm -f "$CHECK_ALERTED_FILE"
+      fi ;;
+  esac
+}
+
+# The smoke test on what is running now: nothing is brought up or changed.
+run_check() {
+  local tag
+  tag=$(current_tag)
+  if [ -z "$tag" ]; then
+    log "nothing is deployed yet; nothing to check"
+    return 0
+  fi
+  log "checking ${tag}"
+  if smoke; then
+    record_check check-passed "every channel answered and the smoke test passed"
+    return 0
+  fi
+  record_check check-failed "the smoke test failed ${SMOKE_ATTEMPTS} times; see journalctl -u inbox-core-check"
+  return 1
+}
+
 need_backup_command() {
   [ -n "$BACKUP_COMMAND" ] || misconfigured "no BACKUP_COMMAND: backups are not set up on this host (docs/aws.md)"
 }
@@ -886,7 +941,12 @@ main() {
       if [ -n "$BACKUP_COMMAND" ]; then
         if [ -s "$BACKUP_STATUS_FILE" ]; then sed 's/^/backup_/' "$BACKUP_STATUS_FILE"; else echo "backup_outcome=none yet"; fi
       fi
+      if [ -s "$CHECK_STATUS_FILE" ]; then sed 's/^/check_/' "$CHECK_STATUS_FILE"; else echo "check_outcome=none yet"; fi
       return 0
+      ;;
+    check)
+      [ $# -eq 1 ] || usage check
+      run_check
       ;;
     backup)
       [ $# -eq 1 ] || usage backup
@@ -979,10 +1039,16 @@ main() {
 }
 
 # One deploy at a time, whether from the timer or a person, and never a backup
-# while a deploy restarts the stack. Reading the status or the list of backups
-# needs no lock.
+# or a check while a deploy restarts the stack. Reading the status or the list
+# of backups needs no lock.
 case "${1:-run}" in
   status|backups) ;;
+  check)
+    exec 9>"$STATE_DIR/lock"
+    if ! flock -w "$CHECK_LOCK_WAIT" 9; then
+      record_check check-failed "a deploy held the lock for more than ${CHECK_LOCK_WAIT}s; nothing was checked"
+      exit 1
+    fi ;;
   backup)
     exec 9>"$STATE_DIR/lock"
     if ! flock -w "$BACKUP_LOCK_WAIT" 9; then

@@ -15,7 +15,7 @@ It is written for the owner: the steps only you can do come first, then the orde
 | Tunnel and DNS | `deploy/aws/cloudflare.tf` | With `manage_cloudflare = true` (the path this runbook follows): the tunnel, its three public hostnames, the DNS records, and the tunnel's token in Parameter Store |
 | First boot | `deploy/aws/templates/cloud-init.yaml.tftpl` | Writes the settings and the parameter names, installs the AWS CLI, clones the repository at `initial_tag` and runs the bootstrap |
 | Host setup | `deploy/gitops/bootstrap.sh` | Docker, automatic security updates, bounded logs, a swap file, and the deploy agent with its timer |
-| Deploy agent | `deploy/gitops/inbox-core-deploy` | Every five minutes: a new release tag is checked out, brought up and smoke-tested, or rolled back |
+| Deploy agent | `deploy/gitops/inbox-core-deploy` | Every five minutes: a new release tag is checked out, brought up and smoke-tested on every channel, or rolled back; every day, the same smoke test on what is running ([Check every channel](#check-every-channel-on-demand-and-every-day)) |
 | Backups | `deploy/aws/backup.tf`, `deploy/gitops/enable-backups.sh` | Every six hours the agent backs up Chatwoot's database and files, the service's data and the generated secrets to a private, encrypted S3 bucket, kept 30 days ([Backups](#backups)) |
 
 The region (`ap-southeast-2`, Sydney), the instance type and the architecture are variables.
@@ -429,6 +429,7 @@ git push origin demo-v0.2.0
 
 Within about five minutes the agent fetches the tag, checks it out, runs `demo.sh up`, then `demo.sh smoke` (up to three attempts) as the gate.
 Tags are compared in version order (`demo-v0.10.0` comes after `demo-v0.9.0`); only tags newer than the current one are deployed.
+The smoke test asks the client's known question on every channel: the website chat and each Messenger and Instagram inbox connected in Chatwoot ([Check every channel](#check-every-channel-on-demand-and-every-day)).
 
 ### What happens when one fails
 
@@ -457,6 +458,61 @@ sudo inbox-core-deploy resume
 ```
 
 Without `pause`, the next timer run would move forward to the newest tag again.
+
+### Check every channel, on demand and every day
+
+The smoke test, on every deploy and whenever asked, asks one known question on each channel and checks the answer end to end:
+
+- **The website chat**: as a new visitor, through the widget's own API on the public chat host, Cloudflare and the tunnel included.
+- **Messenger and Instagram**: for each inbox connected in Chatwoot, a message posted to Chatwoot's own webhook (`/bot`, `/webhooks/instagram`) on the public chat host, in Meta's format and signed with the Meta app secret from Parameter Store, as Meta sends one.
+  So it checks that Chatwoot has the right app secret and routes the page or account to its inbox, and that the bot answers there.
+
+On each channel it waits for the service's audit record, checks the answer (it must contain each phrase the client expects, name no knowledge source, and keep its sources in the record; in `draft` mode, be held for a person), and checks through Chatwoot's API that the conversation is in the right inbox with the question and the reply.
+Then it deletes the conversation and its contact, so no check is left in the owner's dashboard; a deletion that fails fails the check.
+A failure on any channel stops a deploy like any other smoke failure: the tag is rolled back.
+A Messenger or Instagram inbox that Chatwoot needs reconnected to Meta fails the check, and says so, as does an inbox whose app secret is not in the settings.
+
+The question and what its answer must say are the client's own, in the `[smoke]` table of its `client.toml` (the shop's asks its opening hours and expects both days it names):
+
+```toml
+[smoke]
+question = "What are your opening hours?"
+answer_contains = ["Tuesday", "Saturday"]
+```
+
+Pick phrases any correct wording keeps, such as the days rather than how the hours are written; case, accents and spacing are ignored.
+A client without the table is asked "What does your organisation do?", and each channel need only get a reply exactly when the audit record says one was sent.
+A tag from before this change refuses the table as an unknown key, so add it to the client only once a tag with this change is deployed; a client commit with it on an older tag is reverted like any commit that fails the smoke test.
+
+The Messenger and Instagram messages never reach Meta and no person: each comes from a sender id that starts with `inbox-core-check-`, which no Meta account can have (Meta's ids are digits), and `deploy/chatwoot/check_traffic.rb`, which the bundle loads into Chatwoot, has Chatwoot ask Meta nothing about such a sender: no profile lookup, and the bot's replies are kept in the conversation unsent.
+Chatwoot fails to start rather than run without it if an upgrade renames what it changes.
+What the check cannot cover is Meta delivering a real person's message to Chatwoot and Chatwoot's reply to Meta: Meta has no API to send as a user, so check that by hand, from an account with a role on the Meta app, after changing anything about the app or the page.
+
+On demand, on the host:
+
+```sh
+sudo inbox-core-deploy check     # the smoke test on what is running now; changes nothing
+sudo inbox-core-deploy status    # check_outcome, check_time and check_detail: the last check
+sudo journalctl -u inbox-core-check --since today
+```
+
+`check` runs on the tag and client running now, with the deploy's three attempts, and waits for a deploy in progress (up to an hour) rather than test a stack being restarted.
+Its outcome, `check-passed` or `check-failed`, goes to `/var/lib/inbox-core-deploy/check-status` and the history, and never changes the deploy's status, its tag or its failed tags.
+A timer, `inbox-core-check.timer`, runs it every day at 07:00 UTC (within half an hour), and a failure reaches Discord ([Alerts and uptime](#alerts-and-uptime)), once while it repeats, and so does the next check that passes.
+To stop the daily check: `sudo systemctl disable --now inbox-core-check.timer`.
+
+The deploy gate comes with each tag, but the agent and its timers are installed at first boot only, and later tags never refresh them ([below](#an-instance-made-before-set-mode)).
+On an instance made before this change (`grep -q 'check)' /usr/local/sbin/inbox-core-deploy` fails), once a tag with it is deployed, install that tag's agent and the check's timer in place, which keeps the instance and its state:
+
+```sh
+grep -q 'check)' /opt/inbox-core/deploy/gitops/inbox-core-deploy  # the deployed tag has it
+sudo install -m 0755 /opt/inbox-core/deploy/gitops/inbox-core-deploy /usr/local/sbin/inbox-core-deploy
+sudo install -m 0644 /opt/inbox-core/deploy/gitops/systemd/inbox-core-check.service \
+  /opt/inbox-core/deploy/gitops/systemd/inbox-core-check.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now inbox-core-check.timer
+sudo inbox-core-deploy check
+```
 
 ### Switch draft and auto, or update the knowledge, in place
 
@@ -721,6 +777,7 @@ With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-
 | A conversation was handed to a person; a drafted reply is waiting for approval | The service (Apprise), with a link to the conversation in the dashboard | Every hand-off and every held draft |
 | The daily model budget is used up, or the model cannot be reached | The service | The first message of the UTC day that the model refuses; until it answers again every visitor gets the holding message |
 | A deploy `failed`, was `rolled-back`, `rollback-failed`, `reverted` or `revert-failed` | The deploy agent, on the host | Once for each outcome, also while the timer repeats it; and once more when a deploy succeeds again |
+| A check of every channel failed (`check-failed`), or passes again | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the daily check, or `inbox-core-deploy check`, keeps failing; once more when one passes |
 | An address is down, or back up | The uptime workflow on GitHub | When the state changes between two checks |
 
 The service's alerts carry fixed phrases, category and tier names and the link; never what a visitor wrote, their name or their address.
@@ -924,13 +981,15 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
   A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and tried again on the next runs, and given up on with an alert after three reverts (a newer commit starts the count again), a revert that fails records nothing against the commit, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, `CLIENT_BRANCH` in `deploy.conf` follows from the first run, and `set-client default` goes to its newest commit in one redeploy, or to the commit when the branch cannot be read or its newest commit fails the smoke test.
   An optional parameter is used when it exists and skipped when it does not.
+  `check` runs the smoke test alone on the tag running, waits for a deploy, alerts once while it fails and once when it passes again, and never changes the deploy's status, tag or failed tags.
 - `deploy/tests/backup_agent_test.sh`: the agent's `backup`, `backups` and `restore` against stand-ins: a backup's archive reaches the backup command under a dated name and nothing is left on the host; a failed or hung backup, or a failed upload, is reported and alerted once, and the recovery once; a backup waits for a deploy and never runs beside one; a restore needs `--yes` without a terminal, fetches the backup, backs the demo up as it is before changing anything (and refuses if that fails), is gated on the smoke test, and deletes `before-restore.tar` whatever the outcome.
   Also the S3 command's calls with a stand-in AWS CLI, and `enable-backups.sh` and the bootstrap's `--backup-command` on a scratch root.
 - `deploy/tests/backup_e2e.sh`: the agent backs the real bundle up with the real AWS CLI to a local S3 (moto), the host is deleted, and a fresh host restores it: Chatwoot's conversations, messages, users, stored file and the bot secret its encryption keys protect, the service's data and audit records, and the dashboard sign-in all come back, past the smoke test.
 - `tests/demo/test_backup_archive.py`: the archive's format, its checks (a damaged or unknown archive is refused before anything changes), a consistent copy of a live SQLite database, and that nothing is extracted outside its directory.
 - `deploy/tests/uptime_test.sh`: the uptime check against local servers: which answers are up, and that it posts only when the state changes.
 - `deploy/tests/release_test.sh`: the release script against a local remote: the next version in version order, and refusals off `main`, on a dirty tree, ahead of the remote, or on an existing or older tag.
-- `deploy/tests/bootstrap_test.sh`: the bootstrap on a fresh Ubuntu 24.04 container, packages included.
+- `deploy/tests/bootstrap_test.sh`: the bootstrap on a fresh Ubuntu 24.04 container, packages included, and the daily check's timer.
+- `tests/demo_e2e/test_13_channel_checks.py`: the smoke test's Messenger and Instagram checks on the real bundle, with a made-up page and account in Chatwoot: each answered and deleted, a wrongly signed webhook refused, a missing app secret named, and each reply kept in Chatwoot from a contact whose profile was never looked up, with no word to Meta.
 - `deploy/tests/proxy_tunnel_test.sh`: the bundle's proxy in tunnel mode, and which uploads it lets reach Chatwoot: the dashboard's, and no visitor's.
 - `deploy/tests/tunnel_e2e.sh`: the agent deploys the real bundle in tunnel mode behind a local TLS edge that stands in for Cloudflare, the smoke test passes over https through it, and a release whose smoke test fails is rolled back.
 

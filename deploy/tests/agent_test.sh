@@ -851,6 +851,60 @@ run_agent run
 expect_eq "$(alerts)" 0 "alerts without a URL"
 ok "a URL that is not a Discord webhook, or none, sends nothing"
 
+# --- the channel check (inbox-core-deploy check, daily from a timer) --------------
+check_field() { grep "^$1=" "$STATE/check-status" | cut -d= -f2-; }
+configure checking demo-v0.16.0
+run_agent check
+expect_eq "$status" 0 "a check before any deploy"
+expect_eq "$calls" "" "a check before any deploy calls demo.sh"
+[[ "$out" == *"nothing is deployed yet"* ]] || fail "a check before any deploy says: $out"
+echo "$hook" > "$TEST_ALERT_URL"
+run_agent run
+expect_eq "$(field outcome)" deployed "the deploy the checks run on"
+: > "$TEST_ALERTS"
+run_agent check
+expect_eq "$status" 0 "a passing check"
+expect_eq "$calls" "demo-v0.16.0 smoke" "a check runs the smoke test alone, on the tag running"
+expect_eq "$(check_field outcome)" check-passed "a passing check's outcome"
+expect_eq "$(alerts)" 0 "alerts after a passing check"
+ok "check runs the smoke test on what is running, bringing nothing up"
+
+touch "$TEST_BREAK_ALL"
+run_agent check
+expect_eq "$status" 1 "a failing check"
+expect_eq "$calls" "demo-v0.16.0 smoke,demo-v0.16.0 smoke" "a failing check takes the smoke test's attempts"
+expect_eq "$(check_field outcome)" check-failed "a failing check's outcome"
+expect_eq "$(alerts)" 1 "alerts after a failing check"
+[[ "$(tail -n 1 "$TEST_ALERTS")" == *"inbox-core check on"*"check-failed"*"demo-v0.16.0"* ]] \
+  || fail "the check's alert: $(tail -n 1 "$TEST_ALERTS")"
+run_agent check
+expect_eq "$(alerts)" 1 "one alert for a check failing every day"
+expect_eq "$(field outcome)" deployed "a failing check changes the deploy's outcome"
+expect_eq "$(head_tag)" demo-v0.16.0 "a failing check changes the tag"
+grep -qx demo-v0.16.0 "$STATE/failed" && fail "a failing check marked the tag failed"
+grep -q "outcome=check-failed" "$STATE/history.log" || fail "a failing check is not in the history"
+rm "$TEST_BREAK_ALL"
+run_agent check
+expect_eq "$(check_field outcome)" check-passed "the check once the channels answer again"
+expect_eq "$(alerts)" 2 "an alert that the check passes again"
+[[ "$(tail -n 1 "$TEST_ALERTS")" == *"check-passed"* ]] || fail "the recovery alert: $(tail -n 1 "$TEST_ALERTS")"
+run_agent check
+expect_eq "$(alerts)" 2 "alerts for an ordinary passing check"
+run_agent status
+[[ "$out" == *"check_outcome=check-passed"* ]] || fail "status does not show the last check: $out"
+ok "a failing check is announced once and changes nothing else; so is the next check that passes"
+
+(
+  exec 9>"$STATE/lock"
+  flock -n 9
+  CHECK_LOCK_WAIT=1 run_agent check
+  expect_eq "$status" 1 "a check while a deploy holds the lock"
+  expect_eq "$calls" "" "a check ran beside a deploy"
+  expect_eq "$(check_field outcome)" check-failed "a check that could not run"
+)
+: > "$TEST_ALERT_URL"
+ok "a check waits for a deploy, and fails and says so when one holds the lock too long"
+
 # --- the changelog -------------------------------------------------------------
 # After a deploy or a change of client passes the smoke test, the agent records
 # what shipped in $STATE/changelog.jsonl and writes the page the bundle serves

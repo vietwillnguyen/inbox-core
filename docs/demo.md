@@ -198,11 +198,24 @@ If the dashboard refuses the sign-in, see [When the dashboard refuses your sign-
 ./deploy/demo/demo.sh smoke
 ```
 
-It checks that the page, Chatwoot and the draft tab are served, that inbox-core's internals and Chatwoot's super-admin pages are not, and asks one question as a new visitor and waits for the grounded answer.
-It then checks that the answer names no knowledge source to the visitor, and that the service's audit record, read from its file on the service's data volume, keeps the answer's sources.
+It checks that the page, Chatwoot and the draft tab are served, and that inbox-core's internals and Chatwoot's super-admin pages are not.
+Then it asks the client's known question, from the `[smoke]` table of its `client.toml`, on every channel: as a new visitor on the website chat, and on each Messenger and Instagram inbox connected in Chatwoot as a webhook signed with the Meta app secret (`FB_APP_SECRET`, or `INSTAGRAM_APP_SECRET` or `INSTAGRAM_UNIFIED_APP_SECRET` for Instagram, from the settings), the way Meta sends one.
+On each channel it waits for the grounded answer and checks that it contains every phrase the table expects (ignoring case, accents and spacing), that it names no knowledge source to the visitor, and that the service's audit record, read from its file on the service's data volume, keeps the answer's sources.
+It checks through Chatwoot's API that the conversation is in the right inbox with the question and the reply, and then deletes the conversation and its contact, so the checks leave nothing in the dashboard.
+The shop's table asks its opening hours and expects both days it names:
+
+```toml
+[smoke]
+question = "What are your opening hours?"
+answer_contains = ["Tuesday", "Saturday"]
+```
+
+A Messenger or Instagram check comes from a sender id starting `inbox-core-check-`, which no Meta account can have, and `deploy/chatwoot/check_traffic.rb`, loaded into Chatwoot, has Chatwoot ask Meta nothing about it: no profile lookup, and the bot's replies are kept in Chatwoot, unsent.
+With no Messenger or Instagram inbox connected, as in a local bundle, those checks are skipped and say so.
 With `DEMO_MODE` set to `draft` or `off`, where no answer reaches the visitor, it checks instead that the visitor got a reply exactly when the audit record says one was sent, and that a held answer keeps its sources.
-In `draft` the question must be answered and held with the shop's sources, so a hand-off fails the check.
+In `draft` the question must be answered and held with its sources, so a hand-off fails the check; the answer's words are not checked, since it is not sent.
 On a bundle whose `up` never reached seeding Chatwoot, it stops at once and says to run `up` first.
+On the AWS demo the deploy agent runs it as every deploy's gate, and every day ([docs/aws.md](aws.md#check-every-channel-on-demand-and-every-day)).
 Then open `https://DEMO_DOMAIN` in a browser and try the questions the page suggests.
 
 ### Behind a Cloudflare Tunnel instead
@@ -496,7 +509,7 @@ On the account itself, in OpenRouter's [privacy settings](https://openrouter.ai/
 `demo.sh` accepts any free model (`openrouter/<slug>:free`), but of the paid ones only those it lists, so a mistyped or unreviewed slug cannot run up a bill: today the list is Gemini 3.5 Flash-Lite alone.
 To add one, score it as in [Before you start](#before-you-start-prove-the-real-model), add it to the list in `demo.sh`, and check that the prices in `deploy/demo/litellm/config.yaml` are at or above its own.
 
-If OpenRouter refuses the call (the account is out of credit, or the key's limit is reached), inbox-core fails closed, and every visitor gets the shop's holding message and is handed to a person; `demo.sh smoke` then fails its last check, "the audit record keeps the answer's sources".
+If OpenRouter refuses the call (the account is out of credit, or the key's limit is reached), inbox-core fails closed, and every visitor gets the shop's holding message and is handed to a person; `demo.sh smoke` then fails on every channel, first with "website: the question is answered".
 The gateway's log says why (`./deploy/demo/demo.sh logs`, look for `litellm` lines with `402` or `429`).
 
 Then run `./deploy/demo/demo.sh smoke` and open http://demo.localhost:3930.
@@ -550,9 +563,8 @@ The visitor's page shows the organisation's name and summary.
 The configuration's own delivery mode applies: in `draft` mode every answer is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing of it until you do.
 The holding message of a hand-off is the configuration's own fixed text, so it is sent to the visitor at once in `draft` mode too.
 
-`smoke` follows the client the bundle was brought up with.
-For another client it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode an answer is not sent until you send it, while the holding message is.
-The shop's own checks, its opening-hours answer and its `QCW-` source ids, are left out.
+`smoke` follows the client the bundle was brought up with, and asks the question in that client's own `[smoke]` table, with the same checks as for the shop.
+For a client without the table it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode an answer is not sent until you send it, while the holding message is.
 
 Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed into the shop's Chatwoot account.
 `up` refuses a project already brought up for another organisation, and says how to start afresh.
@@ -689,7 +701,7 @@ It is marked `demo_e2e`, which the default run deselects, and skips itself if th
 Run it on the stand-in: its spend-cap test restarts the gateway with `docker compose` alone, which does not carry the model's key.
 It posts more than one visitor would from one address, so it runs with raised rate limits and checks that the raised limit holds.
 Everything a visitor or the owner does goes through the proxy.
-It covers: a listed price answered with its page, and a discount and a haggle passed to a person; a hand-off and a held draft assigned to the owner by Chatwoot's rule, each with an assignment notification, and an answered question assigned to nobody; the inbox's business hours, the out-of-office message once a day while closed (with the assistant still answering) and none while open; a grounded answer reached through the gateway, ending with its public link and with no source id or title shown to the visitor, and its sources in a private note and the audit record; the smoke test itself; off-topic questions, a booking and a prompt-injection refund demand passed to a person with the holding message; a visitor who ends the chat in the widget and writes again, later or at once, answered by the bot again; a message left for a person opening the conversation, so the widget shows the visitor no typing indicator; repair advice held with its link line, then sent edited from the tab, and another discarded; what is stored on a contact; the owner's name, which the seed takes from the organisation and never takes from an owner who changed it; the owner's profile photo and a photo in a conversation uploaded through the proxy, and a visitor's uploads refused; which routes are public; the widget's embedding policy; sign-up closed; the reset deleting old conversations and contacts and keeping recent ones; the spend cap failing closed once spent; no visitor text in any container's log; and the rate limit.
+It covers: a listed price answered with its page, and a discount and a haggle passed to a person; a hand-off and a held draft assigned to the owner by Chatwoot's rule, each with an assignment notification, and an answered question assigned to nobody; the inbox's business hours, the out-of-office message once a day while closed (with the assistant still answering) and none while open; a grounded answer reached through the gateway, ending with its public link and with no source id or title shown to the visitor, and its sources in a private note and the audit record; the smoke test itself, and its Messenger and Instagram checks against a made-up page and account in Chatwoot, with no word to Meta; off-topic questions, a booking and a prompt-injection refund demand passed to a person with the holding message; a visitor who ends the chat in the widget and writes again, later or at once, answered by the bot again; a message left for a person opening the conversation, so the widget shows the visitor no typing indicator; repair advice held with its link line, then sent edited from the tab, and another discarded; what is stored on a contact; the owner's name, which the seed takes from the organisation and never takes from an owner who changed it; the owner's profile photo and a photo in a conversation uploaded through the proxy, and a visitor's uploads refused; which routes are public; the widget's embedding policy; sign-up closed; the reset deleting old conversations and contacts and keeping recent ones; the spend cap failing closed once spent; no visitor text in any container's log; and the rate limit.
 
 ### The stand-in model
 

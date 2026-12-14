@@ -75,9 +75,9 @@ STACK_SETTINGS = (
 
 
 def run_demo(
-    *args: str, timeout: float = 300, check: bool = True
+    *args: str, timeout: float = 300, check: bool = True, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """``demo.sh`` for the project and ports the bundle was brought up with."""
+    """``demo.sh`` for the project and ports the bundle was brought up with, and ``env``."""
     settings = read_env("bundle.env")
     chosen = {name: settings[name] for name in STACK_SETTINGS}
     return subprocess.run(  # noqa: S603 - our own script
@@ -86,7 +86,7 @@ def run_demo(
         text=True,
         timeout=timeout,
         check=check,
-        env={**os.environ, **chosen},
+        env={**os.environ, **chosen, **(env or {})},
     )
 
 

@@ -1,0 +1,218 @@
+"""The smoke test's Messenger and Instagram checks on the running bundle, with no word to Meta.
+
+The bundle has no Meta page of its own. This module gives its Chatwoot a
+Messenger page and an Instagram account with made-up ids and tokens (only the
+call that subscribes each to Meta's webhooks is stubbed, in that one ``rails
+runner``), a made-up Meta app secret, and the bot on both, as the seed does
+for a connected inbox. Chatwoot, its Sidekiq and the service then run as
+deployed, with deploy/chatwoot/check_traffic.rb loaded as on the live host.
+
+Had Chatwoot called Meta with those tokens, Meta would have refused them: the
+Messenger profile lookup would count an authorization error, the Instagram
+one would leave no contact, and each reply would be marked failed. So a reply
+still marked sent, with no Meta message id and no error, from a contact named
+after its check id, on inboxes with no authorization error, is a reply no one
+outside Chatwoot was sent.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import secrets
+import sys
+from collections.abc import Iterator
+from types import ModuleType
+from typing import Any
+
+import httpx
+import pytest
+
+from tests.demo_e2e.bundle import DEPLOY, rails, refill_message_limit, run_demo, until
+
+SECRET = "e2e-channel-check-app-secret"
+PAGE_ID = str(100_000_000_000_000 + secrets.randbelow(10**12))
+INSTAGRAM_ID = str(17_841_400_000_000_000 + secrets.randbelow(10**12))
+MESSENGER_NAME = "E2E Messenger"
+INSTAGRAM_NAME = "e2e.instagram"
+NO_META = """
+Channel::FacebookPage.class_eval do
+  def subscribe; end
+  def unsubscribe; end
+end
+Channel::Instagram.class_eval do
+  def subscribe; end
+  def subscribe!; end
+  def unsubscribe; end
+end
+"""
+
+
+def ruby_json(script: str) -> Any:
+    """The last line ``script`` prints, read as JSON (Chatwoot logs before it)."""
+    return json.loads(rails(script).strip().splitlines()[-1])
+
+
+def load_smoke() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("demo_smoke", DEPLOY / "smoke.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+smoke = load_smoke()
+
+
+@pytest.fixture(scope="module")
+def meta_inboxes(bundle: dict[str, str]) -> Iterator[dict[str, Any]]:
+    """A Messenger page and an Instagram account answered by the bot, and the app secret."""
+    made = ruby_json(
+        NO_META
+        + f"""
+account = Account.find({int(bundle["CHATWOOT_ACCOUNT_ID"])})
+config = InstallationConfig.find_or_initialize_by(name: 'FB_APP_SECRET')
+previous = config.new_record? ? nil : config.value
+config.value = '{SECRET}'
+config.locked = false if config.new_record?
+config.save!
+GlobalConfig.clear_cache
+bot = AgentBotInbox.find_by!(inbox_id: {int(bundle["CHATWOOT_INBOX_ID"])}).agent_bot
+page = Channel::FacebookPage.create!(account: account, page_id: '{PAGE_ID}',
+                                     page_access_token: 'e2e-fake', user_access_token: 'e2e-fake')
+messenger = Inbox.create!(account: account, name: '{MESSENGER_NAME}', channel: page)
+ig = Channel::Instagram.create!(account: account, instagram_id: '{INSTAGRAM_ID}',
+                                access_token: 'e2e-fake', expires_at: 60.days.from_now)
+instagram = account.inboxes.create!(account: account, channel: ig, name: '{INSTAGRAM_NAME}')
+[messenger, instagram].each do |inbox|
+  AgentBotInbox.create!(account: account, inbox: inbox, agent_bot: bot)
+end
+puts({{ messenger: messenger.id, instagram: instagram.id, previous: previous }}.to_json)
+"""
+    )
+    yield made
+    rails(
+        NO_META
+        + f"""
+Inbox.where(id: [{made["messenger"]}, {made["instagram"]}]).each(&:destroy!)
+config = InstallationConfig.find_by(name: 'FB_APP_SECRET')
+previous = {json.dumps(made["previous"])}
+previous.nil? ? config&.destroy! : config.update!(value: previous)
+GlobalConfig.clear_cache
+"""
+    )
+
+
+def test_the_smoke_test_asks_on_messenger_and_instagram_and_leaves_nothing_behind(
+    bundle: dict[str, str], meta_inboxes: dict[str, Any]
+) -> None:
+    refill_message_limit(bundle)
+    done = run_demo("smoke", check=False, env={"FB_APP_SECRET": SECRET})
+    lines = done.stdout.splitlines()
+    assert done.returncode == 0, done.stdout
+    for channel in (f"Messenger ({MESSENGER_NAME})", f"Instagram ({INSTAGRAM_NAME})"):
+        for check in (
+            "Chatwoot takes the signed webhook",
+            "the question is answered",
+            "the answer says what the client's [smoke] table expects",
+            "the audit record keeps the answer's sources",
+            "the conversation is in Chatwoot's inbox with the question and the reply",
+            "the check's conversation and contact are deleted",
+        ):
+            assert f"ok   {channel}: {check}" in lines, done.stdout
+    left = ruby_json(
+        "puts({ links: ContactInbox.where('source_id LIKE ?', 'inbox-core-check-%').count,"
+        " contacts: Contact.where('name LIKE ?', 'inbox-core-check-%').count }.to_json)"
+    )
+    assert left == {"links": 0, "contacts": 0}
+
+
+def test_without_the_app_secret_the_meta_checks_fail_and_say_which_setting(
+    meta_inboxes: dict[str, Any],
+) -> None:
+    done = run_demo("smoke", check=False, env={"FB_APP_SECRET": ""})
+    assert done.returncode == 1
+    assert (
+        f"FAIL Messenger ({MESSENGER_NAME}): a message can be sent the way Meta does"
+        " (no FB_APP_SECRET in the settings)"
+    ) in done.stdout.splitlines()
+
+
+def test_a_wrongly_signed_webhook_is_refused(
+    bundle: dict[str, str], meta_inboxes: dict[str, Any]
+) -> None:
+    inbox = smoke.Inbox(meta_inboxes["messenger"], MESSENGER_NAME, "Messenger", PAGE_ID)
+    path, body = smoke.meta_webhook(inbox, smoke.CHECK_SENDER_PREFIX + "refused", "Hello?")
+    response = httpx.post(
+        f"{bundle['CHAT_ORIGIN']}{path}",
+        content=body,
+        headers={**smoke.signed("not-the-secret", body), "Content-Type": "application/json"},
+        timeout=20,
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("channel", ["Messenger", "Instagram"])
+def test_a_check_message_is_answered_in_chatwoot_without_a_word_to_meta(
+    bundle: dict[str, str], meta_inboxes: dict[str, Any], channel: str
+) -> None:
+    inbox = (
+        smoke.Inbox(meta_inboxes["messenger"], MESSENGER_NAME, "Messenger", PAGE_ID)
+        if channel == "Messenger"
+        else smoke.Inbox(meta_inboxes["instagram"], INSTAGRAM_NAME, "Instagram", INSTAGRAM_ID)
+    )
+    sender = smoke.CHECK_SENDER_PREFIX + secrets.token_hex(8)
+    path, body = smoke.meta_webhook(inbox, sender, "What are your opening hours?")
+    response = httpx.post(
+        f"{bundle['CHAT_ORIGIN']}{path}",
+        content=body,
+        headers={**smoke.signed(SECRET, body), "Content-Type": "application/json"},
+        timeout=20,
+    )
+    assert response.status_code == 200
+    try:
+        # Once the bot has replied and Sidekiq has nothing left to run (the
+        # reply's SendReplyJob included), what Chatwoot holds of the conversation.
+        facts = until(
+            lambda: ruby_json(
+                f"""
+require 'sidekiq/api'
+link = ContactInbox.find_by(source_id: '{sender}')
+conversation = link && Conversation.find_by(contact_inbox_id: link.id)
+replies = conversation ? conversation.messages.outgoing.where(private: false).to_a : []
+# SidekiqAlive's own heartbeat is always scheduled: anything else is Chatwoot's.
+settled = Sidekiq::Queue.all.sum(&:size).zero? && Sidekiq::Workers.new.size.zero? &&
+          Sidekiq::RetrySet.new.size.zero? &&
+          Sidekiq::ScheduledSet.new.all? {{ |job| job.display_class == 'SidekiqAlive::Worker' }}
+puts((replies.empty? || !settled) ? 'null' : {{
+  conversation: conversation.display_id, contact: link.contact.name,
+  statuses: replies.map(&:status).uniq, meta_ids: replies.map(&:source_id).compact,
+  errors: replies.map(&:external_error).compact,
+  authorization_errors: link.inbox.channel.authorization_error_count,
+  reconnect: link.inbox.channel.reauthorization_required?
+}}.to_json)
+"""
+            ),
+            timeout=120,
+            every=2,
+        )
+        assert facts["contact"] == sender
+        assert facts["statuses"] == ["sent"]
+        assert facts["meta_ids"] == []
+        assert facts["errors"] == []
+        assert (facts["authorization_errors"], facts["reconnect"]) == (0, False)
+        owner = smoke.Owner(
+            bundle["CHAT_ORIGIN"],
+            int(bundle["CHATWOOT_ACCOUNT_ID"]),
+            bundle["CHATWOOT_ADMIN_TOKEN"],
+        )
+        replies = owner.replies(facts["conversation"])
+        assert any("Tuesday" in reply for reply in replies), replies
+    finally:
+        rails(
+            f"ContactInbox.where(source_id: '{sender}').each {{ |link| "
+            "Conversation.where(contact_inbox_id: link.id).destroy_all }; "
+            f"Contact.where(name: '{sender}').destroy_all"
+        )

@@ -1,23 +1,38 @@
-"""Smoke test for a running demo bundle: every public route, and one answered question.
+"""Smoke test for a running demo bundle: every public route, and one question on every channel.
 
     ./deploy/demo/demo.sh smoke
 
 Standard library only, so it runs on the server without installing anything.
-It asks one question as a new visitor through the widget's own API and waits
-for the grounded answer, checks that the answer names no knowledge source to
-the visitor and that the service's audit record (read from its file on the
-service's data volume, /data/audit/audit.jsonl) keeps the sources, then checks
-that what must not be public is not.
+It asks one question on the website chat, as a new visitor through the
+widget's own API, and on every Messenger and Instagram inbox connected in
+Chatwoot, as a webhook signed with the Meta app secret the way Meta sends one.
+For each it waits for the service's audit record (read from its file on the
+service's data volume, /data/audit/audit.jsonl), checks what the visitor got
+against it, checks through Chatwoot's API that the conversation is in the
+right inbox with the question and the replies, and then deletes the
+conversation and its contact, so no check is left in the owner's dashboard.
+It then checks that what must not be public is not.
 Exit code 0 means every check passed. It prints no message text but its own.
 
-With --other-client (demo.sh passes it when the bundle runs another client's
-configuration, DEMO_CLIENT_DIR) the shop's own question and source ids mean
-nothing, so it asks a general question instead. With it, or with --mode draft
-or off (the bundle's DEMO_MODE, which holds answers for a person), it checks
-that the visitor got a reply exactly when the service's audit record says one
-was sent (an answer or the holding message, which draft mode sends too); an
-answer held for a person reaches nobody yet. For the shop in draft mode the
-question must be answered and held, with the shop's sources: a hand-off fails.
+The question is the client's own: the ``[smoke]`` table of its client.toml
+(--client-toml) names it and the phrases a correct answer contains. Then, in
+auto mode, each channel must get an answer containing every phrase (ignoring
+case, accents and spacing), naming no knowledge source, with the audit record
+keeping its sources; in draft mode (--mode, the bundle's DEMO_MODE, else the
+client's own [delivery] mode) the answer must be held for a person with its
+sources, reaching nobody yet. A client with no ``[smoke]`` table is asked
+"What does your organisation do?", and each channel need only get a reply
+exactly when the audit record says one was sent (an answer, or the holding
+message of a hand-off), naming no source.
+
+A Messenger or Instagram check comes from a sender id that starts with
+"inbox-core-check-": Meta's ids are digits, so no real person has it, and
+Chatwoot asks Meta nothing about it (deploy/chatwoot/check_traffic.rb): no
+profile lookup, and the bot's replies stay in Chatwoot, unsent. The app secret
+comes from the environment (FB_APP_SECRET for Messenger; INSTAGRAM_APP_SECRET,
+INSTAGRAM_UNIFIED_APP_SECRET or FB_APP_SECRET for Instagram), as does the
+dashboard's administrator token (CHATWOOT_ADMIN_TOKEN): never an argument,
+which other processes can read.
 
 Every request carries the smoke test's own User-Agent. Cloudflare's Browser
 Integrity Check refuses Python's default one (Python-urllib/3.x) with 403 and
@@ -29,23 +44,35 @@ HTTP status, and Cloudflare's error code when Cloudflare refused the request.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
+import os
 import re
+import secrets
 import socket
 import subprocess
 import sys
 import time
+import tomllib
+import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-QUESTION = "What are your opening hours?"
 OTHER_QUESTION = "What does your organisation do?"
+"""Asked when the client's configuration names no [smoke] question."""
 USER_AGENT = "inbox-core-smoke/1.0 (+https://github.com/vietwillnguyen/inbox-core)"
 """Sent on every request in place of Python's default, which Cloudflare refuses."""
+CHECK_SENDER_PREFIX = "inbox-core-check-"
+"""The start of every check's Meta sender id (deploy/chatwoot/check_traffic.rb)."""
+OUTGOING = 1
+"""Chatwoot's message_type of a reply to the visitor."""
 
 
 _getaddrinfo = socket.getaddrinfo
@@ -83,9 +110,16 @@ class Reply:
         return reason
 
 
-def fetch(method: str, url: str, body: Any = None, headers: dict[str, str] | None = None) -> Reply:
-    """One request, with the smoke test's own User-Agent."""
-    data = json.dumps(body).encode() if body is not None else None
+def fetch(
+    method: str,
+    url: str,
+    body: Any = None,
+    headers: dict[str, str] | None = None,
+    *,
+    raw: bytes | None = None,
+) -> Reply:
+    """One request, with the smoke test's own User-Agent; ``raw`` is sent as it is."""
+    data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, method=method)  # noqa: S310 - our own URLs
     request.add_header("User-Agent", USER_AGENT)
     request.add_header("Content-Type", "application/json")
@@ -93,17 +127,19 @@ def fetch(method: str, url: str, body: Any = None, headers: dict[str, str] | Non
         request.add_header(key, value)
     try:
         with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310
-            raw = response.read().decode()
+            text = response.read().decode()
             status = response.status
             server = response.headers.get("Server", "")
     except urllib.error.HTTPError as error:
         return Reply(
             error.code, error.read().decode(errors="replace"), error.headers.get("Server", "")
         )
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+        return Reply(0, str(getattr(error, "reason", error)))
     try:
-        return Reply(status, json.loads(raw), server)
+        return Reply(status, json.loads(text), server)
     except json.JSONDecodeError:
-        return Reply(status, raw, server)
+        return Reply(status, text, server)
 
 
 def check(name: str, ok: bool, why: str = "") -> bool:
@@ -112,10 +148,176 @@ def check(name: str, ok: bool, why: str = "") -> bool:
     return ok
 
 
+def skip(name: str, why: str) -> None:
+    """Print a check that does not apply here, and why."""
+    print(f"skip {name}: {why}")
+
+
 def route(name: str, url: str, want: int) -> bool:
     """Check that a GET of ``url`` answers ``want``."""
     reply = fetch("GET", url)
     return check(name, reply.status == want, reply.why())
+
+
+def until(probe: Callable[[], Any], timeout: float, every: float = 1) -> Any:
+    """Call ``probe`` until it returns something truthy or ``timeout`` seconds pass."""
+    deadline = time.monotonic() + timeout
+    while True:
+        found = probe()
+        if found or time.monotonic() >= deadline:
+            return found or None
+        time.sleep(every)
+
+
+# --- what the client expects ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Expect:
+    """The question every channel is asked, and what its answer must be.
+
+    With ``phrases`` (the client's [smoke] table) the question must be
+    answered: sent with every phrase in auto mode, held in draft mode. Without
+    them any decision passes, as long as the visitor's replies match it.
+    """
+
+    question: str
+    phrases: tuple[str, ...] = ()
+    mode: str = "off"
+
+    @property
+    def strict(self) -> bool:
+        """True when the client named a question and what its answer says."""
+        return bool(self.phrases)
+
+
+def expectation(client_toml: str, mode: str) -> Expect:
+    """What to ask, from the client's configuration and the bundle's delivery mode."""
+    data: dict[str, Any] = {}
+    if client_toml:
+        with open(client_toml, "rb") as handle:
+            data = tomllib.load(handle)
+    delivery = data.get("delivery") if isinstance(data.get("delivery"), dict) else {}
+    mode = mode or str(delivery.get("mode") or "off")
+    smoke = data.get("smoke")
+    if isinstance(smoke, dict) and smoke.get("question"):
+        phrases = tuple(str(p) for p in smoke.get("answer_contains") or [])
+        return Expect(str(smoke["question"]), phrases, mode)
+    return Expect(OTHER_QUESTION, (), mode)
+
+
+def folded(text: str) -> str:
+    """``text`` for comparing: no accents (đ is d), no case, single spaces."""
+    decomposed = unicodedata.normalize("NFKD", text.replace("đ", "d").replace("Đ", "D"))
+    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return " ".join(plain.casefold().split())
+
+
+def judge_decision(
+    record: dict[str, Any], replies: list[str], expect: Expect, channel: str = "website"
+) -> list[bool]:
+    """Check one audit record, and the replies the visitor got, against ``expect``."""
+    decision = str(record.get("decision", ""))
+    sources = [str(source) for source in record.get("sources") or []]
+    delivery = str(record.get("delivery", ""))
+    print(
+        f"     {channel}: decided {decision}, category {record.get('category')}, "
+        f"delivery {delivery or 'none'}, sources {len(sources)}"
+    )
+    results: list[bool] = []
+    held = expect.strict and expect.mode == "draft"
+    answered = expect.strict and expect.mode == "auto"
+    if held:
+        results.append(
+            check(f"{channel}: the answer is held for a person", decision == "answer_held")
+        )
+    if answered:
+        results.append(
+            check(
+                f"{channel}: the question is answered",
+                decision == "answered" and delivery == "sent",
+                f"{decision or 'no decision'}, delivery {delivery or 'none'}",
+            )
+        )
+    results.append(
+        check(
+            f"{channel}: the visitor got a reply exactly when one was sent"
+            " (none while held for a person)",
+            bool(replies) == (delivery == "sent"),
+        )
+    )
+    results.append(
+        check(
+            f"{channel}: no reply names a source to the visitor",
+            not any("Source" in reply or any(s in reply for s in sources) for reply in replies),
+        )
+    )
+    if answered:
+        text = folded(" ".join(replies))
+        missing = [phrase for phrase in expect.phrases if folded(phrase) not in text]
+        results.append(
+            check(
+                f"{channel}: the answer says what the client's [smoke] table expects",
+                not missing,
+                "missing " + ", ".join(repr(p) for p in missing),
+            )
+        )
+    elif expect.strict:
+        skip(f"{channel}: the answer's words", f"the answer is not sent in {expect.mode} mode")
+    if held or answered or decision in ("answered", "answer_held"):
+        results.append(
+            check(f"{channel}: the audit record keeps the answer's sources", bool(sources))
+        )
+    else:
+        skip(
+            f"{channel}: the audit record keeps the answer's sources",
+            "the question was not answered",
+        )
+    return results
+
+
+# --- the bundle's insides --------------------------------------------------------
+
+AUDIT_PATH = "/data/audit/audit.jsonl"
+"""Where demo.sh has the service keep its audit records (INBOX_CORE_AUDIT_PATH)."""
+
+
+def audit_records(project: str, env_file: str, conversation_id: int | None) -> list[dict[str, Any]]:
+    """The service's audit records for one conversation, from its file on the data volume."""
+    if conversation_id is None:
+        return []
+    lines = subprocess.run(  # noqa: S603 - fixed arguments
+        [  # noqa: S607
+            "docker",
+            "compose",
+            "-p",
+            project,
+            "-f",
+            str(HERE / "compose.yaml"),
+            "--env-file",
+            env_file,
+            "exec",
+            "-T",
+            "inbox-core",
+            "sh",
+            "-c",
+            f"if [ -f {AUDIT_PATH} ]; then cat {AUDIT_PATH}; fi",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    ).stdout
+    records: list[dict[str, Any]] = []
+    for line in lines.splitlines():
+        if line.startswith("{"):
+            record = json.loads(line)
+            if record.get("thread_key") == str(conversation_id):
+                records.append(record)
+    return records
+
+
+# --- Chatwoot, as the visitor and as the owner -------------------------------------
 
 
 class Visitor:
@@ -161,137 +363,324 @@ class Visitor:
             "GET", f"{self.chat}/api/v1/widget/messages{self.query}", headers=self.auth
         ).body
         messages = found if isinstance(found, list) else (found or {}).get("payload", [])
-        return [str(m.get("content") or "") for m in messages if m.get("message_type") == 1]
+        return [str(m.get("content") or "") for m in messages if m.get("message_type") == OUTGOING]
 
 
-def ask(visitor: Visitor, timeout: float) -> tuple[int | None, str]:
-    """Ask the question as ``visitor``: the conversation id and first reply, or ''."""
-    conversation_id = visitor.ask(QUESTION)
-    if conversation_id is None:
-        return None, ""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        replies = visitor.replies()
-        if replies:
-            return conversation_id, replies[0]
-        time.sleep(1)
-    return conversation_id, ""
+@dataclass(frozen=True)
+class Inbox:
+    """One Chatwoot inbox a check goes to: what it is called and how Meta names it."""
+
+    id: int
+    name: str
+    channel: str
+    meta_id: str = ""
+    reauthorization_required: bool = False
 
 
-AUDIT_PATH = "/data/audit/audit.jsonl"
-"""Where demo.sh has the service keep its audit records (INBOX_CORE_AUDIT_PATH)."""
+class Owner:
+    """The dashboard's administrator, through Chatwoot's API."""
+
+    def __init__(self, chat: str, account_id: int, token: str) -> None:
+        self.base = f"{chat}/api/v1/accounts/{account_id}"
+        self.headers = {"api_access_token": token}
+
+    def call(self, method: str, path: str, body: Any = None) -> Reply:
+        """One request to the account's API, as the administrator."""
+        return fetch(method, f"{self.base}{path}", body, self.headers)
+
+    def inboxes(self) -> list[Inbox] | Reply:
+        """Every Messenger and Instagram inbox, or the reply that refused to list them."""
+        reply = self.call("GET", "/inboxes")
+        if reply.status != 200 or not isinstance(reply.body, dict):
+            return reply
+        found = []
+        for inbox in reply.body.get("payload") or []:
+            kind = {"Channel::FacebookPage": "Messenger", "Channel::Instagram": "Instagram"}
+            channel = kind.get(str(inbox.get("channel_type")))
+            if channel:
+                meta_id = (
+                    inbox.get("page_id") if channel == "Messenger" else inbox.get("instagram_id")
+                )
+                found.append(
+                    Inbox(
+                        int(inbox["id"]),
+                        str(inbox.get("name") or ""),
+                        channel,
+                        str(meta_id or ""),
+                        bool(inbox.get("reauthorization_required")),
+                    )
+                )
+        return found
+
+    def conversation(self, conversation_id: int) -> dict[str, Any] | None:
+        """The conversation, as the dashboard reads it; None when there is none."""
+        reply = self.call("GET", f"/conversations/{conversation_id}")
+        return reply.body if reply.status == 200 and isinstance(reply.body, dict) else None
+
+    def messages(self, conversation_id: int) -> list[dict[str, Any]]:
+        """Every message in the conversation, notes included."""
+        reply = self.call("GET", f"/conversations/{conversation_id}/messages")
+        body = reply.body if reply.status == 200 and isinstance(reply.body, dict) else {}
+        return list(body.get("payload") or [])
+
+    def replies(self, conversation_id: int) -> list[str]:
+        """The replies the visitor was sent: outgoing, and not a private note."""
+        return [
+            str(m.get("content") or "")
+            for m in self.messages(conversation_id)
+            if m.get("message_type") == OUTGOING and not m.get("private")
+        ]
+
+    def contact_named(self, name: str) -> int | None:
+        """The id of the contact with exactly this name, if there is one."""
+        reply = self.call("GET", f"/contacts/search?q={urllib.parse.quote(name)}")
+        body = reply.body if reply.status == 200 and isinstance(reply.body, dict) else {}
+        for contact in body.get("payload") or []:
+            if contact.get("name") == name:
+                return int(contact["id"])
+        return None
+
+    def conversation_of(self, contact_id: int, inbox_id: int) -> int | None:
+        """The contact's conversation in the inbox, if there is one."""
+        reply = self.call("GET", f"/contacts/{contact_id}/conversations")
+        body = reply.body if reply.status == 200 and isinstance(reply.body, dict) else {}
+        for conversation in body.get("payload") or []:
+            if conversation.get("inbox_id") == inbox_id:
+                return int(conversation["id"])
+        return None
+
+    def delete(self, conversation_id: int | None, contact_id: int | None) -> list[str]:
+        """Delete a check's conversation and its contact: what could not be deleted."""
+        failed = []
+        if conversation_id is not None:
+            reply = self.call("DELETE", f"/conversations/{conversation_id}")
+            if reply.status not in (200, 204, 404):
+                failed.append(f"conversation {conversation_id}: {reply.why()}")
+        if contact_id is not None:
+            reply = self.call("DELETE", f"/contacts/{contact_id}")
+            if reply.status not in (200, 204, 404):
+                failed.append(f"contact {contact_id}: {reply.why()}")
+        return failed
 
 
-def audit_records(project: str, env_file: str, conversation_id: int | None) -> list[dict[str, Any]]:
-    """The service's audit records for one conversation, from its file on the data volume."""
-    if conversation_id is None:
-        return []
-    lines = subprocess.run(  # noqa: S603 - fixed arguments
-        [  # noqa: S607
-            "docker",
-            "compose",
-            "-p",
-            project,
-            "-f",
-            str(HERE / "compose.yaml"),
-            "--env-file",
-            env_file,
-            "exec",
-            "-T",
-            "inbox-core",
-            "sh",
-            "-c",
-            f"if [ -f {AUDIT_PATH} ]; then cat {AUDIT_PATH}; fi",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    ).stdout
-    records: list[dict[str, Any]] = []
-    for line in lines.splitlines():
-        if line.startswith("{"):
-            record = json.loads(line)
-            if record.get("thread_key") == str(conversation_id):
-                records.append(record)
-    return records
+# --- one channel ---------------------------------------------------------------------
 
 
-def audit_sources(project: str, env_file: str, conversation_id: int | None) -> list[str]:
-    """The sources in the service's audit records for one conversation."""
-    records = audit_records(project, env_file, conversation_id)
-    return [source for record in records for source in record.get("sources") or []]
+@dataclass
+class Run:
+    """Everything one channel's check needs."""
 
+    args: argparse.Namespace
+    expect: Expect
+    owner: Owner | None
+    results: list[bool] = field(default_factory=list)
 
-def decision_checks(
-    args: argparse.Namespace, question: str, source_prefix: str, *, held: bool = False
-) -> list[bool]:
-    """Ask ``question`` and check the visitor got what the service decided."""
-    visitor = Visitor(args.chat, args.website_token)
-    conversation_id = visitor.ask(question)
-    results = [check("a visitor's question is taken", conversation_id is not None, visitor.refused)]
-    # The audit record is written once the reply, if any, has been delivered.
-    deadline = time.monotonic() + args.timeout
-    records: list[dict[str, Any]] = []
-    while conversation_id is not None and time.monotonic() < deadline:
-        records = audit_records(args.compose_project, args.compose_env_file, conversation_id)
-        if records:
-            break
-        time.sleep(2)
-    results.append(
-        check(
-            "the service decided what to do with it",
-            bool(records),
-            "no question was taken"
-            if conversation_id is None
-            else f"no audit record within {args.timeout:g} s",
+    def record_of(self, conversation_id: int) -> dict[str, Any] | None:
+        """The service's last audit record for the conversation, once it has written one.
+
+        The service writes it after delivering the reply, if any.
+        """
+        records = until(
+            lambda: audit_records(
+                self.args.compose_project, self.args.compose_env_file, conversation_id
+            ),
+            self.args.timeout,
+            every=2,
         )
-    )
-    if not records:
-        return results
-    return results + judge_decision(records[-1], visitor.replies(), source_prefix, held=held)
+        return records[-1] if records else None
 
-
-def judge_decision(
-    record: dict[str, Any], replies: list[str], source_prefix: str, *, held: bool = False
-) -> list[bool]:
-    """Check one audit record against the replies the visitor got.
-
-    An answer, sent or held, must keep sources starting with ``source_prefix``.
-    With ``held``, the question must have been answered and held for a person.
-    """
-    decision = str(record.get("decision", ""))
-    sources = [str(source) for source in record.get("sources") or []]
-    delivery = str(record.get("delivery", ""))
-    print(
-        f"     decided: {decision}, category {record.get('category')}, "
-        f"delivery {delivery or 'none'}, sources {len(sources)}"
-    )
-    results: list[bool] = []
-    if held:
-        results.append(check("the answer is held for a person", decision == "answer_held"))
-    results.append(
-        check(
-            "the visitor got a reply exactly when one was sent (none while held for a person)",
-            bool(replies) == (delivery == "sent"),
-        )
-    )
-    results.append(
-        check(
-            "no reply names a source to the visitor",
-            not any("Source" in reply or any(s in reply for s in sources) for reply in replies),
-        )
-    )
-    if held or decision in ("answered", "answer_held"):
-        results.append(
+    def decided(
+        self, channel: str, conversation_id: int, replies: Callable[[], list[str]]
+    ) -> dict[str, Any] | None:
+        """Wait for the service's decision and judge it with the visitor's replies."""
+        record = self.record_of(conversation_id)
+        self.results.append(
             check(
-                "the audit record keeps the answer's sources",
-                any(source.startswith(source_prefix) for source in sources),
+                f"{channel}: the service decided what to do with it",
+                record is not None,
+                f"no audit record within {self.args.timeout:g} s",
             )
         )
-    else:
-        print("skip the audit record keeps the answer's sources: the question was not answered")
-    return results
+        if record is not None:
+            got = replies()
+            if not got and record.get("delivery") == "sent":
+                # The reply was posted before the record was written: read it again.
+                got = until(replies, 5) or []
+            self.results.extend(judge_decision(record, got, self.expect, channel))
+        return record
+
+    def landed(
+        self, channel: str, conversation_id: int, inbox: Inbox | int, record: dict[str, Any] | None
+    ) -> int | None:
+        """Check the conversation is in Chatwoot, in the right inbox: its contact's id."""
+        if self.owner is None:
+            return None
+        inbox_id = inbox.id if isinstance(inbox, Inbox) else inbox
+        found = self.owner.conversation(conversation_id)
+        messages = self.owner.messages(conversation_id) if found else []
+        asked = any(
+            m.get("message_type") == 0 and m.get("content") == self.expect.question
+            for m in messages
+        )
+        sent = record is not None and record.get("delivery") == "sent"
+        answered = any(m.get("message_type") == OUTGOING and not m.get("private") for m in messages)
+        why = (
+            "not in Chatwoot"
+            if found is None
+            else f"in inbox {found.get('inbox_id')}, not {inbox_id}"
+            if found.get("inbox_id") != inbox_id
+            else "the question is not in it"
+            if not asked
+            else "the reply is not in it"
+        )
+        self.results.append(
+            check(
+                f"{channel}: the conversation is in Chatwoot's inbox with the question"
+                + (" and the reply" if sent else ""),
+                found is not None
+                and found.get("inbox_id") == inbox_id
+                and asked
+                and (answered or not sent),
+                why,
+            )
+        )
+        sender = ((found or {}).get("meta") or {}).get("sender") or {}
+        return int(sender["id"]) if sender.get("id") is not None else None
+
+    def cleaned(self, channel: str, conversation_id: int | None, contact_id: int | None) -> None:
+        """Delete the check's conversation and contact, and check that it worked."""
+        if self.owner is None or (conversation_id is None and contact_id is None):
+            return
+        failed = self.owner.delete(conversation_id, contact_id)
+        self.results.append(
+            check(
+                f"{channel}: the check's conversation and contact are deleted",
+                not failed,
+                "; ".join(failed),
+            )
+        )
+
+
+def website(run: Run) -> None:
+    """Ask on the website chat, as a new visitor through the widget's own API."""
+    visitor = Visitor(run.args.chat, run.args.website_token)
+    conversation_id = visitor.ask(run.expect.question)
+    run.results.append(
+        check(
+            "website: a visitor's question is taken", conversation_id is not None, visitor.refused
+        )
+    )
+    if conversation_id is None:
+        run.results.append(
+            check("website: the service decided what to do with it", False, "no question was taken")
+        )
+        return
+    contact_id = None
+    try:
+        record = run.decided("website", conversation_id, visitor.replies)
+        if run.owner is not None:
+            contact_id = run.landed("website", conversation_id, run.args.inbox_id, record)
+    finally:
+        run.cleaned("website", conversation_id, contact_id)
+
+
+def meta_secret(channel: str) -> tuple[str, str]:
+    """The app secret to sign ``channel``'s webhook with, and the setting it came from."""
+    names = (
+        ("FB_APP_SECRET",)
+        if channel == "Messenger"
+        else ("INSTAGRAM_APP_SECRET", "INSTAGRAM_UNIFIED_APP_SECRET", "FB_APP_SECRET")
+    )
+    for name in names:
+        if os.environ.get(name):
+            return os.environ[name], name
+    return "", " or ".join(names)
+
+
+def meta_webhook(inbox: Inbox, sender: str, question: str) -> tuple[str, bytes]:
+    """The path and body Meta posts for one text message from ``sender`` to ``inbox``."""
+    now = int(time.time() * 1000)
+    message = {
+        "sender": {"id": sender},
+        "recipient": {"id": inbox.meta_id},
+        "timestamp": now,
+        "message": {"mid": f"m_{sender}", "text": question},
+    }
+    kind, path = (
+        ("page", "/bot") if inbox.channel == "Messenger" else ("instagram", "/webhooks/instagram")
+    )
+    body = {"object": kind, "entry": [{"id": inbox.meta_id, "time": now, "messaging": [message]}]}
+    return path, json.dumps(body, separators=(",", ":")).encode()
+
+
+def signed(secret: str, body: bytes) -> dict[str, str]:
+    """Meta's signature headers on ``body``: Messenger checks the first, Instagram the second."""
+    sha1 = hmac.new(secret.encode(), body, hashlib.sha1).hexdigest()
+    sha256 = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return {"X-Hub-Signature": f"sha1={sha1}", "X-Hub-Signature-256": f"sha256={sha256}"}
+
+
+def meta(run: Run, inbox: Inbox) -> None:
+    """Send ``inbox`` a message the way Meta does, from a sender no one can be."""
+    if run.owner is None:
+        return
+    channel = f"{inbox.channel} ({inbox.name or inbox.id})"
+    if inbox.reauthorization_required:
+        run.results.append(
+            check(
+                f"{channel}: the inbox is connected",
+                False,
+                "Chatwoot needs it reconnected to Meta (Settings, Inboxes)",
+            )
+        )
+        return
+    secret, setting = meta_secret(inbox.channel)
+    if not secret or not inbox.meta_id:
+        run.results.append(
+            check(
+                f"{channel}: a message can be sent the way Meta does",
+                False,
+                f"no {setting} in the settings" if not secret else "Chatwoot gives no Meta id",
+            )
+        )
+        return
+    sender = CHECK_SENDER_PREFIX + secrets.token_hex(8)
+    path, body = meta_webhook(inbox, sender, run.expect.question)
+    accepted = fetch("POST", f"{run.args.chat}{path}", headers=signed(secret, body), raw=body)
+    run.results.append(
+        check(
+            f"{channel}: Chatwoot takes the signed webhook", accepted.status == 200, accepted.why()
+        )
+    )
+    if accepted.status != 200:
+        return
+    owner = run.owner
+    contact_id = until(lambda: owner.contact_named(sender), run.args.timeout)
+    conversation_id = (
+        until(lambda: owner.conversation_of(contact_id, inbox.id), run.args.timeout)
+        if contact_id is not None
+        else None
+    )
+    try:
+        run.results.append(
+            check(
+                f"{channel}: the message starts a conversation",
+                conversation_id is not None,
+                f"none in Chatwoot within {run.args.timeout:g} s",
+            )
+        )
+        if conversation_id is None:
+            return
+        record = run.decided(channel, conversation_id, lambda: owner.replies(conversation_id))
+        run.landed(channel, conversation_id, inbox, record)
+    finally:
+        if contact_id is None:
+            # Chatwoot may have been slower than the wait: one last look, so a
+            # late conversation is not left in the dashboard either.
+            contact_id = owner.contact_named(sender)
+            if contact_id is not None:
+                conversation_id = owner.conversation_of(contact_id, inbox.id)
+        run.cleaned(channel, conversation_id, contact_id)
 
 
 def main() -> int:
@@ -305,10 +694,10 @@ def main() -> int:
     parser.add_argument("--compose-env-file", required=True)
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument(
-        "--other-client",
-        action="store_true",
-        help="the bundle runs another client's configuration, not the bundled shop's",
+        "--client-toml", default="", help="the client's configuration, for its [smoke] table"
     )
+    parser.add_argument("--account-id", type=int, default=0, help="the client's Chatwoot account")
+    parser.add_argument("--inbox-id", type=int, default=0, help="the website chat's inbox")
     parser.add_argument(
         "--mode",
         choices=("", "off", "draft", "auto"),
@@ -331,42 +720,28 @@ def main() -> int:
     for path in ("/healthz", "/metrics", "/chatwoot/webhook/anything"):
         results.append(route(f"inbox-core {path} is not public", f"{args.bot}{path}", 404))
     results.append(route("Chatwoot's super admin is not public", f"{args.chat}/super_admin", 404))
-    if args.other_client:
-        results.extend(decision_checks(args, OTHER_QUESTION, ""))
-        return 0 if all(results) else 1
-    if args.mode in ("off", "draft"):
-        results.extend(decision_checks(args, QUESTION, "QCW-", held=args.mode == "draft"))
-        return 0 if all(results) else 1
-    visitor = Visitor(args.chat, args.website_token)
-    conversation_id, reply = ask(visitor, args.timeout)
-    results.append(
-        check(
-            "a visitor's question gets an answer",
-            bool(reply),
-            visitor.refused or f"no reply within {args.timeout:g} s",
-        )
+
+    token = os.environ.get("CHATWOOT_ADMIN_TOKEN", "")
+    owner = Owner(args.chat, args.account_id, token) if token and args.account_id else None
+    run = Run(args, expectation(args.client_toml, args.mode), owner)
+    print(
+        f"     asking {'the client' if run.expect.strict else 'a general'} question"
+        f" in {run.expect.mode} mode"
     )
-    results.append(
-        check(
-            "the answer names no source to the visitor",
-            bool(reply) and "Source" not in reply and "QCW-" not in reply,
-        )
-    )
-    # The pipeline writes its audit record after it has delivered the reply, so
-    # the reply can arrive first: wait for the record rather than race it.
-    deadline = time.monotonic() + 30
-    while True:
-        sources = audit_sources(args.compose_project, args.compose_env_file, conversation_id)
-        found = any(source.startswith("QCW-") for source in sources)
-        if found or conversation_id is None or time.monotonic() >= deadline:
-            break
-        time.sleep(1)
-    results.append(
-        check(
-            "the audit record keeps the answer's sources",
-            any(source.startswith("QCW-") for source in sources),
-        )
-    )
+    website(run)
+    if owner is None:
+        skip("Messenger and Instagram", "no CHATWOOT_ADMIN_TOKEN and --account-id to find them")
+    else:
+        inboxes = owner.inboxes()
+        if isinstance(inboxes, Reply):
+            run.results.append(
+                check("Chatwoot lists the Messenger and Instagram inboxes", False, inboxes.why())
+            )
+        elif not inboxes:
+            skip("Messenger and Instagram", "no inbox is connected")
+        for inbox in inboxes if isinstance(inboxes, list) else []:
+            meta(run, inbox)
+    results.extend(run.results)
     return 0 if all(results) else 1
 
 

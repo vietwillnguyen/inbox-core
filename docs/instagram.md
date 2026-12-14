@@ -245,6 +245,9 @@ Write down for each step what happened and when.
 
 What only this test can show, and the end-to-end suite cannot: that Meta delivers messages from people with no role on the app; that Meta's real webhook bodies match the recorded ones the suite uses; the real sign-in and token exchange; and that Meta accepts the replies.
 
+After that, the demo's smoke test checks the account on every deploy and every day, without Meta: it posts Chatwoot's `/webhooks/instagram` a message signed with the app secret as Meta would, from a sender id no Instagram account can have, and checks that the bot answers it in the account's inbox ([docs/aws.md](aws.md#check-every-channel-on-demand-and-every-day)).
+Chatwoot asks Meta nothing about that sender and sends it no reply, so it shows nothing about Meta's side either.
+
 ## The 24-hour rule
 
 Instagram, like Messenger, accepts a reply only within 24 hours of the person's last message.
