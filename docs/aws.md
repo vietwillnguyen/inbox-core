@@ -196,6 +196,10 @@ Terraform makes the same three hostnames, for the same reason.
 
 The demo runs on Gemini 3.5 Flash-Lite through OpenRouter (`demo_model = "openrouter"`, the default): an API key from [OpenRouter](https://openrouter.ai/) on an account with credit.
 On OpenRouter, also put a credit limit on the key, as a second line behind `DEMO_DAILY_BUDGET_USD`.
+
+Give the live demo a key of its own, never the one in `~/.config/inbox-core/dev.env` that your own machine uses for evaluations and local runs of the bundle ([demo.md](demo.md#with-gemini-through-openrouter)).
+Put a separate spend limit on each key, so local runs and evaluations cannot use up the live assistant's limit and leave visitors with only the holding message.
+The live key is kept only in Parameter Store ([step 6](#6-the-models-key-in-parameter-store)), never in a local file.
 Visitors' messages go to OpenRouter, so in its [privacy settings](https://openrouter.ai/settings/privacy) turn off logging of prompts and the endpoints that may train on them; the gateway also sends, on every call, OpenRouter's provider preferences `data_collection: deny`, which skips providers that store user data non-transiently and may train on it, and `zdr: true`, which keeps to endpoints with a zero data retention policy.
 OpenRouter's free models are not used, are for fake data only, and may find no endpoint under those preferences: they allow about 50 requests a day without credit, and the free model tried missed a must-go-to-a-person case ([demo.md](demo.md#with-a-free-openrouter-model)).
 
