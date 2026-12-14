@@ -22,6 +22,8 @@
 #                           The seed makes this person a member of the website
 #                           inbox and every Messenger and Instagram inbox, since Chatwoot only
 #                           assigns a member of the conversation's inbox.
+#                           They also get the folder "With the assistant"
+#                           (below), as every person the seed makes does.
 #   BUSINESS_HOURS          the inbox's working hours, such as
 #                           "tue-fri 08:00-18:00, sat 09:00-16:00", or
 #                           "sun-sat all-day" for always open; days not named
@@ -316,10 +318,10 @@ rule.update!(
 # itself right after opening it. So when both are configured the service's
 # assignee wins and nobody is notified twice.
 handoff_rule = AutomationRule.find_or_initialize_by(account: account, name: 'inbox-core hand-off')
-if handoff_assignee_email.empty?
+on_call = User.find_by!(email: handoff_assignee_email) unless handoff_assignee_email.empty?
+if on_call.nil?
   handoff_rule.destroy if handoff_rule.persisted?
 else
-  on_call = User.find_by!(email: handoff_assignee_email)
   ([inbox] + page_inboxes + instagram_inboxes).each { |member_of| InboxMember.find_or_create_by!(user: on_call, inbox: member_of) }
   handoff_rule.update!(
     description: 'Assign a hand-off or a held draft nobody has to the person on call, so Chatwoot notifies them',
@@ -338,6 +340,22 @@ else
   setting.selected_email_flags = (setting.selected_email_flags | [:email_conversation_assignment])
   setting.selected_push_flags = (setting.selected_push_flags | [:push_conversation_assignment])
   setting.save!
+end
+
+# Where a person finds what the assistant answered. Chatwoot keeps a
+# conversation the bot answered pending (the bot's queue) and assigned to
+# nobody, and the dashboard opens its conversation list on "Mine" with the
+# status kept in the person's settings, "Open" until they pick another
+# (ChatList.vue), so no tab shows one. A folder in the sidebar, Chatwoot's
+# saved filter for status pending, written as the dashboard writes one
+# (filterQueryGenerator.js), lists them for every person here and the person on
+# call. The folder is the seed's: each run sets its filter again, and makes it
+# again if it was deleted or renamed (docs/chatwoot.md, "Telling a person").
+assistant_folder = { 'payload' => [{ 'attribute_key' => 'status', 'filter_operator' => 'equal_to',
+                                     'values' => ['pending'], 'query_operator' => nil }] }
+(people + [on_call]).compact.uniq.each do |user|
+  CustomFilter.find_or_initialize_by(account: account, user: user, filter_type: :conversation,
+                                     name: 'With the assistant').update!(query: assistant_folder)
 end
 
 # Business hours and the out-of-office reply: Chatwoot's per-inbox working

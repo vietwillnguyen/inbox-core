@@ -390,6 +390,7 @@ A password changed there is in Chatwoot's database: it survives every redeploy, 
 | The owner dashboard (Chatwoot) | `https://inbox-core-chat.vnlabs.dev` |
 | Its reports: conversations, response times, what the bot resolved or handed off | `https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview` and `.../reports/bot`, signed in |
 | The draft tab, opened from a conversation in the dashboard | `https://inbox-core-bot.vnlabs.dev/tab` |
+| The conversations the assistant answered, on every channel | The folder **With the assistant** in the dashboard's sidebar: the conversation list opens on open conversations, and Chatwoot keeps these pending ([docs/demo.md](demo.md#how-it-behaves)) |
 | The dashboard sign-in | `/opt/inbox-core/deploy/demo/.local/people.env` on the instance, read through the `shell` command; never in Terraform or Parameter Store |
 | The model's key and the tunnel token | Parameter Store, under the names in `terraform output secret_parameters` |
 | Your AWS sign-in | The `vnlabs` profile in `~/.aws/config`, signed in with `aws login --profile vnlabs`; the instance keeps no AWS key, it uses its instance role |
