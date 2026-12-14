@@ -569,6 +569,7 @@ The AWS demo reads it from the same directory of the client's repository (`demo_
 eyebrow = "Free classes every week"         # optional: the line above the heading
 headline = "Every child deserves to learn." # optional: in place of the name
 website = "https://example.org"             # optional: https only
+logo = "../static/logo.png"                 # optional: for the changelog page
 
 [page.colors]       # all nine, as #rrggbb
 background = "#fffdf7"   # the page
@@ -584,7 +585,8 @@ on_accent = "#3b4736"    # text on accent
 [page.fonts]        # optional; the system's fonts follow the named ones
 heading = ["League Spartan", "DM Sans"]
 body = ["DM Sans"]
-stylesheet = "https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=League+Spartan:wght@600;700&display=swap"
+wordmark = ["Fraunces"]   # optional: the name beside the logo; the heading's font unless named
+stylesheet = "https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght@9..144,600&family=League+Spartan:wght@600;700&display=swap"
 ```
 
 Every pair of colours that text is set in must be readable (WCAG AA): 4.5:1 for text, body and muted, on background and surface, for brand on both, for on_brand on brand and on_accent on accent, and 3:1 for accent on brand, where the line above the heading is large bold text.
@@ -592,6 +594,10 @@ Every pair of colours that text is set in must be readable (WCAG AA): 4.5:1 for 
 The page is light only, as most brand sites are; the default look follows the visitor's dark mode.
 A font stylesheet is fetched by the visitor's browser from its host, so a third party (Google, for Google Fonts) learns of each visit; leave it out to use the visitor's own fonts.
 The seed sets the chat bubble to the brand colour, or back to Chatwoot's own blue without a `page.toml`.
+
+The AWS demo's changelog page ([docs/aws.md](aws.md#the-changelog)) takes the same look, and adds two keys the visitor's page does not use yet.
+`logo` names a PNG, JPEG or WebP image, relative to `page.toml`; it may sit elsewhere in the client's repository (`../static/logo.png`), and `up` checks only its form, not that it is there.
+The changelog shows it beside the client's name, set in the `fonts.wordmark` font at weight 600 (the stylesheet must serve that weight).
 
 ### The LiteLLM dashboard
 
