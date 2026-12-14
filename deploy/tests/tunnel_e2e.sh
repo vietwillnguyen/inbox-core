@@ -30,15 +30,26 @@ git config --global advice.detachedHead false
 
 compose() { docker compose -p "$project" -f "$work/checkout/deploy/demo/compose.yaml" \
   --env-file "$work/checkout/deploy/demo/.local/bundle.env" --profile tunnel "$@"; }
+# Everything of the project, by its compose labels: it needs no checkout, so it
+# also clears what a run that failed before its bundle.env existed left behind,
+# whose old database password would fail the next run's bring-up.
+remove_project() {
+  docker rm -f "$edge" >/dev/null 2>&1 || true
+  docker ps -aq --filter "label=com.docker.compose.project=${project}" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker volume ls -q --filter "label=com.docker.compose.project=${project}" | xargs -r docker volume rm >/dev/null 2>&1 || true
+  docker network ls -q --filter "label=com.docker.compose.project=${project}" | xargs -r docker network rm >/dev/null 2>&1 || true
+}
 cleanup() {
   if [ -n "${connector:-}" ]; then kill "$connector" 2>/dev/null || true; fi
   docker rm -f "$edge" >/dev/null 2>&1 || true
   if [ -f "$work/checkout/deploy/demo/.local/bundle.env" ]; then
     compose down -v --remove-orphans >/dev/null 2>&1 || true
   fi
+  remove_project
   rm -rf "$work"
 }
 trap cleanup EXIT
+remove_project
 fail() {
   echo "FAIL: $*" >&2
   tail -n 60 "$work/agent.log" >&2 2>/dev/null || true
