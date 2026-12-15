@@ -346,6 +346,7 @@ def build_service(
                 GENERATOR_TIMEOUT,
                 LiteLLMClassifier,
                 LiteLLMGenerator,
+                client_id,
             )
 
             model = source.get("INBOX_CORE_MODEL", "").strip() or DEFAULT_MODEL
@@ -365,6 +366,7 @@ def build_service(
                 api_base=api_base,
                 api_key=api_key,
                 timeout=timeout or GENERATOR_TIMEOUT,
+                client_id=client_id(config),
             )
         else:
             raise SettingsError("INBOX_CORE_CLASSIFIER must be litellm or example-keywords")

@@ -41,6 +41,11 @@
 #                                  Store) and apply the model routes, their order and
 #                                  keys with a restart of the LiteLLM gateway alone,
 #                                  the smoke test as the gate; no new host, no redeploy
+#   inbox-core-deploy spend        the model spend in the daily cap's current window
+#                                  against DEMO_DAILY_BUDGET_USD, and calls, failures
+#                                  and cost by route, kind of channel and purpose,
+#                                  today and over the last 7 days, with the fallbacks
+#                                  to the next route (numbers only; no lock)
 #   inbox-core-deploy check        run the smoke test on what is running now: every
 #                                  public route, and the client's [smoke] question on
 #                                  the website chat and every Messenger and Instagram
@@ -1108,7 +1113,7 @@ main() {
         local modes
         modes=$(cd "$CHECKOUT_DIR" && DEMO_ENV_FILE="$ENV_FILE" timeout 120 ./deploy/demo/demo.sh modes 2>/dev/null) || true
         [ -z "$modes" ] || printf '%s\n' "$modes"
-        printf '%s\n' "$modes" | grep -qE '^modes(=|_every_channel=)' || echo "modes=unknown (the running service could not say)"
+        grep -qE '^modes(=|_every_channel=)' <<<"$modes" || echo "modes=unknown (the running service could not say)"
       fi
       return 0
       ;;
@@ -1116,6 +1121,11 @@ main() {
       [ $# -eq 1 ] || usage models
       [ -f "$ENV_FILE" ] || die "nothing is deployed yet"
       demo models
+      ;;
+    spend)
+      [ $# -eq 1 ] || usage spend
+      [ -f "$ENV_FILE" ] || die "nothing is deployed yet"
+      demo spend
       ;;
     reload-models)
       [ $# -eq 1 ] || usage reload-models
@@ -1236,10 +1246,10 @@ main() {
 }
 
 # One deploy at a time, whether from the timer or a person, and never a backup
-# or a check while a deploy restarts the stack. Reading the status or the list
-# of backups needs no lock.
+# or a check while a deploy restarts the stack. Reading the status, the list
+# of backups, the models or the spend needs no lock.
 case "${1:-run}" in
-  status|backups|models) ;;
+  status|backups|models|spend) ;;
   check)
     exec 9>"$STATE_DIR/lock"
     if ! flock -w "$CHECK_LOCK_WAIT" 9; then

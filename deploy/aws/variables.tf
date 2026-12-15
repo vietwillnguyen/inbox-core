@@ -249,7 +249,7 @@ variable "demo_admin_email" {
 }
 
 variable "demo_extra_settings" {
-  description = "Further bundle settings from deploy/demo/.env.example (rate limits, reset period, DEMO_MODE, DEMO_MODE_CHANNELS and DEMO_MODE_INBOXES for the first boot), as NAME = value, plus INSTAGRAM_CONFIGURATION_ID (digits only) for Instagram through Meta's Unified Login (docs/instagram.md). Never secrets, and never DEMO_LITELLM_UI: the LiteLLM dashboard is for a local run only. Read at first boot only: later, change the mode, for every channel or one channel or inbox, with inbox-core-deploy set-mode on the host (docs/aws.md)."
+  description = "Further bundle settings from deploy/demo/.env.example (rate limits, reset period, DEMO_MODE, DEMO_MODE_CHANNELS and DEMO_MODE_INBOXES for the first boot), as NAME = value, plus INSTAGRAM_CONFIGURATION_ID (digits only) for Instagram through Meta's Unified Login (docs/instagram.md). Never secrets. DEMO_LITELLM_UI may be off or private (the LiteLLM dashboard on the instance's loopback only, for Session Manager port forwarding: docs/aws.md), never on. Read at first boot only: later, change the mode, for every channel or one channel or inbox, with inbox-core-deploy set-mode on the host (docs/aws.md)."
   type        = map(string)
   default     = {}
 
@@ -260,11 +260,11 @@ variable "demo_extra_settings" {
     error_message = "demo_extra_settings keys must be DEMO_* names, or INSTAGRAM_CONFIGURATION_ID with a digits-only value (not the secrets DEMO_TUNNEL_TOKEN and DEMO_ALERT_URL, which come from Parameter Store, nor DEMO_CLIENT_DIR or DEMO_KNOWLEDGE: name a client with demo_client, nor DEMO_MODEL or DEMO_MODELS: the models parameter holds the routes) and values plain words (letters, digits and . _ : / @ , = -)."
   }
 
-  # demo.sh refuses it behind the tunnel as well; this stops it before an
+  # demo.sh refuses on behind the tunnel as well; this stops it before an
   # instance is replaced with a settings file that cannot start.
   validation {
-    condition     = !contains(keys(var.demo_extra_settings), "DEMO_LITELLM_UI")
-    error_message = "demo_extra_settings must not set DEMO_LITELLM_UI: the LiteLLM dashboard runs only in a local demo (docs/demo.md), never on AWS."
+    condition     = contains(["off", "private"], lookup(var.demo_extra_settings, "DEMO_LITELLM_UI", "off"))
+    error_message = "demo_extra_settings may set DEMO_LITELLM_UI only to off or private: on serves the LiteLLM dashboard through the proxy, for a local demo only (docs/demo.md); private keeps it on the instance's loopback, reached through Session Manager port forwarding (docs/aws.md)."
   }
 }
 

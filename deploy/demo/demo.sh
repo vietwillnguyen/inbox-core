@@ -17,16 +17,21 @@
 # inbox is open every day all day. The logo its page.toml names, or the one
 # DEMO_LOGO names instead, is served beside the visitor's page and shown, with
 # the organisation's name, in the owner's dashboard and the widget; without
-# one they keep Chatwoot's (the bundled shop has none). In a local run
-# only, DEMO_LITELLM_UI=on adds the LiteLLM gateway's dashboard at
-# llm.demo.localhost, with metadata about every model call and never its text;
-# it is refused with TLS, the tunnel or any address beyond loopback, so it never
-# runs on a server. DEMO_MODE (off, draft or auto) replaces the client's
+# one they keep Chatwoot's (the bundled shop has none). The LiteLLM gateway
+# records every model call, metadata only and never its text, in its own
+# database: spend reads them. In a local run only, DEMO_LITELLM_UI=on adds the
+# gateway's dashboard at llm.demo.localhost; it is refused with TLS, the tunnel
+# or any address beyond loopback. DEMO_LITELLM_UI=private, anywhere, publishes
+# the dashboard on this host's 127.0.0.1:DEMO_LITELLM_UI_PORT (4000) only, for
+# a private tunnel such as AWS Session Manager's port forwarding, and never
+# through the proxy. DEMO_MODE (off, draft or auto) replaces the client's
 # delivery mode for every channel; DEMO_MODE_CHANNELS (such as
 # web_widget=auto,email=draft) sets it for a kind of channel and
 # DEMO_MODE_INBOXES (such as 3=auto) for one Chatwoot inbox, before anything
 # the client's [delivery] says (docs/design.md, "Delivery"). DEMO_ALERT_URL (an Apprise URL such as a Discord webhook)
-# is told of hand-offs, held drafts and a model that stops answering. The
+# is told of hand-offs, held drafts and a model that stops answering; as a
+# Discord webhook, also of 50% and 80% of the daily model budget spent, and
+# each day of the day before's model spend. The
 # service keeps its audit records in a file on its data volume, which outlives
 # every redeploy and restart. See docs/demo.md.
 #
@@ -51,8 +56,12 @@
 #   models          the routes behind the model name "assistant", first route first,
 #                   and what the running gateway serves
 #   reload-models   apply DEMO_MODELS (the routes and their order) and the model keys
-#                   now, restarting the LiteLLM gateway alone: no rebuild, nothing
-#                   else restarts
+#                   now, restarting the LiteLLM gateway and its spend watch alone: no
+#                   rebuild, nothing else restarts
+#   spend           the model spend in the daily cap's current window against
+#                   DEMO_DAILY_BUDGET_USD, and calls, failures and cost by route, kind of
+#                   channel and purpose, today and over the last 7 days (UTC), with the
+#                   fallbacks to the next route (numbers only)
 #   status          what is running
 #   metrics         inbox-core's counters by reason (numbers only)
 #   audit           the audit records, one JSON object a line (no message text)
@@ -85,8 +94,8 @@ CALLER_DIR=$PWD
 # stack. Never a key or a token. Paths are made absolute, as demo.sh reads them.
 CALLER_SETTINGS=()
 for name in DEMO_ENV_FILE DEMO_PROJECT DEMO_HTTP_BIND DEMO_HTTPS_BIND DEMO_DOMAIN \
-  DEMO_CHAT_HOST DEMO_BOT_HOST DEMO_TLS DEMO_TUNNEL DEMO_LITELLM_UI DEMO_CLIENT_DIR DEMO_KNOWLEDGE \
-  DEMO_LOGO; do
+  DEMO_CHAT_HOST DEMO_BOT_HOST DEMO_TLS DEMO_TUNNEL DEMO_LITELLM_UI DEMO_LITELLM_UI_PORT DEMO_CLIENT_DIR \
+  DEMO_KNOWLEDGE DEMO_LOGO; do
   value=${!name:-}
   [ -n "$value" ] || continue
   case "$name" in
@@ -297,14 +306,22 @@ load_settings() {
   fi
   DEMO_PUBLIC_HTTPS=off
   [ "$scheme" = https ] && DEMO_PUBLIC_HTTPS=on
-  # The gateway's dashboard: its database, per-request metadata and a route to
-  # it, for a local run only. Anything that serves the demo beyond this
-  # machine (TLS, the tunnel the AWS demo runs with, a public address or name)
-  # refuses it, so the master key's sign-in page is never published.
+  # The gateway's dashboard. on: a route to it through the proxy, for a local
+  # run only; anything that serves the demo beyond this machine (TLS, the
+  # tunnel the AWS demo runs with, a public address or name) refuses it, so the
+  # master key's sign-in page is never published. private: its port on this
+  # host's loopback only, for a private tunnel to the host, never the proxy.
   DEMO_LITELLM_UI=${DEMO_LITELLM_UI:-off}
+  DEMO_LITELLM_UI_PORT=${DEMO_LITELLM_UI_PORT:-4000}
   DEMO_LITELLM_UI_HOST="" LLM_ORIGIN=""
+  case "$DEMO_LITELLM_UI_PORT" in
+    *[!0-9]*|''|0*) die "DEMO_LITELLM_UI_PORT must be a port number, 1024 to 65535" ;;
+  esac
+  { [ "${#DEMO_LITELLM_UI_PORT}" -le 5 ] && [ "$DEMO_LITELLM_UI_PORT" -ge 1024 ] && [ "$DEMO_LITELLM_UI_PORT" -le 65535 ]; } \
+    || die "DEMO_LITELLM_UI_PORT must be a port number, 1024 to 65535"
   case "$DEMO_LITELLM_UI" in
     off) ;;
+    private) LLM_ORIGIN="http://127.0.0.1:${DEMO_LITELLM_UI_PORT}" ;;
     on)
       local local_only="DEMO_LITELLM_UI=on is for a local run on this machine only, never on a server or the AWS demo"
       [ "$DEMO_TUNNEL" = off ] || die "${local_only}: it cannot be used with DEMO_TUNNEL=on"
@@ -315,13 +332,16 @@ load_settings() {
       DEMO_LITELLM_UI_HOST=llm.${DEMO_DOMAIN}
       LLM_ORIGIN="${scheme}://${DEMO_LITELLM_UI_HOST}${suffix}"
       ;;
-    *) die "DEMO_LITELLM_UI must be on or off" ;;
+    *) die "DEMO_LITELLM_UI must be off, on (a local run) or private (this host's loopback only)" ;;
   esac
   PROJECT=${DEMO_PROJECT:-inboxcore-demo}
   case "$PROJECT" in *[!a-z0-9_-]*|'') die "DEMO_PROJECT must be lowercase letters, digits, - and _" ;; esac
   COMPOSE=(docker compose -p "$PROJECT" -f compose.yaml --env-file .local/bundle.env)
   [ "$DEMO_TUNNEL" = on ] && COMPOSE+=(--profile tunnel)
-  [ "$DEMO_LITELLM_UI" = on ] && COMPOSE+=(-f compose.litellm-ui.yaml)
+  case "$DEMO_LITELLM_UI" in
+    on) COMPOSE+=(-f compose.litellm-ui.yaml) ;;
+    private) COMPOSE+=(-f compose.litellm-ui.yaml -f compose.litellm-private.yaml) ;;
+  esac
   return 0
 }
 
@@ -350,6 +370,7 @@ DEMO_PROJECT=${PROJECT}
 DEMO_CLIENT_TOML_PATH=${CLIENT_TOML:+./.local/client/client.toml}
 DEMO_KNOWLEDGE_PATH=${CLIENT_TOML:+./.local/client/knowledge.md}
 DEMO_LITELLM_UI_HOST=${DEMO_LITELLM_UI_HOST}
+DEMO_LITELLM_UI_PORT=${DEMO_LITELLM_UI_PORT}
 ENV
   # Written in every mode, empty without the tunnel, so the file compose reads exists.
   printf 'TUNNEL_TOKEN=%s\n' "${DEMO_TUNNEL_TOKEN:-}" > .local/tunnel.env
@@ -361,7 +382,7 @@ ENV
 complete_local() {
   [ -f .local/bundle.env ] || write_bundle_env
   local name
-  for name in chatwoot litellm litellm-ui service reset tunnel; do
+  for name in chatwoot litellm spend service reset tunnel; do
     [ -f ".local/${name}.env" ] || (umask 077 && : > ".local/${name}.env")
   done
 }
@@ -444,26 +465,36 @@ RAILS_MAX_THREADS=5
 SIDEKIQ_CONCURRENCY=5
 ENV
   write_gateway
-  if [ "$DEMO_LITELLM_UI" = on ]; then
-    # Its own password, added to a secrets file made before the dashboard existed.
-    if ! grep -q '^LITELLM_DB_PASSWORD=' .local/secrets.env; then
-      printf 'LITELLM_DB_PASSWORD=%s\n' "$(hex 16)" >> .local/secrets.env
-      set -a; . .local/secrets.env; set +a
-    fi
-    printf 'DATABASE_URL=postgresql://litellm:%s@postgres:5432/litellm\n' "$LITELLM_DB_PASSWORD" > .local/litellm-ui.env
-  fi
 }
 
-# The gateway's settings and its "assistant" routes, from the settings now and
-# .local/secrets.env (already read). What up and reload-models write.
+# The gateway's settings and its "assistant" routes, and the spend watch's
+# settings, from the settings now and .local/secrets.env (already read). What
+# up and reload-models write.
 write_gateway() {
   umask 077
+  # The gateway's database password, added to a secrets file made before the
+  # gateway kept records (or before its dashboard existed); kept from then on.
+  if ! grep -q '^LITELLM_DB_PASSWORD=' .local/secrets.env; then
+    printf 'LITELLM_DB_PASSWORD=%s\n' "$(hex 16)" >> .local/secrets.env
+    set -a; . .local/secrets.env; set +a
+  fi
+  local database_url="postgresql://litellm:${LITELLM_DB_PASSWORD}@postgres:5432/litellm"
   cat > .local/litellm.env <<ENV
 LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
 REDIS_PASSWORD=${REDIS_PASSWORD}
+DATABASE_URL=${database_url}
 DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD}
 DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL}
 DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL}
+ENV
+  # The spend watch (litellm/spend_report.py): the records, the cap's count,
+  # the budget and where to alert; never the master key.
+  cat > .local/spend.env <<ENV
+DATABASE_URL=${database_url}
+REDIS_PASSWORD=${REDIS_PASSWORD}
+DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD}
+DEMO_ALERT_URL=${DEMO_ALERT_URL}
+SPEND_ORGANISATION=${ORG_NAME:-}
 ENV
   # A directory the gateway mounts whole, so it sees a new file when it alone
   # restarts. The file names each key, never its value.
@@ -566,9 +597,10 @@ To keep it and run a separate copy, set DEMO_PROJECT to another name for every d
     *) die "could not sign in to the database: ${out}" ;;
   esac
 }
-# The dashboard's database: a litellm role and database in the demo's Postgres,
-# apart from Chatwoot's. Safe to run on every up: each is created only when
-# missing, and the role takes the password in .local/secrets.env.
+# The gateway's database, for its records and its dashboard: a litellm role and
+# database in the demo's Postgres, apart from Chatwoot's. Safe to run on every
+# up: each is created only when missing, and the role takes the password in
+# .local/secrets.env.
 litellm_database() {
   # shellcheck disable=SC2016 # expanded by the container's shell
   "${COMPOSE[@]}" exec -T -e LITELLM_DB_PASSWORD postgres \
@@ -585,6 +617,17 @@ service_up() {
 }
 gateway_up() {
   inside inbox-core "/app/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://litellm:4000/health/liveliness', timeout=3)\""
+}
+# From inside the gateway's own container, before inbox-core runs: up, with its
+# database connected (so its tables are made).
+gateway_ready() {
+  inside litellm "python -c \"import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=3))['db'] == 'connected'\""
+}
+# The trigger that keeps the gateway's records metadata only, before any model
+# call can be recorded, and the rows from before it scrubbed (spend_report.py).
+records_metadata_only() {
+  "${COMPOSE[@]}" exec -T litellm python /etc/litellm/spend_report.py ensure \
+    || die "could not make sure the gateway's records keep no text"
 }
 
 SHOP_NAME="Quillmoor Cycle Works"
@@ -853,12 +896,15 @@ print_urls() {
     echo "  Reports            in the owner dashboard, once up has seeded it"
   fi
   echo "  Draft tab          ${BOT_ORIGIN}/tab (opens inside a conversation in the dashboard)"
-  if [ -n "$LLM_ORIGIN" ]; then
+  if [ "$DEMO_LITELLM_UI" = private ]; then
+    echo "  LiteLLM dashboard  ${LLM_ORIGIN}/ui on this host only, through a private tunnel (user admin, password LITELLM_MASTER_KEY in ${here}/.local/secrets.env)"
+  elif [ -n "$LLM_ORIGIN" ]; then
     echo "  LiteLLM dashboard  ${LLM_ORIGIN}/ui (user admin, password LITELLM_MASTER_KEY in ${here}/.local/secrets.env)"
   fi
   echo "  Model              $(routes_text), at most ${DEMO_DAILY_BUDGET_USD} US dollars a day ($(rerun) models)"
   if [ -n "$CLIENT_TOML" ]; then echo "  Client             ${CLIENT_TOML}"; fi
   echo "From $(cd ../.. && pwd):"
+  echo "  Model spend        ${run} spend"
   echo "  Counters           ${run} metrics"
   echo "  Audit records      ${run} audit"
   # The trace viewer, in a checkout that has it.
@@ -995,7 +1041,7 @@ load_settings
 if [ "${1:-help}" = reset ] && [ "$DEMO_RESET_DAYS" = off ] && [ -z "${2:-}" ]; then
   die "DEMO_RESET_DAYS is off, so conversations are kept: name DAYS to delete those untouched for that long"
 fi
-case "${1:-help}" in status|metrics|audit|memory|reset|logs|down|destroy|backup) complete_local ;; esac
+case "${1:-help}" in status|spend|metrics|audit|memory|reset|logs|down|destroy|backup) complete_local ;; esac
 
 case "${1:-help}" in
   up)
@@ -1012,7 +1058,7 @@ case "${1:-help}" in
     write_secrets
     "${COMPOSE[@]}" up -d postgres redis
     check_database
-    if [ "$DEMO_LITELLM_UI" = on ]; then litellm_database; fi
+    litellm_database
     "${COMPOSE[@]}" build inbox-core
     "${COMPOSE[@]}" run --rm rails bundle exec rails db:chatwoot_prepare
     edge=(proxy)
@@ -1021,7 +1067,10 @@ case "${1:-help}" in
     wait_for "Chatwoot" 100 rails_up
     seed
     write_service_env
-    "${COMPOSE[@]}" up -d --force-recreate inbox-core reset
+    # The gateway's records keep no text before the first call is made.
+    wait_for "the LiteLLM gateway's database" 60 gateway_ready
+    records_metadata_only
+    "${COMPOSE[@]}" up -d --force-recreate inbox-core reset spend-watch
     wait_for "inbox-core" 40 service_up
     wait_for "the LiteLLM gateway" 60 gateway_up
     echo
@@ -1061,7 +1110,10 @@ case "${1:-help}" in
     echo "logo:            ${LOGO_FILE:-none}"
     echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
     echo "retention:       ${RETENTION_NOTICE}"
-    echo "litellm ui:      ${LLM_ORIGIN:-off}${LLM_ORIGIN:+/ui}"
+    case "$DEMO_LITELLM_UI" in
+      private) echo "litellm ui:      private: ${LLM_ORIGIN}/ui on this host's loopback only" ;;
+      *) echo "litellm ui:      ${LLM_ORIGIN:-off}${LLM_ORIGIN:+/ui}" ;;
+    esac
     mode_shown=${DEMO_MODE:-"the client's own"}
     echo "delivery mode:   ${mode_shown}"
     echo "by channel:      ${DEMO_MODE_CHANNELS:-"the client's own"}"
@@ -1069,6 +1121,9 @@ case "${1:-help}" in
     alerts=off
     [ -n "$DEMO_ALERT_URL" ] && alerts=on
     echo "alerts:          ${alerts}"
+    spend_alerts=off
+    if python3 -I litellm/spend_report.py is-discord <<<"$DEMO_ALERT_URL" >/dev/null 2>&1; then spend_alerts=on; fi
+    echo "spend alerts:    ${spend_alerts}"
     echo "audit records:   ${AUDIT_PATH} on the ${PROJECT}_service_data volume"
     ;;
   smoke)
@@ -1121,14 +1176,22 @@ case "${1:-help}" in
     # nothing is rebuilt and nothing else restarts.
     [ -f .local/secrets.env ] && [ -f .local/bundle.env ] || die "the demo is not set up: run ./deploy/demo/demo.sh up first"
     set -a; . .local/secrets.env; set +a
+    # The organisation's name, for the spend watch's alerts.
+    client_values
     write_gateway
-    "${COMPOSE[@]}" up -d --force-recreate --no-deps litellm
+    "${COMPOSE[@]}" up -d --force-recreate --no-deps litellm spend-watch
     wait_for "the LiteLLM gateway" 60 gateway_up
+    records_metadata_only
     echo "assistant: $(routes_text)"
     echo "the gateway serves, first route first:"
     gateway_routes
     ;;
   status) "${COMPOSE[@]}" ps ;;
+  spend)
+    # Read inside the gateway's container, from its records and the cap's count.
+    "${COMPOSE[@]}" exec -T litellm python /etc/litellm/spend_report.py show \
+      || die "could not read the model spend: is the ${PROJECT} project up, on a release that keeps the gateway's records?"
+    ;;
   metrics)
     inside inbox-core "/app/.venv/bin/python -c \"import sys, urllib.request; sys.stdout.write(urllib.request.urlopen('http://127.0.0.1:8000/metrics', timeout=5).read().decode() + chr(10))\""
     ;;
@@ -1169,5 +1232,6 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,68p' "$(basename "$0")" ;;
+  # The header above, through the line before set -euo pipefail.
+  *) sed -n '2,/^set -euo pipefail$/p' "$(basename "$0")" | sed '$d' ;;
 esac

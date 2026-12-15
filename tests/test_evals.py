@@ -594,6 +594,30 @@ def test_the_litellm_judge(api_base: str | None) -> None:
     assert calls[0]["temperature"] == 0
 
 
+@pytest.mark.parametrize(
+    ("model", "tagged"), [("litellm_proxy/assistant", True), ("gemini/judge", False)]
+)
+def test_the_litellm_judge_tags_a_gateway_call_as_a_judge(model: str, tagged: bool) -> None:
+    from inbox_core.evals.judge import LiteLLMJudge
+
+    calls: list[dict[str, Any]] = []
+
+    def completion(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        content = '{"mentions": {}, "grounded": true, "violations": []}'
+        return {"choices": [{"message": {"content": content}}]}
+
+    judge = LiteLLMJudge(CONFIG, model=model, completion=completion, supports_temperature=bool)
+    judge(question="q", answer="a", context="c", must_mention=(), must_not_answer=())
+    if tagged:
+        assert calls[0]["extra_body"]["metadata"]["tags"] == [
+            "client:example-bike-workshop",
+            "purpose:judge",
+        ]
+    else:
+        assert "extra_body" not in calls[0]
+
+
 def test_the_litellm_judge_leaves_out_a_rejected_temperature() -> None:
     from inbox_core.evals.judge import LiteLLMJudge
 

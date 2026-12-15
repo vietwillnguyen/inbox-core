@@ -52,6 +52,8 @@ if [ "$1" = up ]; then
 fi
 # The running service's modes, as smoke.py --show-modes prints them.
 if [ "$1" = modes ]; then echo "modes_channel_email=draft (the runtime setting for email)"; fi
+# The model spend, as spend_report.py prints it.
+if [ "$1" = spend ]; then echo "Model spend (UTC), 2026-12-15 09:30"; fi
 # The model routes the gateway was restarted with.
 if [ "$1" = reload-models ]; then
   ( set -a; . "$DEMO_ENV_FILE"; echo "${DEMO_MODELS:-}" ) > "$TEST_MODELS_SEEN"
@@ -627,6 +629,18 @@ run_agent models
 expect_eq "$status" 0 "models exit status"
 expect_eq "$calls" "${tag} models" "models asks the bundle"
 ok "reload-models applies new model routes with the gateway alone, no redeploy, and status shows them"
+
+# spend: read from the bundle, and never waits for the deploy lock.
+exec 8>"$STATE/lock"
+flock -n 8 || fail "could not take the deploy lock for the spend test"
+run_agent spend
+exec 8>&-
+expect_eq "$status" 0 "spend exit status"
+expect_eq "$calls" "${tag} spend" "spend asks the bundle"
+[[ "$out" == *"Model spend (UTC)"* ]] || fail "spend does not print the bundle's report: $out"
+run_agent spend today
+expect_eq "$status" 2 "spend with an argument"
+ok "spend prints the bundle's report without the deploy lock"
 
 echo openrouter,gemini > "$TEST_MODELS"
 echo openrouter,gemini > "$TEST_BAD_MODELS"

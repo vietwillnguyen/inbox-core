@@ -112,6 +112,7 @@ services:
   litellm:
     image: ghcr.io/berriai/litellm:v1.103.2
     command: ["--config", "/etc/litellm/config.yaml", "--port", "4000", "--num_workers", "1"]
+    # Its settings, with the database it keeps its records in (DATABASE_URL).
     env_file: .local/litellm.env
     environment:
       # From demo.sh's environment, never from a file it writes; empty when unused.
@@ -125,14 +126,36 @@ services:
       - ./litellm/config.yaml:/etc/litellm/config.yaml:ro
       - ./litellm/standin_provider.py:/etc/litellm/standin_provider.py:ro
       - ./litellm/spend_cap.py:/etc/litellm/spend_cap.py:ro
+      # demo.sh spend runs it here; spend-watch below runs it on its own.
+      - ./litellm/spend_report.py:/etc/litellm/spend_report.py:ro
       # The "assistant" routes in DEMO_MODELS' order, written by demo.sh. A
       # directory, so a new file is seen when the gateway alone restarts.
       - ./.local/litellm:/etc/litellm/routes:ro
       - ../../src/inbox_core/testing/standin_model.py:/etc/litellm/standin_model.py:ro
       - ./client/standin.toml:/etc/litellm/standin.toml:ro
-    depends_on: [redis]
+    depends_on: [redis, postgres]
     restart: unless-stopped
     mem_limit: 1g
+    logging: *logging
+
+  # Every minute: keeps the gateway's records metadata only, alerts
+  # DEMO_ALERT_URL (a Discord webhook) once a window at 50% and 80% of the daily
+  # budget, and once a UTC day sends a summary of the day before
+  # (litellm/spend_report.py). Numbers and fixed words only.
+  spend-watch:
+    # The gateway's own image, for its psycopg and redis: nothing more to pull.
+    image: ghcr.io/berriai/litellm:v1.103.2
+    entrypoint: ["python", "/etc/litellm/spend_report.py", "watch"]
+    # The database, Redis, the budget and the alert URL: never the master key.
+    env_file: .local/spend.env
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    user: "65534:65534"
+    volumes:
+      - ./litellm/spend_report.py:/etc/litellm/spend_report.py:ro
+    depends_on: [litellm]
+    restart: unless-stopped
+    mem_limit: 128m
     logging: *logging
 
   inbox-core:

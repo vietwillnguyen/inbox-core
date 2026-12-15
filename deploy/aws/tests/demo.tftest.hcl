@@ -408,7 +408,7 @@ run "instagram_configuration_id_must_be_digits" {
   expect_failures = [var.demo_extra_settings]
 }
 
-run "the_litellm_dashboard_is_refused" {
+run "the_litellm_dashboard_through_the_proxy_is_refused" {
   command = plan
 
   variables {
@@ -416,6 +416,19 @@ run "the_litellm_dashboard_is_refused" {
   }
 
   expect_failures = [var.demo_extra_settings]
+}
+
+run "the_litellm_dashboard_on_loopback_only_is_accepted" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { DEMO_LITELLM_UI = "private", DEMO_LITELLM_UI_PORT = "4000" }
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "DEMO_LITELLM_UI=private")
+    error_message = "the private dashboard setting does not reach the host's settings"
+  }
 }
 
 run "budget_email_is_checked" {

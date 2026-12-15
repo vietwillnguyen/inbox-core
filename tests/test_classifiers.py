@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import sys
@@ -15,6 +16,8 @@ from inbox_core.adapters.jev import JevClassifier, build_questions
 from inbox_core.adapters.litellm import (
     DEFAULT_MODEL,
     LiteLLMClassifier,
+    client_id,
+    gateway_tags,
     model_supports_temperature,
 )
 from inbox_core.messages import IncomingMessage
@@ -241,6 +244,43 @@ class TestLiteLLMClassifier:
         LiteLLMClassifier(CONFIG, completion=fake).classify(message())
         assert "api_key" not in fake.calls[0]
         assert "api_base" not in fake.calls[0]
+
+    def test_a_gateway_call_is_tagged_with_its_client_channel_inbox_and_purpose(self) -> None:
+        fake = FakeCompletion()
+        incoming = dataclasses.replace(
+            message(SECRET_TEXT, subject="Stolen"), channel_kind="messenger", inbox="12"
+        )
+        LiteLLMClassifier(CONFIG, model="litellm_proxy/assistant", completion=fake).classify(
+            incoming
+        )
+        tags = fake.calls[0]["extra_body"]["metadata"]["tags"]
+        assert tags == [
+            "client:example-bike-workshop",
+            "channel:messenger",
+            "inbox:12",
+            "purpose:triage",
+        ]
+        # Ids and fixed words only: nothing the visitor wrote.
+        assert "Stolen" not in json.dumps(fake.calls[0]["extra_body"])
+        assert "bike was stolen" not in json.dumps(fake.calls[0]["extra_body"])
+
+    def test_a_message_with_no_channel_or_inbox_is_tagged_with_what_is_known(self) -> None:
+        fake = FakeCompletion()
+        LiteLLMClassifier(CONFIG, model="litellm_proxy/assistant", completion=fake).classify(
+            message()
+        )
+        assert fake.calls[0]["extra_body"]["metadata"]["tags"] == [
+            "client:example-bike-workshop",
+            "purpose:triage",
+        ]
+
+    def test_a_call_straight_to_a_provider_carries_no_tags(self) -> None:
+        fake = FakeCompletion()
+        incoming = dataclasses.replace(message(), channel_kind="web_widget", inbox="3")
+        LiteLLMClassifier(CONFIG, model="gemini/flash-lite", completion=fake).classify(incoming)
+        # Tags are for the gateway's spend records; a provider is sent nothing extra.
+        assert "extra_body" not in fake.calls[0]
+        assert "metadata" not in fake.calls[0]
 
     def test_object_shaped_responses_are_read(self) -> None:
         fake = FakeCompletion(as_object=True)
@@ -576,3 +616,24 @@ class TestModelSupportsTemperature:
     def test_without_litellm_it_is_kept(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setitem(sys.modules, "litellm", None)
         assert model_supports_temperature("gemini/gemini-3.5-flash-lite") is True
+
+
+class TestGatewayTags:
+    def test_the_client_id_is_the_organisations_name_as_a_slug(self) -> None:
+        assert client_id(CONFIG) == "example-bike-workshop"
+        org = dataclasses.replace(CONFIG.organisation, name="  Việt Nam Hearts & Co.  ")
+        assert client_id(dataclasses.replace(CONFIG, organisation=org)) == "viet-nam-hearts-co"
+
+    def test_a_name_with_no_letters_or_digits_still_has_an_id(self) -> None:
+        org = dataclasses.replace(CONFIG.organisation, name="日本")
+        assert client_id(dataclasses.replace(CONFIG, organisation=org)) == "client"
+
+    def test_only_known_channels_and_numeric_inbox_ids_are_tagged(self) -> None:
+        assert gateway_tags(client="c", purpose="answer", channel_kind="sms", inbox="3 OR 1") == [
+            "client:c",
+            "purpose:answer",
+        ]
+
+    def test_an_unknown_purpose_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="purpose"):
+            gateway_tags(client="c", purpose="chat")

@@ -1,7 +1,8 @@
-# The gateway with its dashboard, for a local demo only: demo.sh starts it
-# with this file instead of config.yaml when DEMO_LITELLM_UI=on, and refuses
-# that setting anywhere but a loopback-only local run (docs/demo.md, "The
-# LiteLLM dashboard").
+# The gateway with its dashboard: demo.sh starts it with this file instead of
+# config.yaml when DEMO_LITELLM_UI is on (a loopback-only local run, through
+# the proxy) or private (published on the host's loopback only, for a private
+# tunnel such as AWS Session Manager's port forwarding), never through the
+# proxy on a server (docs/demo.md, "The LiteLLM dashboard").
 #
 # LiteLLM merges each included file over this one in order, replacing every
 # top-level section except lists, so the "assistant" routes (which config.yaml

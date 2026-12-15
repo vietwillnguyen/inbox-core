@@ -179,9 +179,19 @@ class LiteLLMJudge:
         api_base: str | None = None,
         supports_temperature: Callable[[str], bool] | None = None,
     ) -> None:
-        from inbox_core.adapters.litellm import load_completion, model_supports_temperature
+        from inbox_core.adapters.litellm import (
+            client_id,
+            gateway_metadata,
+            gateway_tags,
+            load_completion,
+            model_supports_temperature,
+        )
 
         self._config = config
+        # Behind a gateway, the judge's calls are counted apart from the service's.
+        self._gateway = gateway_metadata(
+            model, gateway_tags(client=client_id(config), purpose="judge")
+        )
         self.model = model
         self._completion = completion if completion is not None else load_completion()
         self._api_base = api_base
@@ -213,6 +223,7 @@ class LiteLLMJudge:
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
             **self._temperature,
+            **self._gateway,
         }
         if self._api_base:
             kwargs["api_base"] = self._api_base
