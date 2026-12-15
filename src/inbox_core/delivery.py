@@ -45,12 +45,15 @@ modes by channel kind and modes by inbox:
 2. ``client``, the client's ``[delivery]`` table: ``mode``, then
    ``[delivery.channels]`` and ``[delivery.inboxes]``.
 
-Within a layer the most specific setting wins: the inbox's, then the channel
-kind's, then the layer's mode for every channel. The first layer that has a
-setting for the message decides, so a runtime mode for every channel replaces
-everything the client's file says, as a single runtime mode always did: the
-operator's ``off`` still stops every channel that the operator has not
-themselves set otherwise. The result, a :class:`ModeChoice`, names the mode,
+A runtime ``off`` for every channel is the kill switch: it stops every
+message, whatever either layer sets for its channel or inbox (those settings
+are kept, and apply again once the runtime mode is changed). Otherwise, within
+a layer the most specific setting wins: the inbox's, then the channel kind's,
+then the layer's mode for every channel; and the first layer that has a
+setting for the message decides, so any other runtime mode for every channel
+replaces everything the client's file says, as a single runtime mode always
+did. The client's own ``off`` for every channel is not a kill switch: its
+channel and inbox settings still win over it. The result, a :class:`ModeChoice`, names the mode,
 the layer and the level it came from, for the audit record and staff's notes.
 """
 
@@ -268,6 +271,8 @@ class DeliveryModes:
 
     def resolve(self, channel_kind: str = "", inbox: str = "") -> ModeChoice:
         """The mode for a message from ``inbox`` of ``channel_kind``; either may be unknown."""
+        if self.override.mode is DeliveryMode.OFF:
+            return ModeChoice(DeliveryMode.OFF, "override", "global")
         layers: tuple[tuple[ModeLayer, ModeSettings], ...] = (
             ("override", self.override),
             ("client", self.client),

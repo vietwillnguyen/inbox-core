@@ -64,12 +64,14 @@ The delivery mode (`off`, `draft` or `auto`) may differ by kind of channel and b
 The client sets it in its `client.toml`, under `[delivery.channels]` (`web_widget`, `messenger`, `instagram`, `email`) and `[delivery.inboxes]` (a Chatwoot inbox by its id, the number in its settings page's address), beside `[delivery] mode` for every other channel.
 The three runtime settings above override it in the same shape.
 
-The order, for each message:
+`INBOX_CORE_MODE=off` stops every message, whatever any channel or inbox setting says, in the runtime settings or the client's.
+Otherwise the order, for each message:
 
 1. The runtime settings, if any of them names the message's inbox, its kind of channel, or every channel: the inbox's, else the channel's, else `INBOX_CORE_MODE`.
 2. Otherwise the client's `[delivery]`, in the same order: `inboxes`, then `channels`, then `mode`.
 
-So `INBOX_CORE_MODE` alone overrides the client's per-channel table too, which keeps it a kill switch: `INBOX_CORE_MODE=off` stops every channel.
+So `INBOX_CORE_MODE` alone overrides the client's per-channel table too, and `INBOX_CORE_MODE=off` is a kill switch with no exceptions.
+The client's own `mode = "off"` is not: its `channels` and `inboxes` still win over it.
 The trade-off is in [design.md](design.md#a-mode-per-channel-and-per-inbox).
 
 Each audit record says the mode that applied and where it came from (`mode_from`, such as `override channel email`), and the staff note on an answered, held or handed-off conversation says it in words.

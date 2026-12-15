@@ -128,6 +128,7 @@ Vietnam Hearts' own configuration is in `draft` mode, where every answer waits i
 The mode can differ by channel and by inbox, so the website chat may answer on its own while email answers wait for you.
 The draft tab says which mode applies to the conversation in front of you, and where it was set, on its "Delivery mode here" line; the private note on each conversation the assistant handled says the same.
 When a channel or inbox is set to its own mode, that setting wins over the one for every channel, and a setting on the server wins over the configuration's.
+The one exception is `off` for every channel set on the server: it stops every channel and inbox at once.
 
 ### Reports
 

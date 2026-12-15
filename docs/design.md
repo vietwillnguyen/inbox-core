@@ -447,7 +447,10 @@ The mode is resolved per message, in two layers, by `inbox_core.delivery.Deliver
 2. Within a layer, the most specific setting wins: the inbox, then the kind of channel, then the mode for every channel.
 
 The first layer that has any setting for the message decides, so a runtime mode for every channel overrides the client's per-channel table too.
-That keeps `set-mode off` a kill switch that needs no other step, and `set-mode` working as before; what was given up is that a host whose settings name a mode for every channel hides the client's own channel and inbox settings until the operator sets the same per-channel overrides on the host.
+A runtime `off` for every channel comes before all of this: it stops every message, whatever either layer sets for a channel or an inbox.
+The host keeps its channel and inbox settings, and they apply again once the runtime mode is set back.
+The client's own `mode = "off"` is not a kill switch: its `[delivery.channels]` and `[delivery.inboxes]` still win over it.
+That keeps `set-mode off` a kill switch that needs no other step, and `set-mode` working as before; what was given up is that a host whose settings name a mode for every channel hides the client's own channel and inbox settings until the operator sets the same per-channel overrides on the host, and that a host cannot keep one channel answering while its mode for every channel is `off` (set `draft` for every channel instead).
 
 An inbox is named by its Chatwoot id, not its name: an id never changes, while any administrator can rename an inbox and two inboxes can share a name.
 The bot's token cannot list the account's inboxes, so an id is checked for its form only; an id that names no inbox simply never matches.

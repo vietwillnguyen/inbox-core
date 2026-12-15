@@ -53,11 +53,31 @@ class TestResolutionOrder:
             assert resolve(kind, "12") == ModeChoice(OFF, "override", "global")
 
     def test_within_the_runtime_layer_the_most_specific_wins_too(self) -> None:
+        override = ModeSettings(mode=DRAFT, channels={"web_widget": AUTO}, inboxes={"5": OFF})
+        resolve = modes(self.CLIENT, override).resolve
+        assert resolve("web_widget", "5") == ModeChoice(OFF, "override", "inbox 5")
+        assert resolve("web_widget", "3") == ModeChoice(AUTO, "override", "channel web_widget")
+        assert resolve("email", "12") == ModeChoice(DRAFT, "override", "global")
+
+    def test_a_runtime_off_for_every_channel_beats_every_channel_and_inbox_setting(self) -> None:
+        # The kill switch: set-mode off stops the website chat the host set to auto.
         override = ModeSettings(mode=OFF, channels={"web_widget": AUTO}, inboxes={"5": DRAFT})
         resolve = modes(self.CLIENT, override).resolve
-        assert resolve("web_widget", "5") == ModeChoice(DRAFT, "override", "inbox 5")
+        for kind, inbox in (("web_widget", "5"), ("web_widget", "3"), ("email", "12"), ("", "")):
+            assert resolve(kind, inbox) == ModeChoice(OFF, "override", "global")
+
+    def test_the_runtime_channel_and_inbox_settings_apply_again_after_off(self) -> None:
+        override = ModeSettings(mode=DRAFT, channels={"web_widget": AUTO}, inboxes={"5": DRAFT})
+        resolve = modes(self.CLIENT, override).resolve
         assert resolve("web_widget", "3") == ModeChoice(AUTO, "override", "channel web_widget")
-        assert resolve("email", "12") == ModeChoice(OFF, "override", "global")
+        assert resolve("email", "5") == ModeChoice(DRAFT, "override", "inbox 5")
+
+    def test_the_clients_own_off_is_not_a_kill_switch(self) -> None:
+        client = ModeSettings(mode=OFF, channels={"web_widget": AUTO}, inboxes={"12": DRAFT})
+        resolve = modes(client).resolve
+        assert resolve("web_widget", "3") == ModeChoice(AUTO, "client", "channel web_widget")
+        assert resolve("email", "12") == ModeChoice(DRAFT, "client", "inbox 12")
+        assert resolve("email", "4") == ModeChoice(OFF, "client", "global")
 
     def test_a_runtime_layer_without_a_global_mode_leaves_the_rest_to_the_client(self) -> None:
         resolve = modes(self.CLIENT, ModeSettings(channels={"messenger": OFF})).resolve

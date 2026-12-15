@@ -271,7 +271,8 @@ With `DEMO_ALERT_URL` set, the first refusal of the day is announced there ([Ale
 
 The client's own `[delivery] mode` applies unless `DEMO_MODE` names another: `off` (nothing is sent or drafted), `draft` (every answer waits in the draft tab) or `auto`.
 `DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` set a mode for a kind of channel (`web_widget`, `messenger`, `instagram`, `email`) or a Chatwoot inbox by its id, such as `DEMO_MODE_CHANNELS=web_widget=auto,email=draft` and `DEMO_MODE_INBOXES=12=off`, beside the client's own `[delivery.channels]` and `[delivery.inboxes]`.
-For each message the first that names it decides: the settings file's inbox, channel, then `DEMO_MODE`; else the client's, in the same order ([chatwoot.md](chatwoot.md#delivery-mode-by-channel-and-inbox)).
+`DEMO_MODE=off` stops every channel and inbox, whatever the rest says.
+Otherwise, for each message the first that names it decides: the settings file's inbox, channel, then `DEMO_MODE`; else the client's, in the same order ([chatwoot.md](chatwoot.md#delivery-mode-by-channel-and-inbox)).
 Set it in the settings file and run `up` again; the service is recreated with the new mode, and conversations, drafts and the dashboard sign-in are kept.
 `./deploy/demo/demo.sh settings` shows what the file sets, and `./deploy/demo/demo.sh modes` the mode the running service gives each channel and each inbox in Chatwoot, with where it was set.
 On AWS, `sudo inbox-core-deploy set-mode` does this for you ([aws.md](aws.md#switch-draft-and-auto-or-update-the-knowledge-in-place)).

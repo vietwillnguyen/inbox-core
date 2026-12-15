@@ -554,12 +554,13 @@ sudo inbox-core-deploy set-mode default --channel web_widget  # drop that settin
 sudo inbox-core-deploy status              # set_mode_channels, set_mode_inboxes, and modes_* for every channel and inbox
 ```
 
-The mode for each message comes from the first that names it, the most specific first within each:
+`set-mode off` stops every channel and inbox, whatever any host or client setting for a channel or inbox says; those settings are kept, and apply again after the next `set-mode` for every channel.
+Otherwise the mode for each message comes from the first that names it, the most specific first within each:
 
 1. The host: `set-mode --inbox`, then `set-mode --channel`, then `set-mode` (each over the user data's `DEMO_MODE_INBOXES`, `DEMO_MODE_CHANNELS` and `DEMO_MODE`, entry by entry).
 2. The client's `client.toml`: `[delivery.inboxes]`, then `[delivery.channels]`, then `[delivery] mode`.
 
-So `set-mode off` alone stops every channel, whatever the client file says, and `set-mode default` hands every channel the host does not name back to the client's own settings ([design.md](design.md#a-mode-per-channel-and-per-inbox) has the trade-off).
+So any `set-mode` for every channel replaces the client file's channel and inbox settings, and `set-mode default` hands every channel the host does not name back to the client's own settings ([design.md](design.md#a-mode-per-channel-and-per-inbox) has the trade-off).
 `status` ends with the mode each channel and inbox is delivered under now, as the running service says, each with where it was set (`modes_inbox_12=draft (the runtime setting for inbox 12); Support email, email`); `./deploy/demo/demo.sh modes` prints the same.
 The smoke test that gates each change expects every inbox it checks to be handled in that inbox's own mode.
 
