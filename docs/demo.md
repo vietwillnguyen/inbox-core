@@ -318,7 +318,7 @@ What the records keep, and for how long:
   `up` runs it before inbox-core starts, `reload-models` after the gateway restarts, and the spend watch checks it every minute.
   `deploy/tests/spend_records_test.sh` makes a provider echo a call and searches a dump of the whole database for the visitor's words.
 - What a row does keep is when a call was made, its size, cost and outcome, and its channel and inbox, which a reader can line up with a conversation's timestamps in Chatwoot.
-- Rows older than 90 days are deleted, checked once a day (`maximum_spend_logs_retention_period`); at a few hundred calls a day that is a few hundred thousand rows at most.
+- Rows older than 90 days are deleted, checked every hour (`maximum_spend_logs_retention_period` and `maximum_spend_logs_cleanup_cron`), so a restart of the gateway delays the check by an hour at most; at a few hundred calls a day that is a few hundred thousand rows at most.
 - The records outlive restarts, `up`, upgrades and `reload-models`, on the Postgres volume.
 - They are left out of backups on purpose: they are monitoring data, and the spend cap does not need them (its count is in Redis).
   A restore keeps the records already on the server, a new server starts them afresh, and `destroy` deletes them with the volume.

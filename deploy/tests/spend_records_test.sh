@@ -8,8 +8,8 @@
 # Discord webhook once a window at 50% and at 80% of the daily budget, and once
 # a day with a summary of the day before, again only once after a restart.
 #
-# Runs the bundle's LiteLLM image with the bundle's config (the cleanup job's
-# interval shortened to seconds), its routes and spend_report.py, Postgres with
+# Runs the bundle's LiteLLM image with the bundle's config (the cleanup job run
+# every minute instead of every hour), its routes and spend_report.py, Postgres with
 # the gateway's own role as demo.sh makes it, Redis, one stand-in server for
 # Gemini's and OpenRouter's APIs, and a stand-in for Discord's webhook over
 # HTTPS with a certificate made for the run. Needs Docker and openssl; no key,
@@ -128,10 +128,15 @@ discord_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$net\").IPA
 posts() { docker logs "$prefix-discord" 2>&1 | grep '^POST ' || true; }
 
 # The gateway's database and role, as demo.sh's litellm_database makes them.
+# Waits over the network, as demo.sh's db_ready does: on its first start the
+# image runs a temporary server that answers on the local socket only, then
+# stops it and starts the real one.
+db_ready() { docker exec "$prefix-postgres" pg_isready -q -h postgres -U postgres; }
 for _ in $(seq 60); do
-  docker exec "$prefix-postgres" pg_isready -U postgres >/dev/null 2>&1 && break
+  db_ready >/dev/null 2>&1 && break
   sleep 1
 done
+db_ready || fail "the database did not start"
 docker exec -i -e LITELLM_DB_PASSWORD="$db_password" "$prefix-postgres" \
   psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null <<SQL || fail "could not make the gateway's database"
 $(sed -n '/^litellm_database() {$/,/^}$/p' "$demo/demo.sh" | sed -n '/^\\getenv/,/^SQL$/p' | sed '$d')
@@ -139,12 +144,16 @@ SQL
 database_url="postgresql://litellm:${db_password}@postgres:5432/litellm"
 
 # The routes file, as demo.sh writes it, and the config with the cleanup job
-# every few seconds instead of every day (the retention period stays 90 days).
+# every minute, the shortest a crontab allows, instead of every hour (the
+# retention period stays 90 days). Not LiteLLM's retention interval: it adds up
+# to a minute at random, then an offset of up to that whole interval again, so
+# even "3s" can first run two minutes after a start.
 mkdir -p "$work/routes"
 python3 -I "$demo/litellm/routes.py" gemini openrouter > "$work/routes/assistant.yaml"
-sed 's/^  maximum_spend_logs_retention_period: 90d$/&\n  maximum_spend_logs_retention_interval: 3s/' \
-  "$demo/litellm/config.yaml" > "$work/config.yaml"
-grep -q 'retention_interval: 3s' "$work/config.yaml" || fail "the config has no retention period to shorten"
+cleanup_cron=$(sed -n 's/^  maximum_spend_logs_cleanup_cron: "\(.*\)"$/\1/p' "$demo/litellm/config.yaml")
+[ -n "$cleanup_cron" ] || fail "the config has no cleanup schedule"
+grep -q '^  maximum_spend_logs_retention_period: 90d$' "$demo/litellm/config.yaml" || fail "the config does not keep 90 days"
+sed 's/^\(  maximum_spend_logs_cleanup_cron: \).*$/\1"* * * * *"/' "$demo/litellm/config.yaml" > "$work/config.yaml"
 chmod 644 "$work/config.yaml" "$work/routes/assistant.yaml"
 
 docker run -d --name "$prefix-gateway" --network "$net" -p 127.0.0.1::4000 \
@@ -261,24 +270,43 @@ wait_rows $((before + 1))
 no_text "after a restart"
 ok "the rows outlive a restart, and the trigger still keeps the text out"
 
-# Retention: a row past 90 days goes, one inside it stays.
+# The bundle's own schedule, read as the gateway reads it (it only logs a
+# crontab it cannot parse, and then never deletes): at least once an hour by the
+# clock, so restarts cannot put the cleanup off for longer.
+docker exec -i "$prefix-gateway" python - "$cleanup_cron" <<'PY' || fail "the cleanup schedule '$cleanup_cron' does not run every hour"
+import sys
+from datetime import datetime, timedelta, timezone
+from apscheduler.triggers.cron import CronTrigger
+trigger = CronTrigger.from_crontab(sys.argv[1], timezone=timezone.utc)
+last = datetime(2026, 1, 1, tzinfo=timezone.utc)
+for _ in range(48):
+    fire = trigger.get_next_fire_time(None, last + timedelta(seconds=1))
+    assert fire - last <= timedelta(hours=1), f"nothing between {last} and {fire}"
+    last = fire
+PY
+
+# Retention: a row past 90 days goes, one inside it stays. The cleanup runs on
+# the minute, so within 60 seconds; it skips one run if the gateway was stopped
+# in the middle of one, whose lock in Redis lasts 60 seconds. So at most 120
+# seconds, and a few for the run itself.
 sql "UPDATE \"LiteLLM_SpendLogs\" SET \"startTime\" = now() - interval '91 days'
      WHERE request_id = (SELECT request_id FROM \"LiteLLM_SpendLogs\" ORDER BY \"startTime\" LIMIT 1)" >/dev/null
 sql "UPDATE \"LiteLLM_SpendLogs\" SET \"startTime\" = now() - interval '89 days'
      WHERE request_id = (SELECT request_id FROM \"LiteLLM_SpendLogs\" ORDER BY \"startTime\" DESC LIMIT 1)" >/dev/null
 count_older() { sql "SELECT count(*) FROM \"LiteLLM_SpendLogs\" WHERE \"startTime\" < now() - interval '$1 days'"; }
-for _ in $(seq 60); do
-  [ "$(count_older 90)" = 0 ] && break
-  sleep 1
-done
+deadline=$((SECONDS + 130))
+while [ "$(count_older 90)" != 0 ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 1; done
 [ "$(count_older 90)" = 0 ] || fail "a row past 90 days was not deleted"
 [ "$(count_older 88)" = 1 ] || fail "a row inside 90 days was deleted"
 ok "rows past the 90 days are deleted; younger ones stay"
 
 # The watch: a window at 60% of the budget, the summaries running since long
-# ago, and two of today's rows moved to yesterday.
+# ago, and today's answered calls on the first route moved to yesterday. Only
+# the answered ones: the gateway passes over a route for 5 seconds after a 429,
+# so whether the refused call above names the first route or the second depends
+# on how fast this ran.
 sql "UPDATE \"LiteLLM_SpendLogs\" SET \"startTime\" = \"startTime\" - interval '1 day'
-     WHERE \"startTime\" > now() - interval '1 day' AND model_id = 'assistant-gemini'" >/dev/null
+     WHERE \"startTime\" > now() - interval '1 day' AND model_id = 'assistant-gemini' AND status = 'success'" >/dev/null
 moved=$(sql "SELECT count(*) FROM \"LiteLLM_SpendLogs\"
              WHERE \"startTime\"::date = (now() AT TIME ZONE 'UTC')::date - 1")
 [ "$moved" -ge 1 ] || fail "no row moved to yesterday"

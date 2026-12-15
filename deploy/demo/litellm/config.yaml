@@ -69,5 +69,8 @@ general_settings:
   # A failed call is a row too, with status failure and the error's class and
   # HTTP status; spend_report.py's trigger drops the error's text.
   disable_error_logs: false
-  # Rows older than 90 days are deleted, checked once a day.
+  # Rows older than 90 days are deleted, checked every hour at minute 17. By the
+  # clock, not LiteLLM's default of once a day: that counts a day from the
+  # gateway's last start, so a gateway restarted daily would never delete a row.
   maximum_spend_logs_retention_period: 90d
+  maximum_spend_logs_cleanup_cron: "17 * * * *"
