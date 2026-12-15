@@ -23,7 +23,7 @@ import httpx
 import pytest
 
 from inbox_core.chatwoot.api import ChatwootApi
-from tests.e2e.stack import CHATWOOT, rails, stack
+from tests.e2e.stack import CHATWOOT, rails, read_env, stack
 
 APP_ID = "1234567890"
 APP_SECRET = "example-app-secret-" + "0" * 12
@@ -120,6 +120,42 @@ puts({{ inbox: inbox.id }}.to_json)
             f"puts InboxMember.where(inbox_id: {inbox}).map {{ |m| m.user.email }}.to_json"
         )
         assert members == ["admin@brambleford.example"]
+    finally:
+        rails(NO_META + f"Inbox.find({inbox}).destroy!")
+
+
+def test_the_seed_keeps_to_the_website_inbox_when_a_messenger_inbox_has_its_name(
+    seeded: None, tokens: dict[str, str]
+) -> None:
+    # A Page connected for the organisation is named after it, as the website
+    # inbox is. In a database restored from a dump the Messenger inbox's row can
+    # come first, which a rewrite of the table reproduces here.
+    widget = int(tokens["CHATWOOT_INBOX_ID"])
+    tag = secrets.token_hex(4)
+    made = ruby_json(
+        NO_META
+        + f"""
+account = Account.find({int(tokens["CHATWOOT_ACCOUNT_ID"])})
+page = Channel::FacebookPage.create!(account: account, page_id: 'e2e-page-{tag}',
+                                     page_access_token: 'fake', user_access_token: 'fake')
+inbox = Inbox.create!(account: account, name: account.name, channel: page)
+Inbox.find({widget}).touch
+ActiveRecord::Base.connection.execute('VACUUM FULL inboxes')
+puts({{ inbox: inbox.id, first: account.inboxes.find_by(name: account.name).id }}.to_json)
+"""
+    )
+    assert isinstance(made, dict)
+    inbox = made["inbox"]
+    try:
+        # A lookup by name alone now finds the Messenger inbox.
+        assert made["first"] == inbox
+        stack("seed", env=SETTINGS)
+        assert read_env("tokens.env")["CHATWOOT_INBOX_ID"] == str(widget)
+        found = ruby_json(
+            f"puts Inbox.where(id: [{widget}, {inbox}]).order(:id)"
+            ".map { |i| [i.channel_type, i.name == i.account.name] }.to_json"
+        )
+        assert found == [["Channel::WebWidget", True], ["Channel::FacebookPage", True]]
     finally:
         rails(NO_META + f"Inbox.find({inbox}).destroy!")
 

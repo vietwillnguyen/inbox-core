@@ -247,7 +247,11 @@ if test_fixtures
 end
 
 # The visitor sees the inbox's name in the widget header, so it is the organisation's.
-inbox = account.inboxes.find_by(name: ['Website chat', org_name])
+# Only a website widget inbox is this one: a Messenger, Instagram or email inbox
+# is often named after the organisation too, and its channel has no widget
+# settings. The oldest is taken when there are several.
+inbox = account.inboxes.where(channel_type: 'Channel::WebWidget', name: ['Website chat', org_name])
+               .order(:id).first
 unless inbox
   widget = Channel::WebWidget.create!(account: account, website_url: widget_origin,
                                       welcome_title: org_name, welcome_tagline: tagline)
@@ -270,7 +274,7 @@ inbox.update!(enable_email_collect: false)
 
 # A second inbox the volunteer is not a member of, for the draft tab's access checks.
 if test_fixtures
-  other = account.inboxes.find_by(name: 'Staff only')
+  other = account.inboxes.where(channel_type: 'Channel::Api', name: 'Staff only').order(:id).first
   unless other
     channel = Channel::Api.create!(account: account)
     other = Inbox.create!(account: account, name: 'Staff only', channel: channel)
