@@ -35,7 +35,7 @@ output "parameters_to_create" {
 }
 
 output "optional_parameters" {
-  description = "The SecureString parameters the instance reads when they exist: the model keys (GEMINI_API_KEY, OPENROUTER_API_KEY; create the key of every route in the models parameter) and DEMO_ALERT_URL, the Discord webhook for alerts. Create them by hand whenever you like; no apply is needed."
+  description = "The SecureString parameters the instance reads when they exist: the model keys (GEMINI_API_KEY, OPENROUTER_API_KEY; create the key of every route in the models parameter), DEMO_ALERT_URL, the Discord webhook for alerts, and GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET, the Google sign-in client for the Gmail inbox. Create them by hand whenever you like; no apply is needed."
   value       = { for key, name in local.optional_by_name : key => "${var.parameter_prefix}/${name}" }
 }
 

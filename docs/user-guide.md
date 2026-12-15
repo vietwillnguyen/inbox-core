@@ -11,7 +11,7 @@ How to run and deploy the stack is in [demo.md](demo.md) and [aws.md](aws.md); t
 | What | Where | Use it to |
 |---|---|---|
 | The visitor's page | https://inbox-core.vnlabs.dev | See what a visitor sees, and ask the assistant a question yourself |
-| The owner dashboard (Chatwoot) | https://inbox-core-chat.vnlabs.dev | Read every conversation, on the website chat, Messenger and Instagram; take over; approve drafts |
+| The owner dashboard (Chatwoot) | https://inbox-core-chat.vnlabs.dev | Read every conversation, on the website chat, Messenger, Instagram and email; take over; approve drafts |
 | Reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview | Count conversations, response and resolution times |
 | Bot reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/bot | See how many conversations the assistant resolved or handed to a person |
 | The draft tab | The `inbox-core drafts` tab inside a conversation in the dashboard (served from https://inbox-core-bot.vnlabs.dev/tab) | Send, edit or discard a reply the assistant is holding |
@@ -22,6 +22,7 @@ How to run and deploy the stack is in [demo.md](demo.md) and [aws.md](aws.md); t
 | OpenRouter credits | https://openrouter.ai/settings/credits | Check the credit balance that pays for the fallback model, and top it up |
 | OpenRouter activity | https://openrouter.ai/activity | See model calls and spend by day |
 | OpenRouter keys | https://openrouter.ai/settings/keys | See the demo key's own credit limit and usage |
+| The Gmail mailbox | https://mail.google.com, signed in as `vietnam.hearts.volunteering@gmail.com` | See mail that reached the mailbox, including any Chatwoot has not fetched |
 | Discord alerts | The Discord channel whose webhook is set up for the demo | Hear about hand-offs, held drafts, model outages and failed deploys without watching the dashboard |
 | Audit records and the trace page | Exported from the server, then opened on your own computer | Check exactly what the assistant decided for a message, and why |
 
@@ -134,6 +135,32 @@ Chatwoot's own statistics, signed in:
 
 The reports count only conversations that are still kept: the demo deletes old conversations if its retention setting (`DEMO_RESET_DAYS`) says so, and the visitor's page states the period in force (today it says conversations are kept until deleted on request).
 
+## Email
+
+Email to `vietnam.hearts.volunteering@gmail.com` comes into the dashboard as conversations in the email inbox, beside the website chat, Messenger and Instagram, once the mailbox is connected ([chatwoot.md, "Email"](chatwoot.md#email) has the one-time steps).
+The assistant treats an email like any other message: it answers what the knowledge covers, holds a draft in `draft` mode, and hands the rest to a person.
+Its reply, and yours, goes out from the Gmail address itself, in the same email thread, so the person who wrote sees an ordinary reply.
+
+What is different with email:
+
+- The assistant reads only what the person wrote, not the earlier messages quoted under it, and it reads the subject too, so a question written only in the subject is answered.
+- Automatic replies, such as an out-of-office message, are left alone: no answer and no hand-off.
+  They stay in the **With the assistant** folder with no reply, which is expected.
+- Reply in the dashboard, not in Gmail.
+  A reply typed in Gmail goes out, but Chatwoot does not see it, so the assistant does not know a person answered.
+- Mail stays in Gmail as well; deleting a conversation in the dashboard does not delete the email.
+
+### Gmail needs signing in again
+
+Google sometimes takes back Chatwoot's access to the mailbox: when its password is changed, when the access is removed in the Google account, or after six months unused.
+Then new email stops appearing in the dashboard, and replies to email cannot be sent; the inbox's settings ask for it to be reauthorized.
+
+1. In the dashboard, open **Settings**, **Inboxes**, the email inbox, and reauthorize it, signing in to Google as `vietnam.hearts.volunteering@gmail.com`.
+   Google shows "Google hasn't verified this app": choose **Advanced**, then go on to the app; it is the organisation's own.
+2. The assistant stays attached; nothing needs redeploying.
+3. Chatwoot fetches mail from the day before onwards.
+   Open Gmail and answer there any email older than that which arrived while access was off, since it will not come into the dashboard.
+
 ## The model: which one answers, and fallback
 
 The assistant's model is Gemini Flash-Lite, reached two ways, in an order:
@@ -215,7 +242,7 @@ Alerts never contain what a visitor wrote, their name or their address.
 The uptime check only runs once the `UPTIME_URLS` repository variable is set ([aws.md, step 8](aws.md#8-alerts-to-discord-optional-any-time)).
 Until then its scheduled runs on GitHub show as skipped, and nothing tells you an address is down.
 
-Chatwoot's own notifications (the bell, and browser push) work either way; the demo sends no email.
+Chatwoot's own notifications (the bell, and browser push) work either way; the demo sends no notification email.
 
 ## The changelog
 
@@ -245,6 +272,9 @@ What happens when a check fails:
 
 To run the check on demand, in a shell on the server: `sudo inbox-core-deploy check`, then `sudo inbox-core-deploy status`, whose `check_outcome` and `check_detail` say what the last check found ([aws.md](aws.md#check-every-channel-on-demand-and-every-day)).
 The daily check and the on-demand command need a server whose deploy agent has them; aws.md says how to install them in place on an older one.
+
+Email is not checked automatically yet: a check would have to send a real email through Gmail.
+After connecting the mailbox, or signing Gmail in again, send it a question from your own email and look for the answer (or, in draft mode, the draft).
 
 What the checks cannot see is Meta itself: the Messenger and Instagram messages never go through Meta, because Meta has no way to send a message as a test user.
 So after changing anything about the Meta app, the Page or the Instagram account, send the Page or the account a question the knowledge base answers from your own account, and look for it in the **With the assistant** folder (or, in draft mode, as an open conversation with a draft waiting).
@@ -293,6 +323,7 @@ The records are kept across deploys and restarts, and are in every backup.
 2. Ask the website chat a simple question, then look in the **With the assistant** folder.
 3. Look at the newest conversations: the label `inbox-core-unavailable` or a holding message on every conversation means the assistant itself cannot answer; go on to [Credits ran out](#credits-ran-out-or-the-model-stopped-answering).
 4. If the website answers but Messenger or Instagram does not, the channel's connection is the likely cause; see [Meta needs a reconnect](#meta-needs-a-reconnect).
+   If email stopped, see [Gmail needs signing in again](#gmail-needs-signing-in-again).
 5. Check Discord for a failed or rolled-back deploy, or a `check-failed` alert, which names the channel the daily check found broken.
    If you see one, whoever maintains the server can read `sudo inbox-core-deploy status` ([aws.md](aws.md#what-happens-when-one-fails)).
 

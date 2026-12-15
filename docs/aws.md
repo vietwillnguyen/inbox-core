@@ -8,7 +8,7 @@ It is written for the owner: the steps only you can do come first, then the orde
 | Part | Where | What |
 |---|---|---|
 | State bucket | `deploy/aws/state-bucket/` | An S3 bucket for Terraform's state: versioned, encrypted, never public, TLS only, with S3's own state locking |
-| Network | `deploy/aws/network.tf` | A small VPC of its own with one public subnet; the instance's security group has no inbound rule at all, and outbound only to ports 80, 443 and 7844 (the tunnel) |
+| Network | `deploy/aws/network.tf` | A small VPC of its own with one public subnet; the instance's security group has no inbound rule at all, and outbound only to ports 80, 443, 7844 (the tunnel), and 993 and 587 (IMAP and mail submission, for the email inbox) |
 | Instance | `deploy/aws/main.tf` | One `t4g.medium` (2 Graviton vCPU, 4 GB) running Ubuntu 24.04, IMDSv2 required, an encrypted 30 GB gp3 root volume, no SSH key |
 | Role | `deploy/aws/iam.tf` | Session Manager (`AmazonSSMManagedInstanceCore`) and read access to the demo's named parameters (the optional alert webhook's included); every other parameter is explicitly denied |
 | Budget | `deploy/aws/budget.tf` | A 50 USD monthly budget that mails you at 80% and 100% of actual spend and at 100% forecast |
@@ -47,7 +47,7 @@ flowchart TB
         backups[("Backup bucket, S3<br/>encrypted, never public, 30 days")]
         budget["Budget<br/>50 USD a month"]
         subgraph vpc["VPC, one public subnet"]
-            sg["Security group<br/>no inbound rule<br/>outbound only to 80, 443, 7844"]
+            sg["Security group<br/>no inbound rule<br/>outbound only to 80, 443, 7844, 993, 587"]
             subgraph instance["Instance t4g.medium, Ubuntu 24.04"]
                 hardening["No SSH key: Session Manager only<br/>IMDSv2 hop limit 1, encrypted disk<br/>role reads only the demo's parameters"]
                 agent["Deploy agent<br/>systemd timer, every 5 minutes"]
@@ -222,6 +222,7 @@ The instance reads, before every deploy:
 | `/inbox-core/demo/models` | String, required | Terraform, once, from `demo_models` (`gemini,openrouter`); after that only you ([Switch or reorder the model](#switch-or-reorder-the-model)) |
 | `/inbox-core/demo/gemini-api-key`, `/inbox-core/demo/openrouter-api-key` | SecureString, optional | You (the `optional_parameters` output) |
 | `/inbox-core/demo/alert-url` | SecureString, optional | You ([step 8](#8-alerts-to-discord-optional-any-time)) |
+| `/inbox-core/demo/google-oauth-client-id`, `/inbox-core/demo/google-oauth-client-secret` | SecureString, optional | You, for the Gmail inbox ([chatwoot.md, "Email"](chatwoot.md#email)) |
 
 Create the model keys before `terraform apply`; if no route has its key when the instance boots, the first deploy fails and is tried again every five minutes.
 
@@ -398,7 +399,7 @@ A password changed there is in Chatwoot's database: it survives every redeploy, 
 | The conversations the assistant answered, on every channel | The folder **With the assistant** in the dashboard's sidebar: the conversation list opens on open conversations, and Chatwoot keeps these pending ([docs/demo.md](demo.md#how-it-behaves)) |
 | The dashboard sign-in | `/opt/inbox-core/deploy/demo/.local/people.env` on the instance, read through the `shell` command; never in Terraform or Parameter Store |
 | The model routes in use, first route first | `sudo inbox-core-deploy models` in a shell on the instance (and `models=` in `status`); the setting itself is the `models` parameter in Parameter Store ([Switch or reorder the model](#switch-or-reorder-the-model)) |
-| The model keys and the tunnel token | Parameter Store, under the names in `terraform output optional_parameters` and `secret_parameters` |
+| The model keys, the tunnel token and the Gmail inbox's Google client | Parameter Store, under the names in `terraform output optional_parameters` and `secret_parameters` |
 | Your AWS sign-in | The `vnlabs` profile in `~/.aws/config`, signed in with `aws login --profile vnlabs`; the instance keeps no AWS key, it uses its instance role |
 | The Cloudflare API token, for `terraform apply` only | `~/.config/inbox-core/infra.env` on your machine ([step 4](#4-the-cloudflare-tunnel)) |
 
@@ -710,6 +711,21 @@ It takes one replacement, with its data kept, to move on; after it the model is 
 
 That rollout is a decision of its own: until it is made, the old instance runs on as before.
 
+### An instance made before the Gmail inbox
+
+The email inbox needs two things an older instance does not have: the role's permission to read the Google client's two parameters, and the security group's outbound rules for IMAP (993) and mail submission (587).
+`sudo grep -c GOOGLE_OAUTH /etc/inbox-core/ssm-secrets.conf` prints `0` on such an instance.
+It keeps working as it is after every later tag, with no email inbox: the seed and the containers see no Google client, and the dashboard offers no Gmail inbox.
+
+The change is in `terraform apply` for this tag: the security group gains its two rules in place, the role gains the two parameters in place, and the instance **must be replaced**, because the parameter names are in its user data.
+So it takes one replacement, with its data kept, which is the same one [the models parameter](#an-instance-made-before-the-models-parameter) needs: an instance that has neither does both in one apply.
+
+1. Create the two Google parameters first ([chatwoot.md, "Email"](chatwoot.md#email), steps 1 and 2), or later: a deploy goes on without them.
+2. Carry the instance's own settings over ([Before a replacement](#before-a-replacement)), and follow [Replace the instance, keeping its data](#replace-the-instance-keeping-its-data): `pause` and `backup` on the old instance, then `initial_tag` (a release tag that has this change), `backups_from_first_boot = true` and `terraform apply`, whose `plan` updates the security group and the role in place and says `must be replaced` for the instance; then `restore` the backup on the new instance.
+3. Connect the Messenger, Instagram and Gmail inboxes again where the restore did not bring them back ([Before a replacement](#before-a-replacement)), then `sudo inbox-core-deploy redeploy`, which attaches the bot to them.
+
+That rollout is a decision of its own, like the models parameter's: until it is made, the old instance runs on without email.
+
 ### Settings and secrets
 
 - A new model key, another model or another order: put the key or the routes into Parameter Store, then `sudo inbox-core-deploy reload-models` on the instance, which restarts the gateway alone ([Switch or reorder the model](#switch-or-reorder-the-model)).
@@ -719,6 +735,8 @@ That rollout is a decision of its own: until it is made, the old instance runs o
 - The delivery mode and the client's commit are changed on the instance, without a new one ([above](#switch-draft-and-auto-or-update-the-knowledge-in-place)).
   So are the model routes, in Parameter Store ([above](#switch-or-reorder-the-model)).
 - An alert webhook: create or change `/inbox-core/demo/alert-url` ([step 8](#8-alerts-to-discord-optional-any-time)), then `sudo inbox-core-deploy redeploy`.
+- The Gmail inbox's Google client: create or change `/inbox-core/demo/google-oauth-client-id` and `/inbox-core/demo/google-oauth-client-secret` with `put_secret` ([step 6](#6-the-model-keys-in-parameter-store)), then `sudo inbox-core-deploy redeploy`, which gives them to Chatwoot; then connect the mailbox in the dashboard ([chatwoot.md, "Email"](chatwoot.md#email)).
+  An instance made before the Gmail inbox cannot read them yet ([below](#an-instance-made-before-the-gmail-inbox)).
 - Instagram's Unified Login configuration ID ([instagram.md](instagram.md#2-give-chatwoot-the-settings)) is not a secret, so it is a host setting rather than a parameter.
   On a running instance, add it to `/etc/inbox-core/demo.settings`, which the agent reads before every deploy, and redeploy, in a shell on the instance ([Shell access](#shell-access)):
 
@@ -858,7 +876,7 @@ The service's alerts carry fixed phrases, category and tier names and the link; 
 The agent's carry the outcome, the tag, the client's commit and the mode.
 An alert that cannot be sent is logged and changes nothing else; the webhook URL is never logged.
 A URL that cannot be used at all turns alerts off with a warning, never the service or a deploy ([step 8](#8-alerts-to-discord-optional-any-time)).
-Chatwoot's own notifications (the bell, browser push) still work beside them, and Chatwoot itself sends no email: the bundle sets up no mail server.
+Chatwoot's own notifications (the bell, browser push) still work beside them, and Chatwoot itself sends no notification email: the bundle sets up no mail server.
 
 The uptime check (`.github/workflows/uptime.yml`, `deploy/uptime/check.sh`) asks the three addresses in `UPTIME_URLS` every ten minutes from GitHub's runners, so it sees what a visitor sees, Cloudflare and the tunnel included; an address is up when it answers 2xx or 3xx within 20 seconds, after two retries.
 A run fails while anything is down, so the Actions page shows it too.

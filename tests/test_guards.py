@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from inbox_core.channels.email import EmailDetails
+from inbox_core.channels.email import AutoSubmittedGuard, EmailDetails
 from inbox_core.guards import (
     EmptyMessageGuard,
     Guard,
@@ -150,21 +149,6 @@ class TestRunGuards:
         ]
 
 
-@dataclass
-class AutoSubmittedGuard:
-    """What a channel-specific guard looks like: email's auto-reply header."""
-
-    name: str = "email_auto_submitted"
-
-    def check(self, message: IncomingMessage) -> GuardVerdict | None:
-        details = message.extension_as(EmailDetails)
-        if details is None:
-            return None
-        if details.headers.get("auto-submitted", "no").lower() != "no":
-            return GuardVerdict("drop", "auto-submitted message")
-        return None
-
-
 def test_a_channel_specific_guard_plugs_in_through_the_same_protocol() -> None:
     guard = AutoSubmittedGuard()
     assert isinstance(guard, Guard)
@@ -182,3 +166,29 @@ def test_a_channel_specific_guard_plugs_in_through_the_same_protocol() -> None:
     result = run_guards((*default_guards(), guard), auto)
     assert result == GuardResult("email_auto_submitted", "drop", "auto-submitted message")
     assert run_guards((guard,), message("web chat has no headers")) is None
+
+
+def email(headers: dict[str, str]) -> IncomingMessage:
+    return IncomingMessage(
+        channel="email",
+        thread_key="t",
+        provider_message_id="m",
+        sender_key="k",
+        sender_address="someone@example.com",
+        text="I am away until Monday",
+        extension=EmailDetails(rfc_message_id="<a@m.example>", headers=headers),
+    )
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"auto-submitted": "auto-replied"}, {"auto-submitted": "auto-generated"}],
+)
+def test_the_email_guard_drops_an_automatic_reply(headers: dict[str, str]) -> None:
+    verdict = AutoSubmittedGuard().check(email(headers))
+    assert verdict == GuardVerdict("drop", "auto-submitted message")
+
+
+@pytest.mark.parametrize("headers", [{}, {"auto-submitted": "no"}])
+def test_the_email_guard_passes_an_email_a_person_wrote(headers: dict[str, str]) -> None:
+    assert AutoSubmittedGuard().check(email(headers)) is None

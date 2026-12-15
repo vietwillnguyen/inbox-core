@@ -7,17 +7,9 @@ message or a flood) or sends it straight to a person without classifying it
 such as an oversize message or a photo with no text).
 
 The guards here are channel-neutral. A channel adds its own by implementing
-:class:`Guard` and passing it to the pipeline after the defaults, typically
-reading its own extension::
-
-    class AutoSubmittedGuard:
-        name = "email_auto_submitted"
-
-        def check(self, message):
-            details = message.extension_as(EmailDetails)
-            if details and details.headers.get("auto-submitted", "no") != "no":
-                return GuardVerdict("drop", "auto-submitted message")
-            return None
+:class:`Guard` and passing it to the pipeline with the defaults, typically
+reading its own extension, as
+:class:`inbox_core.channels.email.AutoSubmittedGuard` reads email's headers.
 
 Reasons are short fixed phrases. They reach the audit record, so a guard must
 never put any part of the message into one.

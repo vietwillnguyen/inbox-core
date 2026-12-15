@@ -30,7 +30,7 @@ The visitor page uses `localhost` and the dashboard `127.0.0.1` on purpose: brow
 
 The local stack's seed sets the hand-off rule (to the administrator) as well as `INBOX_CORE_ASSIGNEE_ID` (the volunteer), to check that the two do not both notify, and no business hours; the demo bundle sets the rule and business hours, and no `INBOX_CORE_ASSIGNEE_ID`.
 
-Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, `stack.sh seed` runs the seed again (after connecting a Messenger or Instagram inbox), `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
+Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, `stack.sh seed` runs the seed again (after connecting a Messenger, Instagram or email inbox), `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
 
 The local stack uses the worked example's deterministic keyword stand-in (`INBOX_CORE_CLASSIFIER=example-keywords`), which is not a model, and the example's configuration with its daily cap of 40 automatic sends raised to 1000, so the end-to-end suite can run many times in a day.
 When a cap is reached the core holds the reply, and in Chatwoot that shows as a `draft-pending` conversation for a person, not as silence.
@@ -120,6 +120,79 @@ Chatwoot can resolve conversations itself: Settings, Account settings, "Automati
 Its `Conversations::ResolutionJob` resolves each open conversation with no activity for that long, which sends the bot `conversation_resolved`, so the service gives the conversation back to the bot.
 When the visitor writes again, Chatwoot reopens the conversation in the bot's queue (`pending`, `Message#reopen_resolved_conversation`), and the bot answers the message like any other.
 `tests/e2e/test_10_followups.py` checks this against the local stack with Chatwoot's own job: a handed-off conversation, resolved by `Conversations::ResolutionJob` after its last activity was moved back, is `pending` again after the visitor's next message, and the bot answers it.
+
+## Email
+
+An email inbox works like the other channels: Chatwoot reads the mailbox, records each email as a message in a conversation, and sends the bot the same webhook; the bot's reply goes back as an email in the thread.
+The demo's inbox is a Gmail mailbox, `vietnam.hearts.volunteering@gmail.com` for Vietnam Hearts, connected through Chatwoot's Google sign-in: Chatwoot polls it over IMAP every minute and sends as it through Gmail's SMTP, so replies come from the address the visitor wrote to and no sending domain is needed.
+Staff read and answer email in the dashboard beside the website chat, Messenger and Instagram.
+
+### What the connection does with an email
+
+Chatwoot v4.20.3 records an email differently from a chat message, and the connection reads it accordingly (`inbox_core.chatwoot.email`):
+
+- **The visitor's own words.** Chatwoot's `content` is the whole email, the quoted thread under the reply included.
+  The connection reads the reply with the quoted part trimmed off, which Chatwoot keeps in `content_attributes.email.text_content.quoted` (or the HTML part's, for an email with no text part), the same text Chatwoot puts in `processed_message_content`.
+  Read whole, the quoted thread would show the classifier the assistant's own earlier answers, prices included, and a long thread would trip the oversize guard.
+  An email with nothing new above the quote reads as empty and is dropped.
+- **The subject.** The subject (`content_attributes.email.subject`) goes to the core with the text, so a question written only in the subject is answered rather than dropped as empty.
+- **Automatic replies.** Chatwoot flags an email with `Auto-Submitted` other than `no`, or `X-Autoreply: yes`, as `auto_reply` but still passes it to the bot.
+  The connection drops it (`AutoSubmittedGuard`, reason `auto-submitted message`) before any other guard: an out-of-office message needs neither an answer nor a person, and answering one could start a loop between two machines.
+- **Threading.** The email's `Message-ID` and `References` are kept with the message (`EmailDetails`); Chatwoot threads the reply itself (`In-Reply-To`, `References`, `Re:` subject).
+- **Liquid.** Chatwoot renders Liquid (`{{ ... }}`, `{% ... %}`) in every message it creates, on every channel, with the contact, conversation and account as variables, and once more in an email's body.
+  So every reply and note the connection posts is escaped first: Chatwoot renders the escaped text back to exactly what was written, and `{{ contact.name }}` in an answer is sent as those characters, not replaced.
+  Text in backticks is left as it is, since Chatwoot never renders inside it.
+
+Email has no reply window and no length limit: a reply goes out as one message whenever it is sent.
+Private notes (sources, hand-off notes) are never emailed.
+
+### Connecting a Gmail mailbox (one time, by the owner)
+
+These steps need someone who can sign in to the mailbox's Google account.
+Nothing here puts the mailbox's password anywhere.
+Chatwoot keeps the access Google grants (a refresh token for the whole mailbox) in its database, and v4.20.3 encrypts only mailbox passwords, not these tokens (`Channel::Email`, `provider_config`): the database and its backups can read and send the mailbox's mail, so they are kept as the client's mail itself would be.
+
+1. **A Google Cloud OAuth client.** In the Google Cloud console (https://console.cloud.google.com), in a project for the demo:
+   - **APIs & Services, OAuth consent screen**: user type **External**; app name the organisation's; add the scope `https://mail.google.com/` (with `email` and `profile`).
+     That scope is the one Chatwoot asks for (`app/controllers/concerns/google_concern.rb`), and Google calls it restricted.
+   - **Publish the app** so its status is **In production**.
+     An app left in **Testing** gets a refresh token that dies 7 days after consent, so the inbox would need signing in again every week.
+     Publishing without Google's verification is allowed for this use: the app is limited to 100 users over its life, and the mailbox's owner sees Google's "Google hasn't verified this app" screen once, when signing in.
+   - **Credentials, Create credentials, OAuth client ID**: type **Web application**, with the authorized redirect URI `https://<chat host>/google/callback`, such as `https://inbox-core-chat.vnlabs.dev/google/callback` (Chatwoot's `FRONTEND_URL` followed by `/google/callback`).
+     Locally it is `http://127.0.0.1:3910/google/callback`.
+   - Keep the client ID and the client secret; the secret is shown once.
+2. **Give Chatwoot the client.** Its ID (ending in `.apps.googleusercontent.com`) and secret are `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`:
+   - on AWS, as the optional parameters `/inbox-core/demo/google-oauth-client-id` and `/inbox-core/demo/google-oauth-client-secret` (the `optional_parameters` output), created with `put_secret` ([aws.md, step 6](aws.md#6-the-model-keys-in-parameter-store)), then `sudo inbox-core-deploy redeploy` on the instance;
+   - with the demo bundle elsewhere, in `deploy/demo/.env`, then `demo.sh up`;
+   - locally, in the environment of `stack.sh up`.
+
+   The seed writes both into Chatwoot's installation config, where Chatwoot reads them, and turns off Chatwoot's "Sign in with Google" for the dashboard, which the same client would otherwise offer: people sign in with a password.
+   The Chatwoot containers get the client ID in their environment too, which is what makes the dashboard offer a Gmail inbox.
+   A demo without the two values deploys as before, with no email.
+3. **Connect the mailbox.** In the dashboard, **Settings, Inboxes, Add Inbox, Email, Google**, and sign in to Google as the mailbox.
+   On "Google hasn't verified this app", choose **Advanced**, then **Go to ... (unsafe)**: the app is the organisation's own client from step 1.
+   Allow access to Gmail; Chatwoot creates the inbox, named after the account.
+4. **Attach the assistant.** Run the seed again (`sudo inbox-core-deploy redeploy` on AWS, `stack.sh seed` locally): it attaches the bot to every email inbox, and makes the person on call a member, as for Messenger and Instagram.
+   Until then the inbox is Chatwoot's alone, which is a good moment to look at it.
+5. **Try it in draft mode first.** Send the mailbox a question the knowledge answers from your own address, and check that the draft (or, in `auto`, the reply) arrives in the conversation and, once sent, in your own mail, in the thread.
+
+The email path is outbound only from the host: IMAP over TLS (993) and mail submission (587) to Google, which the AWS security group allows (`deploy/aws/network.tf`).
+
+### When Google takes the access back
+
+Google revokes the access when the mailbox's password is changed, when the access is removed in the Google account's security settings, after six months unused, or after 7 days if the app is still in Testing.
+Chatwoot then marks the inbox as needing reauthorization and stops polling it (`Inboxes::FetchImapEmailInboxesJob`), and the inbox's settings in the dashboard ask for it to be reauthorized.
+Mail keeps arriving in Gmail, unseen by Chatwoot, and replies cannot be sent.
+
+To fix it, in the dashboard open **Settings, Inboxes**, the email inbox, and reauthorize it, signing in to Google as the mailbox again.
+Chatwoot keeps the same inbox, so the bot stays attached and no redeploy is needed.
+It then fetches only mail from the day before onwards (each fetch searches the mailbox `SINCE` yesterday, `Imap::BaseFetchEmailService#since`): mail that waited longer is not brought into Chatwoot, so answer it in Gmail.
+
+### What is not checked automatically
+
+The local end-to-end suite checks the email path against the real Chatwoot without a mailbox ([below](#the-end-to-end-suite)).
+The demo's channel checks (`demo.sh smoke`) do not cover email yet: a check through the Gmail inbox would make Chatwoot send a real email through Gmail to the check's address.
+After connecting or reauthorizing the mailbox, check it by hand as in step 5.
 
 ## Telling a person
 
@@ -270,7 +343,7 @@ uv run pytest -m e2e tests/e2e
 
 It is marked `e2e`, which the default run deselects, and it skips itself if the stack is not up.
 It switches the service's mode and `show_sources` as it goes and leaves them in `auto` and off; it takes about four minutes.
-It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding an answer and nothing of it reaching the visitor, and a hand-off's holding message sent at once; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; and the log proof above.
+It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding an answer and nothing of it reaching the visitor, and a hand-off's holding message sent at once; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; the log proof above; and an email inbox, whose emails are handed to Chatwoot's own `Imap::ImapMailbox` as if fetched from the mailbox, with nothing sent or received: a reply answered from the visitor's words and not the quoted thread, an automatic reply dropped, a question only in the subject answered, the seed attaching the bot to the inbox, and Liquid in a reply sent as written.
 
 ## Evidence
 

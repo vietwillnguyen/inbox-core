@@ -30,12 +30,22 @@ read -r -a optional <<< "$OPTIONAL_PARAMETERS"
 names=()
 for pair in "${pairs[@]}" "${optional[@]}"; do names+=("${pair#*=}"); done
 
-# The values travel on a pipe, never on a command line other processes can read.
-aws ssm get-parameters --region "$AWS_REGION" --with-decryption \
-  --names "${names[@]}" --output json | python3 -I -c '
+# GetParameters takes at most 10 names a call, so ask in batches; any batch
+# failing fails the fetch before anything is printed. The values travel on a
+# pipe, never on a command line other processes can read.
+responses=()
+for ((i = 0; i < ${#names[@]}; i += 10)); do
+  responses+=("$(aws ssm get-parameters --region "$AWS_REGION" --with-decryption \
+    --names "${names[@]:i:10}" --output json)")
+done
+(IFS=,; printf '[%s]' "${responses[*]}") | python3 -I -c '
 import json, re, shlex, sys
 
-response = json.load(sys.stdin)
+batches = json.load(sys.stdin)
+response = {
+    "Parameters": [p for batch in batches for p in batch.get("Parameters") or []],
+    "InvalidParameters": [n for batch in batches for n in batch.get("InvalidParameters") or []],
+}
 # Required pairs, then "--optional", then optional ones.
 args = sys.argv[1:]
 cut = args.index("--optional")

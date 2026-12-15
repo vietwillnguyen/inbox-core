@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from inbox_core.channels.email import EmailDetails
 from inbox_core.chatwoot._chatwoot_api.api.contacts import contact_conversations, contact_delete
 from inbox_core.chatwoot._chatwoot_api.api.conversation_assignments import assign_a_conversation
 from inbox_core.chatwoot._chatwoot_api.api.conversations import (
@@ -54,6 +55,7 @@ from inbox_core.chatwoot._chatwoot_api.models.toggle_status_of_a_conversation_bo
 )
 from inbox_core.chatwoot._chatwoot_api.models.user import User
 from inbox_core.chatwoot._chatwoot_api.types import UNSET, Response, Unset
+from inbox_core.chatwoot.email import escape_liquid, read_email
 from inbox_core.chatwoot.meta import read_message
 
 __all__ = [
@@ -92,6 +94,10 @@ class MessageFacts:
     ``status`` and ``source_id`` say whether Chatwoot has passed an outgoing
     message on to Meta: it stores Meta's message id as ``source_id`` once Meta
     takes it, and sets ``status`` to ``failed`` when Meta refuses it.
+    For an email (:mod:`inbox_core.chatwoot.email`), ``content`` is the
+    visitor's reply without the quoted thread, ``subject`` is the email's
+    subject and ``email`` its threading ids and auto-reply flag; ``subject`` is
+    hidden from ``repr`` too.
     """
 
     id: int
@@ -103,6 +109,8 @@ class MessageFacts:
     external_echo: bool = False
     status: str = ""
     source_id: str = field(default="", repr=False)
+    subject: str = field(default="", repr=False)
+    email: EmailDetails | None = None
 
 
 @dataclass(frozen=True)
@@ -180,8 +188,12 @@ def _message_facts(message: Message) -> MessageFacts | None:
     files = message.additional_properties.get("attachments")
     extra = message.content_attributes
     attributes = {} if isinstance(extra, Unset) else extra.additional_properties
+    email = read_email(attributes)
+    text = _str(message.content)
+    if email is not None and email.text is not None:
+        text = email.text
     content, attachments = read_message(
-        _str(message.content), attributes, len(files) if isinstance(files, list) else 0
+        text, attributes, len(files) if isinstance(files, list) else 0
     )
     return MessageFacts(
         id=found,
@@ -193,6 +205,8 @@ def _message_facts(message: Message) -> MessageFacts | None:
         external_echo=attributes.get("external_echo") is True,
         status=_str(message.status),
         source_id=_str(message.source_id),
+        subject=email.subject if email is not None else "",
+        email=email.details if email is not None else None,
     )
 
 
@@ -250,8 +264,10 @@ class ChatwootApi:
         return response
 
     def _create_message(self, conversation_id: int, text: str, *, private: bool) -> str | None:
+        # Chatwoot renders Liquid in every message it creates; escaped, the
+        # text renders back to itself (inbox_core.chatwoot.email).
         body = ConversationMessageCreatePayload(
-            content=text, message_type="outgoing", private=private
+            content=escape_liquid(text), message_type="outgoing", private=private
         )
         operation = "private note" if private else "send message"
         response = self._check(

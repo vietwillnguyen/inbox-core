@@ -8,7 +8,7 @@
 # here touches any other container, volume or network.
 #
 #   up                 write local secrets if missing, start everything, seed, wait
-#   seed               run the seed again (after connecting a Messenger or Instagram inbox)
+#   seed               run the seed again (after connecting a Messenger, Instagram or email inbox)
 #   mode off|draft|auto   restart the service in that delivery mode
 #   sources on|off     restart the service with delivery.show_sources on or off
 #   stop-service       stop only the inbox-core service (to see Chatwoot's fallback)
@@ -157,15 +157,16 @@ To keep it and run a separate copy, set STACK_PROJECT and the three ports for ev
 
 seed() {
   set -a; . .local/people.env; . .local/secrets.env; set +a
-  # Messenger's and Instagram's settings (docs/messenger.md, docs/instagram.md),
-  # from this command's environment when set, passed by name so their values
-  # stay off the command line.
+  # Messenger's, Instagram's and Gmail's settings (docs/messenger.md,
+  # docs/instagram.md, docs/chatwoot.md), from this command's environment when
+  # set, passed by name so their values stay off the command line.
   export FB_APP_ID=${FB_APP_ID:-} FB_APP_SECRET=${FB_APP_SECRET:-}
   export FB_VERIFY_TOKEN=${FB_VERIFY_TOKEN:-} FACEBOOK_API_VERSION=${FACEBOOK_API_VERSION:-}
   export INSTAGRAM_APP_ID=${INSTAGRAM_APP_ID:-} INSTAGRAM_APP_SECRET=${INSTAGRAM_APP_SECRET:-}
   export INSTAGRAM_VERIFY_TOKEN=${INSTAGRAM_VERIFY_TOKEN:-} INSTAGRAM_API_VERSION=${INSTAGRAM_API_VERSION:-}
   export INSTAGRAM_CONFIGURATION_ID=${INSTAGRAM_CONFIGURATION_ID:-}
   export INSTAGRAM_UNIFIED_APP_ID=${INSTAGRAM_UNIFIED_APP_ID:-} INSTAGRAM_UNIFIED_APP_SECRET=${INSTAGRAM_UNIFIED_APP_SECRET:-}
+  export GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-} GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
   local fallback="Thanks for writing to the Brambleford Tool Library. Our assistant is unavailable right now; a volunteer will read your message and reply here."
   "${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e CHATWOOT_AGENT_EMAIL -e CHATWOOT_AGENT_PASSWORD \
@@ -176,6 +177,7 @@ seed() {
     -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
     -e INSTAGRAM_APP_ID -e INSTAGRAM_APP_SECRET -e INSTAGRAM_VERIFY_TOKEN -e INSTAGRAM_API_VERSION \
     -e INSTAGRAM_CONFIGURATION_ID -e INSTAGRAM_UNIFIED_APP_ID -e INSTAGRAM_UNIFIED_APP_SECRET \
+    -e GOOGLE_OAUTH_CLIENT_ID -e GOOGLE_OAUTH_CLIENT_SECRET \
     rails bundle exec rails runner - < seed.rb | grep -E '^CHATWOOT_[A-Z_]+=' > .local/tokens.env.new
   mv .local/tokens.env.new .local/tokens.env
   write_service_env
