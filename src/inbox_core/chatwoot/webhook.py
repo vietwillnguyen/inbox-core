@@ -188,15 +188,7 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
         resolved = _int(payload.get("id"))
         if resolved is None:
             return WebhookEvent("ignored", event, account_id, None, None, "no ids")
-        return WebhookEvent(
-            "conversation_resolved",
-            event,
-            account_id,
-            resolved,
-            None,
-            inbox_id=_int(payload.get("inbox_id")),
-            channel_type=_text(payload.get("channel")),
-        )
+        return WebhookEvent("conversation_resolved", event, account_id, resolved, None)
     conversation = _mapping(payload.get("conversation"))
     # Chatwoot's conversation webhook data names its inbox and channel type
     # (Conversations::EventDataPresenter#push_data); a message's body names

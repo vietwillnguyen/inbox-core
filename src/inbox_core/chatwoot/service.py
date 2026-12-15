@@ -519,8 +519,7 @@ class ChatwootService:
         """The conversation's mode, from the signed webhook; the strictest unless it names both."""
         if event.inbox_id is None or not event.channel_type:
             return self._pipeline.modes.strictest()
-        inbox = "" if event.inbox_id is None else str(event.inbox_id)
-        return self._pipeline.mode_for(channel_kind(event.channel_type), inbox).mode
+        return self._pipeline.mode_for(channel_kind(event.channel_type), str(event.inbox_id)).mode
 
     def _fall_back(
         self,

@@ -1105,8 +1105,10 @@ main() {
       if [ -s "$CHECK_STATUS_FILE" ]; then sed 's/^/check_/' "$CHECK_STATUS_FILE"; else echo "check_outcome=none yet"; fi
       # The mode each channel and inbox is delivered under now, as the running service says.
       if [ -f "$ENV_FILE" ] && [ -n "$(current_tag)" ]; then
-        (cd "$CHECKOUT_DIR" && DEMO_ENV_FILE="$ENV_FILE" timeout 120 ./deploy/demo/demo.sh modes 2>/dev/null) \
-          || echo "modes=unknown (the running service could not say)"
+        local modes
+        modes=$(cd "$CHECKOUT_DIR" && DEMO_ENV_FILE="$ENV_FILE" timeout 120 ./deploy/demo/demo.sh modes 2>/dev/null) || true
+        [ -z "$modes" ] || printf '%s\n' "$modes"
+        printf '%s\n' "$modes" | grep -qE '^modes(=|_every_channel=)' || echo "modes=unknown (the running service could not say)"
       fi
       return 0
       ;;
