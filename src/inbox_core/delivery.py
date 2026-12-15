@@ -53,8 +53,9 @@ then the layer's mode for every channel; and the first layer that has a
 setting for the message decides, so any other runtime mode for every channel
 replaces everything the client's file says, as a single runtime mode always
 did. The client's own ``off`` for every channel is not a kill switch: its
-channel and inbox settings still win over it. The result, a :class:`ModeChoice`, names the mode,
-the layer and the level it came from, for the audit record and staff's notes.
+channel and inbox settings still win over it. The result, a
+:class:`ModeChoice`, names the mode, the layer and the level it came from,
+for the audit record and staff's notes.
 """
 
 from __future__ import annotations
