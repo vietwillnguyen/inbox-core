@@ -143,7 +143,7 @@ Authorization: Bearer <INSTAGRAM_ACCESS_TOKEN>
 
 The second request reads the bio on the account's profile with the same token and permissions.
 
-The endpoint, the fields and the version (v27.0, the latest) were checked against Meta's documentation on 2026-12-07; Meta retires a Graph API version about two years after it ships, and `GRAPH_API_VERSION` in `inbox_core/knowledge/instagram.py` names the one called.
+The endpoint, the fields and the version (v27.0, the latest) were checked against Meta's documentation on 2026-12-07; Meta retires a Graph API version about two years after it ships, and `GRAPH_API_VERSION` in `src/inbox_core/knowledge/instagram.py` names the one called.
 The token is read from the `INSTAGRAM_ACCESS_TOKEN` environment variable, sent only in the `Authorization` header, and never printed, logged or written.
 Pages are followed by their `after` cursor, never by Meta's `next` link, which can carry a token.
 
@@ -189,10 +189,12 @@ nothing was written
 ```
 
 Meta's own error message is never repeated, only what its error code means.
+"Meta refused the request; check account_id" (Meta's code 100) also comes from a token that lacks `instagram_basic`: Meta then answers that the object "does not exist, cannot be loaded due to missing permissions" (subcode 33, seen on 2026-12-15) even for the right id, so check the token's permissions ([step 5](#making-the-instagram-token)) before the id.
 
 ### Making the Instagram token
 
-These steps follow Meta's developer documentation as checked on 2026-12-07; Meta renames dashboard items from time to time, so match them by meaning if a label differs.
+These steps follow Meta's developer documentation as checked on 2026-12-07 and again on 2026-12-15; Meta renames dashboard items from time to time, so match them by meaning if a label differs.
+What is marked "seen on 2026-12-15" is what Meta's tools did on a real setup that day, where Meta's documentation does not say.
 The token only reads: it lists the account's own posts and their captions, and nothing in this sync can post, reply or change anything.
 
 Before you start, you need:
@@ -200,6 +202,15 @@ Before you start, you need:
 - the organisation's Instagram account switched to a professional account (Business or Creator) and linked to its Facebook Page;
 - a Facebook account with full control of that Page;
 - that Facebook account registered as a Meta developer at [developers.facebook.com](https://developers.facebook.com/).
+
+Three things look relevant but are not what this needs:
+
+- **The "Add people to your app" screen**, with roles such as "Instagram Tester", belongs to Instagram Login, a different login method.
+  The app's admin, who makes the token, already has every permission this sync needs in Development mode (step 3), so nobody needs to be added.
+- **Chatwoot's Instagram configuration ID** (Unified Login, [instagram.md](instagram.md)) is not a token and cannot read posts.
+  The sync needs its own read token, made below.
+- **Looking up the account id**, when the account is already connected to Chatwoot: Chatwoot stored the id with its Instagram inbox (step 5).
+  The Graph API Explorer is still where the token is made and checked.
 
 1. **Create the app.**
    At [developers.facebook.com/apps](https://developers.facebook.com/apps), choose **Create app** and give it a name such as "Example Hearts knowledge sync".
@@ -214,34 +225,81 @@ Before you start, you need:
    ([Meta: access levels](https://developers.facebook.com/docs/graph-api/overview/access-levels), [app modes](https://developers.facebook.com/docs/development/build-and-test/app-modes))
 4. **Make a short-lived user token.**
    Open the [Graph API Explorer](https://developers.facebook.com/tools/explorer/).
-   Set **Meta App** to the new app and **User or Page** to **User Token**.
+   Set **Meta App** to the app and **User or Page** to **User Token**.
    Under **Permissions**, add `instagram_basic`, `pages_show_list` and `pages_read_engagement` (and `business_management` if the Page belongs to a business portfolio) from **Add a Permission**.
    Choose **Generate Access Token**, and in Facebook's dialog choose the organisation's Page and Instagram account and allow access.
+   If you have granted this app access before, the dialog offers to continue with the earlier grant: choose **Edit previous settings** instead, and tick both the Page and the Instagram account.
+   Continuing reuses the earlier grant, and its token can lack `instagram_basic`, or `business_management` and with it every Page (seen on 2026-12-15).
    This token lasts about an hour.
-5. **Find the account id.**
+5. **Check the token, and find the account id.**
    In the Explorer, with that token, run `GET me/accounts?fields=name,instagram_business_account`.
-   The organisation's Page shows an `instagram_business_account` with an `id`: that number is `account_id` in `client.toml`.
+   The organisation's Page must show an `instagram_business_account` with an `id`: that number is `account_id` in `client.toml`.
    It is an id, not a secret.
-6. **Make it long-lived.**
-   Paste the token into the [Access Token Debugger](https://developers.facebook.com/tools/debug/accesstoken/), choose **Debug**, then **Extend Access Token** at the bottom of the **Access Token Info** table.
-   The new token's **Expires** reads about 60 days, and its **Scopes** list the permissions from step 4.
-   ([Meta: long-lived tokens](https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived))
+   Check this before step 6, because extending a token does not add permissions:
+   - the Page shows no `instagram_business_account`: the token lacks `instagram_basic` (or the Instagram account is not linked to the Page); reading posts then fails with code 100, subcode 33, "Object with ID ... does not exist, cannot be loaded due to missing permissions" (seen on 2026-12-15);
+   - no Page at all: the token lacks `pages_show_list`, or `business_management` for a Page in a business portfolio.
+
+   Either way, go back to step 4 and choose **Edit previous settings**.
+   When the account is already connected to Chatwoot, its id is also the `instagram_id` of the Instagram inbox in Chatwoot's inbox list (`GET /api/v1/accounts/<account id>/inboxes`, as an administrator), but this check of the token still matters.
+6. **Make it long-lived**, in one of two ways:
+   - In the [Access Token Debugger](https://developers.facebook.com/tools/debug/accesstoken/), paste the token, choose **Debug**, then **Extend Access Token** at the bottom of the **Access Token Info** table.
+     The long-lived token appears below that button, not in the box at the top, which still holds the short-lived one: copy it from there, and **Debug** it to see its **Expires** and **Data access expires** (below).
+   - Or exchange it yourself with the app's id and secret (App settings > Basic), Meta's documented `oauth/access_token?grant_type=fb_exchange_token` request ([Meta: long-lived tokens](https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived)), from a file only you can read, so no token or secret is printed or put on a command line:
+
+     ```sh
+     install -m 600 /dev/null ~/.config/inbox-core/meta-app.env   # then add META_APP_ID=, META_APP_SECRET= and SHORT_LIVED_TOKEN= with an editor
+     (set -a && . ~/.config/inbox-core/meta-app.env && set +a && python3 - <<'PY'
+     import json, os, pathlib, urllib.parse, urllib.request
+     def get(path, **query):
+         url = f"https://graph.facebook.com/v27.0/{path}?{urllib.parse.urlencode(query)}"
+         with urllib.request.urlopen(url, timeout=20) as reply:
+             return json.load(reply)
+     app_id, secret = os.environ["META_APP_ID"], os.environ["META_APP_SECRET"]
+     token = get("oauth/access_token", grant_type="fb_exchange_token", client_id=app_id,
+                 client_secret=secret, fb_exchange_token=os.environ["SHORT_LIVED_TOKEN"])["access_token"]
+     info = get("debug_token", input_token=token, access_token=f"{app_id}|{secret}")["data"]
+     env = pathlib.Path.home() / ".config/inbox-core/instagram.env"
+     env.touch(mode=0o600)
+     kept = [l for l in env.read_text().splitlines() if not l.startswith("INSTAGRAM_ACCESS_TOKEN=")]
+     env.write_text("\n".join(kept + [f"INSTAGRAM_ACCESS_TOKEN={token}"]) + "\n")
+     print("saved; expires_at", info.get("expires_at"), "data_access_expires_at",
+           info.get("data_access_expires_at"), "scopes", info.get("scopes"))
+     PY
+     )
+     ```
+
+     It prints only the new token's expiry times (Unix seconds) and permissions; then delete the `SHORT_LIVED_TOKEN` line.
+
+   The long-lived token has two dates, and the earlier one is when the sync stops working:
+   - **Expires** (`expires_at`): when the token itself ends.
+     Meta documents "about 60 days"; the token from `fb_exchange_token` on 2026-12-15 showed **Never** instead (`expires_at` 0, which Meta's [debug_token reference](https://developers.facebook.com/docs/graph-api/reference/debug_token) does not explain).
+   - **Data access expires** (`data_access_expires_at`): when the token stops reading the person's data, though it is still valid.
+     Meta sets it 90 days from when the person was last active in the app, and only that person's renewed consent (step 4 again) moves it ([Meta: data access expiration](https://developers.facebook.com/docs/facebook-login/auth-vs-data)); seen on 2026-12-15, 90 days from the token's making.
+
+   Its **Scopes** must list the permissions from step 4.
 7. **Store it, and nowhere else.**
-   Put it in `~/.config/inbox-core/instagram.env` as `INSTAGRAM_ACCESS_TOKEN=...` (made with `install -m 600`, as in [Running it](#running-it)), and, for the scheduled workflow, in the repository secret `INSTAGRAM_ACCESS_TOKEN`.
+   Put it in `~/.config/inbox-core/instagram.env` as `INSTAGRAM_ACCESS_TOKEN=...` (made with `install -m 600`, as in [Running it](#running-it); the exchange above does this), and, for the scheduled workflow, in the repository secret `INSTAGRAM_ACCESS_TOKEN`, from that file rather than by pasting it:
+
+   ```sh
+   (. ~/.config/inbox-core/instagram.env && printf %s "$INSTAGRAM_ACCESS_TOKEN" | gh secret set INSTAGRAM_ACCESS_TOKEN --repo <owner>/<repository>)
+   ```
+
    Never put it in `client.toml`, a commit, an issue, a chat message or a screenshot.
+   Store the extended token, not the one from step 4: a short-lived one saved by mistake works for an hour, then fails the next night's sync.
 8. **Check it.**
    Run the sync: its first line reports how many posts the Instagram source read.
    The first run also settles how the token is sent: in an `Authorization` header, or, if Meta answers that it saw none, in the request's query instead (Meta documents the header for other Graph API calls but not this one); either way it is never printed.
 
 **Renewing.**
-The long-lived user token lasts about 60 days, and once it has expired it cannot be extended.
-Set a reminder for about 50 days on, then repeat steps 4, 6 and 7 and replace the stored value.
-Changing the Facebook account's password, removing the app from it, or a security event at Meta also ends the token early.
+Renew before the earlier of the token's two dates (step 6): with **Expires** at Never, that is **Data access expires**, about 90 days on; with an **Expires** date, about 60 days on.
+Set a reminder about ten days before it, then repeat steps 4 to 7 and replace both stored values.
+Once a token has expired it cannot be extended: "You can not use an expired token to request a long-lived token" ([Meta](https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived)).
+Meta also warns that token lifetimes "may change without warning or expire early" ([Meta: access tokens](https://developers.facebook.com/docs/facebook-login/guides/access-tokens)); changing the Facebook account's password, removing the app from it, or a security event at Meta ends the token early.
 A sync with an ended token fails with "Meta refused the access token" and writes nothing: the knowledge base stops changing until the token is replaced, upcoming events in it still expire on their own days, and nothing is ever announced late.
 
 **A token that does not expire.**
 Meta also offers system user tokens in a business portfolio (Business Settings, **System users**), which can be set never to expire.
-They need the app and the Page in the same business portfolio, Meta recommends the expiring kind, and this sync has not been tried with one; the 60-day token above is the documented path for reading one account's own posts.
+They need the app and the Page in the same business portfolio, Meta recommends the expiring kind, and this sync has not been tried with one; the long-lived user token above is the documented path for reading one account's own posts.
 A Page access token from `me/accounts` does not expire either, but Meta documents a user token for this call, so do not rely on a Page token.
 ([Meta: system users](https://developers.facebook.com/docs/marketing-api/system-users/install-apps-and-generate-tokens))
 
@@ -323,9 +381,13 @@ Never put the token in `client.toml`, a command line, or a repository.
 To turn it on for a repository that holds a client's configuration:
 
 1. Set the repository variables `KNOWLEDGE_SYNC_CONFIG` (the configuration, such as `clients/acme/client.toml`) and `KNOWLEDGE_SYNC_OUT` (the knowledge file the service loads, such as `clients/acme/knowledge.md`).
-2. Allow GitHub Actions to create pull requests (Settings > Actions > General > Workflow permissions).
+2. Allow GitHub Actions to create pull requests: Settings > Actions > General > Workflow permissions, tick **Allow GitHub Actions to create and approve pull requests**, and save.
+   It is off by default, and an organisation's own setting can hold it off.
+   Without it every sync still runs and passes its gate, but its last step fails with "GitHub Actions is not permitted to create or approve pull requests", so no pull request ever opens; a run that is green up to that step and red on it is this.
+   With `KNOWLEDGE_SYNC_TOKEN` (step 4) the pull request is opened with that token instead, and this setting does not matter.
 3. Optionally, add the secret `GOOGLE_DRIVE_API_KEY`; for an Instagram source, the secret `INSTAGRAM_ACCESS_TOKEN`, and with a `model`, `OPENROUTER_API_KEY`.
 4. Optionally, add the secret `KNOWLEDGE_SYNC_TOKEN`, a fine-grained token with contents and pull-request write access on the repository: pull requests opened with the workflow's own token do not start other workflows, so CI does not run on them without it.
+   Without it, the pull request shows no checks at all, not failed ones; start each check the repository runs on a pull request by hand on the `knowledge-sync` branch before merging, such as an eval workflow with `gh workflow run <workflow file> --ref knowledge-sync`, and read its result on the branch's runs (`gh run list --branch knowledge-sync`).
 
 Each run updates one pull request on the `knowledge-sync` branch, and opens none when nothing changed.
 A failed run opens nothing.

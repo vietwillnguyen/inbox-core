@@ -568,6 +568,7 @@ So any `set-mode` for every channel replaces the client file's channel and inbox
 The smoke test that gates each change expects every inbox it checks to be handled in that inbox's own mode.
 
 A knowledge update is a new commit in the client's repository, reviewed and merged there, then `set-client` with that commit's id: the agent fetches exactly that commit, as for `demo_client` ([Another client](#another-client-instead-of-the-shop)).
+A synced change reaches visitors only if the host reads the synced knowledge file; to switch a running host from another file to it, see [Which knowledge file the host reads](#which-knowledge-file-the-host-reads).
 To take every merged commit without naming it, follow the branch instead ([below](#follow-the-clients-branch)).
 `off` is the kill switch: nothing is sent or drafted, and every message waits for a person.
 
@@ -716,7 +717,7 @@ demo_client = {
   repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
   commit     = "<the full 40-character commit id>"
   directory  = "inbox"
-  knowledge  = "answers.md"
+  knowledge  = "knowledge.md"
   branch     = "main"
 }
 ```
@@ -841,11 +842,11 @@ That rollout is a decision of its own, like the models parameter's: until it is 
 
 ### Before a replacement
 
-What `set-mode`, `set-client` and a line added to `/etc/inbox-core/demo.settings` changed lives on the instance only, and a replacement drops it without a word.
+What `set-mode`, `set-client`, a line added to `/etc/inbox-core/demo.settings` and an edited `CLIENT_KNOWLEDGE` changed lives on the instance only, and a replacement drops it without a word.
 Before any `terraform apply` whose `plan` says `must be replaced`, carry it into `terraform.tfvars` in the same apply:
 
 1. The delivery mode: `DEMO_MODE` in `demo_extra_settings` (`set_mode` in `sudo inbox-core-deploy status`), and `DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` for the modes by channel and inbox (`set_mode_channels` and `set_mode_inboxes`, as `web_widget=auto,email=draft`).
-2. The client's commit: `commit` in `demo_client` (`set_client` in the status), and the branch it follows: `branch` in `demo_client` (`follow_client` in the status).
+2. The client's commit: `commit` in `demo_client` (`set_client` in the status), the branch it follows: `branch` in `demo_client` (`follow_client` in the status), and its knowledge file: `knowledge` in `demo_client` (`grep '^CLIENT_KNOWLEDGE=' /etc/inbox-core/deploy.conf`).
 3. Host settings added by hand, such as `INSTAGRAM_CONFIGURATION_ID` and `DEMO_LITELLM_UI`: into `demo_extra_settings` (`sudo cat /etc/inbox-core/demo.settings` shows them, and holds no secret).
 4. `initial_tag`: the `current` tag in the status, so the new instance starts at a tag that passes the smoke test ([step 7](#7-the-first-release-tag)).
 5. Export the audit records ([Audit records](#audit-records)) and any conversation you need.
@@ -872,12 +873,14 @@ demo_client = {
   repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
   commit     = "<the full 40-character commit id>"
   directory  = "inbox"
-  knowledge  = "answers.md"
+  knowledge  = "knowledge.md"
 }
 ```
 
 `git ls-remote https://github.com/vietwillnguyen/vietnam-hearts.git refs/heads/main` prints the newest commit on `main`; check that it holds the client you mean before naming it.
-Vietnam Hearts commits only its hand-written `answers.md`; its synced knowledge file (the website and the public Drive folder) is built outside the repository, so the demo answers from the hand-written entries alone.
+`knowledge` must name the file the bot is meant to answer from.
+For a client whose knowledge is synced ([knowledge-sync.md](knowledge-sync.md)), that is the sync's output file (`KNOWLEDGE_SYNC_OUT`, relative to the client's directory, such as `knowledge.md`), which already holds the hand-written answers first.
+Naming the hand-written file instead (such as `answers.md`) runs the demo, but nothing synced from the website, Drive or Instagram ever reaches visitors, however many sync pull requests are merged.
 
 Before every deploy, the agent fetches exactly that commit by its id, never a branch, so a push to the client's repository changes nothing until you name a newer commit, unless the instance follows the branch ([Follow the client's branch](#follow-the-clients-branch)); git checks every object it receives against its id.
 It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, with the client's `page.toml` when the commit has one, and the logo it names for the dashboard and the changelog ([The changelog](#the-changelog)), and keeps the fetched commit, so a redeploy needs no network.
@@ -888,10 +891,31 @@ The client's own configuration applies, its delivery mode included, unless `set-
 The service checks the rest of the configuration as it starts, against the inbox-core version of the tag being deployed; a configuration it refuses fails the deploy like a failing release.
 Give it real models (`gemini`, `openrouter` or both in the `models` parameter): the stand-in's keyword rules are the shop's, so it would hand every message to a person.
 
-Setting or changing `demo_client` **replaces the instance**, as for every bundle setting above; to move a running instance to a newer commit of the same client, use `sudo inbox-core-deploy set-client` instead ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)).
+Setting or changing `demo_client` **replaces the instance**, as for every bundle setting above; to move a running instance to a newer commit of the same client, use `sudo inbox-core-deploy set-client` instead ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)), and to read another knowledge file, see below.
 The new instance boots at `initial_tag`, so that tag must have this option: its `deploy/gitops/bootstrap.sh --help` lists `--client-repository`.
 An older tag's bootstrap stops on the unknown option and deploys nothing.
 Without `demo_client`, the user data is the same as before this option existed, so adding it to the code changes nothing on an instance that runs the shop.
+
+### Which knowledge file the host reads
+
+`demo_client.knowledge` is only what a new instance starts with: the first boot writes it to `/etc/inbox-core/deploy.conf` as `CLIENT_KNOWLEDGE`, and the agent reads that file before every run.
+No `inbox-core-deploy` command changes it, and changing `knowledge` in `terraform.tfvars` replaces the instance like any change to `demo_client`.
+To switch a running host, such as from `answers.md` to the synced `knowledge.md`, keeping the instance, in a shell on the instance ([Shell access](#shell-access)):
+
+1. Check that the file is in the client's directory at the commit the host runs (`client` in `sudo inbox-core-deploy status`), and, when it follows a branch, on that branch.
+   A deploy whose commit lacks it stops before anything changes (`failed`), and a followed branch's new commit without it is refused for good ([Follow the client's branch](#follow-the-clients-branch)).
+2. Edit the line, a path relative to the client's directory:
+
+   ```sh
+   sudo sed -i 's/^CLIENT_KNOWLEDGE=.*/CLIENT_KNOWLEDGE=knowledge.md/' /etc/inbox-core/deploy.conf
+   grep '^CLIENT_KNOWLEDGE=' /etc/inbox-core/deploy.conf
+   ```
+
+3. Apply it: `sudo inbox-core-deploy redeploy` brings the current tag up again with the new file, with the smoke test as the gate.
+   Without it, the next deploy picks it up: a new tag, or, on a host that follows a branch, the next new commit on it; a run that finds nothing new changes nothing.
+4. Check `sudo inbox-core-deploy status` for the outcome, and ask the demo a question only a synced source answers.
+
+Like `set-client`'s choice, the line lives on this instance only: leave `terraform.tfvars` as it is until the next replacement, since changing `knowledge` there alone would replace the instance, and carry it over then ([Before a replacement](#before-a-replacement)).
 
 ## Running it
 
