@@ -317,12 +317,17 @@ def main(argv: Sequence[str] | None = None, *, stdout: TextIO | None = None) -> 
     generator: Generator | None = None
     if args.model:
         try:
-            from inbox_core.adapters.litellm import LiteLLMClassifier, LiteLLMGenerator
-
-            classifier = LiteLLMClassifier(
-                example_config(), model=args.model, api_base=args.api_base
+            from inbox_core.adapters.litellm import (
+                LiteLLMClassifier,
+                LiteLLMGenerator,
+                client_id,
             )
-            generator = LiteLLMGenerator(model=args.model, api_base=args.api_base)
+
+            config = example_config()
+            classifier = LiteLLMClassifier(config, model=args.model, api_base=args.api_base)
+            generator = LiteLLMGenerator(
+                model=args.model, api_base=args.api_base, client_id=client_id(config)
+            )
         except ImportError as exc:
             print(str(exc), file=sys.stderr)
             return 2

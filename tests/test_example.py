@@ -6,6 +6,7 @@ import dataclasses
 import io
 import json
 import sys
+from typing import Any
 
 import pytest
 
@@ -155,6 +156,36 @@ class TestTheDemoCommand:
         assert code == 0
         assert "Wednesday evenings" in printed
         assert '"classifier": "litellm:gemini/test"' in printed
+
+    def test_every_gateway_call_names_the_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import types
+
+        tags: list[list[str]] = []
+
+        def completion(**kwargs: Any) -> dict[str, object]:
+            tags.append(kwargs["extra_body"]["metadata"]["tags"])
+            if "response_format" in kwargs:
+                content = json.dumps(
+                    {
+                        "category": "faq",
+                        "language": "en",
+                        "confidence": 0.9,
+                        "asks_for_human": False,
+                        "mentions_money_or_commitment": False,
+                    }
+                )
+            else:
+                content = "We are open on Wednesday evenings and Saturday mornings."
+            return {"choices": [{"message": {"content": content}}]}
+
+        module = types.ModuleType("litellm")
+        module.completion = completion  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "litellm", module)
+        code, _ = run("--mode", "auto", "--model", "litellm_proxy/assistant", "When are you open?")
+        assert code == 0
+        purposes = {tag for call in tags for tag in call if tag.startswith("purpose:")}
+        assert purposes == {"purpose:triage", "purpose:answer"}
+        assert all("client:brambleford-tool-library" in call for call in tags)
 
     def test_the_model_path_without_litellm_explains_the_extra(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

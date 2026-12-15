@@ -22,8 +22,8 @@ LITELLM = ROOT / "deploy" / "demo" / "litellm"
 NOW = datetime(2026, 12, 15, 9, 30, tzinfo=UTC)
 
 
-def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("spend_report", LITELLM / "spend_report.py")
+def _load(name: str = "spend_report") -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, LITELLM / f"{name}.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -54,8 +54,9 @@ def calls(*rows: tuple[Any, ...]) -> list[Any]:
 
 
 def test_the_window_key_is_the_spend_caps() -> None:
-    cap = (LITELLM / "spend_cap.py").read_text()
-    assert f'KEY = "{spend.KEY}"' in cap
+    pytest.importorskip("litellm")
+    pytest.importorskip("redis")
+    assert _load("spend_cap").KEY == spend.KEY
 
 
 class TestRows:
@@ -283,14 +284,16 @@ class TestWatch:
         assert watcher.failures == 2
         assert watcher.resume_at == 180
 
-    def test_the_summary_starts_the_day_after_the_first_watch_and_comes_once_a_day(self) -> None:
+    def test_the_summary_starts_with_the_first_whole_day_and_comes_once_a_day(self) -> None:
         watcher, sent = self.watch(spend.Window(0.0, 1.0))
         watcher.step(NOW, 0)
-        assert sent == []
         tomorrow = NOW + timedelta(days=1)
         watcher.step(tomorrow, 60)
-        watcher.step(tomorrow + timedelta(hours=1), 120)
-        assert [text.splitlines()[0] for text in sent] == ["Org: model spend on 2026-12-15 (UTC)"]
+        assert sent == []
+        after = NOW + timedelta(days=2)
+        watcher.step(after, 120)
+        watcher.step(after + timedelta(hours=1), 180)
+        assert [text.splitlines()[0] for text in sent] == ["Org: model spend on 2026-12-16 (UTC)"]
 
     def test_a_summary_that_cannot_be_read_is_tried_again(self) -> None:
         watcher, sent = self.watch(spend.Window(0.0, 1.0))

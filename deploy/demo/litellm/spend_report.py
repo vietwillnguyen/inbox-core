@@ -438,11 +438,11 @@ class Watch:
                     if monotonic < self.resume_at:
                         return
         today = now.astimezone(UTC).date()
-        # The first watch on a stack starts the summaries with the day it runs.
+        # The day the first watch on a stack runs is partial: the summaries start the day after.
         self.store.claim(SUMMARY_SINCE, value=today.isoformat(), ms=400 * 24 * 3600 * 1000)
         since = self.store.get(SUMMARY_SINCE) or today.isoformat()
         day = today - timedelta(days=1)
-        if day.isoformat() < since:
+        if day.isoformat() <= since:
             return
         key = f"{SUMMARY}{day.isoformat()}"
         if not self.store.claim(key, ms=SUMMARY_KEEP_SECONDS * 1000):
