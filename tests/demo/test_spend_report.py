@@ -53,9 +53,20 @@ def calls(*rows: tuple[Any, ...]) -> list[Any]:
     return [spend.call_from_row(r) for r in rows]
 
 
-def test_the_window_key_is_the_spend_caps() -> None:
-    pytest.importorskip("litellm")
-    pytest.importorskip("redis")
+def test_the_window_key_is_the_spend_caps(monkeypatch: pytest.MonkeyPatch) -> None:
+    custom_logger = ModuleType("litellm.integrations.custom_logger")
+    custom_logger.CustomLogger = type("CustomLogger", (), {})  # type: ignore[attr-defined]
+    redis_asyncio = ModuleType("redis.asyncio")
+    redis_asyncio.Redis = type("Redis", (), {})  # type: ignore[attr-defined]
+    for module in (
+        ModuleType("litellm"),
+        ModuleType("litellm.integrations"),
+        custom_logger,
+        ModuleType("redis"),
+        redis_asyncio,
+    ):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setitem(sys.modules, "spend_cap", ModuleType("spend_cap"))
     assert _load("spend_cap").KEY == spend.KEY
 
 
@@ -222,15 +233,17 @@ class FakeStore(spend.Store):  # type: ignore[misc,name-defined]
     def __init__(self, window: Any) -> None:
         self.current = window
         self.keys: dict[str, str] = {}
+        self.expiries: dict[str, int | None] = {}
 
     def window(self, budget: float) -> Any:
         return self.current
 
-    def claim(self, key: str, *, value: str = "1", ms: int) -> bool:
-        assert ms > 0
+    def claim(self, key: str, *, value: str = "1", ms: int | None) -> bool:
+        assert ms is None or ms > 0
         if key in self.keys:
             return False
         self.keys[key] = value
+        self.expiries[key] = ms
         return True
 
     def release(self, key: str) -> None:
@@ -294,6 +307,16 @@ class TestWatch:
         watcher.step(after, 120)
         watcher.step(after + timedelta(hours=1), 180)
         assert [text.splitlines()[0] for text in sent] == ["Org: model spend on 2026-12-16 (UTC)"]
+
+    def test_the_summary_start_never_expires_and_the_alerts_and_summaries_do(self) -> None:
+        watcher, sent = self.watch(spend.Window(0.6, 1.0, NOW + timedelta(hours=1)))
+        watcher.step(NOW, 0)
+        watcher.step(NOW + timedelta(days=2), 60)
+        assert len(sent) == 2
+        expiries = watcher.store.expiries
+        assert expiries[spend.SUMMARY_SINCE] is None
+        assert expiries[f"{spend.ALERTED}50"] == 3600 * 1000
+        assert expiries[f"{spend.SUMMARY}2026-12-16"] == spend.SUMMARY_KEEP_SECONDS * 1000
 
     def test_a_summary_that_cannot_be_read_is_tried_again(self) -> None:
         watcher, sent = self.watch(spend.Window(0.0, 1.0))

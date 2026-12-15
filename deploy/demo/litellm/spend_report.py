@@ -371,8 +371,8 @@ class Store:
         """The cap's current window."""
         raise NotImplementedError
 
-    def claim(self, key: str, *, value: str = "1", ms: int) -> bool:
-        """Take ``key`` for ``ms`` milliseconds; False when it is already taken."""
+    def claim(self, key: str, *, value: str = "1", ms: int | None) -> bool:
+        """Take ``key`` for ``ms`` milliseconds, or for good with None; False when taken."""
         raise NotImplementedError
 
     def release(self, key: str) -> None:
@@ -439,7 +439,7 @@ class Watch:
                         return
         today = now.astimezone(UTC).date()
         # The day the first watch on a stack runs is partial: the summaries start the day after.
-        self.store.claim(SUMMARY_SINCE, value=today.isoformat(), ms=400 * 24 * 3600 * 1000)
+        self.store.claim(SUMMARY_SINCE, value=today.isoformat(), ms=None)
         since = self.store.get(SUMMARY_SINCE) or today.isoformat()
         day = today - timedelta(days=1)
         if day.isoformat() <= since:
@@ -543,9 +543,10 @@ class RedisStore(Store):
         renews = datetime.now(UTC) + timedelta(milliseconds=int(ttl))
         return Window(float(spent), budget, renews.replace(microsecond=0))
 
-    def claim(self, key: str, *, value: str = "1", ms: int) -> bool:
-        """SET NX with an expiry."""
-        return bool(self._redis.set(key, value, nx=True, px=max(ms, 1)))
+    def claim(self, key: str, *, value: str = "1", ms: int | None) -> bool:
+        """SET NX, with an expiry unless ``ms`` is None."""
+        px = None if ms is None else max(ms, 1)
+        return bool(self._redis.set(key, value, nx=True, px=px))
 
     def release(self, key: str) -> None:
         """DEL."""
