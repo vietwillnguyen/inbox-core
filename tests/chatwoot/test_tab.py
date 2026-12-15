@@ -264,6 +264,7 @@ class TestHappyPath:
         assert drafts(draft_stack, session, 21).json() == {
             "conversation_id": 21,
             "mode": "draft",
+            "mode_from": "the runtime setting for every channel",
             "drafts": [],
         }
 
@@ -491,11 +492,17 @@ class TestCrossSite:
 
 
 def test_delivery_off_refuses_a_send(tmp_path: Any) -> None:
+    from inbox_core.delivery import DeliveryMode, DeliveryModes, ModeSettings
     from tests.chatwoot.conftest import build_stack
 
     stack = build_stack(tmp_path, mode="draft")
     held(stack)
-    stack.parts.pipeline._delivery.mode = stack.parts.pipeline._delivery.mode.__class__("off")
+    # The conversation's inbox is switched off after its draft was held; others are not.
+    pipeline = stack.parts.pipeline
+    pipeline._modes = DeliveryModes(  # as a restart with new settings would
+        pipeline.modes.client,
+        ModeSettings(mode=DeliveryMode.AUTO, inboxes={"1": DeliveryMode.OFF}),
+    )
     session = session_of(stack)
     draft = first_draft(stack, session)
     assert send(stack, session, draft).status_code == 409

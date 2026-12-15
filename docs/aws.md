@@ -545,6 +545,25 @@ sudo inbox-core-deploy set-client default  # back to the user data's commit, or 
 sudo inbox-core-deploy status              # set_mode and set_client say what is set
 ```
 
+The mode may also differ by kind of channel or by inbox, so the website chat can answer on its own while email waits in the draft tab:
+
+```sh
+sudo inbox-core-deploy set-mode auto --channel web_widget  # or messenger, instagram, email
+sudo inbox-core-deploy set-mode draft --inbox 12           # a Chatwoot inbox, by the number in its settings page's address
+sudo inbox-core-deploy set-mode default --channel web_widget  # drop that setting: back to the user data's, else the rest of the order
+sudo inbox-core-deploy status              # set_mode_channels, set_mode_inboxes, and modes_* for every channel and inbox
+```
+
+`set-mode off` stops every channel and inbox, whatever any host or client setting for a channel or inbox says; those settings are kept, and apply again after the next `set-mode` for every channel.
+Otherwise the mode for each message comes from the first that names it, the most specific first within each:
+
+1. The host: `set-mode --inbox`, then `set-mode --channel`, then `set-mode` (each over the user data's `DEMO_MODE_INBOXES`, `DEMO_MODE_CHANNELS` and `DEMO_MODE`, entry by entry).
+2. The client's `client.toml`: `[delivery.inboxes]`, then `[delivery.channels]`, then `[delivery] mode`.
+
+So any `set-mode` for every channel replaces the client file's channel and inbox settings, and `set-mode default` hands every channel the host does not name back to the client's own settings ([design.md](design.md#a-mode-per-channel-and-per-inbox) has the trade-off).
+`status` ends with the mode each channel and inbox is delivered under now, as the running service says, each with where it was set (`modes_inbox_12=draft (the runtime setting for inbox 12); Support email, email`); `./deploy/demo/demo.sh modes` prints the same.
+The smoke test that gates each change expects every inbox it checks to be handled in that inbox's own mode.
+
 A knowledge update is a new commit in the client's repository, reviewed and merged there, then `set-client` with that commit's id: the agent fetches exactly that commit, as for `demo_client` ([Another client](#another-client-instead-of-the-shop)).
 To take every merged commit without naming it, follow the branch instead ([below](#follow-the-clients-branch)).
 `off` is the kill switch: nothing is sent or drafted, and every message waits for a person.
@@ -765,7 +784,7 @@ That rollout is a decision of its own, like the models parameter's: until it is 
 What `set-mode`, `set-client` and a line added to `/etc/inbox-core/demo.settings` changed lives on the instance only, and a replacement drops it without a word.
 Before any `terraform apply` whose `plan` says `must be replaced`, carry it into `terraform.tfvars` in the same apply:
 
-1. The delivery mode: `DEMO_MODE` in `demo_extra_settings` (`set_mode` in `sudo inbox-core-deploy status`).
+1. The delivery mode: `DEMO_MODE` in `demo_extra_settings` (`set_mode` in `sudo inbox-core-deploy status`), and `DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` for the modes by channel and inbox (`set_mode_channels` and `set_mode_inboxes`, as `web_widget=auto,email=draft`).
 2. The client's commit: `commit` in `demo_client` (`set_client` in the status), and the branch it follows: `branch` in `demo_client` (`follow_client` in the status).
 3. Host settings added by hand, such as `INSTAGRAM_CONFIGURATION_ID`: into `demo_extra_settings` (`sudo cat /etc/inbox-core/demo.settings` shows them, and holds no secret).
 4. `initial_tag`: the `current` tag in the status, so the new instance starts at a tag that passes the smoke test ([step 7](#7-the-first-release-tag)).
@@ -914,7 +933,7 @@ To read them as a trace page, copy the file to your machine and run the viewer i
 | `/etc/inbox-core/demo.env` | Settings plus secrets, mode 600, rewritten before every deploy |
 | `/etc/inbox-core/deploy.conf` | The agent's configuration (`deploy/gitops/deploy.conf.example`) |
 | `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets, and `deploy/demo/.local/page/changelog/` the changelog page |
-| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `client-attempts`, the commit being tried again and its count; `alerted`, the last alert sent; `changelog.jsonl`, the changelog's entries; with `demo_client`, `client/` (the files the bundle reads, with `page.toml` and `logo` when the client has them) and `client.git` (the fetched commits) |
+| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `mode-channels`, `mode-inboxes`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `client-attempts`, the commit being tried again and its count; `alerted`, the last alert sent; `changelog.jsonl`, the changelog's entries; with `demo_client`, `client/` (the files the bundle reads, with `page.toml` and `logo` when the client has them) and `client.git` (the fetched commits) |
 | `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
 | `/etc/inbox-core/backup-s3.conf`, `/usr/local/libexec/inbox-core/backup-s3` | The backup bucket, prefix and region, and the command that uploads to it ([Backups](#backups)) |
 | `/var/lib/inbox-core-deploy/backup-status` | The last backup or restore: when, the outcome, the backup's name |

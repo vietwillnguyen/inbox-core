@@ -30,7 +30,7 @@ The visitor page uses `localhost` and the dashboard `127.0.0.1` on purpose: brow
 
 The local stack's seed sets the hand-off rule (to the administrator) as well as `INBOX_CORE_ASSIGNEE_ID` (the volunteer), to check that the two do not both notify, and no business hours; the demo bundle sets the rule and business hours, and no `INBOX_CORE_ASSIGNEE_ID`.
 
-Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, `stack.sh seed` runs the seed again (after connecting a Messenger, Instagram or email inbox), `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
+Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, and `stack.sh mode auto email=draft inbox:12=off` in that mode with a mode for a kind of channel and for an inbox by its id beside it ([Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)), `stack.sh seed` runs the seed again (after connecting a Messenger, Instagram or email inbox), `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
 
 The local stack uses the worked example's deterministic keyword stand-in (`INBOX_CORE_CLASSIFIER=example-keywords`), which is not a model, and the example's configuration with its daily cap of 40 automatic sends raised to 1000, so the end-to-end suite can run many times in a day.
 When a cap is reached the core holds the reply, and in Chatwoot that shows as a `draft-pending` conversation for a person, not as silence.
@@ -49,13 +49,34 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 | `INBOX_CORE_TAB_SESSION_SECONDS` | How long a tab sign-in lasts; default 1800, between 60 and 28800 |
 | `INBOX_CORE_DATABASE_URL`, `INBOX_CORE_ENCRYPTION_KEYS` | The core's SQL store and its key setting (required: the store is the draft queue) |
 | `INBOX_CORE_ASSIGNEE_ID` | Optional agent id that hand-offs and held drafts are assigned to. The service assigns right after it opens the conversation, so Chatwoot notifies that agent of the assignment, and it adds the label `inbox-core-assigns`, so the seed's hand-off rule stands down (see [Telling a person](#telling-a-person)) |
-| `INBOX_CORE_MODE` | Optional runtime override of the delivery mode; anything unknown reads as `off` |
+| `INBOX_CORE_MODE` | Optional runtime override of the delivery mode for every channel; anything unknown reads as `off` |
+| `INBOX_CORE_MODE_CHANNELS`, `INBOX_CORE_MODE_INBOXES` | Optional runtime overrides for a kind of channel and for an inbox, as `web_widget=auto,email=draft` and `12=off` (see [Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)); an entry that is not a channel kind or inbox id with `off`, `draft` or `auto` stops the service at start-up |
 | `INBOX_CORE_CLASSIFIER`, `INBOX_CORE_CONFIG`, `INBOX_CORE_KNOWLEDGE`, `INBOX_CORE_AUDIT_PATH` | See above |
 | `INBOX_CORE_MODEL` | With `litellm`, the model both the classifier and the grounded answer call; default Gemini Flash-Lite (`gemini/gemini-3.5-flash-lite`) |
 | Whatever `[notifications]` names | With a `[notifications]` section in the client config, the service announces hand-offs and held drafts through Apprise; each `${VARIABLE}` in its URLs is read from the environment (see [Telling a person](#telling-a-person)) |
 | `INBOX_CORE_ALERT_URL` | Optional: the operator's Apprise URL, such as a Discord webhook. Hand-offs and held drafts are announced there too (beside the client's own URLs, or with `hand_off` and `draft_held` when the client has none), and so is a classifier that cannot be reached, once a UTC day: the model gateway's spent-budget refusal as `model_budget`, anything else as `model_unavailable` (`inbox_core.alerts`). A URL Apprise refuses is logged as a warning and operator alerts are off; the service still starts |
 | `INBOX_CORE_MODEL_API_BASE`, `INBOX_CORE_MODEL_API_KEY` | Optional: a LiteLLM gateway and its key, with `INBOX_CORE_MODEL` set to `litellm_proxy/<model group>`; without them LiteLLM calls the provider with the key in its own variable |
 | `INBOX_CORE_MODEL_TIMEOUT` | Optional: how many seconds each model call may take, above 0 and at most 300; unset, 10 for the classifier and 15 for the answer. Behind a gateway that falls back from one route to the next, set it above every route's own timeout together, as the demo does, or a route that hangs hands the message to a person before the next route answers |
+
+### Delivery mode by channel and inbox
+
+The delivery mode (`off`, `draft` or `auto`) may differ by kind of channel and by inbox, so the website chat can answer on its own while an email inbox holds every answer in the draft tab.
+The client sets it in its `client.toml`, under `[delivery.channels]` (`web_widget`, `messenger`, `instagram`, `email`) and `[delivery.inboxes]` (a Chatwoot inbox by its id, the number in its settings page's address), beside `[delivery] mode` for every other channel.
+The three runtime settings above override it in the same shape.
+
+`INBOX_CORE_MODE=off` stops every message, whatever any channel or inbox setting says, in the runtime settings or the client's.
+Otherwise the order, for each message:
+
+1. The runtime settings, if any of them names the message's inbox, its kind of channel, or every channel: the inbox's, else the channel's, else `INBOX_CORE_MODE`.
+2. Otherwise the client's `[delivery]`, in the same order: `inboxes`, then `channels`, then `mode`.
+
+So `INBOX_CORE_MODE` alone overrides the client's per-channel table too, and `INBOX_CORE_MODE=off` is a kill switch with no exceptions.
+The client's own `mode = "off"` is not: its `channels` and `inboxes` still win over it.
+The trade-off is in [design.md](design.md#a-mode-per-channel-and-per-inbox).
+
+Each audit record says the mode that applied and where it came from (`mode_from`, such as `override channel email`), and the staff note on an answered, held or handed-off conversation says it in words.
+The draft tab shows the mode of the conversation's inbox above its drafts, and refuses to send a draft from an inbox whose mode is `off`.
+`python -m inbox_core.chatwoot modes --inbox 12:Channel::Email`, run with the service's own settings, prints the mode for every channel, each kind of channel and each inbox named, as JSON.
 
 Chatwoot itself needs `SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true` when the service is on a private network (SafeFetch blocks private addresses otherwise), and the stack sets `DISABLE_TELEMETRY=true` and `ENABLE_ACCOUNT_SIGNUP=false`.
 
@@ -296,7 +317,7 @@ What remains: anyone holding an agent's Chatwoot access token can sign in as tha
 
 ## When the service is down
 
-If the service cannot finish a message (the store, a model or Chatwoot's API failing), it retries with back-off, then sends the client's holding text through the core's delivery rules, which send it in `draft` mode too (once per conversation per process, or again after the conversation is resolved) and opens the conversation with a note and the label `inbox-core-unavailable`.
+If the service cannot finish a message (the store, a model or Chatwoot's API failing), it retries with back-off, then sends the client's holding text through the core's delivery rules, under the mode of the webhook's inbox and channel (the strictest mode configured anywhere when the webhook names neither), which send it in `draft` mode too (once per conversation per process, or again after the conversation is resolved) and opens the conversation with a note and the label `inbox-core-unavailable`.
 
 If the whole service is down, Chatwoot opens the conversation itself ("marked open by system due to an error with the agent bot") and tells the visitor nothing.
 The seed adds an automation rule for that: on `conversation_opened`, if the conversation has no labels, send a holding message and add `inbox-core-unavailable`.
@@ -343,7 +364,7 @@ uv run pytest -m e2e tests/e2e
 
 It is marked `e2e`, which the default run deselects, and it skips itself if the stack is not up.
 It switches the service's mode and `show_sources` as it goes and leaves them in `auto` and off; it takes about four minutes.
-It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding an answer and nothing of it reaching the visitor, and a hand-off's holding message sent at once; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; the log proof above; and an email inbox, whose emails are handed to Chatwoot's own `Imap::ImapMailbox` as if fetched from the mailbox, with nothing sent or received: a reply answered from the visitor's words and not the quoted thread, an automatic reply dropped, a question only in the subject answered, the seed attaching the bot to the inbox, and Liquid in a reply sent as written.
+It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding an answer and nothing of it reaching the visitor, and a hand-off's holding message sent at once; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; the log proof above; and an email inbox, whose emails are handed to Chatwoot's own `Imap::ImapMailbox` as if fetched from the mailbox, with nothing sent or received: a reply answered from the visitor's words and not the quoted thread, an automatic reply dropped, a question only in the subject answered, the seed attaching the bot to the inbox, and Liquid in a reply sent as written; and, in one running service with `stack.sh mode auto email=draft`, the website chat answered at once while the email inbox holds a draft, each audit record, note and the draft tab saying which mode applied and where it was set, the held draft sent from the tab, and an inbox's own mode coming before its channel's.
 
 ## Evidence
 

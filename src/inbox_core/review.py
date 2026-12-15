@@ -10,10 +10,13 @@ a review screen calls:
   it was held).
 - :meth:`DraftReview.send` sends one as written or edited, through
   :meth:`inbox_core.delivery.Delivery.release_approved`, so the one path to
-  the public is still the delivery module. A draft is claimed with an atomic
-  compare-and-set before it is sent, so two clicks, two tabs or two processes
-  send it at most once. A send that fails is marked ``failed`` and never
-  retried, because it may or may not have reached the public.
+  the public is still the delivery module. It is refused when the mode of
+  the draft's conversation is ``off``: its channel kind and inbox, which the
+  caller gives, resolved by :class:`inbox_core.delivery.DeliveryModes`. A
+  draft is claimed with an atomic compare-and-set before it is sent, so two
+  clicks, two tabs or two processes send it at most once. A send that
+  fails is marked ``failed`` and never retried, because it may or may not
+  have reached the public.
 - :meth:`DraftReview.discard` and :meth:`DraftReview.expire_before` close a
   draft without sending it.
 - :meth:`DraftReview.outcomes` counts what happened over a window, which is
@@ -30,7 +33,13 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from inbox_core.delivery import Delivery, DeliveryMode, ReleaseRefusedError
+from inbox_core.delivery import (
+    Delivery,
+    DeliveryMode,
+    DeliveryModes,
+    ModeChoice,
+    ReleaseRefusedError,
+)
 from inbox_core.messages import OutboundReply
 from inbox_core.store import ConversationStore, ReviewOutcome, StoredMessage
 
@@ -131,14 +140,21 @@ def _check_reviewer(reviewer: str) -> None:
 class DraftReview:
     """Lists, sends, discards and expires held drafts over a store and a delivery."""
 
-    def __init__(self, store: ConversationStore, delivery: Delivery) -> None:
+    def __init__(
+        self, store: ConversationStore, delivery: Delivery, modes: DeliveryModes | None = None
+    ) -> None:
         self._store = store
         self._delivery = delivery
+        self._modes = modes if modes is not None else DeliveryModes.single(delivery.mode)
 
     @property
     def mode(self) -> DeliveryMode:
-        """The delivery mode a send is released under."""
-        return self._delivery.mode
+        """The delivery mode for every channel: a send whose origin is not given is under it."""
+        return self.mode_for().mode
+
+    def mode_for(self, channel_kind: str = "", inbox: str = "") -> ModeChoice:
+        """The mode a draft from ``inbox`` of ``channel_kind`` is released under, and why."""
+        return self._modes.resolve(channel_kind, inbox)
 
     def _held(self, draft_id: int) -> StoredMessage:
         row = self._store.get_message(draft_id)
@@ -184,14 +200,27 @@ class DraftReview:
             raise DraftNotPendingError(f"draft id={draft_id} is {row.action}")
         return self._describe(row)
 
-    def send(self, draft_id: int, *, reviewer: str, text: str | None = None) -> ReviewResult:
-        """Send a draft as written, or with ``text`` instead. At most once."""
+    def send(
+        self,
+        draft_id: int,
+        *,
+        reviewer: str,
+        text: str | None = None,
+        channel_kind: str = "",
+        inbox: str = "",
+    ) -> ReviewResult:
+        """Send a draft as written, or with ``text`` instead. At most once.
+
+        ``channel_kind`` and ``inbox`` say where the draft's conversation is,
+        for its delivery mode; a send is refused when that mode is ``off``.
+        """
         _check_reviewer(reviewer)
         draft = self.get(draft_id)
         final = draft.text if text is None else text.strip()
         if not final.strip():
             raise ValueError("a draft cannot be sent empty")
-        if self._delivery.mode is DeliveryMode.OFF:
+        mode = self.mode_for(channel_kind, inbox).mode
+        if mode is DeliveryMode.OFF:
             raise ReleaseRefusedError("delivery is off")
         inbound_content = self._store.read_content(draft.inbound_id)
         if inbound_content is None:
@@ -211,7 +240,7 @@ class DraftReview:
             sources=draft.sources,
         )
         try:
-            delivered = self._delivery.release_approved(reply, sender_key=sender_key)
+            delivered = self._delivery.release_approved(reply, sender_key=sender_key, mode=mode)
         except Exception as exc:
             self._store.fail_review(draft_id)
             logger.warning("draft %s: send failed %s", draft_id, type(exc).__name__)

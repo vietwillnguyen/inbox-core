@@ -78,6 +78,15 @@ It fails closed. If a person cannot be told, the message is left unhandled
 (``incomplete``) so it is retried, and the conversation is not paused. Any
 unexpected error is reported the same way.
 
+**A mode per channel and per inbox.** Each message's delivery mode is
+decided from where it came in (:attr:`IncomingMessage.channel_kind` and
+:attr:`IncomingMessage.inbox`) by :class:`inbox_core.delivery.DeliveryModes`:
+the runtime override first, then the client's ``[delivery]``, the inbox's
+mode before the channel's before the mode for every channel. The audit record
+keeps the mode and where it came from (``mode_from``, such as
+``client channel email``), and every note to staff (an answer's sources, a
+held draft, a hand-off) says it too.
+
 Exactly one :class:`AuditRecord` is emitted per call to :meth:`Pipeline.process`.
 It holds ids, the category, tier, decision, handler, mode and delivery outcome,
 and never any message content. Log lines carry ids, decisions and exception
@@ -103,7 +112,10 @@ from inbox_core.delivery import (
     HANDLER_APPROVAL,
     Delivery,
     DeliveryMode,
+    DeliveryModes,
     DeliveryResult,
+    ModeChoice,
+    ModeSettings,
     ReplySink,
     Route,
     SendCaps,
@@ -237,6 +249,12 @@ class AuditRecord:
     answer or refusal can be traced without running retrieval again. Both are
     empty when no handler ran or it retrieved nothing, and both were added
     later: a reader must accept records without them.
+
+    ``mode`` is the delivery mode the message was handled under and
+    ``mode_from`` where it was set, as ``<layer> <level>``: ``override`` or
+    ``client``, then ``global``, ``channel <kind>`` or ``inbox <id>`` (see
+    :class:`inbox_core.delivery.ModeChoice`). ``mode_from`` was added later
+    too, so a reader must accept records without it.
     """
 
     at: str
@@ -261,6 +279,7 @@ class AuditRecord:
     notifications: tuple[str, ...] = ()
     retrieved: tuple[Retrieved, ...] = ()
     checks: tuple[str, ...] = ()
+    mode_from: str = ""
 
     def to_dict(self) -> dict[str, object]:
         """A JSON-ready dictionary."""
@@ -359,7 +378,7 @@ class _Draft:
     """The audit record being built while one message is processed."""
 
     message: IncomingMessage
-    mode: str
+    choice: ModeChoice
     conversation_id: int | None = None
     category: str = ""
     tier: str = ""
@@ -385,6 +404,10 @@ class _Draft:
     disclosed: bool = False
 
     @property
+    def mode(self) -> DeliveryMode:
+        return self.choice.mode
+
+    @property
     def titles(self) -> dict[str, str]:
         return {source.id: source.title for source in self.cited}
 
@@ -408,7 +431,7 @@ class _Draft:
             decision=self.decision,
             reason=self.reason,
             handler=self.handler,
-            mode=self.mode,
+            mode=self.choice.mode.value,
             delivery=self.delivery,
             held_because=self.held_because,
             sources=self.sources,
@@ -422,6 +445,7 @@ class _Draft:
             notifications=tuple(self.notifications),
             retrieved=self.retrieved,
             checks=self.checks,
+            mode_from=self.choice.source,
         )
 
 
@@ -431,9 +455,11 @@ class Pipeline:
     ``caps`` defaults to :class:`inbox_core.store.StoreSendCaps` over ``store``
     with the limits from the configuration. ``guards`` defaults to
     :func:`inbox_core.guards.default_guards`; pass your own list (usually the
-    defaults plus channel guards) to change it. ``mode_override`` replaces the
-    configured mode, for a runtime switch read with
-    :func:`inbox_core.delivery.parse_mode`. ``handoff_actions`` is the
+    defaults plus channel guards) to change it. ``mode_override`` is the
+    runtime layer of delivery modes (see the module docstring, "A mode per
+    channel and per inbox"): a :class:`inbox_core.delivery.ModeSettings`, or
+    one :class:`inbox_core.delivery.DeliveryMode` for every channel, as read
+    with :func:`inbox_core.delivery.parse_mode`. ``handoff_actions`` is the
     channel's shared-inbox side of a hand-off (see :mod:`inbox_core.handoff`);
     without it nothing beyond the holding message and the notifier happens.
     ``notifications`` (see :mod:`inbox_core.notify`, usually from
@@ -471,7 +497,7 @@ class Pipeline:
         audit: AuditSink,
         caps: SendCaps | None = None,
         guards: Iterable[Guard] | None = None,
-        mode_override: DeliveryMode | None = None,
+        mode_override: DeliveryMode | ModeSettings | None = None,
         handoff_actions: HandOffActions | None = None,
         notifications: Notifications | None = None,
         alerts: OperatorAlerts | None = None,
@@ -507,10 +533,17 @@ class Pipeline:
         self._lease_poll = lease_poll
         self._sleep = sleep
         self._clock = clock
-        self._mode = mode_override if mode_override is not None else policy.mode
+        override = (
+            ModeSettings(mode=mode_override)
+            if isinstance(mode_override, DeliveryMode)
+            else mode_override or ModeSettings()
+        )
+        self._modes = DeliveryModes(client=policy.modes, override=override)
         self._delivery = Delivery(
             sink,
-            mode=self._mode,
+            # For a delivery with no message to choose by; each message's own
+            # mode is given to every delivery made for it.
+            mode=self._modes.resolve().mode,
             auto_languages=policy.auto_languages,
             caps=caps
             if caps is not None
@@ -526,11 +559,20 @@ class Pipeline:
     @property
     def drafts(self) -> DraftReview:
         """Held drafts in this pipeline's store, released through this pipeline's delivery."""
-        return DraftReview(self._store, self._delivery)
+        return DraftReview(self._store, self._delivery, self._modes)
+
+    @property
+    def modes(self) -> DeliveryModes:
+        """The delivery modes this pipeline delivers under, the runtime layer first."""
+        return self._modes
+
+    def mode_for(self, channel_kind: str = "", inbox: str = "") -> ModeChoice:
+        """The mode a message from ``inbox`` of ``channel_kind`` is delivered under, and why."""
+        return self._modes.resolve(channel_kind, inbox)
 
     def process(self, message: IncomingMessage) -> AuditRecord:
         """Take one message through every step. Always returns its audit record."""
-        draft = _Draft(message, self._mode.value)
+        draft = _Draft(message, self.mode_for(message.channel_kind, message.inbox))
         try:
             self._run(message, draft)
         except _Incomplete as exc:
@@ -841,7 +883,7 @@ class Pipeline:
         draft: _Draft,
     ) -> str | None:
         """Answer the message, or return why a person must instead."""
-        if self._mode is DeliveryMode.OFF:
+        if draft.mode is DeliveryMode.OFF:
             return "delivery is off"
         cap = self._config.delivery.max_bot_replies_per_conversation
         # A retry of this same message resumes its own earlier reply (which
@@ -985,6 +1027,7 @@ class Pipeline:
                 sources=draft.sources,
                 titles=draft.titles,
                 reengaged_after=draft.reengaged_after,
+                mode=draft.choice.describe(),
             ),
         )
         try:
@@ -1051,6 +1094,7 @@ class Pipeline:
                 approval_reason=approval_reason,
                 fixed_text=fixed_text,
                 preface=preface,
+                mode=draft.mode,
             )
         except Exception:
             self._store.finish_outbound(outbound.id, action="failed", provider_ref=None)
@@ -1178,7 +1222,14 @@ class Pipeline:
             raise _PersonTookOver
 
     def person_replied(
-        self, channel: str, thread_key: str, sender_key: str, *, message_id: str
+        self,
+        channel: str,
+        thread_key: str,
+        sender_key: str,
+        *,
+        message_id: str,
+        channel_kind: str = "",
+        inbox: str = "",
     ) -> AuditRecord:
         """Record that a person replied in this conversation; the bot stays silent there.
 
@@ -1186,8 +1237,9 @@ class Pipeline:
         :meth:`resume`. A message already being processed checks again right
         before it delivers anything, so the bot does not answer over the
         person. ``sender_key`` is the visitor's, used only if the conversation
-        is new to the store. ``message_id`` is the person's message, for the
-        audit record. Returns that record, with decision ``person_replied``.
+        is new to the store. ``message_id`` is the person's message, and
+        ``channel_kind`` and ``inbox`` where it was written, for the audit
+        record. Returns that record, with decision ``person_replied``.
         """
         incoming = IncomingMessage(
             channel=channel,
@@ -1196,8 +1248,10 @@ class Pipeline:
             sender_key=sender_key,
             sender_address="",
             text="",
+            channel_kind=channel_kind,
+            inbox=inbox,
         )
-        draft = _Draft(incoming, self._mode.value)
+        draft = _Draft(incoming, self.mode_for(channel_kind, inbox))
         try:
             conversation = self._store.conversation_for(channel, thread_key, sender_key)
             draft.conversation_id = conversation.id
@@ -1268,6 +1322,7 @@ class Pipeline:
                 sources=draft.sources,
                 titles=draft.titles,
                 reengaged_after=draft.reengaged_after,
+                mode=draft.choice.describe(),
             ),
         )
         actions = self._actions

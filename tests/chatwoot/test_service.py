@@ -57,7 +57,8 @@ class TestPublicLinks:
             assert stack.chatwoot.notes(10) == [
                 "inbox-core answered this message automatically.\n"
                 "Category: faq. Tier: auto_answer.\n"
-                "Sources: TL-01 Opening hours."
+                "Sources: TL-01 Opening hours.\n"
+                "Delivery mode: auto, the runtime setting for every channel."
             ]
             assert stack.audit.records[-1].sources == ("TL-01",)
         finally:
@@ -97,7 +98,8 @@ class TestAnswering:
         assert stack.chatwoot.notes(10) == [
             "inbox-core answered this message automatically.\n"
             "Category: faq. Tier: auto_answer.\n"
-            "Sources: TL-01 Opening hours."
+            "Sources: TL-01 Opening hours.\n"
+            "Delivery mode: auto, the runtime setting for every channel."
         ]
         (record,) = stack.audit.records
         assert (record.channel, record.thread_key, record.message_id) == ("chatwoot", "10", "200")

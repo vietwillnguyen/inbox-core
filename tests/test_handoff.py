@@ -245,7 +245,8 @@ class TestThePipelineCallsThem:
         assert request.note == (
             "inbox-core answered this message automatically.\n"
             "Category: faq. Tier: auto_answer.\n"
-            "Sources: KB-01 Opening hours."
+            "Sources: KB-01 Opening hours.\n"
+            "Delivery mode: auto, the client's setting for every channel."
         )
         conversation = h.store.get_conversation(1)
         assert conversation is not None

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # demo.sh's model guard: which DEMO_MODELS (the routes behind "assistant", in
 # order), DEMO_MODEL (one route, the setting before it) and DEMO_OPENROUTER_MODEL
-# settings it starts with, skips or refuses; the same for the delivery mode (DEMO_MODE)
+# settings it starts with, skips or refuses; the same for the delivery mode (DEMO_MODE,
+# DEMO_MODE_CHANNELS and DEMO_MODE_INBOXES)
 # and the alert URL (DEMO_ALERT_URL); and where the audit records go. Runs
 # `demo.sh settings`, which reads the settings and starts nothing: no Docker,
 # no network, no key (a dummy is given).
@@ -92,6 +93,23 @@ for mode in off draft auto; do
   says "delivery mode ${mode}" "delivery mode: ${mode}" DEMO_MODE=$mode
 done
 refuses "an unknown delivery mode" "DEMO_MODE must be off, draft or auto" DEMO_MODE=on
+
+# The modes by channel and by inbox: the client's own unless named, written without spaces.
+says "the client's own modes by channel by default" "by channel: the client's own"
+says "the client's own modes by inbox by default" "by inbox: the client's own"
+says "a mode for two kinds of channel" "by channel: web_widget=auto,email=draft" \
+  "DEMO_MODE_CHANNELS=web_widget=auto, email = draft"
+says "a mode for an inbox" "by inbox: 3=off,12=auto" DEMO_MODE_INBOXES=3=off,12=auto
+refuses "a channel that is not one" "DEMO_MODE_CHANNELS: webchat is not a kind of channel" \
+  DEMO_MODE_CHANNELS=webchat=auto
+refuses "a channel with no mode" "DEMO_MODE_CHANNELS: email is not key=mode" DEMO_MODE_CHANNELS=email
+refuses "an unknown mode for a channel" "the mode for email must be off, draft or auto" \
+  DEMO_MODE_CHANNELS=email=on
+refuses "a channel named twice" "DEMO_MODE_CHANNELS: email is named twice" \
+  DEMO_MODE_CHANNELS=email=auto,email=draft
+refuses "an inbox by name" "DEMO_MODE_INBOXES: support is not a Chatwoot inbox id" \
+  DEMO_MODE_INBOXES=support=auto
+refuses "a glob for a mode" "the mode for email must be off, draft or auto" "DEMO_MODE_CHANNELS=email=*"
 
 # The alert URL: one Apprise URL, shown only as on or off; anything else turns alerts off.
 says "no alerts by default" "alerts: off"

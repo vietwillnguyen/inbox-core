@@ -99,7 +99,16 @@ class Stack:
         if conversation_id not in self.chatwoot.conversations:
             self.chatwoot.conversation(conversation_id)
         self.chatwoot.message(message_id, conversation_id, text)
-        return self.webhook(message_payload(conversation_id, message_id, text))
+        found = self.chatwoot.conversations[conversation_id]
+        return self.webhook(
+            message_payload(
+                conversation_id,
+                message_id,
+                text,
+                inbox=found["inbox_id"],
+                channel=found["channel"],
+            )
+        )
 
 
 def message_payload(
@@ -113,6 +122,8 @@ def message_payload(
     event: str = "message_created",
     account: int = ACCOUNT,
     attachments: int = 0,
+    inbox: int = 1,
+    channel: str = "Channel::WebWidget",
 ) -> dict[str, Any]:
     sender: dict[str, Any] = {"id": 50, "name": "Visitor"}
     if sender_type is not None:
@@ -124,7 +135,13 @@ def message_payload(
         "message_type": message_type,
         "private": private,
         "account": {"id": account, "name": "Example"},
-        "conversation": {"id": conversation_id, "inbox_id": 1, "status": "pending"},
+        # Conversations::EventDataPresenter#push_data names the inbox and its channel type.
+        "conversation": {
+            "id": conversation_id,
+            "inbox_id": inbox,
+            "channel": channel,
+            "status": "pending",
+        },
         "sender": sender,
     }
     if attachments:

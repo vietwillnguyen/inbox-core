@@ -22,6 +22,16 @@ Classifiers by ``INBOX_CORE_CLASSIFIER``:
   and an extractive generator. Not a model and not accurate; for local runs
   and the end-to-end suite, which need no network beyond Chatwoot.
 
+``INBOX_CORE_MODE`` replaces the client's delivery mode for every channel
+(anything unknown reads as ``off``). ``INBOX_CORE_MODE_CHANNELS`` sets it for
+a kind of channel and ``INBOX_CORE_MODE_INBOXES`` for one Chatwoot inbox, as
+``key=mode`` entries separated by commas (``web_widget=auto,email=draft``;
+``12=draft``). Together they are the runtime layer of delivery modes, which
+comes before everything the client's ``[delivery]`` says
+(:class:`inbox_core.delivery.DeliveryModes`); an entry that cannot be read,
+or that names no channel kind or inbox id, stops the service from starting
+(:func:`mode_overrides`).
+
 ``INBOX_CORE_ALERT_URL``, an Apprise URL such as a Discord webhook, is the
 operator's: hand-offs and held drafts are notified there as well as to the
 client's own ``[notifications]``, and so is a model that stops answering, at
@@ -52,7 +62,15 @@ from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
 from inbox_core.chatwoot.sink import ChatwootHandOff, ChatwootReplySink
 from inbox_core.config import ClientConfig, ConfigError, load_config
 from inbox_core.crypto import parse_keys
-from inbox_core.delivery import Delivery, DeliveryMode, InMemorySendCaps, parse_mode
+from inbox_core.delivery import (
+    Delivery,
+    DeliveryMode,
+    DeliveryModes,
+    InMemorySendCaps,
+    ModeSettings,
+    parse_mode,
+    parse_mode_list,
+)
 from inbox_core.guards import default_guards
 from inbox_core.handlers import (
     ExtractiveGenerator,
@@ -76,6 +94,8 @@ __all__ = [
     "chatwoot_link",
     "chatwoot_notifications",
     "default_handlers",
+    "delivery_modes",
+    "mode_overrides",
     "operator_alert_env",
     "operator_alerts",
 ]
@@ -96,6 +116,39 @@ class LoggingNotifier:
             escalation.tier,
             escalation.reason,
         )
+
+
+MODE_CHANNELS_SETTING = "INBOX_CORE_MODE_CHANNELS"
+MODE_INBOXES_SETTING = "INBOX_CORE_MODE_INBOXES"
+
+
+def mode_overrides(env: Mapping[str, str]) -> ModeSettings:
+    """The runtime layer of delivery modes, from ``INBOX_CORE_MODE`` and its two lists.
+
+    ``INBOX_CORE_MODE`` keeps its fail-closed reading (:func:`parse_mode`);
+    the lists raise :class:`SettingsError` for anything they cannot use.
+    """
+    raw = env.get("INBOX_CORE_MODE", "").strip()
+    lists: dict[str, dict[str, DeliveryMode]] = {}
+    for name, setting in (("channels", MODE_CHANNELS_SETTING), ("inboxes", MODE_INBOXES_SETTING)):
+        try:
+            lists[name] = parse_mode_list(env.get(setting, ""), setting=setting)
+            ModeSettings(**{name: lists[name]})  # type: ignore[arg-type]
+        except ValueError as exc:
+            message = str(exc)
+            raise SettingsError(
+                message if message.startswith(setting) else f"{setting}: {message}"
+            ) from None
+    return ModeSettings(
+        mode=parse_mode(raw) if raw else None,
+        channels=lists["channels"],
+        inboxes=lists["inboxes"],
+    )
+
+
+def delivery_modes(config: ClientConfig, env: Mapping[str, str]) -> DeliveryModes:
+    """Every message's delivery mode: the runtime layer from ``env``, then the client's."""
+    return DeliveryModes(client=config.delivery.modes, override=mode_overrides(env))
 
 
 def chatwoot_link(settings: ChatwootSettings) -> LinkBuilder:
@@ -316,8 +369,7 @@ def build_service(
         else:
             raise SettingsError("INBOX_CORE_CLASSIFIER must be litellm or example-keywords")
         handlers = handlers or default_handlers(config, retriever, generator)
-        raw_mode = source.get("INBOX_CORE_MODE", "").strip()
-        mode = parse_mode(raw_mode) if raw_mode else None
+        overrides = mode_overrides(source)
         audit_path = source.get("INBOX_CORE_AUDIT_PATH", "").strip()
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
 
@@ -335,7 +387,7 @@ def build_service(
             handoff_actions=handoff,
             notifications=notifications,
             alerts=operator_alerts(config, source, store),
-            mode_override=mode,
+            mode_override=overrides,
             # An automatic email (an out-of-office reply) is dropped before
             # any other guard: it needs neither an answer nor a person.
             guards=(AutoSubmittedGuard(), *default_guards()),
@@ -344,10 +396,11 @@ def build_service(
             sees_person_replies=True,
             clock=now,
         )
-        effective = mode if mode is not None else config.delivery.mode
+        modes = pipeline.modes
         fallback = Delivery(
             sink,
-            mode=effective,
+            # The service gives each fallback its conversation's own mode.
+            mode=modes.resolve().mode,
             auto_languages=config.delivery.auto_languages,
             caps=InMemorySendCaps.from_policy(config.delivery),
         )
@@ -364,8 +417,11 @@ def build_service(
             sleep=sleep or time.sleep,
             clock=seconds,
         )
-        if effective is DeliveryMode.OFF:
+        every = (*modes.override.every_mode(), *modes.client.every_mode())
+        if all(mode is DeliveryMode.OFF for mode in every):
             logger.warning("delivery mode is off: nothing will be sent or drafted")
+        elif modes.strictest() is DeliveryMode.OFF:
+            logger.warning("delivery mode is off for some channels or inboxes")
     except BaseException:
         # Nothing else holds the engine yet; do not leak its connections.
         engine.dispose()

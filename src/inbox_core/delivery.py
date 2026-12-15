@@ -30,36 +30,70 @@ reached from two methods only: :meth:`Delivery.deliver`, after the route has
 been decided as ``send``, and :meth:`Delivery.release_approved`, when a person
 approved a held draft and delivery is not ``off``. A test walks the package
 source to keep it that way.
+
+**A mode per channel and per inbox.** The mode need not be one for every
+channel. :class:`DeliveryModes` decides it per message, from where the message
+came in: its channel kind (one of :data:`CHANNEL_KINDS`: the website chat,
+Messenger, Instagram, email) and its inbox (a Chatwoot inbox id). It has two
+layers, each a :class:`ModeSettings` with an optional mode for every channel,
+modes by channel kind and modes by inbox:
+
+1. ``override``, the runtime settings (``INBOX_CORE_MODE``,
+   ``INBOX_CORE_MODE_CHANNELS`` and ``INBOX_CORE_MODE_INBOXES`` for the
+   Chatwoot service, which the demo host's ``inbox-core-deploy set-mode``
+   writes), and
+2. ``client``, the client's ``[delivery]`` table: ``mode``, then
+   ``[delivery.channels]`` and ``[delivery.inboxes]``.
+
+A runtime ``off`` for every channel is the kill switch: it stops every
+message, whatever either layer sets for its channel or inbox (those settings
+are kept, and apply again once the runtime mode is changed). Otherwise, within
+a layer the most specific setting wins: the inbox's, then the channel kind's,
+then the layer's mode for every channel; and the first layer that has a
+setting for the message decides, so any other runtime mode for every channel
+replaces everything the client's file says, as a single runtime mode always
+did. The client's own ``off`` for every channel is not a kill switch: its
+channel and inbox settings still win over it. The result, a
+:class:`ModeChoice`, names the mode, the layer and the level it came from,
+for the audit record and staff's notes.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+import re
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, tzinfo
 from enum import StrEnum
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
-from inbox_core.messages import OutboundReply
+from inbox_core.messages import CHANNEL_KINDS, OutboundReply
 
 if TYPE_CHECKING:
     from inbox_core.config import DeliveryPolicy
 
 __all__ = [
+    "CHANNEL_KINDS",
     "HANDLER_APPROVAL",
     "CapDecision",
     "Delivery",
     "DeliveryAction",
     "DeliveryMode",
+    "DeliveryModes",
     "DeliveryResult",
     "InMemorySendCaps",
+    "ModeChoice",
+    "ModeLayer",
+    "ModeSettings",
     "ReleaseRefusedError",
     "ReplySink",
     "Route",
     "SendCaps",
     "choose_route",
     "parse_mode",
+    "parse_mode_list",
 ]
 
 logger = logging.getLogger("inbox_core.delivery")
@@ -88,6 +122,201 @@ def parse_mode(value: str | None) -> DeliveryMode:
         if candidate:
             logger.warning("unknown delivery mode; treating it as off")
         return DeliveryMode.OFF
+
+
+ModeLayer = Literal["override", "client"]
+"""Where a mode was set: the runtime settings, or the client's configuration."""
+
+INBOX_ID = re.compile(r"^[1-9][0-9]{0,17}$")
+"""An inbox as the configuration names it: Chatwoot's inbox id, a positive whole number."""
+
+CHANNEL_NAMES: Mapping[str, str] = MappingProxyType(
+    {
+        "web_widget": "the website chat",
+        "messenger": "Messenger",
+        "instagram": "Instagram",
+        "email": "email",
+    }
+)
+"""How staff know each channel kind, for notes."""
+
+_STRICTNESS = (DeliveryMode.OFF, DeliveryMode.DRAFT, DeliveryMode.AUTO)
+
+
+def _kinds_text() -> str:
+    return ", ".join(CHANNEL_KINDS[:-1]) + f" or {CHANNEL_KINDS[-1]}"
+
+
+@dataclass(frozen=True)
+class ModeSettings:
+    """One layer of delivery modes: for every channel, by channel kind and by inbox.
+
+    ``mode`` is the layer's mode for every channel, or None when the layer
+    leaves it to the next one. ``channels`` maps a channel kind (one of
+    :data:`CHANNEL_KINDS`) to its mode, and ``inboxes`` an inbox id (Chatwoot's,
+    a positive whole number, as text) to its mode. A key outside those is an
+    error, never ignored: a setting that names a channel no message has would
+    otherwise silently change nothing. Raises ``ValueError`` listing every
+    problem; ``where`` prefixes each (``delivery`` for the client's file).
+    """
+
+    mode: DeliveryMode | None = None
+    channels: Mapping[str, DeliveryMode] = field(default_factory=dict)
+    inboxes: Mapping[str, DeliveryMode] = field(default_factory=dict)
+    where: str = field(default="", compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "channels", MappingProxyType(dict(self.channels)))
+        object.__setattr__(self, "inboxes", MappingProxyType(dict(self.inboxes)))
+        prefix = f"{self.where}." if self.where else ""
+        problems: list[str] = []
+        # Read as plain objects: a caller may pass anything, and each is checked.
+        given: object = self.mode
+        if given is not None and not isinstance(given, DeliveryMode):
+            problems.append(f"{prefix}mode must be one of off, draft, auto")
+        channels: Iterable[tuple[object, object]] = self.channels.items()
+        inboxes: Iterable[tuple[object, object]] = self.inboxes.items()
+        for kind, mode in channels:
+            if kind not in CHANNEL_KINDS:
+                problems.append(
+                    f"{prefix}channels names {kind!r}, which is not a channel: use {_kinds_text()}"
+                )
+            elif not isinstance(mode, DeliveryMode):
+                problems.append(f"{prefix}channels.{kind} must be one of off, draft, auto")
+        for inbox, mode in inboxes:
+            if not isinstance(inbox, str) or not INBOX_ID.match(inbox):
+                problems.append(
+                    f"{prefix}inboxes names {inbox!r}, which is not an inbox id: "
+                    "name a Chatwoot inbox by its number (the one in its settings page's address)"
+                )
+            elif not isinstance(mode, DeliveryMode):
+                problems.append(f"{prefix}inboxes.{inbox} must be one of off, draft, auto")
+        if problems:
+            raise ValueError("; ".join(problems))
+
+    @property
+    def empty(self) -> bool:
+        """True when the layer sets nothing, leaving every message to the next."""
+        return self.mode is None and not self.channels and not self.inboxes
+
+    def pick(self, channel_kind: str, inbox: str) -> tuple[DeliveryMode, str] | None:
+        """The most specific mode this layer has for a message, and its level; None if none."""
+        if inbox and inbox in self.inboxes:
+            return self.inboxes[inbox], f"inbox {inbox}"
+        if channel_kind and channel_kind in self.channels:
+            return self.channels[channel_kind], f"channel {channel_kind}"
+        if self.mode is not None:
+            return self.mode, "global"
+        return None
+
+    def every_mode(self) -> tuple[DeliveryMode, ...]:
+        """Every mode the layer sets, at any level."""
+        found = () if self.mode is None else (self.mode,)
+        return (*found, *self.channels.values(), *self.inboxes.values())
+
+
+@dataclass(frozen=True)
+class ModeChoice:
+    """The mode a message is delivered under, and where it was set.
+
+    ``layer`` is ``override`` (the runtime settings) or ``client`` (the
+    client's configuration); ``level`` is ``global``, ``channel <kind>`` or
+    ``inbox <id>``. :attr:`source` joins them for the audit record
+    (``client channel email``); :meth:`origin` and :meth:`describe` say it
+    for staff.
+    """
+
+    mode: DeliveryMode
+    layer: ModeLayer
+    level: str
+
+    @property
+    def source(self) -> str:
+        """``<layer> <level>``, such as ``override global`` or ``client inbox 12``."""
+        return f"{self.layer} {self.level}"
+
+    def origin(self) -> str:
+        """Where the mode was set, for staff: ``the client's setting for email``."""
+        whose = "the runtime setting" if self.layer == "override" else "the client's setting"
+        if self.level.startswith("channel "):
+            kind = self.level.removeprefix("channel ")
+            return f"{whose} for {CHANNEL_NAMES.get(kind, kind)}"
+        if self.level.startswith("inbox "):
+            return f"{whose} for inbox {self.level.removeprefix('inbox ')}"
+        return f"{whose} for every channel"
+
+    def describe(self) -> str:
+        """The mode and where it was set, for a note: ``draft, the client's setting for email``."""
+        return f"{self.mode.value}, {self.origin()}"
+
+
+@dataclass(frozen=True)
+class DeliveryModes:
+    """The delivery mode of each message: the runtime layer, then the client's.
+
+    See the module docstring, "A mode per channel and per inbox". ``client``
+    must set a mode for every channel, so every message has one.
+    """
+
+    client: ModeSettings
+    override: ModeSettings = field(default_factory=ModeSettings)
+
+    def __post_init__(self) -> None:
+        if self.client.mode is None:
+            raise ValueError("the client's modes need a mode for every channel")
+
+    @classmethod
+    def single(cls, mode: DeliveryMode) -> DeliveryModes:
+        """One mode for every message, as before modes per channel."""
+        return cls(ModeSettings(mode=mode))
+
+    def resolve(self, channel_kind: str = "", inbox: str = "") -> ModeChoice:
+        """The mode for a message from ``inbox`` of ``channel_kind``; either may be unknown."""
+        if self.override.mode is DeliveryMode.OFF:
+            return ModeChoice(DeliveryMode.OFF, "override", "global")
+        layers: tuple[tuple[ModeLayer, ModeSettings], ...] = (
+            ("override", self.override),
+            ("client", self.client),
+        )
+        for layer, settings in layers:
+            picked = settings.pick(channel_kind, inbox)
+            if picked is not None:
+                return ModeChoice(picked[0], layer, picked[1])
+        raise AssertionError("the client layer always has a mode")  # pragma: no cover
+
+    def strictest(self) -> DeliveryMode:
+        """The strictest mode any setting gives, for a message whose origin is unknown.
+
+        Every setting is counted, even one the runtime layer hides, so it may
+        be stricter than any message's mode: it is for failing closed.
+        """
+        found = (*self.override.every_mode(), *self.client.every_mode())
+        return min(found, key=_STRICTNESS.index)
+
+
+def parse_mode_list(value: str | None, *, setting: str) -> dict[str, DeliveryMode]:
+    """``key=mode,key=mode`` from a runtime setting, such as ``web_widget=auto,email=draft``.
+
+    Unlike :func:`parse_mode`, anything it cannot read raises ``ValueError``
+    naming ``setting``: an entry that cannot be read names no channel to fail
+    closed for, and ignoring it would leave a channel in a mode nobody chose.
+    Whether each key is a known channel kind or inbox id is checked by
+    :class:`ModeSettings`.
+    """
+    found: dict[str, DeliveryMode] = {}
+    for entry in (value or "").split(","):
+        text = entry.strip()
+        if not text:
+            continue
+        key, equals, mode = (part.strip() for part in text.partition("="))
+        if not equals or not key:
+            raise ValueError(f"{setting}: {text!r} is not key=mode")
+        if mode not in {m.value for m in DeliveryMode}:
+            raise ValueError(f"{setting}: the mode for {key!r} must be one of off, draft, auto")
+        if key in found:
+            raise ValueError(f"{setting}: {key!r} is named twice")
+        found[key] = DeliveryMode(mode)
+    return found
 
 
 class Route(StrEnum):
@@ -305,16 +534,18 @@ class Delivery:
         approval_reason: str = HANDLER_APPROVAL,
         fixed_text: bool = False,
         preface: str = "",
+        mode: DeliveryMode | None = None,
     ) -> DeliveryResult:
         """Route ``reply`` and deliver it. A failed send propagates and is not counted.
 
         ``fixed_text`` says the reply is the client's own fixed text, not a
         model's (see :func:`choose_route`); the caps still apply to it.
         ``preface`` is put before the text, after a blank line, only if the
-        reply is sent; a held reply never has it.
+        reply is sent; a held reply never has it. ``mode`` is this reply's
+        mode when it is not :attr:`mode` (see :class:`DeliveryModes`).
         """
         route, why = choose_route(
-            self.mode,
+            self.mode if mode is None else mode,
             reply.language,
             self.auto_languages,
             requires_approval=requires_approval,
@@ -335,7 +566,9 @@ class Delivery:
         self.caps.record_send(sender_key, reply.thread_key)
         return DeliveryResult(Route.SEND, "sent", ref, "", prefaced=bool(preface))
 
-    def release_approved(self, reply: OutboundReply, *, sender_key: str) -> DeliveryResult:
+    def release_approved(
+        self, reply: OutboundReply, *, sender_key: str, mode: DeliveryMode | None = None
+    ) -> DeliveryResult:
         """Send a held draft a person approved. Refused only when delivery is ``off``.
 
         The mode, language and handler gates exist to stop the assistant
@@ -343,8 +576,9 @@ class Delivery:
         those gates defer to, so they do not apply. The caps do not apply
         either (they bound the assistant, not staff), but the send is counted.
         ``off`` is the switch that stops all delivery, so it refuses.
+        ``mode`` is the draft's conversation's mode when it is not :attr:`mode`.
         """
-        if self.mode is DeliveryMode.OFF:
+        if (self.mode if mode is None else mode) is DeliveryMode.OFF:
             raise ReleaseRefusedError("delivery is off")
         ref = self._send(reply)
         self.caps.record_send(sender_key, reply.thread_key)

@@ -9,7 +9,11 @@
 #
 #   up                 write local secrets if missing, start everything, seed, wait
 #   seed               run the seed again (after connecting a Messenger, Instagram or email inbox)
-#   mode off|draft|auto   restart the service in that delivery mode
+#   mode off|draft|auto [KIND=MODE ...] [inbox:ID=MODE ...]
+#                      restart the service in that delivery mode, and in the
+#                      modes given for a kind of channel (web_widget, messenger,
+#                      instagram, email) or a Chatwoot inbox id; each mode command
+#                      replaces the ones before it
 #   sources on|off     restart the service with delivery.show_sources on or off
 #   stop-service       stop only the inbox-core service (to see Chatwoot's fallback)
 #   start-service      start it again
@@ -209,6 +213,8 @@ INBOX_CORE_ASSIGNEE_ID=${CHATWOOT_AGENT_USER_ID}
 INBOX_CORE_CLASSIFIER=${INBOX_CORE_CLASSIFIER:-example-keywords}
 INBOX_CORE_CONFIG=/config/client.toml
 INBOX_CORE_MODE=$(cat .local/mode)
+INBOX_CORE_MODE_CHANNELS=$(cat .local/mode-channels 2>/dev/null || true)
+INBOX_CORE_MODE_INBOXES=$(cat .local/mode-inboxes 2>/dev/null || true)
 ENV
 }
 
@@ -240,9 +246,20 @@ case "${1:-help}" in
     echo "Delivery mode:   $(cat .local/mode)"
     ;;
   mode)
-    case "${2:-}" in off|draft|auto) ;; *) echo "usage: $0 mode off|draft|auto" >&2; exit 2;; esac
+    usage="usage: $0 mode off|draft|auto [KIND=MODE ...] [inbox:ID=MODE ...]"
+    case "${2:-}" in off|draft|auto) ;; *) echo "$usage" >&2; exit 2;; esac
     require_up
+    channels=() inboxes=()
+    for entry in "${@:3}"; do
+      case "$entry" in
+        web_widget=*|messenger=*|instagram=*|email=*) channels+=("$entry") ;;
+        inbox:[1-9]*=*) inboxes+=("${entry#inbox:}") ;;
+        *) echo "$usage" >&2; exit 2 ;;
+      esac
+    done
     echo "$2" > .local/mode
+    (IFS=,; echo "${channels[*]}") > .local/mode-channels
+    (IFS=,; echo "${inboxes[*]}") > .local/mode-inboxes
     write_service_env
     "${COMPOSE[@]}" up -d --build --force-recreate inbox-core
     wait_for "${SERVICE_ORIGIN}/healthz" "inbox-core in $2 mode" 60

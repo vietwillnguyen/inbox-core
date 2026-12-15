@@ -1,4 +1,4 @@
-"""``python -m inbox_core.chatwoot serve`` and ``python -m inbox_core.chatwoot retention``.
+"""``python -m inbox_core.chatwoot`` with ``serve``, ``retention``, ``remind`` or ``modes``.
 
 ``serve`` runs the service with uvicorn. Its access log is off: a webhook's
 URL carries the unguessable path token, which must not reach a log.
@@ -12,6 +12,14 @@ JSON report of counts.
 ``reminder`` event) for hand-offs and held drafts still waiting, once, with a
 link to the conversation in Chatwoot, and prints a JSON report of counts. Run
 it every few minutes from cron or a scheduler.
+
+``modes`` prints, as JSON, the delivery mode each message would be delivered
+under, and where it was set (:class:`inbox_core.delivery.DeliveryModes`):
+for every channel, for each channel kind, and for each ``--inbox ID:TYPE``
+given (a Chatwoot inbox id and its channel type, such as
+``3:Channel::WebWidget``). It reads only the client's configuration and the
+``INBOX_CORE_MODE`` settings, exactly as the service does, so the demo's smoke
+test and its status ask the running service's own container.
 """
 
 from __future__ import annotations
@@ -39,8 +47,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     retention = commands.add_parser("retention", help="delete old transcripts and content")
     retention.add_argument("--days", type=int, required=True)
     commands.add_parser("remind", help="remind about hand-offs and drafts still waiting")
+    modes = commands.add_parser("modes", help="the delivery mode of each channel and inbox")
+    modes.add_argument(
+        "--inbox",
+        action="append",
+        default=[],
+        metavar="ID:TYPE",
+        help="an inbox id and its Chatwoot channel type, such as 3:Channel::WebWidget",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    if args.command == "modes":
+        return _modes(args.inbox, parser)
 
     from inbox_core.chatwoot.settings import ChatwootSettings
 
@@ -80,6 +98,50 @@ def main(argv: Sequence[str] | None = None) -> int:
         uvicorn.run(create_app(parts.service), host=args.host, port=args.port, access_log=False)
     finally:
         parts.store.close()
+    return 0
+
+
+def _modes(inboxes: Sequence[str], parser: argparse.ArgumentParser) -> int:
+    from pathlib import Path
+
+    from inbox_core.chatwoot.app import delivery_modes
+    from inbox_core.chatwoot.service import channel_kind
+    from inbox_core.chatwoot.settings import SettingsError
+    from inbox_core.config import ConfigError, load_config
+    from inbox_core.delivery import CHANNEL_KINDS, ModeChoice
+    from inbox_core.examples.demo import EXAMPLE_DIR
+
+    asked: list[tuple[int, str]] = []
+    for entry in inboxes:
+        number, _, channel_type = entry.partition(":")
+        if not number.isdigit() or int(number) < 1:
+            parser.error(f"--inbox {entry!r}: give an inbox id and its type, ID:TYPE")
+        asked.append((int(number), channel_type))
+    config_path = os.environ.get("INBOX_CORE_CONFIG", "").strip()
+    try:
+        resolved = delivery_modes(
+            load_config(Path(config_path or EXAMPLE_DIR / "client.toml")), os.environ
+        )
+    except (ConfigError, SettingsError) as exc:
+        parser.error(str(exc))
+
+    def shown(choice: ModeChoice) -> dict[str, str]:
+        return {"mode": choice.mode.value, "from": choice.source, "said": choice.origin()}
+
+    report = {
+        "every_channel": shown(resolved.resolve()),
+        "channels": {kind: shown(resolved.resolve(kind)) for kind in CHANNEL_KINDS},
+        "inboxes": [
+            {
+                "id": number,
+                "channel_type": channel_type,
+                "channel": channel_kind(channel_type),
+                **shown(resolved.resolve(channel_kind(channel_type), str(number))),
+            }
+            for number, channel_type in asked
+        ],
+    }
+    print(json.dumps(report, sort_keys=True))
     return 0
 
 

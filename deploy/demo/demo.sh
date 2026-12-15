@@ -22,7 +22,10 @@
 # llm.demo.localhost, with metadata about every model call and never its text;
 # it is refused with TLS, the tunnel or any address beyond loopback, so it never
 # runs on a server. DEMO_MODE (off, draft or auto) replaces the client's
-# delivery mode, and DEMO_ALERT_URL (an Apprise URL such as a Discord webhook)
+# delivery mode for every channel; DEMO_MODE_CHANNELS (such as
+# web_widget=auto,email=draft) sets it for a kind of channel and
+# DEMO_MODE_INBOXES (such as 3=auto) for one Chatwoot inbox, before anything
+# the client's [delivery] says (docs/design.md, "Delivery"). DEMO_ALERT_URL (an Apprise URL such as a Discord webhook)
 # is told of hand-offs, held drafts and a model that stops answering. The
 # service keeps its audit records in a file on its data volume, which outlives
 # every redeploy and restart. See docs/demo.md.
@@ -39,6 +42,8 @@
 #                   when the file's changed since the seed, to the file's
 #                   (run it before the next up or seed, which would make a
 #                   second administrator with the new email)
+#   modes           the delivery mode the running service gives each kind of channel
+#                   and each inbox in Chatwoot, and where it was set
 #   smoke [--strict] check every public route, and ask the client's [smoke] question on
 #                   the website chat and every Messenger and Instagram inbox: the
 #                   answer, its audit record and its conversation (then deleted);
@@ -97,6 +102,28 @@ ENV_FILE=${DEMO_ENV_FILE:-.env}
 rand() { python3 -c "import secrets,sys; print(secrets.token_urlsafe(int(sys.argv[1])))" "$1"; }
 hex() { python3 -c "import secrets,sys; print(secrets.token_hex(int(sys.argv[1])))" "$1"; }
 die() { echo "demo.sh: $*" >&2; exit 1; }
+
+# mode_list NAME VALUE KEY_PATTERN WHAT: VALUE, a list of key=mode separated by
+# commas, with every key matching KEY_PATTERN (WHAT says what a key is) and
+# named once, every mode off, draft or auto; printed without spaces. Anything
+# else stops here, as the service would refuse it.
+mode_list() {
+  local name=$1 value=$2 pattern=$3 what=$4 entry key mode seen=" " out=() items=()
+  local IFS=,
+  read -r -a items <<< "$value"
+  for entry in "${items[@]}"; do
+    entry=${entry//[[:space:]]/}
+    [ -n "$entry" ] || continue
+    key=${entry%%=*} mode=${entry#*=}
+    [[ "$entry" == *=* ]] || die "${name}: ${entry} is not key=mode"
+    [[ "$key" =~ $pattern ]] || die "${name}: ${key} is not ${what}"
+    case "$mode" in off|draft|auto) ;; *) die "${name}: the mode for ${key} must be off, draft or auto" ;; esac
+    case "$seen" in *" ${key} "*) die "${name}: ${key} is named twice" ;; esac
+    seen+="${key} "
+    out+=("${key}=${mode}")
+  done
+  printf '%s' "${out[*]}"
+}
 absolute() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$CALLER_DIR" "$1" ;; esac; }
 
 # The routes behind the one model name inbox-core asks for, "assistant", in the
@@ -214,6 +241,11 @@ load_settings() {
   # Empty: the client's own [delivery] mode.
   DEMO_MODE=${DEMO_MODE:-}
   case "$DEMO_MODE" in ''|off|draft|auto) ;; *) die "DEMO_MODE must be off, draft or auto (or empty for the client's own)" ;; esac
+  # Empty: the client's own [delivery.channels] and [delivery.inboxes].
+  DEMO_MODE_CHANNELS=$(mode_list DEMO_MODE_CHANNELS "${DEMO_MODE_CHANNELS:-}" '^(web_widget|messenger|instagram|email)$' \
+    "a kind of channel: web_widget, messenger, instagram or email")
+  DEMO_MODE_INBOXES=$(mode_list DEMO_MODE_INBOXES "${DEMO_MODE_INBOXES:-}" '^[1-9][0-9]{0,17}$' \
+    "a Chatwoot inbox id, the number in its settings page's address")
   DEMO_ALERT_URL=${DEMO_ALERT_URL:-}
   # One plain URL: it is written into the service's settings file as it is.
   local plain_url='^[a-z][a-z0-9+.-]*://[^[:space:]"'"'"'$]+$'
@@ -487,6 +519,8 @@ INBOX_CORE_MODEL_TIMEOUT=25
 INBOX_CORE_CONFIG=/config/client.toml
 INBOX_CORE_KNOWLEDGE=/config/knowledge.md
 INBOX_CORE_MODE=${DEMO_MODE}
+INBOX_CORE_MODE_CHANNELS=${DEMO_MODE_CHANNELS}
+INBOX_CORE_MODE_INBOXES=${DEMO_MODE_INBOXES}
 INBOX_CORE_ALERT_URL=${DEMO_ALERT_URL}
 INBOX_CORE_AUDIT_PATH=${AUDIT_PATH}
 LITELLM_LOCAL_MODEL_COST_MAP=True
@@ -1030,6 +1064,8 @@ case "${1:-help}" in
     echo "litellm ui:      ${LLM_ORIGIN:-off}${LLM_ORIGIN:+/ui}"
     mode_shown=${DEMO_MODE:-"the client's own"}
     echo "delivery mode:   ${mode_shown}"
+    echo "by channel:      ${DEMO_MODE_CHANNELS:-"the client's own"}"
+    echo "by inbox:        ${DEMO_MODE_INBOXES:-"the client's own"}"
     alerts=off
     [ -n "$DEMO_ALERT_URL" ] && alerts=on
     echo "alerts:          ${alerts}"
@@ -1060,6 +1096,15 @@ case "${1:-help}" in
       --website-token "$CHATWOOT_WEBSITE_TOKEN" --mode "$smoke_mode" --client-toml "$smoke_toml" \
       --account-id "$CHATWOOT_ACCOUNT_ID" --inbox-id "$CHATWOOT_INBOX_ID" \
       --compose-project "$PROJECT" --compose-env-file .local/bundle.env "${smoke_strict[@]}"
+    ;;
+  modes)
+    [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
+    set -a; . .local/tokens.env; set +a
+    # The running service says each mode, from the same settings it delivers under.
+    CHATWOOT_ADMIN_TOKEN=$CHATWOOT_ADMIN_TOKEN \
+      python3 smoke.py --show-modes --page "$PAGE_ORIGIN" --chat "$CHAT_ORIGIN" --bot "$BOT_ORIGIN" \
+      --website-token "$CHATWOOT_WEBSITE_TOKEN" --account-id "$CHATWOOT_ACCOUNT_ID" \
+      --compose-project "$PROJECT" --compose-env-file .local/bundle.env
     ;;
   models)
     # The routes the settings name, and what the running gateway serves.

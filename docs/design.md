@@ -422,6 +422,45 @@ The guarantee that there is exactly one code path to the public is enforced by `
 The delivery section of the configuration defaults to the safe settings: mode `off`, no language signed off for automatic sending, a daily cap of 30, two conversations per sender per day, one bot reply per conversation, no category that needs approval, and UTC.
 An unknown mode in a configuration file is an error; `parse_mode`, for runtime settings such as an environment variable, reads anything unknown as `off`.
 
+### A mode per channel and per inbox
+
+The mode may differ by kind of channel and by inbox, so a client can let the website chat answer on its own while email waits in the draft tab:
+
+```toml
+[delivery]
+mode = "draft"                 # every channel, unless named below
+
+[delivery.channels]            # web_widget, messenger, instagram or email
+web_widget = "auto"
+
+[delivery.inboxes]             # a Chatwoot inbox, by its id
+12 = "off"
+```
+
+The modes stay `off`, `draft` and `auto`, and each applies exactly as the table above says.
+A client file with `mode` alone behaves as before.
+A channel or inbox the file names that is not one is an error that stops the service, as an unknown mode is.
+
+The mode is resolved per message, in two layers, by `inbox_core.delivery.DeliveryModes`:
+
+1. The runtime setting (`INBOX_CORE_MODE`, `INBOX_CORE_MODE_CHANNELS` and `INBOX_CORE_MODE_INBOXES` for the Chatwoot service; on the AWS demo, what `inbox-core-deploy set-mode` keeps), then the client's `[delivery]`.
+2. Within a layer, the most specific setting wins: the inbox, then the kind of channel, then the mode for every channel.
+
+The first layer that has any setting for the message decides, so a runtime mode for every channel overrides the client's per-channel table too.
+A runtime `off` for every channel comes before all of this: it stops every message, whatever either layer sets for a channel or an inbox.
+The host keeps its channel and inbox settings, and they apply again once the runtime mode is set back.
+The client's own `mode = "off"` is not a kill switch: its `[delivery.channels]` and `[delivery.inboxes]` still win over it.
+That keeps `set-mode off` a kill switch that needs no other step, and `set-mode` working as before; what was given up is that a host whose settings name a mode for every channel hides the client's own channel and inbox settings until the operator sets the same per-channel overrides on the host, and that a host cannot keep one channel answering while its mode for every channel is `off` (set `draft` for every channel instead).
+
+An inbox is named by its Chatwoot id, not its name: an id never changes, while any administrator can rename an inbox and two inboxes can share a name.
+The bot's token cannot list the account's inboxes, so an id is checked for its form only; an id that names no inbox simply never matches.
+The kind of channel comes from Chatwoot's channel type (`Channel::WebWidget`, `Channel::FacebookPage`, `Channel::Instagram`, `Channel::Email`); any other type, such as an API inbox, takes the inbox's or the global mode.
+The core stays channel-neutral: `IncomingMessage` carries `channel_kind` and `inbox` as plain strings, and a channel that sets neither gets the global mode.
+
+Every message's audit record holds the mode that applied and where it came from (`mode_from`, such as `client channel email` or `override inbox 12`), and the staff note on an answered, held or handed-off message says the same in words ("Delivery mode: draft, the client's setting for email.").
+The draft tab shows the mode of the conversation's inbox, and sending a draft is refused when that inbox's mode is `off`.
+When the service is down, Chatwoot's fallback reply resolves the mode from the webhook's inbox id and channel type, and when either is missing takes the strictest mode configured anywhere, so it never sends where any setting would not.
+
 ### Held drafts and the acceptance rate
 
 A held reply is a draft waiting for a person, and its text is the outbound row's encrypted content.
@@ -692,7 +731,7 @@ It has no field for the sender's text, subject, name, address or phone number, s
 Failure never changes the reply path: an exception is logged by type, recorded as `notification` in `handoff_failures` and as `<event>:failed` in the audit record's `notifications`, and the reply, hand-off, pause and handled mark are exactly as without a notifier.
 A transport method is `notify_staff`, deliberately not send-shaped: it never reaches the public, and the delivery source-walk test keeps it that way.
 
-The audit record holds the channel, thread and message ids, the conversation id, category, tier, confidence, classifier, decision, reason, handler, mode, delivery outcome, the reason a reply was held, source ids, the guard, the handler's tags, the failed best-effort steps and the notifications attempted (`hand_off:sent`, `draft_held:quiet`, `hand_off:failed`).
+The audit record holds the channel, thread and message ids, the conversation id, category, tier, confidence, classifier, decision, reason, handler, mode and where it came from (`mode_from`), delivery outcome, the reason a reply was held, source ids, the guard, the handler's tags, the failed best-effort steps and the notifications attempted (`hand_off:sent`, `draft_held:quiet`, `hand_off:failed`).
 So that a live answer or refusal can be traced without running retrieval again, it also holds `retrieved`, every knowledge entry a retrieving handler looked at (its id, score and whether it was used, near misses included), and `checks`, the reply's post-check outcomes (`payments:none`, `payments:stated`, `prices:unstated` and so on, from `inbox_core.checks`).
 Answering from retrieved passages, an entry is used when it was given to the generator: it cleared the minimum score or was a phrase match, was current, and was within the handler's limit.
 Answering from the whole knowledge, every entry is given to the generator, so an entry is used only when the reply cites it, and a reply that cites none records every entry as unused.

@@ -350,3 +350,124 @@ def test_a_question_that_was_not_taken_says_why_nothing_was_decided(
     lines = run_smoke(Edge(), monkeypatch, capsys)
     assert "FAIL website: a visitor's question is taken (HTTP 404)" in lines
     assert "FAIL website: the service decided what to do with it (no question was taken)" in lines
+
+
+MODES_REPORT = {
+    "every_channel": {"mode": "draft", "from": "override global", "said": "the runtime setting"},
+    "channels": {
+        "web_widget": {"mode": "auto", "from": "override channel web_widget", "said": "web"},
+        "messenger": {"mode": "draft", "from": "override global", "said": "every channel"},
+    },
+    "inboxes": [
+        {"id": 1, "channel": "web_widget", "channel_type": "Channel::WebWidget", "mode": "auto",
+         "from": "override channel web_widget", "said": "the runtime setting for the website chat"},
+        {"id": 5, "channel": "messenger", "channel_type": "Channel::FacebookPage", "mode": "draft",
+         "from": "client inbox 5", "said": "the client's setting for inbox 5"},
+    ],
+}  # fmt: skip
+
+
+def modes_run(
+    monkeypatch: pytest.MonkeyPatch, report: dict[str, Any] | None
+) -> tuple[Any, list[list[tuple[int, str]]]]:
+    asked: list[list[tuple[int, str]]] = []
+
+    def modes(project: str, env_file: str, inboxes: list[tuple[int, str]]) -> Any:
+        asked.append(inboxes)
+        return report
+
+    monkeypatch.setattr(smoke, "service_modes", modes)
+    args = argparse.Namespace(
+        chat="http://127.0.0.1:9", timeout=1, strict=False, compose_project="p",
+        compose_env_file="f", inbox_id=1,
+    )  # fmt: skip
+    return smoke.Run(args, SHOP_DRAFT, None), asked
+
+
+def test_each_inbox_is_expected_in_the_mode_the_service_gives_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run, asked = modes_run(monkeypatch, MODES_REPORT)
+    run.ask_modes([(1, "Channel::WebWidget"), (5, "Channel::FacebookPage"), (0, "x")])
+    assert asked == [[(1, "Channel::WebWidget"), (5, "Channel::FacebookPage")]]
+    assert run.results == [True]
+    # The website chat answers while the Messenger inbox holds a draft, in one bundle.
+    assert run.expect_in(1).mode == "auto"
+    assert run.expect_in(5).mode == "draft"
+    assert run.expect_in(0).mode == "auto"
+    assert run.expect_in(9) == SHOP_DRAFT
+
+
+def test_a_service_that_cannot_say_fails_and_the_bundles_mode_is_expected(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run, _ = modes_run(monkeypatch, None)
+    run.ask_modes([(1, "Channel::WebWidget")])
+    assert run.results == [False]
+    assert "FAIL the service says each inbox's delivery mode" in capsys.readouterr().out
+    assert run.expect_in(1) == SHOP_DRAFT
+
+
+@pytest.mark.parametrize(
+    ("recorded", "passes"),
+    [
+        ({"mode": "auto", "mode_from": "override channel web_widget"}, True),
+        ({"mode": "auto", "mode_from": "client global"}, False),
+        ({"mode": "draft", "mode_from": "override channel web_widget"}, False),
+        ({}, False),
+    ],
+)
+def test_the_audit_record_must_say_the_inboxs_own_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    recorded: dict[str, str],
+    passes: bool,
+) -> None:
+    run, _ = modes_run(monkeypatch, MODES_REPORT)
+    run.ask_modes([(1, "Channel::WebWidget")])
+    monkeypatch.setattr(smoke, "audit_records", lambda *_: [{**ANSWERED, **recorded}])
+    run.decided("website", 20, lambda: [HOURS], 1)
+    out = capsys.readouterr().out
+    assert "website: in auto mode, the runtime setting for the website chat" in out
+    line = next(x for x in out.splitlines() if "handled in the inbox's own mode" in x)
+    assert line.startswith("ok  " if passes else "FAIL")
+    # The answer is judged as an automatic one, whatever the bundle's --mode said.
+    assert "website: the question is answered" in out
+
+
+def test_show_modes_prints_every_channel_and_inbox(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(smoke, "service_modes", lambda *_: MODES_REPORT)
+    monkeypatch.setattr(
+        smoke.Owner,
+        "every_inbox",
+        lambda self: [(1, "Web  site", "Channel::WebWidget"), (5, "Page", "Channel::FacebookPage")],
+    )
+    monkeypatch.setenv("CHATWOOT_ADMIN_TOKEN", "token")
+    args = argparse.Namespace(
+        chat="http://127.0.0.1:9", account_id=1, compose_project="p", compose_env_file="f"
+    )
+    assert smoke.show_modes(args) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "modes_every_channel=draft (the runtime setting)",
+        "modes_channel_messenger=draft (every channel)",
+        "modes_channel_web_widget=auto (web)",
+        "modes_inbox_1=auto (the runtime setting for the website chat); Web site, web_widget",
+        "modes_inbox_5=draft (the client's setting for inbox 5); Page, messenger",
+    ]
+
+
+def test_show_modes_says_when_the_service_cannot(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(smoke, "service_modes", lambda *_: None)
+    monkeypatch.delenv("CHATWOOT_ADMIN_TOKEN", raising=False)
+    args = argparse.Namespace(
+        chat="http://127.0.0.1:9", account_id=1, compose_project="p", compose_env_file="f"
+    )
+    assert smoke.show_modes(args) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "modes_inboxes=unknown (no CHATWOOT_ADMIN_TOKEN and --account-id to list them)",
+        "modes=unknown (the service could not say: is it running?)",
+    ]
