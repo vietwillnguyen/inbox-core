@@ -1,0 +1,333 @@
+"""deploy/demo/litellm/spend_report.py: the gateway's spend report, alerts and daily summary.
+
+Everything but the database and Redis calls, which deploy/tests/spend_records_test.sh
+runs against the real gateway.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import sys
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+LITELLM = ROOT / "deploy" / "demo" / "litellm"
+NOW = datetime(2026, 12, 15, 9, 30, tzinfo=UTC)
+
+
+def _load(name: str = "spend_report") -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, LITELLM / f"{name}.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # Its dataclasses look their module up while they are made.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+spend = _load()
+
+
+def row(
+    started: datetime = NOW,
+    model_id: str = "assistant-gemini",
+    status: str = "success",
+    cost: float = 0.000025,
+    tags: list[str] | None = None,
+    fallbacks: str = "0",
+) -> tuple[Any, ...]:
+    if tags is None:
+        tags = ["client:quillmoor", "channel:web_widget", "inbox:3", "purpose:triage"]
+    return (started.replace(tzinfo=None), model_id, status, cost, json.dumps(tags), fallbacks)
+
+
+def calls(*rows: tuple[Any, ...]) -> list[Any]:
+    return [spend.call_from_row(r) for r in rows]
+
+
+def test_the_window_key_is_the_spend_caps(monkeypatch: pytest.MonkeyPatch) -> None:
+    custom_logger = ModuleType("litellm.integrations.custom_logger")
+    custom_logger.CustomLogger = type("CustomLogger", (), {})  # type: ignore[attr-defined]
+    redis_asyncio = ModuleType("redis.asyncio")
+    redis_asyncio.Redis = type("Redis", (), {})  # type: ignore[attr-defined]
+    for module in (
+        ModuleType("litellm"),
+        ModuleType("litellm.integrations"),
+        custom_logger,
+        ModuleType("redis"),
+        redis_asyncio,
+    ):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setitem(sys.modules, "spend_cap", ModuleType("spend_cap"))
+    assert _load("spend_cap").KEY == spend.KEY
+
+
+class TestRows:
+    def test_a_row_names_its_route_channel_and_purpose(self) -> None:
+        (call,) = calls(row())
+        assert (call.route, call.channel, call.purpose) == ("gemini", "web_widget", "triage")
+        assert call.started == NOW
+        assert call.cost == pytest.approx(0.000025)
+        assert not call.failed
+        assert not call.fallback
+
+    def test_a_success_after_a_fallback_is_a_fallback(self) -> None:
+        (call,) = calls(row(model_id="assistant-openrouter", fallbacks="1"))
+        assert call.route == "openrouter"
+        assert call.fallback
+
+    def test_a_failure_is_failed_and_never_a_fallback(self) -> None:
+        (call,) = calls(row(status="failure", cost=0, fallbacks="1"))
+        assert call.failed
+        assert not call.fallback
+
+    def test_a_call_refused_before_any_route_has_none(self) -> None:
+        assert calls(row(model_id=""))[0].route == "none"
+
+    def test_a_model_added_in_the_dashboard_is_named_by_its_id(self) -> None:
+        assert calls(row(model_id="5f2c-model"))[0].route == "5f2c-model"
+
+    def test_anything_but_plain_words_reads_as_other(self) -> None:
+        (call,) = calls(
+            row(
+                model_id="assistant-<script> hello",
+                tags=["channel:carrier-pigeon", "purpose:my bike was stolen"],
+            )
+        )
+        assert (call.route, call.channel, call.purpose) == ("other", "other", "other")
+
+    def test_untagged_and_unreadable_tags(self) -> None:
+        (untagged,) = calls(row(tags=[]))
+        assert (untagged.channel, untagged.purpose) == ("untagged", "untagged")
+        broken = spend.call_from_row((NOW, "assistant-gemini", "success", 0, "{not json", "x"))
+        assert (broken.channel, broken.fallback) == ("untagged", False)
+
+
+class TestReport:
+    def window(self, spent: float = 0.25) -> Any:
+        return spend.Window(spent, 1.0, NOW + timedelta(hours=3))
+
+    def test_today_and_the_last_seven_days_side_by_side(self) -> None:
+        yesterday = NOW - timedelta(days=1)
+        text = spend.report(
+            calls(
+                row(),
+                row(tags=["channel:messenger", "purpose:answer"], cost=0.0001),
+                row(model_id="assistant-openrouter", fallbacks="1", started=yesterday),
+                row(status="failure", cost=0, started=yesterday),
+            ),
+            self.window(),
+            NOW,
+        )
+        assert "0.2500 of 1.00 US dollars spent (25%) in the current window" in text
+        assert "renews 2026-12-15 12:30 UTC" in text
+        assert "Fallbacks to the next route: 0 today, 1 in the last 7 days." in text
+        lines = {line.split("  ")[0]: line.split() for line in text.splitlines()}
+        assert lines["all"][1:] == ["2", "0", "0.000125", "4", "1", "0.000150"]
+        assert lines["route gemini"][2:] == ["2", "0", "0.000125", "3", "1", "0.000125"]
+        assert lines["route openrouter"][2:] == ["0", "0", "0.000000", "1", "0", "0.000025"]
+        assert lines["channel messenger"][2:] == ["1", "0", "0.000100", "1", "0", "0.000100"]
+        assert lines["purpose triage"][2:] == ["1", "0", "0.000025", "3", "1", "0.000050"]
+
+    def test_with_nothing_spent_and_no_calls(self) -> None:
+        text = spend.report([], spend.Window(0.0, 1.0), NOW)
+        assert "Nothing spent in the current window" in text
+        assert "No model calls in the last 7 days." in text
+
+
+class TestThresholds:
+    @pytest.mark.parametrize(
+        ("spent", "due"), [(0.49, []), (0.5, [50]), (0.79, [50]), (0.8, [50, 80]), (1.2, [50, 80])]
+    )
+    def test_the_thresholds_a_window_has_reached(self, spent: float, due: list[int]) -> None:
+        window = spend.Window(spent, 1.0, NOW + timedelta(hours=1))
+        assert spend.due_thresholds(window) == due
+
+    def test_no_window_has_no_threshold(self) -> None:
+        assert spend.due_thresholds(spend.Window(0.0, 1.0)) == []
+
+    def test_the_alert_is_numbers_and_fixed_phrases(self) -> None:
+        window = spend.Window(0.5123, 1.0, NOW + timedelta(hours=1))
+        text = spend.threshold_message("Quillmoor Cycle Works", 50, window)
+        headline = "Quillmoor Cycle Works: 50% of the daily model budget is spent"
+        assert text.splitlines()[0] == headline
+        assert "0.5123 of 1.00 US dollars spent (51%)" in text
+        assert "renews 2026-12-15 10:30 UTC" in text
+
+
+class TestSummary:
+    def test_the_day_by_route_channel_and_purpose(self) -> None:
+        day = calls(
+            row(),
+            row(tags=["channel:email", "purpose:answer"]),
+            row(model_id="assistant-openrouter", fallbacks="1"),
+            row(status="failure", cost=0),
+        )
+        text = spend.summary_message("Quillmoor", date(2026, 12, 14), day, spend.Window(0.0, 1.0))
+        assert text.splitlines()[0] == "Quillmoor: model spend on 2026-12-14 (UTC)"
+        assert "Calls 4 (1 failed, 1 fell back to the next route), cost 0.000075" in text
+        assert "By route: gemini 3 (0.000050), openrouter 1 (0.000025)." in text
+        assert "By channel: web_widget 3 (0.000050), email 1 (0.000025)." in text
+        assert "By purpose: triage 3 (0.000050), answer 1 (0.000025)." in text
+        assert "Now: Nothing spent in the current window" in text
+
+    def test_a_day_without_calls(self) -> None:
+        text = spend.summary_message("", date(2026, 12, 14), [], spend.Window(0.0, 1.0))
+        assert text.startswith("inbox-core: model spend on 2026-12-14 (UTC)\nCalls 0 (")
+        assert "By route" not in text
+
+    def test_only_words_and_numbers_reach_the_message(self) -> None:
+        secret = "my bike was stolen outside the cafe"
+        day = calls(row(model_id=f"assistant-{secret}", tags=[f"channel:{secret}", secret]))
+        text = spend.summary_message("Org", date(2026, 12, 14), day, spend.Window(0.0, 1.0))
+        assert "stolen" not in text
+        assert re.fullmatch(r"[A-Za-z0-9 :.,()%_\n-]+", text), text
+
+
+class TestWebhook:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://discord.com/api/webhooks/123/abc_DEF-9",
+            "https://discordapp.com/api/webhooks/123/abc",
+            "https://ptb.discord.com/api/webhooks/123/abc",
+            "https://canary.discord.com/api/webhooks/123/abc",
+        ],
+    )
+    def test_a_discord_webhook_is_used_as_it_is(self, url: str) -> None:
+        assert spend.discord_webhook(f" {url} ") == url
+
+    def test_apprises_discord_form_is_read(self) -> None:
+        assert (
+            spend.discord_webhook("discord://123/abc") == "https://discord.com/api/webhooks/123/abc"
+        )
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "",
+            "mailto://owner@example.com",
+            "http://discord.com/api/webhooks/123/abc",
+            "https://discord.com.example/api/webhooks/123/abc",
+            "https://discord.com/api/webhooks/123/abc?wait=true&thread_id=evil",
+        ],
+    )
+    def test_anything_else_is_not_used(self, url: str) -> None:
+        assert spend.discord_webhook(url) is None
+
+    def test_the_body_pings_no_one_and_fits_discord(self) -> None:
+        body = json.loads(spend.discord_body("@everyone " + "x" * 3000))
+        assert body["allowed_mentions"] == {"parse": []}
+        assert len(body["content"]) == 1900
+
+
+class FakeStore(spend.Store):  # type: ignore[misc,name-defined]
+    def __init__(self, window: Any) -> None:
+        self.current = window
+        self.keys: dict[str, str] = {}
+        self.expiries: dict[str, int | None] = {}
+
+    def window(self, budget: float) -> Any:
+        return self.current
+
+    def claim(self, key: str, *, value: str = "1", ms: int | None) -> bool:
+        assert ms is None or ms > 0
+        if key in self.keys:
+            return False
+        self.keys[key] = value
+        self.expiries[key] = ms
+        return True
+
+    def release(self, key: str) -> None:
+        self.keys.pop(key, None)
+
+    def get(self, key: str) -> str | None:
+        return self.keys.get(key)
+
+
+class TestWatch:
+    def watch(self, window: Any, *, fail: bool = False) -> tuple[Any, list[str]]:
+        sent: list[str] = []
+
+        def send(text: str) -> None:
+            if fail:
+                raise OSError("unreachable")
+            sent.append(text)
+
+        store = FakeStore(window)
+        watcher = spend.Watch(store, 1.0, "Org", send, lambda day: [], log=lambda _: None)
+        return watcher, sent
+
+    def test_each_threshold_is_alerted_once_a_window(self) -> None:
+        renews = NOW + timedelta(hours=5)
+        watcher, sent = self.watch(spend.Window(0.55, 1.0, renews))
+        watcher.step(NOW, 0)
+        watcher.step(NOW, 60)
+        headline = "Org: 50% of the daily model budget is spent"
+        assert [text.splitlines()[0] for text in sent] == [headline]
+        watcher.store.current = spend.Window(0.85, 1.0, renews)
+        watcher.step(NOW, 120)
+        watcher.step(NOW, 180)
+        assert len(sent) == 2
+        assert sent[1].startswith("Org: 80% of the daily model budget is spent")
+
+    def test_both_thresholds_at_once_send_one_alert(self) -> None:
+        watcher, sent = self.watch(spend.Window(0.9, 1.0, NOW + timedelta(hours=1)))
+        watcher.step(NOW, 0)
+        assert len(sent) == 1
+        assert sent[0].startswith("Org: 80%")
+        assert {f"{spend.ALERTED}50", f"{spend.ALERTED}80"} <= set(watcher.store.keys)
+
+    def test_a_failed_send_gives_the_claim_back_and_waits_before_trying_again(self) -> None:
+        watcher, _ = self.watch(spend.Window(0.6, 1.0, NOW + timedelta(hours=1)), fail=True)
+        watcher.step(NOW, 0)
+        assert f"{spend.ALERTED}50" not in watcher.store.keys
+        assert watcher.resume_at == 60
+        watcher.step(NOW, 30)
+        assert watcher.failures == 1
+        watcher.step(NOW, 60)
+        assert watcher.failures == 2
+        assert watcher.resume_at == 180
+
+    def test_the_summary_starts_with_the_first_whole_day_and_comes_once_a_day(self) -> None:
+        watcher, sent = self.watch(spend.Window(0.0, 1.0))
+        watcher.step(NOW, 0)
+        tomorrow = NOW + timedelta(days=1)
+        watcher.step(tomorrow, 60)
+        assert sent == []
+        after = NOW + timedelta(days=2)
+        watcher.step(after, 120)
+        watcher.step(after + timedelta(hours=1), 180)
+        assert [text.splitlines()[0] for text in sent] == ["Org: model spend on 2026-12-16 (UTC)"]
+
+    def test_the_summary_start_never_expires_and_the_alerts_and_summaries_do(self) -> None:
+        watcher, sent = self.watch(spend.Window(0.6, 1.0, NOW + timedelta(hours=1)))
+        watcher.step(NOW, 0)
+        watcher.step(NOW + timedelta(days=2), 60)
+        assert len(sent) == 2
+        expiries = watcher.store.expiries
+        assert expiries[spend.SUMMARY_SINCE] is None
+        assert expiries[f"{spend.ALERTED}50"] == 3600 * 1000
+        assert expiries[f"{spend.SUMMARY}2026-12-16"] == spend.SUMMARY_KEEP_SECONDS * 1000
+
+    def test_a_summary_that_cannot_be_read_is_tried_again(self) -> None:
+        watcher, sent = self.watch(spend.Window(0.0, 1.0))
+        watcher.store.keys[spend.SUMMARY_SINCE] = "2026-12-01"
+
+        def broken(day: date) -> list[Any]:
+            raise OSError("database down")
+
+        watcher.calls_on = broken
+        watcher.step(NOW, 0)
+        assert f"{spend.SUMMARY}2026-12-14" not in watcher.store.keys
+        watcher.calls_on = lambda day: []
+        watcher.step(NOW, 60)
+        assert len(sent) == 1

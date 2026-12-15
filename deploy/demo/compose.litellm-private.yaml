@@ -1,0 +1,9 @@
+# DEMO_LITELLM_UI=private, over compose.yaml and compose.litellm-ui.yaml: the
+# gateway's port on this host's loopback only (127.0.0.1), never on any other
+# address, and never through the proxy or the Cloudflare tunnel. The owner
+# reaches it through a private tunnel to this host, such as AWS Session
+# Manager's port forwarding (docs/aws.md, "The LiteLLM dashboard, privately").
+services:
+  litellm:
+    ports:
+      - "127.0.0.1:${DEMO_LITELLM_UI_PORT:-4000}:4000"

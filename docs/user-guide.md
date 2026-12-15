@@ -223,9 +223,9 @@ Where to look:
   A visitor message is one or two calls, a fraction of a cent.
 - **OpenRouter keys** (https://openrouter.ai/settings/keys): the demo key's credit limit and how much of it is used.
 - **OpenRouter privacy** (https://openrouter.ai/settings/privacy): keep prompt logging and endpoints that may train on prompts turned off.
+- **The demo's own records**: in a shell on the server, `sudo inbox-core-deploy spend` shows the current window's spend against the daily cap, and calls and cost by route, channel and purpose, for today and the last 7 days ([aws.md, "Model spend"](aws.md#model-spend)).
 
-The demo's own spend counter has no web page on the hosted demo.
-The gateway's dashboard (LiteLLM) only runs in a local copy on your own computer, never on the server ([demo.md](demo.md#the-litellm-dashboard)).
+The gateway's dashboard (LiteLLM) is never on a public address; on the server it can be turned on and reached through a private tunnel only ([aws.md, "The LiteLLM dashboard, privately"](aws.md#the-litellm-dashboard-privately)).
 
 ## Alerts
 
@@ -235,6 +235,8 @@ With the Discord webhook set up ([aws.md, step 8](aws.md#8-alerts-to-discord-opt
 |---|---|
 | A conversation was handed to a person, or a drafted reply is waiting | Every hand-off and held draft, with a link to the conversation; never for the channel checks' own questions |
 | The daily model budget is used up, or the model cannot be reached | Once a day, on the first message the model refuses; only when every route fails, never when one fails and the next answers |
+| 50% or 80% of the daily model budget is spent | Once per budget window for each |
+| Yesterday's model spend: calls, failures, fallbacks and cost | Once a UTC day |
 | A deploy failed, was rolled back or reverted | Once per outcome, and once more when a deploy works again |
 | A deploy passed with a warning (`smoke-warned`): a Messenger or Instagram inbox needs reconnecting, or has no app secret | Once while the same warning lasts |
 | The check of every channel failed (`check-failed`), or passes again | Once while the daily check, or an on-demand check, keeps failing; once more when one passes |

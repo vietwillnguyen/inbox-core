@@ -47,6 +47,7 @@ says "what to run when the sign-in is refused" "$out" \
 says "the draft tab" "$out" "  Draft tab          http://bot.demo.localhost:3930/tab (opens inside a conversation in the dashboard)"
 says "no reports before the seed" "$out" "  Reports            in the owner dashboard, once up has seeded it"
 says "the counters" "$out" "  Counters           DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh metrics"
+says "the model spend" "$out" "  Model spend        DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh spend"
 says "the audit records" "$out" \
   "  Audit records      DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh audit"
 says "run from the repository's root" "$out" "From ${work}/repo:"
@@ -61,6 +62,9 @@ says "the project on each command" "$out" \
   "  Smoke test         DEMO_ENV_FILE=${none} DEMO_PROJECT=second DEMO_HTTP_BIND=127.0.0.1:3990 DEMO_HTTPS_BIND=127.0.0.1:3991 DEMO_LITELLM_UI=on ./deploy/demo/demo.sh smoke"
 says "the LiteLLM dashboard when on" "$out" \
   "  LiteLLM dashboard  http://llm.demo.localhost:3990/ui (user admin, password LITELLM_MASTER_KEY in ${local_dir}/secrets.env)"
+out=$(urls "$none" DEMO_LITELLM_UI=private DEMO_LITELLM_UI_PORT=4100)
+says "the LiteLLM dashboard when private" "$out" \
+  "  LiteLLM dashboard  http://127.0.0.1:4100/ui on this host only, through a private tunnel (user admin, password LITELLM_MASTER_KEY in ${local_dir}/secrets.env)"
 
 # The report links name the account the last up of this project seeded.
 mkdir -p "$local_dir"

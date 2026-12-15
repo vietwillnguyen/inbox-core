@@ -286,7 +286,12 @@ class Template:
 
 @dataclass(frozen=True)
 class GenerationRequest:
-    """What a generator is given: the question, the passages and the rules."""
+    """What a generator is given: the question, the passages and the rules.
+
+    ``channel_kind`` and ``inbox`` are the message's
+    (:class:`inbox_core.messages.IncomingMessage`), so a generator behind a
+    gateway can say which channel a call was for; empty when not known.
+    """
 
     question: str = field(repr=False)
     subject: str = field(repr=False)
@@ -294,6 +299,8 @@ class GenerationRequest:
     language: str
     language_name: str
     instructions: str = field(repr=False)
+    channel_kind: str = ""
+    inbox: str = ""
 
 
 @runtime_checkable
@@ -508,6 +515,8 @@ class GroundedAnswer:
             instructions=render_answer_instructions(
                 request.config, language, cite_sources=self._picks
             ),
+            channel_kind=message.channel_kind,
+            inbox=message.inbox,
         )
         try:
             text = self._generator.generate(generation).strip()

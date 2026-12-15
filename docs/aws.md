@@ -303,6 +303,7 @@ On an instance made from a tag that has `set-mode` ([older instances](#an-instan
 Until it exists, deploys go ahead without alerts.
 The deploy agent posts only to a `https://discord.com/api/webhooks/...` URL (or its `discordapp.com`, `ptb.` and `canary.` hosts).
 A value that is not one URL, or that Apprise refuses, turns alerts off with a warning in the log; the service and the deploy go ahead.
+The same webhook gets the gateway's 50% and 80% budget alerts and its daily spend summary ([Model spend](#model-spend)).
 [Alerts and uptime](#alerts-and-uptime) says what is sent.
 
 The uptime check runs from GitHub, not AWS, and needs a repository variable and secret: in the repository's Settings, Secrets and variables, Actions, add the variable `UPTIME_URLS` with the three addresses and the secret `UPTIME_DISCORD_WEBHOOK_URL` with a Discord webhook URL (the same one, or another channel's):
@@ -399,6 +400,8 @@ A password changed there is in Chatwoot's database: it survives every redeploy, 
 | The conversations the assistant answered, on every channel | The folder **With the assistant** in the dashboard's sidebar: the conversation list opens on open conversations, and Chatwoot keeps these pending ([docs/demo.md](demo.md#how-it-behaves)) |
 | The dashboard sign-in | `/opt/inbox-core/deploy/demo/.local/people.env` on the instance, read through the `shell` command; never in Terraform or Parameter Store |
 | The model routes in use, first route first | `sudo inbox-core-deploy models` in a shell on the instance (and `models=` in `status`); the setting itself is the `models` parameter in Parameter Store ([Switch or reorder the model](#switch-or-reorder-the-model)) |
+| The model spend: the window against the daily budget, and calls and cost by route, channel and purpose, today and over 7 days | `sudo inbox-core-deploy spend` in a shell on the instance ([Model spend](#model-spend)) |
+| The LiteLLM dashboard | Off unless turned on, and then only through Session Manager port forwarding from your machine, never a public address ([The LiteLLM dashboard, privately](#the-litellm-dashboard-privately)) |
 | The model keys, the tunnel token and the Gmail inbox's Google client | Parameter Store, under the names in `terraform output optional_parameters` and `secret_parameters` |
 | Your AWS sign-in | The `vnlabs` profile in `~/.aws/config`, signed in with `aws login --profile vnlabs`; the instance keeps no AWS key, it uses its instance role |
 | The Cloudflare API token, for `terraform apply` only | `~/.config/inbox-core/infra.env` on your machine ([step 4](#4-the-cloudflare-tunnel)) |
@@ -412,7 +415,7 @@ On the instance, each deploy's log (`sudo journalctl -u inbox-core-deploy`) ends
 cd /opt/inbox-core && sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env ./deploy/demo/demo.sh urls
 ```
 
-The LiteLLM dashboard is never served here: the bundle refuses it with the tunnel ([docs/demo.md](demo.md#the-litellm-dashboard)).
+The LiteLLM dashboard is never served through the tunnel or the proxy: the bundle refuses `DEMO_LITELLM_UI=on` with the tunnel, and `private` publishes it on the instance's loopback only ([The LiteLLM dashboard, privately](#the-litellm-dashboard-privately)).
 To read the audit records as a trace page, export them on the instance with the `Audit records` command `urls` prints, and run the viewer in a checkout on your own machine ([Audit records](#audit-records)).
 
 ## Releases
@@ -614,9 +617,65 @@ the gateway serves, first route first:
   order 20   openrouter   openrouter/google/gemini-3.5-flash-lite
 ```
 
-Which route answered a given message is in the gateway's log (`sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env /opt/inbox-core/deploy/demo/demo.sh logs | grep litellm`); a route passed over for the next one is logged there with its error, such as OpenRouter's `402` when the account is out of credit.
+How many calls each route answered, and how many fell back to the next one, is in `sudo inbox-core-deploy spend` ([Model spend](#model-spend)); a route passed over is logged in the gateway's log with its error, such as OpenRouter's `402` when the account is out of credit (`sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env /opt/inbox-core/deploy/demo/demo.sh logs | grep litellm`).
 The parameter is in Parameter Store, not on the instance, so a replacement keeps it.
-LiteLLM's own dashboard, where a route can also be reordered live, runs only in a local bundle ([demo.md](demo.md#the-litellm-dashboard)), never on AWS.
+LiteLLM's own dashboard, where a route can also be reordered live, is reached only through a private tunnel ([The LiteLLM dashboard, privately](#the-litellm-dashboard-privately)).
+
+### Model spend
+
+The gateway records every model call, metadata only, in its own database in the demo's Postgres, for 90 days, with inbox-core's tags: the client, the kind of channel, the Chatwoot inbox and the purpose ([demo.md, "Spend and usage"](demo.md#spend-and-usage)).
+In a shell on the instance ([Shell access](#shell-access)):
+
+```sh
+sudo inbox-core-deploy spend
+```
+
+prints the current window's spend against `demo_daily_budget_usd`, then calls, failed calls and cost by route, by channel and by purpose, for today and for the last 7 days (UTC), and how many calls fell back from Gemini (a quota or `429`) to OpenRouter.
+It reads only, so it never waits for a deploy.
+`cd /opt/inbox-core && sudo DEMO_ENV_FILE=/etc/inbox-core/demo.env ./deploy/demo/demo.sh spend` prints the same, and works with any deploy agent.
+
+With the alert webhook ([step 8](#8-alerts-to-discord-optional-any-time)), the `spend-watch` container posts to Discord at 50% and at 80% of the daily budget, once per window each, and once a UTC day a summary of the day before; the 100% alert is the service's, as before ([Alerts and uptime](#alerts-and-uptime)).
+
+The records are on the instance's disk, in the Postgres volume: they outlive every deploy, `reload-models` and restart, and are deliberately left out of backups (monitoring data; the spend cap's count is in Redis), so a replacement starts them afresh.
+
+On an instance made before this, nothing needs replacing:
+
+1. Deploy a release tag that has it ([Cut a release](#cut-a-release-that-deploys)), or `sudo inbox-core-deploy redeploy` once the instance runs one: `up` creates the gateway's database and role, turns the records on, keeps them free of text, and starts the spend watch.
+   `demo.sh spend` works from then on.
+2. The deploy agent itself is installed at first boot, so an older one has no `spend` command (it prints its usage).
+   To install the clone's newer agent, run what `terraform output -raw backup_setup` prints again, as `sudo -i` ([Set it up on the running instance](#set-it-up-on-the-running-instance)); it replaces only what it wrote, and runs a backup.
+
+The gateway takes about 100 MiB more with its database, and the spend watch about 40 MiB; the instance's 4 GB has room ([demo.md, "Sizing"](demo.md#sizing)).
+
+### The LiteLLM dashboard, privately
+
+LiteLLM's dashboard shows the gateway's records call by call, and can add or reorder a route live ([demo.md](demo.md#the-litellm-dashboard)).
+On the instance it is off unless you turn it on, and then it is published on the instance's loopback address alone (`127.0.0.1:4000`), never through the proxy, the Cloudflare tunnel or the security group, which has no inbound rule.
+You reach it from your own machine through Session Manager's port forwarding, which needs the same sign-in and plugin as [Shell access](#shell-access).
+
+1. Turn it on: in a shell on the instance, add the host setting and redeploy, which keeps every conversation and needs no replacement:
+
+   ```sh
+   echo 'DEMO_LITELLM_UI=private' | sudo tee -a /etc/inbox-core/demo.settings
+   sudo inbox-core-deploy redeploy
+   ```
+
+   `DEMO_LITELLM_UI_PORT=<port>` beside it picks another loopback port than 4000.
+2. From your own machine, forward a local port to it, and leave the command running:
+
+   ```sh
+   aws ssm start-session --profile vnlabs --region ap-southeast-2 --target <instance id> \
+     --document-name AWS-StartPortForwardingSession \
+     --parameters 'portNumber=["4000"],localPortNumber=["4000"]'
+   ```
+
+3. Open http://localhost:4000/ui and sign in with user `admin` and the password `LITELLM_MASTER_KEY`, which a shell on the instance shows with `sudo grep '^LITELLM_MASTER_KEY=' /opt/inbox-core/deploy/demo/.local/secrets.env`.
+   The master key is the gateway's administrator key: anyone with it can call the models and spend the day's budget, so copy it into the sign-in form only, never into chats, tickets or screenshots.
+4. Close the port forwarding (Ctrl-C) when you are done.
+
+To turn it off, delete the line from `/etc/inbox-core/demo.settings` and redeploy.
+Like other host settings, the line lives on this instance only ([Before a replacement](#before-a-replacement)); `demo_extra_settings` accepts `DEMO_LITELLM_UI = "private"` (and refuses `on`) for a new instance.
+A model added on the dashboard stays in the gateway's database on this instance, and a replacement does not keep it; the routes in the `models` parameter are what every instance serves.
 
 ### Follow the client's branch
 
@@ -767,6 +826,7 @@ That rollout is a decision of its own, like the models parameter's: until it is 
   Like the delivery mode, the line lives on this instance only: add `INSTAGRAM_CONFIGURATION_ID` to `demo_extra_settings` at the next replacement, not before, since changing that map replaces the instance.
   The Meta app ID, secret and verify token it uses are Messenger's `FB_*` parameters, so an instance that already has those needs no new parameter.
   The Chatwoot encryption keys Unified Login needs are generated on the instance with the other generated secrets, on the first `up` of a tag that has them, and kept across later tags; they are in every backup and come back with the rest of Chatwoot's data in a restore ([Backups](#backups)).
+- The LiteLLM dashboard, through a private tunnel only: the host setting `DEMO_LITELLM_UI=private`, then `sudo inbox-core-deploy redeploy` ([The LiteLLM dashboard, privately](#the-litellm-dashboard-privately)); no replacement.
 - Any other bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, `demo_client`, `optional_secret_parameters`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
   **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first, and see [Before a replacement](#before-a-replacement)).
   The old instance's conversations, generated secrets and dashboard password are lost, unless you back it up first and restore the backup onto the new one ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)).
@@ -786,7 +846,7 @@ Before any `terraform apply` whose `plan` says `must be replaced`, carry it into
 
 1. The delivery mode: `DEMO_MODE` in `demo_extra_settings` (`set_mode` in `sudo inbox-core-deploy status`), and `DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` for the modes by channel and inbox (`set_mode_channels` and `set_mode_inboxes`, as `web_widget=auto,email=draft`).
 2. The client's commit: `commit` in `demo_client` (`set_client` in the status), and the branch it follows: `branch` in `demo_client` (`follow_client` in the status).
-3. Host settings added by hand, such as `INSTAGRAM_CONFIGURATION_ID`: into `demo_extra_settings` (`sudo cat /etc/inbox-core/demo.settings` shows them, and holds no secret).
+3. Host settings added by hand, such as `INSTAGRAM_CONFIGURATION_ID` and `DEMO_LITELLM_UI`: into `demo_extra_settings` (`sudo cat /etc/inbox-core/demo.settings` shows them, and holds no secret).
 4. `initial_tag`: the `current` tag in the status, so the new instance starts at a tag that passes the smoke test ([step 7](#7-the-first-release-tag)).
 5. Export the audit records ([Audit records](#audit-records)) and any conversation you need.
 
@@ -886,6 +946,8 @@ With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-
 |---|---|---|
 | A conversation was handed to a person; a drafted reply is waiting for approval | The service (Apprise), with a link to the conversation in the dashboard | Every hand-off and every held draft, except the smoke test's own |
 | The daily model budget is used up, or no model route can be reached | The service | The first message of the UTC day that the gateway refuses (the cap) or that every route fails; until a route answers again every visitor gets the holding message. One route failing while the next answers sends nothing: the visitor is answered |
+| 50% or 80% of the daily model budget is spent | The spend watch, beside the gateway ([Model spend](#model-spend)) | Once per window of the spend cap for each, with the window's spend and when it renews |
+| The model spend of the day before: calls, failures, fallbacks and cost by route, channel and purpose | The spend watch | Once a UTC day |
 | A deploy `failed`, was `rolled-back`, `rollback-failed`, `reverted` or `revert-failed` | The deploy agent, on the host | Once for each outcome, also while the timer repeats it; and once more when a deploy succeeds again |
 | A check of every channel failed (`check-failed`), or passes again | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the daily check, or `inbox-core-deploy check`, keeps failing; once more when one passes |
 | A deploy's smoke test passed with a warning (`smoke-warned`): a Messenger or Instagram inbox to reconnect, or with no app secret | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the same warning lasts |
@@ -893,6 +955,7 @@ With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-
 
 The service's alerts carry fixed phrases, category and tier names and the link; never what a visitor wrote, their name or their address.
 The agent's carry the outcome, the tag, the client's commit and the mode.
+The spend watch's carry fixed phrases and numbers, route names and the tags' fixed words.
 An alert that cannot be sent is logged and changes nothing else; the webhook URL is never logged.
 A URL that cannot be used at all turns alerts off with a warning, never the service or a deploy ([step 8](#8-alerts-to-discord-optional-any-time)).
 Chatwoot's own notifications (the bell, browser push) still work beside them, and Chatwoot itself sends no notification email: the bundle sets up no mail server.
@@ -935,6 +998,7 @@ To read them as a trace page, copy the file to your machine and run the viewer i
 | `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets, and `deploy/demo/.local/page/changelog/` the changelog page |
 | `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `mode-channels`, `mode-inboxes`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `client-attempts`, the commit being tried again and its count; `alerted`, the last alert sent; `changelog.jsonl`, the changelog's entries; with `demo_client`, `client/` (the files the bundle reads, with `page.toml` and `logo` when the client has them) and `client.git` (the fetched commits) |
 | `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
+| `inboxcore-demo_postgres_data` (Docker volume) | Chatwoot's database, and the gateway's own `litellm` database with its spend records (90 days, not backed up) |
 | `/etc/inbox-core/backup-s3.conf`, `/usr/local/libexec/inbox-core/backup-s3` | The backup bucket, prefix and region, and the command that uploads to it ([Backups](#backups)) |
 | `/var/lib/inbox-core-deploy/backup-status` | The last backup or restore: when, the outcome, the backup's name |
 
@@ -951,6 +1015,7 @@ Each backup is one archive (`demo.sh backup`) of everything a restore onto a fre
 
 The database is dumped in one transaction and the service's SQLite database copied through SQLite's backup API, so the demo keeps running while it is backed up.
 A backup does not hold what Parameter Store holds (the model keys and routes, the tunnel token, the Meta settings, the alert webhook), nor the host settings in the user data, nor `set-mode` and `set-client`'s choices ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)): a new instance gets those as before.
+Nor does it hold the gateway's spend records, on purpose: they are monitoring data kept 90 days, a restore keeps the instance's own, and a new instance starts them afresh ([Model spend](#model-spend)).
 
 | What | Choice, and why |
 |---|---|

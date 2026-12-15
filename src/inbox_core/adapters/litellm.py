@@ -7,6 +7,12 @@ the same class reaches Gemini directly, or any model behind a LiteLLM gateway
 ``litellm`` is imported only when a call is made and no ``completion`` function
 was injected, so the core installs and imports without it. Install it with
 ``pip install 'inbox-core[litellm]'``.
+
+A call to a LiteLLM gateway (a ``litellm_proxy/`` model) carries tags the
+gateway keeps in its spend records (:func:`gateway_tags`): the client, the kind
+of channel and the Chatwoot inbox the message came in on, and what the call is
+for. They are ids and fixed words only, never anything a visitor wrote. A call
+straight to a provider carries none.
 """
 
 from __future__ import annotations
@@ -14,23 +20,29 @@ from __future__ import annotations
 import importlib
 import json
 import re
+import unicodedata
 from collections.abc import Callable, Iterable
 from typing import Any
 
 from inbox_core.config import ClientConfig
 from inbox_core.handlers import GenerationRequest
-from inbox_core.messages import IncomingMessage
+from inbox_core.messages import CHANNEL_KINDS, IncomingMessage
 from inbox_core.prompts import REFUSAL_SENTINEL, classifier_input, render_triage_prompts
 from inbox_core.triage import TriageSignals, TriageUnavailable, signals_from_payload
 
 __all__ = [
     "CLASSIFIER_TIMEOUT",
     "DEFAULT_MODEL",
+    "GATEWAY_PREFIX",
     "GENERATOR_TIMEOUT",
+    "PURPOSES",
     "LiteLLMClassifier",
     "LiteLLMGenerator",
+    "client_id",
     "describe_provider_error",
     "first_content",
+    "gateway_metadata",
+    "gateway_tags",
     "load_completion",
     "model_supports_temperature",
     "provider_error_body",
@@ -46,6 +58,59 @@ GENERATOR_TIMEOUT = 15.0
 """Seconds the answer call may take by default; an answer is longer than a triage."""
 
 Completion = Callable[..., Any]
+
+GATEWAY_PREFIX = "litellm_proxy/"
+"""The prefix of a model reached through a LiteLLM gateway, which keeps spend records."""
+
+PURPOSES = ("triage", "answer", "judge")
+"""What a call is for: classifying a message, answering it, or judging an answer (evals)."""
+
+_INBOX_ID = re.compile(r"[1-9][0-9]{0,17}")
+
+
+def client_id(config: ClientConfig) -> str:
+    """The client's id in the gateway's spend records: its organisation's name as a slug.
+
+    Lowercase ASCII letters, digits and hyphens, at most 64 characters; accents
+    are dropped (Viet Nam for Việt Nam), and a name with none of those is
+    ``client``.
+    """
+    plain = unicodedata.normalize("NFKD", config.organisation.name)
+    ascii_only = plain.encode("ascii", "ignore").decode().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_only).strip("-")[:64].strip("-")
+    return slug or "client"
+
+
+def gateway_tags(
+    *, client: str, purpose: str, channel_kind: str = "", inbox: str = ""
+) -> list[str]:
+    """The tags a gateway call carries: ids and fixed words, never a message's text.
+
+    ``channel:`` only for a kind in :data:`inbox_core.messages.CHANNEL_KINDS`,
+    and ``inbox:`` only for a Chatwoot inbox id (digits); anything else is left
+    out rather than sent. ``purpose`` must be one of :data:`PURPOSES`.
+    """
+    if purpose not in PURPOSES:
+        raise ValueError(f"purpose must be one of {', '.join(PURPOSES)}")
+    tags = [f"client:{client}"] if client else []
+    if channel_kind in CHANNEL_KINDS:
+        tags.append(f"channel:{channel_kind}")
+    if _INBOX_ID.fullmatch(inbox):
+        tags.append(f"inbox:{inbox}")
+    tags.append(f"purpose:{purpose}")
+    return tags
+
+
+def gateway_metadata(model: str, tags: list[str]) -> dict[str, Any]:
+    """The keyword arguments that send ``tags`` to a gateway, or none for a provider.
+
+    LiteLLM's SDK forwards ``extra_body`` to the gateway, which reads the tags
+    from the request's ``metadata``; its own ``metadata`` argument is kept on
+    the caller's side. A provider reached directly is sent nothing extra.
+    """
+    if not model.startswith(GATEWAY_PREFIX):
+        return {}
+    return {"extra_body": {"metadata": {"tags": tags}}}
 
 
 def model_supports_temperature(model: str) -> bool:
@@ -220,6 +285,7 @@ class LiteLLMClassifier:
         self._api_base = api_base
         self._timeout = timeout
         self._temperature = _temperature(model, supports_temperature)
+        self._client = client_id(config)
 
     @property
     def name(self) -> str:
@@ -243,6 +309,15 @@ class LiteLLMClassifier:
             },
             **self._temperature,
             "timeout": self._timeout,
+            **gateway_metadata(
+                self._model,
+                gateway_tags(
+                    client=self._client,
+                    purpose="triage",
+                    channel_kind=message.channel_kind,
+                    inbox=message.inbox,
+                ),
+            ),
         }
         if self._api_key:
             kwargs["api_key"] = self._api_key
@@ -310,7 +385,8 @@ class LiteLLMGenerator:
     The system message is the answer instructions followed by the passages,
     each labelled with its id; the user message is the sender's subject and
     text. Errors propagate: :class:`inbox_core.handlers.GroundedAnswer` turns
-    them into a hand-off.
+    them into a hand-off. ``client_id`` (:func:`client_id`) names the client in
+    a gateway's spend records.
     """
 
     def __init__(
@@ -322,7 +398,9 @@ class LiteLLMGenerator:
         api_base: str | None = None,
         timeout: float = GENERATOR_TIMEOUT,
         supports_temperature: Callable[[str], bool] = model_supports_temperature,
+        client_id: str = "",
     ) -> None:
+        self._client = client_id
         self._model = model
         self._completion = completion if completion is not None else load_completion()
         self._api_key = api_key
@@ -351,6 +429,15 @@ class LiteLLMGenerator:
             ],
             **self._temperature,
             "timeout": self._timeout,
+            **gateway_metadata(
+                self._model,
+                gateway_tags(
+                    client=self._client,
+                    purpose="answer",
+                    channel_kind=request.channel_kind,
+                    inbox=request.inbox,
+                ),
+            ),
         }
         if self._api_key:
             kwargs["api_key"] = self._api_key

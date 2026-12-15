@@ -15,7 +15,7 @@ set -euo pipefail
 
 demo=$(cd "$(dirname "$0")/../demo" && pwd)
 root=$(cd "$demo/../.." && pwd)
-litellm_image=$(sed -n 's/^ *image: \(ghcr.io\/berriai\/litellm:.*\)$/\1/p' "$demo/compose.yaml")
+litellm_image=$(sed -n 's/^ *image: \(ghcr.io\/berriai\/litellm:.*\)$/\1/p' "$demo/compose.yaml" | head -n 1)
 [ -n "$litellm_image" ] || { echo "FAIL: no LiteLLM image in compose.yaml" >&2; exit 1; }
 net=inboxcore-ortest-net
 # A fresh password and master key each run, as demo.sh makes them, so none sits in the source.

@@ -24,6 +24,12 @@
 # unavailable, and the core fails closed: the visitor gets the shop's fixed
 # holding message and the conversation goes to a person. The prices it counts
 # are in routes.py.
+#
+# Every call is recorded, metadata only, in the gateway's own database in the
+# demo's Postgres (general_settings below): spend_report.py reads the records
+# for demo.sh spend, the 50% and 80% alerts and the daily summary, and keeps
+# them free of any text with a trigger on their table (docs/demo.md, "Spend
+# and usage").
 include:
   - routes/assistant.yaml
 
@@ -49,6 +55,19 @@ router_settings:
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
-  # No per-request rows, which is where LiteLLM would keep prompts.
-  disable_spend_logs: true
+  # The litellm database in the demo's Postgres, with its own role (demo.sh
+  # creates both).
+  database_url: os.environ/DATABASE_URL
+  # One row per model call: the route that answered, tokens, cost, latency,
+  # status, a fallback to the next route, and inbox-core's tags.
+  disable_spend_logs: false
+  # Never the prompt or the reply. Set here, not left to the default, because
+  # LiteLLM refuses to change a setting its config file sets: its dashboard
+  # cannot turn prompt storage on. A provider's error can still echo the
+  # request into a row's error text, which spend_report.py's trigger drops.
   store_prompts_in_spend_logs: false
+  # A failed call is a row too, with status failure and the error's class and
+  # HTTP status; spend_report.py's trigger drops the error's text.
+  disable_error_logs: false
+  # Rows older than 90 days are deleted, checked once a day.
+  maximum_spend_logs_retention_period: 90d

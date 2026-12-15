@@ -191,6 +191,16 @@ class TestGroundedAnswer:
         assert sent.language_name == "English"
         assert "Example Bike Workshop" in sent.instructions
 
+    def test_the_generator_is_told_the_messages_channel_and_inbox(self) -> None:
+        generator = RecordingGenerator()
+        incoming = dataclasses.replace(
+            message("What are your opening hours on Saturday?"),
+            channel_kind="instagram",
+            inbox="7",
+        )
+        grounded(generator).handle(HandlerRequest(incoming, decision(), CONFIG))
+        assert (generator.seen[0].channel_kind, generator.seen[0].inbox) == ("instagram", "7")
+
     def test_refuses_when_nothing_scores_above_the_threshold(self) -> None:
         generator = RecordingGenerator()
         result = grounded(generator).handle(request("Do you sell pianos?"))
@@ -605,6 +615,31 @@ class TestLiteLLMGenerator:
 
         assert LiteLLMGenerator(completion=completion, api_key="k").generate(self.generation())
         assert calls[0]["api_key"] == "k"
+
+    def test_a_gateway_call_is_tagged_with_its_client_channel_inbox_and_purpose(self) -> None:
+        fake = FakeCompletion()
+        generation = dataclasses.replace(self.generation(), channel_kind="email", inbox="4")
+        generator = LiteLLMGenerator(
+            model="litellm_proxy/assistant", completion=fake, client_id="example-bike-workshop"
+        )
+        generator.generate(generation)
+        assert fake.calls[0]["extra_body"] == {
+            "metadata": {
+                "tags": [
+                    "client:example-bike-workshop",
+                    "channel:email",
+                    "inbox:4",
+                    "purpose:answer",
+                ]
+            }
+        }
+
+    def test_a_call_straight_to_a_provider_carries_no_tags(self) -> None:
+        fake = FakeCompletion()
+        LiteLLMGenerator(model="gemini/x", completion=fake, client_id="c").generate(
+            self.generation()
+        )
+        assert "extra_body" not in fake.calls[0]
 
 
 def test_a_generation_without_a_subject_sends_the_question_alone() -> None:

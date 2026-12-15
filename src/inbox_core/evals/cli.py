@@ -49,6 +49,7 @@ from inbox_core.adapters.litellm import (
     DEFAULT_MODEL,
     LiteLLMClassifier,
     LiteLLMGenerator,
+    client_id,
     load_completion,
 )
 from inbox_core.config import load_config, load_voice
@@ -337,7 +338,12 @@ def _main(
         else:
             min_score, chosen_by = DEFAULT_MIN_SCORE, "the default"
         retriever = RecordingRetriever(InMemoryRetriever(entries))
-        generator = LiteLLMGenerator(model=args.model, completion=call, api_base=args.api_base)
+        generator = LiteLLMGenerator(
+            model=args.model,
+            completion=call,
+            api_base=args.api_base,
+            client_id=client_id(config),
+        )
         whole = config.knowledge.answering == "whole"
         if whole:
             # Every entry is the context: nothing is retrieved, so nothing is recorded.

@@ -183,6 +183,37 @@ def test_groundedness_and_calibration(files: dict[str, Path], tmp_path: Path) ->
     assert len(payload["answer_sweep"]) > 0
 
 
+def test_every_gateway_call_of_a_groundedness_run_names_the_client(
+    files: dict[str, Path],
+) -> None:
+    tags: list[list[str]] = []
+
+    class Recording(FakeCompletion):
+        def __call__(self, **kwargs: Any) -> dict[str, Any]:
+            tags.append(kwargs["extra_body"]["metadata"]["tags"])
+            return super().__call__(**kwargs)
+
+    gateway = "litellm_proxy/assistant"
+    code, printed = run(
+        [
+            *base(files, "groundedness"),
+            "--knowledge",
+            str(files["knowledge"]),
+            "--min-score",
+            "0.1",
+            "--model",
+            gateway,
+            "--judge-model",
+            gateway,
+        ],
+        Recording(),
+    )
+    assert code == 0, printed
+    purposes = {tag for call in tags for tag in call if tag.startswith("purpose:")}
+    assert purposes == {"purpose:answer", "purpose:judge"}
+    assert all("client:example-bike-workshop" in call for call in tags)
+
+
 def test_a_phrase_match_is_answered_whatever_the_minimum_score(
     files: dict[str, Path], tmp_path: Path
 ) -> None:

@@ -21,9 +21,10 @@ To run it on AWS with no inbound port at all, behind a Cloudflare Tunnel, and de
 | `tunnel` | `cloudflare/cloudflared:2026.10.7` | Only with `DEMO_TUNNEL=on`: connects out to a Cloudflare Tunnel, so nothing is published (see [Behind a Cloudflare Tunnel instead](#behind-a-cloudflare-tunnel-instead)) |
 | `proxy` | `traefik:v3.6.2` | The only published ports (80, 443). Certificates from Let's Encrypt, per-address rate limits, and routing; everything not listed below answers 404 |
 | `rails`, `sidekiq` | `chatwoot/chatwoot:v4.20.3-ce` | Chatwoot Community Edition: the widget's API and the owner's dashboard |
-| `postgres`, `redis` | `pgvector/pgvector:pg16`, `redis:7-alpine` | Chatwoot's database and queue; Redis also keeps the model spend counter |
+| `postgres`, `redis` | `pgvector/pgvector:pg16`, `redis:7-alpine` | Chatwoot's database and queue, and the gateway's own database for its records; Redis also keeps the model spend counter |
 | `inbox-core` | built from this repository | The Chatwoot connection ([chatwoot.md](chatwoot.md)) with the shop's configuration, reaching the model through the gateway |
-| `litellm` | `ghcr.io/berriai/litellm:v1.103.2` | The model gateway: the one model name inbox-core asks for, `assistant`, mapped to the routes in `DEMO_MODELS` with fallback, and the daily spend cap. Never published, except its dashboard in a local run ([The LiteLLM dashboard](#the-litellm-dashboard)) |
+| `litellm` | `ghcr.io/berriai/litellm:v1.103.2` | The model gateway: the one model name inbox-core asks for, `assistant`, mapped to the routes in `DEMO_MODELS` with fallback, and the daily spend cap; it records every call, metadata only ([Spend and usage](#spend-and-usage)). Never published, except its dashboard in a local run or on the host's loopback ([The LiteLLM dashboard](#the-litellm-dashboard)) |
+| `spend-watch` | the gateway's image | Every minute: keeps the gateway's records free of text, and sends the 50% and 80% budget alerts and the daily spend summary ([Spend and usage](#spend-and-usage)) |
 | `page` | `busybox:1.37` | The visitor's page with the widget, and the 404 for everything else |
 | `reset` | the inbox-core image | Deletes conversations and contacts older than a day (`DEMO_RESET_DAYS`), every hour; with `DEMO_RESET_DAYS=off`, nothing |
 
@@ -76,15 +77,17 @@ Measured on the local bundle (amd64) after its end-to-end suite had run:
 |---|---|
 | `sidekiq` | 571 MiB |
 | `rails` | 516 MiB |
-| `litellm` | 508 MiB |
+| `litellm` | 606 MiB (508 MiB before it kept its records in a database) |
 | `inbox-core` | 225 MiB |
 | `postgres` | 132 MiB |
 | `proxy`, `redis`, `reset`, `page` | 40 MiB together |
-| **Total** | **about 2.0 GiB** |
+| `spend-watch` | 39 MiB |
+| **Total** | **about 2.1 GiB** |
 
+The `litellm` and `spend-watch` figures were measured after `up` and the smoke test, with the gateway keeping its records.
 Run `./deploy/demo/demo.sh memory` on the server for its own numbers.
 On one machine, `up` keeps to two demo stacks at a time by default; see "How many stacks run at once".
-Each container has a memory limit in `compose.yaml` (4.6 GiB in total), so one runaway process cannot take the server down.
+Each container has a memory limit in `compose.yaml` (4.8 GiB in total), so one runaway process cannot take the server down.
 
 - **2 vCPU and 4 GB** is enough: the public demo runs on an AWS `t4g.medium` (2 Graviton vCPU, 4 GB) with a 2 GB swap file for the image build ([aws.md](aws.md)).
   More memory leaves more room for the image builds and Postgres's cache.
@@ -265,7 +268,63 @@ The prices it counts with are set in `deploy/demo/litellm/routes.py` and are del
 The count is kept through restarts, `reload-models` and a change of the budget: a new budget applies to what the window has spent so far.
 If Redis cannot be read, the gateway refuses the call rather than spend unseen.
 One call already in flight when the cap is reached still completes, so the cap can be passed by at most a call or two.
-With `DEMO_ALERT_URL` set, the first refusal of the day is announced there ([Alerts](#alerts)).
+With `DEMO_ALERT_URL` set, the first refusal of the day is announced there, and 50% and 80% of the budget before it ([Alerts](#alerts)).
+`demo.sh spend` shows the window's spend against the budget and what it went on ([Spend and usage](#spend-and-usage)).
+
+### Spend and usage
+
+The gateway records every model call as one row in its own database, `litellm`, in the demo's Postgres beside Chatwoot's, with its own role and password (`LITELLM_DB_PASSWORD` in `deploy/demo/.local/secrets.env`).
+A row holds metadata only: when the call was made, the route that answered (`gemini`, `openrouter` or `stand-in`), input and output tokens, the cost at `routes.py`'s prices, the latency, the status, whether it fell back to the next route, and four tags inbox-core sends with every call.
+
+| Tag | Values |
+|---|---|
+| `client:` | the client's organisation name as a slug, such as `client:quillmoor-cycle-works` |
+| `channel:` | the kind of channel: `web_widget`, `messenger`, `instagram` or `email` |
+| `inbox:` | the Chatwoot inbox's number |
+| `purpose:` | `triage` (classifying a message), `answer` (writing the reply) or `judge` (an eval's judge) |
+
+A tag is a fixed word or a number, never anything a visitor wrote; a channel or inbox inbox-core cannot name is left out.
+
+```sh
+./deploy/demo/demo.sh spend
+```
+
+prints the current window against `DEMO_DAILY_BUDGET_USD`, then calls, failed calls and cost by route, by channel and by purpose, for today and for the last 7 days (UTC days), and how many calls fell back to the next route (a Gemini quota or `429` answered by OpenRouter, say):
+
+```text
+Model spend
+  0.0042 of 1.00 US dollars spent (0%) in the current window, which renews 2026-12-16 08:12 UTC.
+  Fallbacks to the next route: 1 today, 3 in the last 7 days.
+
+                                         today (UTC)                    last 7 days
+                           calls  failed        cost      calls  failed        cost
+all                           14       0    0.000560         95       2    0.003710
+route gemini                  13       0    0.000510         90       0    0.003560
+route openrouter               1       0    0.000050          5       2    0.000150
+channel web_widget            10       0    0.000400         72       2    0.002800
+channel messenger              4       0    0.000160         23       0    0.000910
+purpose triage                 7       0    0.000210         49       2    0.001410
+purpose answer                 7       0    0.000350         46       0    0.002300
+```
+
+A call refused by the cap is counted as a failed call of route `none`, with the error's class (`BudgetExceededError`) and status (429) in its row.
+On AWS, `sudo inbox-core-deploy spend` prints the same ([aws.md](aws.md#model-spend)).
+
+What the records keep, and for how long:
+
+- Never the prompt or the reply.
+  `store_prompts_in_spend_logs` is `false` in `config.yaml`, and LiteLLM will not change a setting its config file sets, from its dashboard or its API.
+  A provider's error can still echo the request, and LiteLLM keeps a failed call's error with its row, so `spend_report.py ensure` gives the table a trigger that empties the request and reply columns and drops the error's text and traceback from every row written, keeping its class and HTTP status.
+  `up` runs it before inbox-core starts, `reload-models` after the gateway restarts, and the spend watch checks it every minute.
+  `deploy/tests/spend_records_test.sh` makes a provider echo a call and searches a dump of the whole database for the visitor's words.
+- What a row does keep is when a call was made, its size, cost and outcome, and its channel and inbox, which a reader can line up with a conversation's timestamps in Chatwoot.
+- Rows older than 90 days are deleted, checked once a day (`maximum_spend_logs_retention_period`); at a few hundred calls a day that is a few hundred thousand rows at most.
+- The records outlive restarts, `up`, upgrades and `reload-models`, on the Postgres volume.
+- They are left out of backups on purpose: they are monitoring data, and the spend cap does not need them (its count is in Redis).
+  A restore keeps the records already on the server, a new server starts them afresh, and `destroy` deletes them with the volume.
+
+The `spend-watch` container runs `deploy/demo/litellm/spend_report.py watch` in the gateway's image, with the database, Redis, the budget and the alert URL, never the master key.
+With `DEMO_ALERT_URL` a Discord webhook, it sends the [budget alerts and the daily summary](#alerts).
 
 ### Delivery mode
 
@@ -286,6 +345,15 @@ With it set, the service sends there, from fixed phrases and with a link to the 
 - every hand-off and every held draft, as the client's own `[notifications]` would (and to the client's own URLs as well, if it has any);
 - once a day, that the model stopped answering: `the daily model budget is used up` when the gateway refuses because of [the spend cap](#the-spend-cap), or `the model cannot be reached` for any other failure of every route in `DEMO_MODELS`, such as each provider refusing or being down; until then every visitor gets the holding message.
   One route failing while the next one answers is not announced: the visitor is answered.
+
+With `DEMO_ALERT_URL` a Discord webhook (`https://discord.com/api/webhooks/<id>/<token>`, or Apprise's `discord://<id>/<token>`), the spend watch also sends, in fixed phrases with numbers only:
+
+- `<organisation>: 50% of the daily model budget is spent`, and the same at 80%, each once per window of [the spend cap](#the-spend-cap), with the window's spend and when it renews; when both are crossed at once, only the 80% one is sent.
+- Once a UTC day, `<organisation>: model spend on <yesterday> (UTC)`: the day's calls, failed calls, fallbacks and cost, by route, by channel and by purpose, and the current window.
+  The first summary is of the first whole day the watch ran.
+
+Each is claimed in Redis before it is sent, so restarting the watch or the stack repeats none; one that cannot be sent is tried again after a minute, doubling up to an hour, and logged in the watch's log.
+Any other kind of URL turns these off, with a line in the watch's log, and `demo.sh settings` says `spend alerts: off`.
 
 A notification that cannot be sent is recorded in the audit record and changes nothing else.
 Alerts are best effort: a value that is not one URL, or that Apprise cannot read, turns them off with a warning in `up`'s output or the service's log, and the demo runs without them.
@@ -314,7 +382,8 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
   The proxy lets a file through only to the dashboard's own account and profile APIs, which Chatwoot answers only for a signed-in person, so the owner can still send a photo in a conversation and set a profile photo.
 - The core's store keeps each message encrypted until the reset erases it (with `DEMO_RESET_DAYS=off`, until it is deleted on request), then a skeleton of ids and decisions.
 - The reset deletes every conversation untouched for a day (`DEMO_RESET_DAYS`), and then every contact left without one, every hour; with `DEMO_RESET_DAYS=off` it deletes nothing.
-- Logs: Chatwoot runs at `warn`, which leaves visitor text out of its logs; inbox-core and the gateway log ids, decisions and counts only (the gateway with `turn_off_message_logging`, and no per-request rows unless a local run turns on [the LiteLLM dashboard](#the-litellm-dashboard)); the proxy keeps no access log.
+- The gateway's records: one row per model call, metadata only, for 90 days ([Spend and usage](#spend-and-usage)).
+- Logs: Chatwoot runs at `warn`, which leaves visitor text out of its logs; inbox-core and the gateway log ids, decisions and counts only (the gateway with `turn_off_message_logging`); the proxy keeps no access log.
   Chatwoot's Rack::Attack does log a refused request's address and user agent at `warn`.
   Every log is rotated at 10 MB, three files per container.
 - The end-to-end suite sends unique phrases through every path and searches every container's log for them.
@@ -341,6 +410,7 @@ The inboxcore-demo demo:
   Draft tab          http://bot.demo.localhost:3930/tab (opens inside a conversation in the dashboard)
   Model              stand-in, at most 1.00 US dollars a day
 From /path/to/inbox-core:
+  Model spend        ./deploy/demo/demo.sh spend
   Counters           ./deploy/demo/demo.sh metrics
   Audit records      ./deploy/demo/demo.sh audit
   Smoke test         ./deploy/demo/demo.sh smoke
@@ -356,7 +426,8 @@ From /path/to/inbox-core:
 | Sign-in refused | `demo.sh signin` for this project ([When the dashboard refuses your sign-in](#when-the-dashboard-refuses-your-sign-in)) |
 | Reports, Bot reports | Chatwoot's own statistics: conversations, response and resolution times, and how many conversations the bot resolved or handed to a person |
 | Draft tab | inbox-core's draft tab; it is meant to be opened from a conversation in the dashboard, where it shows the held draft |
-| LiteLLM dashboard | Only with `DEMO_LITELLM_UI=on` in a local run: every model call's spend, latency and errors ([The LiteLLM dashboard](#the-litellm-dashboard)) |
+| LiteLLM dashboard | Only with `DEMO_LITELLM_UI=on` in a local run, or `private` on this host's loopback: every model call's spend, latency and errors ([The LiteLLM dashboard](#the-litellm-dashboard)) |
+| Model spend | `demo.sh spend`: the window's spend against the budget, and calls and cost by route, channel and purpose, today and over 7 days ([Spend and usage](#spend-and-usage)) |
 | Counters | inbox-core's own counters, numbers only: webhooks accepted, ignored and rejected by reason, and messages processed by outcome |
 | Audit records | One line per message the service handled: what triage decided and what was delivered, from a file on the service's data volume that outlives restarts and upgrades ([Tracing live answers](#tracing-live-answers)) |
 | Live trace page, Eval trace page | Only in a checkout with the trace viewer (`python -m inbox_core.evals view`): the commands that turn the exported audit records, or the records files of an eval run (`--records`), into one HTML page to read in a browser |
@@ -409,6 +480,7 @@ The secrets matter as much as the database: Chatwoot encrypts the Messenger and 
 A Gmail inbox's Google tokens are the exception: Chatwoot v4.20.3 keeps them unencrypted ([chatwoot.md, "Email"](chatwoot.md#email)), so an archive from a demo with one can read and send that mailbox's mail.
 The demo keeps running while it is backed up.
 With no generated secrets or no running database there is nothing to back up, and it exits with status 3.
+The gateway's records are left out on purpose ([Spend and usage](#spend-and-usage)): a restore keeps the ones on the server, and the next `up` gives the gateway's role the restored `LITELLM_DB_PASSWORD`.
 
 `demo.sh restore FILE` checks the archive first, and refuses one that is damaged, made for another client, or made by a newer Chatwoot than this bundle runs; then it asks, unless given `--yes`.
 It keeps what the stack held in `.local/before-restore.tar`, stops it, puts the archive's database, files, service data, secrets and sign-in in place, and leaves the stack stopped: bring it up with `demo.sh up`.
@@ -426,6 +498,7 @@ An archive holds visitors' conversations and every generated secret: keep it whe
 ./deploy/demo/demo.sh status
 ./deploy/demo/demo.sh logs
 ./deploy/demo/demo.sh memory
+./deploy/demo/demo.sh spend        # the model spend, by route, channel and purpose
 ./deploy/demo/demo.sh metrics      # inbox-core's counters by reason
 ./deploy/demo/demo.sh audit        # the audit records, one JSON object a line
 ./deploy/demo/demo.sh urls         # every address and command, as up printed them
@@ -483,13 +556,13 @@ the gateway serves, first route first:
 
 `up` applies the settings the same way, with everything else.
 On AWS, the routes are a Parameter Store parameter and `sudo inbox-core-deploy reload-models` applies them ([aws.md](aws.md#switch-or-reorder-the-model)).
-In a local run with [the LiteLLM dashboard](#the-litellm-dashboard), a route can also be added or reordered live on its Models page.
+With [the LiteLLM dashboard](#the-litellm-dashboard), a route can also be added or reordered live on its Models page.
 
 What fallback covers: a route that refuses or errors (OpenRouter's `402` when the account is out of credit, a `429` rate limit or a spent free allowance, a `5xx` outage, a connection that fails) is passed over at once, and the same call goes to the next route.
 A route that hangs is passed over after its own timeout, 10 seconds (`ROUTE_TIMEOUT` in `routes.py`), so the answer comes that much later; inbox-core waits up to 25 seconds for each call (`INBOX_CORE_MODEL_TIMEOUT`), which leaves room for both routes.
 The gateway asks the first route first on every message, unless that route keeps failing under steady traffic or answers `429`, when it is set aside for a few seconds.
 When every route fails, inbox-core fails closed as before: the visitor gets the holding message and the conversation goes to a person ([Alerts](#alerts)).
-The audit record's `classifier` is always `litellm:litellm_proxy/assistant`; which route answered a call is in the gateway's log (`./deploy/demo/demo.sh logs`) and, in a local run with the dashboard, on its Logs page.
+The audit record's `classifier` is always `litellm:litellm_proxy/assistant`; which route answered a call is in the gateway's records (`./deploy/demo/demo.sh spend` adds them up by route and counts the fallbacks) and log (`./deploy/demo/demo.sh logs`), and, with the dashboard, on its Logs page.
 
 ### Upgrading
 
@@ -678,25 +751,27 @@ Nothing else in the dashboard changes: its menus list the same items with and wi
 
 ### The LiteLLM dashboard
 
-To see how the gateway ties the demo together (the `assistant` routes and their order, its keys, and every model call's spend, latency and errors), and to switch or reorder the model live, run a local bundle with `DEMO_LITELLM_UI=on`, on every `demo.sh` command:
+To see how the gateway ties the demo together (the `assistant` routes and their order, its keys, and every model call's spend, latency and errors), and to switch or reorder the model live, turn on its dashboard with `DEMO_LITELLM_UI`, on every `demo.sh` command:
+
+| Setting | Where the dashboard is | For |
+|---|---|---|
+| `off` (the default) | nowhere | every demo |
+| `on` | http://llm.demo.localhost:3930/ui, through the proxy | a local run only |
+| `private` | http://127.0.0.1:4000/ui on the host itself (`DEMO_LITELLM_UI_PORT`, default 4000), never through the proxy | any host, reached through a private tunnel, such as the AWS demo's ([aws.md](aws.md#the-litellm-dashboard-privately)) |
 
 ```sh
 DEMO_LITELLM_UI=on ./deploy/demo/demo.sh up
 ```
 
-| What | Where |
-|---|---|
-| LiteLLM's dashboard | http://llm.demo.localhost:3930/ui |
-| Sign-in | user `admin`, password `LITELLM_MASTER_KEY` in `deploy/demo/.local/secrets.env` |
-
+Sign in with user `admin` and the password `LITELLM_MASTER_KEY` in `deploy/demo/.local/secrets.env`.
 The master key is the gateway's administrator key: anyone with it can call the models and spend the day's budget.
 Copy it from the file into the sign-in form; do not paste it into chats, tickets or screenshots.
 
 What changes with it on:
 
-- The gateway gets its own `litellm` database and role in the demo's Postgres, next to Chatwoot's, created on `up` when missing; its password is `LITELLM_DB_PASSWORD` in `deploy/demo/.local/secrets.env`.
-- The gateway starts from `deploy/demo/litellm/dashboard.yaml`, which is `config.yaml` with `dashboard-settings.yaml`'s `general_settings`: the same routes, fallback and daily cap, plus the database, one spend-log row per model call, and models kept in the database (`store_model_in_db`).
-- The proxy routes `llm.DEMO_DOMAIN` to the gateway, on the same loopback port as the rest of the local bundle.
+- The gateway starts from `deploy/demo/litellm/dashboard.yaml`, which is `config.yaml` with `dashboard-settings.yaml`'s `general_settings`: the same routes, fallback, daily cap and records, plus models kept in the database (`store_model_in_db`).
+- With `on`, the proxy routes `llm.DEMO_DOMAIN` to the gateway, on the same loopback port as the rest of the local bundle.
+- With `private`, the gateway's port is published on `127.0.0.1` alone (`compose.litellm-private.yaml`), and the proxy routes nothing to it: only a process on the host, or a tunnel into it, reaches the page.
 
 What you see:
 
@@ -705,23 +780,20 @@ What you see:
   To switch or reorder live, with no restart, add a model here named `assistant` with an `order` in its LiteLLM parameters: 5 puts it before every route, 15 between the first and the second.
   It is served at once and kept in the gateway's database; edit its order or delete it here to change it back.
   Give it input and output prices at or above the model's own, or the daily cap counts it as free, and add OpenRouter's provider preferences yourself for an OpenRouter model: neither is added for you.
-- **Logs**: one row per model call, with the route that answered, input and output tokens, the cost at `routes.py`'s prices, the latency and the status; a refused or failed call, and a route passed over for the next one, shows its error.
-- **Usage**: spend by day, model and key.
+- **Logs**: the gateway's records ([Spend and usage](#spend-and-usage)), one row per model call, with the route that answered, input and output tokens, the cost at `routes.py`'s prices, the latency, the status and inbox-core's tags; a failed call shows its error's class and status.
+- **Usage**: spend by day, model, key and tag.
 - **Virtual keys**: none; inbox-core calls the gateway with the master key, so its calls are counted under it.
 
-The privacy trade-off: the rows are metadata only.
-`store_prompts_in_spend_logs` is `false`, so no prompt or reply is stored, and `turn_off_message_logging` still keeps the text out of the gateway's logs and callbacks; the dashboard's request and response panes are empty.
-What a row does keep is when a call was made, its size, cost and outcome, which a reader can line up with a conversation's timestamps in Chatwoot.
-A request's detail pane says "Request/Response Data Not Available" and points to **Admin Settings → Logging Settings**, but turning prompt storage on there is refused: `dashboard-settings.yaml` sets `store_prompts_in_spend_logs`, and LiteLLM will not change a setting its config file sets, from the dashboard or its API.
+The rows are metadata only, with or without the dashboard ([Spend and usage](#spend-and-usage)); the dashboard's request and response panes are empty.
+A request's detail pane says "Request/Response Data Not Available" and points to **Admin Settings → Logging Settings**, but turning prompt storage on there is refused: the config file sets `store_prompts_in_spend_logs`, and LiteLLM will not change a setting its config file sets, from the dashboard or its API.
 Only editing that file turns it on.
-The red "Environment-credential login is enabled" banner is expected: the dashboard's only sign-in is the master key, and it is reachable on this machine's loopback only.
-Rows older than a day are deleted (`maximum_spend_logs_retention_period: 1d`), as the reset deletes conversations, and `destroy` deletes the database with the rest of the volume.
+The red "Environment-credential login is enabled" banner is expected: the dashboard's only sign-in is the master key, and it is reachable on the host's loopback only.
 
-It is for a local run only, and never runs on a server or the AWS demo:
-`demo.sh` refuses `DEMO_LITELLM_UI=on` with `DEMO_TUNNEL=on` (which the AWS demo always runs with), with `DEMO_TLS=on`, with a port published beyond `127.0.0.1`, or with a `DEMO_DOMAIN` outside `localhost`, and `deploy/aws` refuses it in `demo_extra_settings`.
+`on` is for a local run only:
+`demo.sh` refuses it with `DEMO_TUNNEL=on` (which the AWS demo always runs with), with `DEMO_TLS=on`, with a port published beyond `127.0.0.1`, or with a `DEMO_DOMAIN` outside `localhost`, and `deploy/aws` refuses it in `demo_extra_settings`.
 The proxy routes the dashboard's host on plain HTTP only.
-Without the setting the bundle runs exactly as before: no gateway database, no spend rows, no route.
-`up` without it takes the dashboard down again and leaves the `litellm` database in place, unused, until `destroy`.
+`private` is accepted anywhere, since it publishes nothing beyond the host's loopback; it is off unless set.
+`up` without the setting takes the dashboard down again; models added on it stay in the gateway's database, unused, until it is turned on again or `destroy`.
 
 ### Starting again
 
