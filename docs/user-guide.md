@@ -306,7 +306,7 @@ Both need a terminal, so this is the most technical part of the guide.
    uv run python -m inbox_core.evals view audit.jsonl --knowledge <the client's knowledge file> --out live.html
    ```
 
-   For Vietnam Hearts the knowledge file is `inbox/answers.md` in its own repository; with it, the page shows each entry's title beside its id.
+   Use the knowledge file the demo reads (`demo_client.knowledge`, [aws.md](aws.md#which-knowledge-file-the-host-reads)): for Vietnam Hearts, `inbox/knowledge.md` in its own repository, which the nightly sync builds and which holds the hand-written `inbox/answers.md` entries too; with it, the page shows each entry's title beside its id.
 
 The page groups each conversation's messages, and each message opens into what was decided at each step.
 To find a conversation, use its number from the dashboard's address bar (`.../conversations/<number>`).
@@ -320,7 +320,8 @@ The records are kept across deploys and restarts, and are in every backup.
 2. Read the private note's **Reason** line ([the table above](#reading-the-private-notes)).
 3. Reply to the visitor yourself.
 4. If the reason was `no knowledge entry scored at least ...` or the context was insufficient, and the question is one the organisation wants answered automatically, add or improve an entry in Vietnam Hearts' knowledge (`inbox/answers.md` in its repository).
-   Once the change is merged, it reaches the demo within a few minutes if the server follows the client's branch ([aws.md](aws.md#follow-the-clients-branch)), and appears in the changelog.
+   The demo reads the synced `inbox/knowledge.md`, so the change reaches it through the next nightly sync's pull request ([knowledge-sync.md](knowledge-sync.md#the-scheduled-pull-request)), or sooner by running the sync workflow by hand.
+   Once that pull request is merged, it reaches the demo within a few minutes if the server follows the client's branch ([aws.md](aws.md#follow-the-clients-branch)), and appears in the changelog.
 
 ### A channel stopped answering
 
