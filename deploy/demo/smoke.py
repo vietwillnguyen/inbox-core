@@ -18,12 +18,20 @@ The question is the client's own: the ``[smoke]`` table of its client.toml
 (--client-toml) names it and the phrases a correct answer contains. Then, in
 auto mode, each channel must get an answer containing every phrase (ignoring
 case, accents and spacing), naming no knowledge source, with the audit record
-keeping its sources; in draft mode (--mode, the bundle's DEMO_MODE, else the
-client's own [delivery] mode) the answer must be held for a person with its
-sources, reaching nobody yet. A client with no ``[smoke]`` table is asked
+keeping its sources; in draft mode the answer must be held for a person with
+its sources, reaching nobody yet. A client with no ``[smoke]`` table is asked
 "What does your organisation do?", and each channel need only get a reply
 exactly when the audit record says one was sent (an answer, or the holding
 message of a hand-off), naming no source.
+
+The mode is each inbox's own: the delivery mode may differ by channel and by
+inbox (DEMO_MODE, DEMO_MODE_CHANNELS and DEMO_MODE_INBOXES, then the
+client's [delivery]), so the running service is asked what it gives each
+inbox checked (``python -m inbox_core.chatwoot modes`` in its container), and
+each audit record must say it was handled in that mode. If the service cannot
+say, that fails, and the bundle's --mode (else the client's own [delivery]
+mode) is expected instead. ``--show-modes`` prints the mode of each kind of
+channel and of every inbox in Chatwoot, and checks nothing.
 
 A Messenger or Instagram check comes from a sender id that starts with
 "inbox-core-check-": Meta's ids are digits, so no real person has it, and
@@ -70,7 +78,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -301,11 +309,9 @@ AUDIT_PATH = "/data/audit/audit.jsonl"
 """Where demo.sh has the service keep its audit records (INBOX_CORE_AUDIT_PATH)."""
 
 
-def audit_records(project: str, env_file: str, conversation_id: int | None) -> list[dict[str, Any]]:
-    """The service's audit records for one conversation, from its file on the data volume."""
-    if conversation_id is None:
-        return []
-    lines = subprocess.run(  # noqa: S603 - fixed arguments
+def compose_exec(project: str, env_file: str, *command: str) -> subprocess.CompletedProcess[str]:
+    """``command`` in the running service's container."""
+    return subprocess.run(  # noqa: S603 - fixed arguments
         [  # noqa: S607
             "docker",
             "compose",
@@ -318,14 +324,47 @@ def audit_records(project: str, env_file: str, conversation_id: int | None) -> l
             "exec",
             "-T",
             "inbox-core",
-            "sh",
-            "-c",
-            f"if [ -f {AUDIT_PATH} ]; then cat {AUDIT_PATH}; fi",
+            *command,
         ],
         capture_output=True,
         text=True,
         timeout=60,
         check=False,
+    )
+
+
+SERVICE_PYTHON = "/app/.venv/bin/python"
+"""The service's own interpreter in its image (deploy/chatwoot/Dockerfile)."""
+
+
+def service_modes(
+    project: str, env_file: str, inboxes: list[tuple[int, str]]
+) -> dict[str, Any] | None:
+    """The running service's delivery modes: every channel, each kind, each inbox given.
+
+    ``inboxes`` are (id, Chatwoot channel type) pairs. None when the service
+    could not say.
+    """
+    asked = [f"--inbox={number}:{kind}" for number, kind in inboxes]
+    try:
+        done = compose_exec(
+            project, env_file, SERVICE_PYTHON, "-m", "inbox_core.chatwoot", "modes", *asked
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = [line for line in done.stdout.splitlines() if line.startswith("{")]
+    if done.returncode != 0 or not lines:
+        return None
+    report = json.loads(lines[-1])
+    return report if isinstance(report, dict) else None
+
+
+def audit_records(project: str, env_file: str, conversation_id: int | None) -> list[dict[str, Any]]:
+    """The service's audit records for one conversation, from its file on the data volume."""
+    if conversation_id is None:
+        return []
+    lines = compose_exec(
+        project, env_file, "sh", "-c", f"if [ -f {AUDIT_PATH} ]; then cat {AUDIT_PATH}; fi"
     ).stdout
     records: list[dict[str, Any]] = []
     for line in lines.splitlines():
@@ -395,6 +434,16 @@ class Inbox:
     meta_id: str = ""
     reauthorization_required: bool = False
 
+    @property
+    def channel_type(self) -> str:
+        """Chatwoot's channel type for the inbox."""
+        return META_TYPES.get(self.channel, "")
+
+
+META_TYPES = {"Messenger": "Channel::FacebookPage", "Instagram": "Channel::Instagram"}
+"""Chatwoot's channel type of each Meta channel the checks write to."""
+WEBSITE_TYPE = "Channel::WebWidget"
+
 
 class Owner:
     """The dashboard's administrator, through Chatwoot's API."""
@@ -414,7 +463,7 @@ class Owner:
             return reply
         found = []
         for inbox in reply.body.get("payload") or []:
-            kind = {"Channel::FacebookPage": "Messenger", "Channel::Instagram": "Instagram"}
+            kind = {chatwoot: name for name, chatwoot in META_TYPES.items()}
             channel = kind.get(str(inbox.get("channel_type")))
             if channel:
                 meta_id = (
@@ -430,6 +479,16 @@ class Owner:
                     )
                 )
         return found
+
+    def every_inbox(self) -> list[tuple[int, str, str]] | Reply:
+        """Every inbox in the account as (id, name, channel type), or the refusing reply."""
+        reply = self.call("GET", "/inboxes")
+        if reply.status != 200 or not isinstance(reply.body, dict):
+            return reply
+        return [
+            (int(inbox["id"]), str(inbox.get("name") or ""), str(inbox.get("channel_type") or ""))
+            for inbox in reply.body.get("payload") or []
+        ]
 
     def conversation(self, conversation_id: int) -> dict[str, Any] | None:
         """The conversation, as the dashboard reads it; None when there is none."""
@@ -493,6 +552,40 @@ class Run:
     expect: Expect
     owner: Owner | None
     results: list[bool] = field(default_factory=list)
+    modes: dict[int, dict[str, str]] = field(default_factory=dict)
+    """The service's mode for each inbox checked, by inbox id; empty when it could not say."""
+
+    def ask_modes(self, inboxes: list[tuple[int, str]]) -> None:
+        """Ask the running service the mode of each inbox to check, and check that it says.
+
+        An inbox id of 0 (the website chat's, when --inbox-id is not given)
+        takes the mode of the website chat as a kind of channel.
+        """
+        known = [(number, kind) for number, kind in inboxes if number > 0]
+        report = service_modes(self.args.compose_project, self.args.compose_env_file, known)
+        self.results.append(
+            check(
+                "the service says each inbox's delivery mode",
+                report is not None,
+                f"python -m inbox_core.chatwoot modes failed; expecting {self.expect.mode} mode",
+            )
+        )
+        if report is None:
+            return
+        website = (report.get("channels") or {}).get("web_widget")
+        if website is not None:
+            self.modes[0] = {key: str(website.get(key, "")) for key in ("mode", "from", "said")}
+        for inbox in report.get("inboxes") or []:
+            self.modes[int(inbox["id"])] = {
+                "mode": str(inbox["mode"]),
+                "from": str(inbox["from"]),
+                "said": str(inbox.get("said", "")),
+            }
+
+    def expect_in(self, inbox_id: int) -> Expect:
+        """What the inbox's answer must be: in its own mode, when the service said it."""
+        mode = self.modes.get(inbox_id, {}).get("mode")
+        return replace(self.expect, mode=mode) if mode else self.expect
 
     def record_of(self, conversation_id: int) -> dict[str, Any] | None:
         """The service's last audit record for the conversation, once it has written one.
@@ -509,9 +602,17 @@ class Run:
         return records[-1] if records else None
 
     def decided(
-        self, channel: str, conversation_id: int, replies: Callable[[], list[str]]
+        self,
+        channel: str,
+        conversation_id: int,
+        replies: Callable[[], list[str]],
+        inbox_id: int = 0,
     ) -> dict[str, Any] | None:
         """Wait for the service's decision and judge it with the visitor's replies."""
+        expect = self.expect_in(inbox_id)
+        mode = self.modes.get(inbox_id)
+        if mode is not None:
+            print(f"     {channel}: in {mode['mode']} mode, {mode['said'] or mode['from']}")
         record = self.record_of(conversation_id)
         self.results.append(
             check(
@@ -525,7 +626,17 @@ class Run:
             if not got and record.get("delivery") == "sent":
                 # The reply was posted before the record was written: read it again.
                 got = until(replies, 5) or []
-            self.results.extend(judge_decision(record, got, self.expect, channel))
+            if mode is not None:
+                self.results.append(
+                    check(
+                        f"{channel}: handled in the inbox's own mode",
+                        (record.get("mode"), record.get("mode_from"))
+                        == (mode["mode"], mode["from"]),
+                        f"recorded {record.get('mode')} ({record.get('mode_from') or 'no source'})"
+                        f", not {mode['mode']} ({mode['from']})",
+                    )
+                )
+            self.results.extend(judge_decision(record, got, expect, channel))
         return record
 
     def landed(
@@ -596,7 +707,7 @@ def website(run: Run) -> None:
         return
     contact_id = None
     try:
-        record = run.decided("website", conversation_id, visitor.replies)
+        record = run.decided("website", conversation_id, visitor.replies, run.args.inbox_id)
         if run.owner is not None:
             contact_id = run.landed("website", conversation_id, run.args.inbox_id, record)
     finally:
@@ -706,7 +817,7 @@ def meta(run: Run, inbox: Inbox) -> None:
         if conversation_id is None:
             return
         started: int = conversation_id
-        record = run.decided(channel, started, lambda: owner.replies(started))
+        record = run.decided(channel, started, lambda: owner.replies(started), inbox.id)
         run.landed(channel, started, inbox, record)
     finally:
         if contact_id is None:
@@ -744,7 +855,14 @@ def main() -> int:
         action="store_true",
         help="fail, rather than warn, on an inbox to reconnect or with no app secret",
     )
+    parser.add_argument(
+        "--show-modes",
+        action="store_true",
+        help="print each channel's and inbox's delivery mode, and check nothing",
+    )
     args = parser.parse_args()
+    if args.show_modes:
+        return show_modes(args)
 
     results: list[bool] = []
     page = fetch("GET", args.page)
@@ -761,18 +879,20 @@ def main() -> int:
         results.append(route(f"inbox-core {path} is not public", f"{args.bot}{path}", 404))
     results.append(route("Chatwoot's super admin is not public", f"{args.chat}/super_admin", 404))
 
-    token = os.environ.get("CHATWOOT_ADMIN_TOKEN", "")
-    owner = Owner(args.chat, args.account_id, token) if token and args.account_id else None
+    owner = owner_of(args)
     run = Run(args, expectation(args.client_toml, args.mode), owner)
-    print(
-        f"     asking {'the client' if run.expect.strict else 'a general'} question"
-        f" in {run.expect.mode} mode"
+    inboxes = owner.inboxes() if owner is not None else []
+    run.ask_modes(
+        [(args.inbox_id, WEBSITE_TYPE)]
+        + [(inbox.id, inbox.channel_type) for inbox in inboxes if isinstance(inbox, Inbox)]
+        if isinstance(inboxes, list)
+        else [(args.inbox_id, WEBSITE_TYPE)]
     )
+    print(f"     asking {'the client' if run.expect.strict else 'a general'} question")
     website(run)
     if owner is None:
         skip("Messenger and Instagram", "no CHATWOOT_ADMIN_TOKEN and --account-id to find them")
     else:
-        inboxes = owner.inboxes()
         if isinstance(inboxes, Reply):
             run.results.append(
                 check("Chatwoot lists the Messenger and Instagram inboxes", False, inboxes.why())
@@ -783,6 +903,42 @@ def main() -> int:
             meta(run, inbox)
     results.extend(run.results)
     return 0 if all(results) else 1
+
+
+def owner_of(args: argparse.Namespace) -> Owner | None:
+    """The dashboard's administrator, with CHATWOOT_ADMIN_TOKEN and --account-id."""
+    token = os.environ.get("CHATWOOT_ADMIN_TOKEN", "")
+    return Owner(args.chat, args.account_id, token) if token and args.account_id else None
+
+
+def show_modes(args: argparse.Namespace) -> int:
+    """Print the mode of every channel, each kind and every inbox, as name=value lines."""
+    owner = owner_of(args)
+    listed = owner.every_inbox() if owner is not None else []
+    if isinstance(listed, Reply):
+        print(f"modes_inboxes=unknown ({listed.why()})")
+        listed = []
+    if owner is None:
+        print("modes_inboxes=unknown (no CHATWOOT_ADMIN_TOKEN and --account-id to list them)")
+    report = service_modes(
+        args.compose_project, args.compose_env_file, [(n, kind) for n, _, kind in listed]
+    )
+    if report is None:
+        print("modes=unknown (the service could not say: is it running?)")
+        return 1
+
+    def said(mode: dict[str, Any]) -> str:
+        return f"{mode['mode']} ({mode.get('said') or mode['from']})"
+
+    print(f"modes_every_channel={said(report['every_channel'])}")
+    for kind, mode in sorted(report["channels"].items()):
+        print(f"modes_channel_{kind}={said(mode)}")
+    names = {number: name for number, name, _ in listed}
+    for inbox in report["inboxes"]:
+        kind = inbox["channel"] or inbox["channel_type"] or "unknown channel"
+        name = " ".join(names.get(inbox["id"], "").split())
+        print(f"modes_inbox_{inbox['id']}={said(inbox)}; {name or 'no name'}, {kind}")
+    return 0
 
 
 if __name__ == "__main__":

@@ -48,7 +48,10 @@ if [ "$1" = up ]; then
     if [ -n "${DEMO_CLIENT_DIR:-}" ]; then cat "$DEMO_CLIENT_DIR/client.toml" "$DEMO_KNOWLEDGE"; else echo shop; fi
   ) > "$TEST_CLIENT_SEEN"
   ( set -a; . "$DEMO_ENV_FILE"; echo "${DEMO_MODE:-client}" ) > "$TEST_MODE_SEEN"
+  ( set -a; . "$DEMO_ENV_FILE"; echo "channels=${DEMO_MODE_CHANNELS:-} inboxes=${DEMO_MODE_INBOXES:-}" ) > "$TEST_MODES_SEEN"
 fi
+# The running service's modes, as smoke.py --show-modes prints them.
+if [ "$1" = modes ]; then echo "modes_channel_email=draft (the runtime setting for email)"; fi
 # The model routes the gateway was restarted with.
 if [ "$1" = reload-models ]; then
   ( set -a; . "$DEMO_ENV_FILE"; echo "${DEMO_MODELS:-}" ) > "$TEST_MODELS_SEEN"
@@ -63,6 +66,7 @@ case "$1" in
   up) [ ! -f "$here/UP_FAILS" ] ;;
   # A client whose files say BREAKS_SMOKE fails it too.
   smoke) [ ! -f "$here/SMOKE_FAILS" ] && [ ! -f "$TEST_BREAK_ALL" ] && ! grep -qx "$(cat "$TEST_MODE_SEEN")" "$TEST_BAD_MODES" \
+    && ! grep -qxF "$(cat "$TEST_MODES_SEEN" 2>/dev/null)" "$TEST_BAD_MODES" \
     && ! grep -q BREAKS_SMOKE "$TEST_CLIENT_SEEN" \
     && ! { [ -s "$TEST_MODELS_SEEN" ] && grep -qxF "$(cat "$TEST_MODELS_SEEN")" "$TEST_BAD_MODELS"; } ;;
 esac
@@ -108,6 +112,8 @@ chmod +x "$work/secrets.sh"
 export TEST_CALLS=$work/calls TEST_BREAK_ALL=$work/break-all TEST_SECRETS_FAIL=$work/secrets-fail
 export TEST_SMOKE_WARNS=$work/smoke-warns
 export TEST_CLIENT_SEEN=$work/client-seen TEST_MODE_SEEN=$work/mode-seen
+# The modes by channel and by inbox up was given, as one line.
+export TEST_MODES_SEEN=$work/modes-seen
 # Modes whose smoke test fails, one a line; the alert URL the secrets carry.
 export TEST_BAD_MODES=$work/bad-modes TEST_ALERT_URL=$work/alert-url
 # The model routes the secrets carry, those reload-models applied, and those
@@ -540,6 +546,71 @@ expect_eq "$status" 2 "set-client with a knowledge file"
 run_agent set-mode
 expect_eq "$status" 2 "set-mode without a mode"
 ok "set-mode and set-client refuse what they cannot use, before changing anything"
+
+# set-mode for one kind of channel or one inbox: kept beside the mode for every
+# channel, merged key by key over the user data's lists, through the same gate.
+run_agent set-mode draft
+expect_eq "$(cat "$TEST_MODE_SEEN")" draft "the mode for every channel"
+run_agent set-mode auto --channel web_widget
+expect_eq "$status" 0 "set-mode for a channel"
+expect_eq "$calls" "demo-v0.14.1 up,demo-v0.14.1 smoke" "set-mode for a channel brings the current tag up again"
+expect_eq "$(cat "$TEST_MODE_SEEN")" draft "the mode for every channel is unchanged"
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=web_widget=auto inboxes=" "the modes up was given"
+expect_eq "$(field outcome)" reconfigured "status after set-mode for a channel"
+expect_eq "$(field mode_channels)" web_widget=auto "status after set-mode for a channel"
+[[ "$(field detail)" == "mode auto for channel web_widget: up and smoke test passed" ]] || fail "detail: $(field detail)"
+run_agent set-mode off --inbox 12
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=web_widget=auto inboxes=12=off" "an inbox beside a channel"
+run_agent set-mode draft --channel email
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=email=draft,web_widget=auto inboxes=12=off" "two channels"
+run_agent status
+[[ "$out" == *"set_mode=draft"* ]] || fail "status set_mode: $out"
+[[ "$out" == *"set_mode_channels=email=draft,web_widget=auto"* ]] || fail "status set_mode_channels: $out"
+[[ "$out" == *"set_mode_inboxes=12=off"* ]] || fail "status set_mode_inboxes: $out"
+[[ "$out" == *"modes_channel_email=draft (the runtime setting for email)"* ]] || fail "status modes: $out"
+ok "set-mode sets one kind of channel or one inbox, beside the mode for every channel, and status shows each"
+
+run_agent redeploy
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=email=draft,web_widget=auto inboxes=12=off" "the modes after a redeploy"
+echo "channels=email=draft,web_widget=draft inboxes=12=off" > "$TEST_BAD_MODES"
+run_agent set-mode draft --channel web_widget
+expect_eq "$status" 1 "set-mode for a channel whose smoke test fails"
+expect_eq "$(field outcome)" reverted "status after a reverted set-mode for a channel"
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=email=draft,web_widget=auto inboxes=12=off" "the modes brought back up"
+expect_eq "$(cat "$STATE/mode-channels")" "email=draft
+web_widget=auto" "the setting after a reverted change"
+: > "$TEST_BAD_MODES"
+ok "the modes hold for redeploys, and a change whose smoke test fails is put back"
+
+printf 'DEMO_DOMAIN=demo.example.com\nDEMO_TUNNEL=on\nDEMO_MODE_CHANNELS=messenger=off,email=auto\n' > "$work/etc/demo.settings"
+run_agent redeploy
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=messenger=off,email=draft,web_widget=auto inboxes=12=off" "merged over the user data's"
+run_agent set-mode default --channel email
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=messenger=off,email=auto,web_widget=auto inboxes=12=off" "default for a channel"
+[[ "$(field detail)" == "mode for channel email back to the host's first-boot setting, else the rest of the order: up and smoke test passed" ]] \
+  || fail "detail: $(field detail)"
+run_agent set-mode default --channel web_widget
+run_agent set-mode default --inbox 12
+[ -e "$STATE/mode-channels" ] && fail "no setting left, but the file is kept"
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=messenger=off,email=auto inboxes=" "back to the user data's alone"
+printf 'DEMO_DOMAIN=demo.example.com\nDEMO_TUNNEL=on\n' > "$work/etc/demo.settings"
+run_agent set-mode default
+ok "set-mode default for a channel or inbox drops the host's setting, back to the user data's"
+
+for refused in "auto --channel webchat" "auto --inbox main" "auto --inbox 0" "sometimes --channel email" \
+  "auto --channels email" "auto --channel" "auto --channel email extra"; do
+  # shellcheck disable=SC2086
+  run_agent set-mode $refused
+  expect_eq "$status" 2 "set-mode $refused"
+  expect_eq "$calls" "" "set-mode $refused calls demo.sh"
+done
+[ -e "$STATE/mode-channels" ] && fail "a refused set-mode kept a setting"
+echo "webchat=auto" > "$STATE/mode-channels"
+run_agent status
+expect_eq "$status" 2 "a hand-edited setting the agent cannot use"
+[[ "$out" == *"mode-channels must hold lines of KEY=MODE"* ]] || fail "status with a bad setting: $out"
+rm "$STATE/mode-channels"
+ok "set-mode for a channel or inbox refuses what it cannot use, before changing anything"
 
 # reload-models: the model routes read again and applied with the gateway alone.
 tag=$(cat "$STATE/current")

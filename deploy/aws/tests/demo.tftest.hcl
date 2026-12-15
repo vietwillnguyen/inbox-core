@@ -357,6 +357,34 @@ run "conversations_can_be_kept" {
   }
 }
 
+run "modes_by_channel_and_inbox_reach_the_settings" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { DEMO_MODE = "draft", DEMO_MODE_CHANNELS = "web_widget=auto,email=draft", DEMO_MODE_INBOXES = "12=off" }
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "DEMO_MODE_CHANNELS=web_widget=auto,email=draft")
+    error_message = "the modes by channel reach the bundle's settings"
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.demo.user_data, "DEMO_MODE_INBOXES=12=off")
+    error_message = "the modes by inbox reach the bundle's settings"
+  }
+}
+
+run "a_value_that_could_run_in_the_shell_is_refused" {
+  command = plan
+
+  variables {
+    demo_extra_settings = { DEMO_MODE_CHANNELS = "web_widget=auto;reboot" }
+  }
+
+  expect_failures = [var.demo_extra_settings]
+}
+
 run "instagram_configuration_id_reaches_the_settings" {
   command = plan
 

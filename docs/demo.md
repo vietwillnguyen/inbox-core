@@ -222,7 +222,7 @@ A check's hand-off or held draft sends no alert from the service, and is assigne
 A visitor who names themselves that way only quiets the alerts about their own conversation, which still waits, unassigned, in the dashboard.
 With no Messenger or Instagram inbox connected, as in a local bundle, those checks are skipped and say so.
 An inbox that Chatwoot needs reconnected to Meta, or whose app secret is not in the settings, is a `warn` line that passes, since the deployed code did not cause it; `demo.sh smoke --strict` fails on it instead.
-With `DEMO_MODE` set to `draft` or `off`, where no answer reaches the visitor, it checks instead that the visitor got a reply exactly when the audit record says one was sent, and that a held answer keeps its sources.
+The mode it expects is each inbox's own, as the running service says it (a check fails if the service cannot say); in `draft` or `off`, where no answer reaches the visitor, it checks instead that the visitor got a reply exactly when the audit record says one was sent, and that a held answer keeps its sources.
 In `draft` the question must be answered and held with its sources, so a hand-off fails the check; the answer's words are not checked, since it is not sent.
 On a bundle whose `up` never reached seeding Chatwoot, it stops at once and says to run `up` first.
 On the AWS demo the deploy agent runs it as every deploy's gate, and every day ([docs/aws.md](aws.md#check-every-channel-on-demand-and-every-day)).
@@ -270,7 +270,10 @@ With `DEMO_ALERT_URL` set, the first refusal of the day is announced there ([Ale
 ### Delivery mode
 
 The client's own `[delivery] mode` applies unless `DEMO_MODE` names another: `off` (nothing is sent or drafted), `draft` (every answer waits in the draft tab) or `auto`.
+`DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` set a mode for a kind of channel (`web_widget`, `messenger`, `instagram`, `email`) or a Chatwoot inbox by its id, such as `DEMO_MODE_CHANNELS=web_widget=auto,email=draft` and `DEMO_MODE_INBOXES=12=off`, beside the client's own `[delivery.channels]` and `[delivery.inboxes]`.
+For each message the first that names it decides: the settings file's inbox, channel, then `DEMO_MODE`; else the client's, in the same order ([chatwoot.md](chatwoot.md#delivery-mode-by-channel-and-inbox)).
 Set it in the settings file and run `up` again; the service is recreated with the new mode, and conversations, drafts and the dashboard sign-in are kept.
+`./deploy/demo/demo.sh settings` shows what the file sets, and `./deploy/demo/demo.sh modes` the mode the running service gives each channel and each inbox in Chatwoot, with where it was set.
 On AWS, `sudo inbox-core-deploy set-mode` does this for you ([aws.md](aws.md#switch-draft-and-auto-or-update-the-knowledge-in-place)).
 
 ### Alerts

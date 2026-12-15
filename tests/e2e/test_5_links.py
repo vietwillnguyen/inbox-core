@@ -55,7 +55,8 @@ def test_an_answer_in_the_widget_ends_with_its_public_link(
     assert until(staff_notes, timeout=10) == [
         "inbox-core answered this message automatically.\n"
         "Category: faq. Tier: auto_answer.\n"
-        "Sources: TL-01 Opening hours."
+        "Sources: TL-01 Opening hours.\n"
+        "Delivery mode: auto, the runtime setting for every channel."
     ]
 
 

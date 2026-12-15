@@ -73,6 +73,14 @@ timezone = "Europe/London"
 # each entry it used that names one in knowledge.md ("More: https://..."),
 # never an entry's id or title.
 # show_sources = true
+# A mode for one kind of channel (web_widget, messenger, instagram, email) or one
+# Chatwoot inbox, by its id, instead of mode above. The inbox's wins, then the
+# channel's, then mode. A runtime setting (INBOX_CORE_MODE and its _CHANNELS and
+# _INBOXES lists) comes before all three.
+# [delivery.channels]
+# web_widget = "auto"
+# [delivery.inboxes]
+# 12 = "off"
 # When a visitor writes again after a hand-off nobody has answered for this
 # many hours, the assistant steps back in: it answers what it can, or (at most
 # once per quiet period) tells them they have not been forgotten and alerts a

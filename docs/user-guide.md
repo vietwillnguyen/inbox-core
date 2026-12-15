@@ -125,6 +125,9 @@ After that the tab refuses to send and says so; if the visitor writes again, rep
 
 Whether the assistant answers on its own or holds every answer for you depends on the delivery mode.
 Vietnam Hearts' own configuration is in `draft` mode, where every answer waits in the draft tab, unless the mode was changed on the server; [aws.md](aws.md#switch-draft-and-auto-or-update-the-knowledge-in-place) explains how to check and change it.
+The mode can differ by channel and by inbox, so the website chat may answer on its own while email answers wait for you.
+The draft tab says which mode applies to the conversation in front of you, and where it was set, on its "Delivery mode here" line; the private note on each conversation the assistant handled says the same.
+When a channel or inbox is set to its own mode, that setting wins over the one for every channel, and a setting on the server wins over the configuration's.
 
 ### Reports
 

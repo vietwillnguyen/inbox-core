@@ -14,8 +14,9 @@ a review screen calls:
   the draft's conversation is ``off``: its channel kind and inbox, which the
   caller gives, resolved by :class:`inbox_core.delivery.DeliveryModes`. A
   draft is claimed with an atomic compare-and-set before it is sent, so two
-  clicks, two tabs or two processes send it at most once. A send that fails is marked ``failed`` and never
-  retried, because it may or may not have reached the public.
+  clicks, two tabs or two processes send it at most once. A send that
+  fails is marked ``failed`` and never retried, because it may or may not
+  have reached the public.
 - :meth:`DraftReview.discard` and :meth:`DraftReview.expire_before` close a
   draft without sending it.
 - :meth:`DraftReview.outcomes` counts what happened over a window, which is

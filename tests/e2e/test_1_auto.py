@@ -16,7 +16,8 @@ pytestmark = pytest.mark.usefixtures("mode")
 SOURCE_NOTE = (
     "inbox-core answered this message automatically.\n"
     "Category: faq. Tier: auto_answer.\n"
-    "Sources: TL-01 Opening hours."
+    "Sources: TL-01 Opening hours.\n"
+    "Delivery mode: auto, the runtime setting for every channel."
 )
 
 
@@ -57,8 +58,9 @@ def test_a_sensitive_message_is_handed_off_with_labels_and_assignment(
     conversation_id = person.conversation_id or 0
 
     def handed() -> dict[str, Any] | None:
+        # The service opens the conversation, then assigns it: wait for both.
         found = admin.conversation(conversation_id)
-        return found if found["status"] == "open" else None
+        return found if found["status"] == "open" and found["meta"].get("assignee") else None
 
     found = until(handed, timeout=20)
     assert set(found["labels"]) >= {"handoff", "damage_report"}
