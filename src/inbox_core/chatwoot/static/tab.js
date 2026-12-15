@@ -43,6 +43,8 @@
 
   function show(id) {
     for (const name of ["outside", "sign-in", "drafts", "empty"]) $(name).hidden = name !== id;
+    // The conversation's delivery mode belongs with its drafts, or with having none.
+    $("mode").hidden = !(id === "drafts" || id === "empty") || !$("mode").textContent;
   }
 
   function showWho() {
@@ -87,6 +89,9 @@
   }
 
   function render(list) {
+    $("mode").textContent = list.mode
+      ? `Delivery mode here: ${list.mode}` + (list.mode_from ? ` (${list.mode_from})` : "")
+      : "";
     const container = $("drafts");
     container.replaceChildren();
     if (!list.drafts.length) {

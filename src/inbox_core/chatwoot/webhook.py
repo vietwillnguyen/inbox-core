@@ -144,6 +144,9 @@ def check_webhook(
 class WebhookEvent:
     """The ids of a verified event, what kind it is, and how many files came with it.
 
+    ``inbox_id`` and ``channel_type`` are the conversation's inbox and its
+    channel type (``Channel::WebWidget``) as the signed body names them, when
+    it does; the service reads them only when it cannot ask Chatwoot.
     Holds no content.
     """
 
@@ -154,6 +157,8 @@ class WebhookEvent:
     message_id: int | None
     why_ignored: str = ""
     attachments: int = 0
+    inbox_id: int | None = None
+    channel_type: str = ""
 
 
 def _int(value: object) -> int | None:
@@ -164,6 +169,10 @@ def _int(value: object) -> int | None:
     if isinstance(value, str) and value.isdigit():
         return int(value)
     return None
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def _mapping(value: object) -> Mapping[str, object]:
@@ -179,8 +188,23 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
         resolved = _int(payload.get("id"))
         if resolved is None:
             return WebhookEvent("ignored", event, account_id, None, None, "no ids")
-        return WebhookEvent("conversation_resolved", event, account_id, resolved, None)
+        return WebhookEvent(
+            "conversation_resolved",
+            event,
+            account_id,
+            resolved,
+            None,
+            inbox_id=_int(payload.get("inbox_id")),
+            channel_type=_text(payload.get("channel")),
+        )
     conversation = _mapping(payload.get("conversation"))
+    # Chatwoot's conversation webhook data names its inbox and channel type
+    # (Conversations::EventDataPresenter#push_data); a message's body names
+    # its inbox too.
+    inbox_id = _int(conversation.get("inbox_id"))
+    if inbox_id is None:
+        inbox_id = _int(_mapping(payload.get("inbox")).get("id"))
+    channel_type = _text(conversation.get("channel"))
     # A message payload's "conversation" is Chatwoot's webhook form, whose
     # "id" is the display id the API and the dashboard use.
     conversation_id = _int(conversation.get("id"))
@@ -193,7 +217,17 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
     )
 
     def made(kind: EventKind, why: str = "") -> WebhookEvent:
-        return WebhookEvent(kind, event, account_id, conversation_id, message_id, why, attachments)
+        return WebhookEvent(
+            kind,
+            event,
+            account_id,
+            conversation_id,
+            message_id,
+            why,
+            attachments,
+            inbox_id=inbox_id,
+            channel_type=channel_type,
+        )
 
     if event != "message_created":
         return made("ignored", "not a new message")

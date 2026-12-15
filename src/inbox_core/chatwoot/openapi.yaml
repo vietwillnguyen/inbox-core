@@ -403,6 +403,10 @@ components:
         mode:
           type: string
           enum: ["off", draft, auto]
+          description: The delivery mode of this conversation's inbox, which a send is released under
+        mode_from:
+          type: string
+          description: Where that mode was set, as a phrase such as "the client's setting for email"
         drafts:
           type: array
           items: {$ref: "#/components/schemas/Draft"}

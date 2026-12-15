@@ -26,7 +26,7 @@ from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from inbox_core.acceptance import states_acceptance
-from inbox_core.delivery import DeliveryMode
+from inbox_core.delivery import DeliveryMode, ModeSettings
 from inbox_core.fixed_replies import IDENTITY_LANGUAGES, IDENTITY_TEXTS, STILL_WAITING_TEXTS
 from inbox_core.knowledge import is_public_url
 from inbox_core.payments import check_payment_details
@@ -468,6 +468,14 @@ class DeliveryPolicy:
     without an automatic reply in a conversation before its next one starts a
     new stretch; 24 by default, ``0`` leaves only the start of a conversation
     and a person handing it back.
+
+    ``mode`` is the mode for every channel. ``channels`` sets it for one kind
+    of channel (``web_widget``, ``messenger``, ``instagram`` or ``email``) and
+    ``inboxes`` for one Chatwoot inbox, by its id; the most specific wins
+    (the inbox, then the channel, then ``mode``), and a runtime override comes
+    before all three (:class:`inbox_core.delivery.DeliveryModes`). A channel
+    or inbox key that is not one is an error. Both are empty by default, so a
+    file with only ``mode`` delivers every channel in that mode.
     """
 
     mode: DeliveryMode = DeliveryMode.OFF
@@ -485,9 +493,19 @@ class DeliveryPolicy:
     identity: Mapping[str, str] = field(default_factory=dict)
     disclosure: Mapping[str, str] = field(default_factory=dict)
     disclosure_after_hours: float = DEFAULT_DISCLOSURE_AFTER_HOURS
+    channels: Mapping[str, DeliveryMode] = field(default_factory=dict)
+    inboxes: Mapping[str, DeliveryMode] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for name in ("holding", "links_label", "still_waiting", "identity", "disclosure"):
+        for name in (
+            "holding",
+            "links_label",
+            "still_waiting",
+            "identity",
+            "disclosure",
+            "channels",
+            "inboxes",
+        ):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         problems = []
         for name, limit in (
@@ -529,6 +547,11 @@ class DeliveryPolicy:
         auto_languages: object = self.auto_languages
         if not isinstance(mode, DeliveryMode):
             problems.append("delivery.mode must be one of off, draft, auto")
+        else:
+            try:
+                ModeSettings(mode, self.channels, self.inboxes, where="delivery")
+            except ValueError as exc:
+                problems.extend(str(exc).split("; "))
         if not isinstance(auto_languages, frozenset):
             problems.append("delivery.auto_languages must be a set of language codes")
         approval: object = self.approval_categories
@@ -557,6 +580,11 @@ class DeliveryPolicy:
                 )
         if problems:
             raise ConfigError(problems)
+
+    @property
+    def modes(self) -> ModeSettings:
+        """The client's layer of delivery modes: ``mode``, ``channels`` and ``inboxes``."""
+        return ModeSettings(self.mode, self.channels, self.inboxes, where="delivery")
 
     @property
     def zone(self) -> ZoneInfo:
@@ -1693,6 +1721,8 @@ class _Reader:
             "identity",
             "disclosure",
             "disclosure_after_hours",
+            "channels",
+            "inboxes",
         )
         table = self.table(data, "delivery", allowed)
         if table is None:
@@ -1703,6 +1733,11 @@ class _Reader:
             self.problems.append("delivery.mode must be one of off, draft, auto")
             return None
         values["mode"] = DeliveryMode(mode)
+        for name in ("channels", "inboxes"):
+            found = self.mode_table(values.get(name, {}), f"delivery.{name}")
+            if found is None:
+                return None
+            values[name] = found
         languages = values.get("auto_languages", [])
         if not isinstance(languages, list) or not all(isinstance(c, str) for c in languages):
             self.problems.append("delivery.auto_languages must be a list of language codes")
@@ -1724,6 +1759,19 @@ class _Reader:
                 self.problems.append(f"delivery.{name} must be a table of language = text")
                 return None
         return self._build(lambda: DeliveryPolicy(**values))
+
+    def mode_table(self, data: object, where: str) -> dict[str, DeliveryMode] | None:
+        """A table of key = mode; whether each key names a channel or inbox is checked later."""
+        if not isinstance(data, Mapping):
+            self.problems.append(f"{where} must be a table of name = mode")
+            return None
+        modes: dict[str, DeliveryMode] = {}
+        for key, mode in data.items():
+            if mode not in {m.value for m in DeliveryMode}:
+                self.problems.append(f"{where}.{key} must be one of off, draft, auto")
+                return None
+            modes[str(key)] = DeliveryMode(mode)
+        return modes
 
     def organisation(self, data: object) -> Organisation | None:
         table = self.table(data, "organisation", ("name", "summary"))

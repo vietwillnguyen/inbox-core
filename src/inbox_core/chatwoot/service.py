@@ -58,6 +58,16 @@ in. Every action is checked against the session, the action token, the
 request's origin, the conversation's inbox as Chatwoot reports it, and the
 draft's own state; each refusal is counted by reason.
 
+**A mode per channel and per inbox.** Every message is given the kind of
+its inbox's channel (:data:`CHANNEL_KINDS_BY_TYPE`: the website chat,
+Messenger, Instagram, email) and the inbox's id, as Chatwoot's re-fetched
+conversation reports them, so the pipeline delivers it under that inbox's mode
+(:class:`inbox_core.delivery.DeliveryModes`). The draft tab shows the
+conversation's mode and where it was set, and a draft is sent, or refused
+because delivery is ``off``, under it. The service-down fallback reads the
+inbox and channel from the signed webhook, since Chatwoot may be what failed;
+unless the webhook names both, it holds back if any mode anywhere is ``off``.
+
 **Reply windows.** Messenger and Instagram refuse a reply sent more
 than 24 hours after the visitor's last message. Chatwoot knows when that
 message arrived and reports whether a reply may still go out (``can_reply``).
@@ -100,7 +110,7 @@ from inbox_core.chatwoot.tab_auth import (
 )
 from inbox_core.chatwoot.webhook import DeliveryLog, WebhookEvent, check_webhook, classify_event
 from inbox_core.config import ClientConfig
-from inbox_core.delivery import Delivery, ReleaseRefusedError
+from inbox_core.delivery import Delivery, DeliveryMode, ModeChoice, ReleaseRefusedError
 from inbox_core.handoff import REVIEW_LABEL, HandOffActions, HandOffRequest
 from inbox_core.messages import IncomingMessage, OutboundReply, make_sender_key
 from inbox_core.pipeline import AuditRecord, Pipeline
@@ -113,7 +123,15 @@ from inbox_core.review import (
 )
 from inbox_core.store import ConversationStore
 
-__all__ = ["CHANNEL", "ChatwootService", "Submit", "create_app", "thread_submit"]
+__all__ = [
+    "CHANNEL",
+    "CHANNEL_KINDS_BY_TYPE",
+    "ChatwootService",
+    "Submit",
+    "channel_kind",
+    "create_app",
+    "thread_submit",
+]
 
 logger = logging.getLogger("inbox_core.chatwoot")
 
@@ -141,6 +159,23 @@ WINDOWED_CHANNELS = {
     "Channel::Instagram": "Instagram",
 }
 """Channel types whose reply window is 24 hours, by the name a reviewer knows them by."""
+CHANNEL_KINDS_BY_TYPE = {
+    "Channel::WebWidget": "web_widget",
+    "Channel::FacebookPage": "messenger",
+    "Channel::Instagram": "instagram",
+    "Channel::Email": "email",
+}
+"""The channel kind a client sets a delivery mode for, by Chatwoot's channel type.
+
+Any other type (an API inbox, SMS, WhatsApp) has no kind: its messages take
+their inbox's mode, else the mode for every channel.
+"""
+
+
+def channel_kind(channel_type: str) -> str:
+    """The channel kind of a Chatwoot channel type, or empty when it has none."""
+    return CHANNEL_KINDS_BY_TYPE.get(channel_type, "")
+
 
 Submit = Callable[[Callable[[], None]], None]
 
@@ -313,7 +348,10 @@ class ChatwootService:
         if event.kind == "visitor_message":
             delivered = record.delivery if record is not None else ""
             self._fall_back(
-                conversation_id, failure, holding_delivered=delivered in ("sent", "held")
+                conversation_id,
+                failure,
+                holding_delivered=delivered in ("sent", "held"),
+                mode=self._fallback_mode(event),
             )
 
     def _handle_once(
@@ -355,7 +393,12 @@ class ChatwootService:
             if conversation.status == "pending":
                 self._api.open_conversation(conversation_id)
             return self._pipeline.person_replied(
-                CHANNEL, thread_key, sender_key, message_id=str(message_id)
+                CHANNEL,
+                thread_key,
+                sender_key,
+                message_id=str(message_id),
+                channel_kind=channel_kind(conversation.channel),
+                inbox=str(conversation.inbox_id),
             )
         if conversation.status == "pending":
             self._back_in_the_bots_queue(conversation_id)
@@ -372,6 +415,8 @@ class ChatwootService:
                 extension=details,
                 attachments=attachments,
                 check=conversation.contact_name.startswith(CHECK_CONTACT_PREFIX),
+                channel_kind=channel_kind(conversation.channel),
+                inbox=str(conversation.inbox_id),
             )
         )
         if record.decision == "left_for_person" and conversation.status == "pending":
@@ -470,7 +515,21 @@ class ChatwootService:
         ):
             raise _Refused(0, "", "re-fetched message is not from a person")
 
-    def _fall_back(self, conversation_id: int, failure: str, *, holding_delivered: bool) -> None:
+    def _fallback_mode(self, event: WebhookEvent) -> DeliveryMode:
+        """The conversation's mode, from the signed webhook; the strictest unless it names both."""
+        if event.inbox_id is None or not event.channel_type:
+            return self._pipeline.modes.strictest()
+        inbox = "" if event.inbox_id is None else str(event.inbox_id)
+        return self._pipeline.mode_for(channel_kind(event.channel_type), inbox).mode
+
+    def _fall_back(
+        self,
+        conversation_id: int,
+        failure: str,
+        *,
+        holding_delivered: bool,
+        mode: DeliveryMode | None = None,
+    ) -> None:
         """Tell the visitor a person will reply, and open the conversation. Best effort."""
         with self._lock:
             if conversation_id in self._fell_back:
@@ -489,7 +548,7 @@ class ChatwootService:
             )
             try:
                 self._fallback.deliver(
-                    reply, sender_key=f"fallback-{conversation_id}", fixed_text=True
+                    reply, sender_key=f"fallback-{conversation_id}", fixed_text=True, mode=mode
                 )
             except Exception as exc:
                 logger.error("fallback holding message failed: %s", type(exc).__name__)
@@ -655,13 +714,21 @@ class ChatwootService:
         except _Refused as refused:
             return self._refuse(refused)
 
+    def _mode_of(self, conversation: ConversationFacts) -> ModeChoice:
+        """The mode the conversation's inbox is delivered under, and where it was set."""
+        return self._pipeline.drafts.mode_for(
+            channel_kind(conversation.channel), str(conversation.inbox_id)
+        )
+
     def _list(self, session: SessionClaims, conversation_id: int) -> Any:
-        self._may_see(session, conversation_id)
+        conversation = self._may_see(session, conversation_id)
         found = self._store.find_conversation(CHANNEL, str(conversation_id))
         drafts = self._pipeline.drafts.pending(found.id) if found is not None else ()
+        mode = self._mode_of(conversation)
         return {
             "conversation_id": conversation_id,
-            "mode": self._pipeline.drafts.mode.value,
+            "mode": mode.mode.value,
+            "mode_from": mode.origin(),
             "drafts": [
                 {
                     "id": d.id,
@@ -716,7 +783,13 @@ class ChatwootService:
         self._draft_in(conversation_id, draft_id)
         self._reply_window_open(conversation)
         try:
-            result = self._pipeline.drafts.send(draft_id, reviewer=session.reviewer, text=text)
+            result = self._pipeline.drafts.send(
+                draft_id,
+                reviewer=session.reviewer,
+                text=text,
+                channel_kind=channel_kind(conversation.channel),
+                inbox=str(conversation.inbox_id),
+            )
         except DraftNotPendingError:
             raise _Refused(409, "this draft was already dealt with", "draft not pending") from None
         except ReleaseRefusedError:

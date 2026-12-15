@@ -76,7 +76,14 @@ class Draft(BaseModel):
 
 class DraftList(BaseModel):
     conversation_id: int
-    mode: Literal["off", "draft", "auto"]
+    mode: Literal["off", "draft", "auto"] = Field(
+        ...,
+        description="The delivery mode of this conversation's inbox, which a send is released under",
+    )
+    mode_from: Optional[str] = Field(
+        None,
+        description='Where that mode was set, as a phrase such as "the client\'s setting for email"',
+    )
     drafts: List[Draft]
 
 

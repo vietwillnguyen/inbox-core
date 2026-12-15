@@ -24,6 +24,7 @@ from datetime import datetime
 from typing import Protocol, TypeVar, runtime_checkable
 
 __all__ = [
+    "CHANNEL_KINDS",
     "ChannelAdapter",
     "ChannelExtension",
     "IncomingMessage",
@@ -32,6 +33,15 @@ __all__ = [
     "PollingChannel",
     "make_sender_key",
 ]
+
+
+CHANNEL_KINDS: tuple[str, ...] = ("web_widget", "messenger", "instagram", "email")
+"""The kinds of channel a client may set a delivery mode for, by name.
+
+The website chat, Messenger, Instagram and email. A message's
+:attr:`IncomingMessage.channel_kind` is one of these, or empty when its channel
+is none of them; see :class:`inbox_core.delivery.DeliveryModes`.
+"""
 
 
 @dataclass(frozen=True)
@@ -66,6 +76,12 @@ class IncomingMessage:
     voice note, a sticker). The core never reads a file, only whether there
     was one: a message that is only an attachment goes to a person.
 
+    ``channel_kind`` is the kind of channel the message came in on, one of
+    :data:`CHANNEL_KINDS`, and ``inbox`` the shared inbox it came to (a
+    Chatwoot inbox id), each empty when the channel does not say. They choose
+    the message's delivery mode (:class:`inbox_core.delivery.DeliveryModes`);
+    ``channel`` stays the adapter's name, which the store groups by.
+
     ``check`` marks a deployment check's own message (the demo bundle's smoke
     test): it is handled like any other, but a hand-off or held draft it
     causes sends no notification and is assigned to no one by the pipeline.
@@ -85,6 +101,8 @@ class IncomingMessage:
     extension: ChannelExtension | None = None
     attachments: int = 0
     check: bool = False
+    channel_kind: str = ""
+    inbox: str = ""
 
     def __post_init__(self) -> None:
         _require(
@@ -99,6 +117,8 @@ class IncomingMessage:
             raise ValueError("attachments must not be negative")
         if self.received_at is not None and self.received_at.tzinfo is None:
             raise ValueError("received_at must be timezone-aware")
+        if self.channel_kind and self.channel_kind not in CHANNEL_KINDS:
+            raise ValueError(f"channel_kind must be one of {', '.join(CHANNEL_KINDS)}, or empty")
 
     def extension_as(self, kind: type[ExtensionT]) -> ExtensionT | None:
         """The channel extension if it is a ``kind``, else None."""

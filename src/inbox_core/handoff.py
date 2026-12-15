@@ -164,6 +164,7 @@ def handoff_note(
     sources: tuple[str, ...],
     titles: Mapping[str, str] | None = None,
     reengaged_after: float | None = None,
+    mode: str = "",
 ) -> str:
     """The staff-only note, built from fixed phrases, identifiers and entry titles.
 
@@ -172,7 +173,10 @@ def handoff_note(
     ``titles`` maps a source id to its knowledge entry's title, for the
     "Sources:" line of a review or an answer. ``reengaged_after`` is set when
     the assistant stepped back in because nobody had answered a hand-off for
-    that many hours, and adds a line saying so.
+    that many hours, and adds a line saying so. ``mode`` is the delivery mode
+    the message was handled under and where it was set, as
+    :meth:`inbox_core.delivery.ModeChoice.describe` says it ("draft, the
+    client's setting for email"), and adds a "Delivery mode:" line.
     """
     named = "; ".join(f"{source} {(titles or {}).get(source, '')}".strip() for source in sources)
     if purpose == "answered":
@@ -196,6 +200,8 @@ def handoff_note(
             f"Category: {category}. Tier: {tier}.",
             f"Reason: {reason}.",
         ]
+    if mode:
+        lines.append(f"Delivery mode: {mode}.")
     if reengaged_after is not None:
         lines.append(
             f"inbox-core stepped back in: nobody had replied {reengaged_after:g} hours "
