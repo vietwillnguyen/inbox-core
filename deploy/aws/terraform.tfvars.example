@@ -33,5 +33,5 @@ cloudflare_zone_id    = "0123456789abcdef0123456789abcdef"
 #   repository = "https://github.com/vietwillnguyen/vietnam-hearts.git"
 #   commit     = "<the full 40-character commit id>"
 #   directory  = "inbox"
-#   knowledge  = "answers.md"
+#   knowledge  = "knowledge.md"
 # }
