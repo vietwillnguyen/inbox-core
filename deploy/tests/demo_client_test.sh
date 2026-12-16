@@ -115,6 +115,13 @@ says "the logo page.toml names, beside it" "logo: $work/logo-look/../static/club
 says "DEMO_LOGO instead, from where demo.sh is run" "logo: $work/elsewhere/fetched" \
   DEMO_CLIENT_DIR=logo-look DEMO_LOGO=elsewhere/fetched
 says "DEMO_LOGO for the bundled shop" "logo: $work/elsewhere/fetched" DEMO_LOGO=elsewhere/fetched
+# The product's name and logo the owner's dashboard shows: inbox-core's mark,
+# another from where demo.sh is run, or Chatwoot's own with an empty one.
+says "the dashboard shows inbox-core's mark" \
+  "dashboard: inbox-core, $(cd "$(dirname "$0")/../demo" && pwd)/brand/inbox-core.png"
+says "another product name and logo" "dashboard: Helpdesk, $work/elsewhere/product.png" \
+  DEMO_PRODUCT_NAME=Helpdesk DEMO_PRODUCT_LOGO=elsewhere/product.png
+says "an empty product logo shows Chatwoot's own" "dashboard: Chatwoot's own name and logo" DEMO_PRODUCT_LOGO=
 
 # `up` in a project that is running for another client: refused before it
 # writes .local/ or touches a container. A copy of deploy/demo runs against a

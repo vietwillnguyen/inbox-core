@@ -21,9 +21,9 @@ client's own look: colours, fonts, a line above the heading and a link to the
 client's website (docs/demo.md). It may also name a logo and a font for the
 organisation's word mark, which the deploy's changelog page (changelog.py)
 shows beside the name. Chatwoot does not show it: the owner's dashboard carries
-the product's name and logo instead (docs/demo.md). It is read here alone, never by the service, whose
-configuration refuses keys it does not know. Without it the page keeps the
-demo's own look.
+the product's name and logo instead (docs/demo.md). It is read here alone,
+never by the service, whose configuration refuses keys it does not know.
+Without it the page keeps the demo's own look.
 
 The bundled shop (deploy/demo/client/) seeds the values written out in demo.sh,
 and its page is page/index.html.tmpl filled in by ``page``. Standard library

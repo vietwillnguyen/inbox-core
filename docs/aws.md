@@ -756,7 +756,7 @@ The file is on the instance only, so a replaced instance starts a new changelog;
 
 The page takes its colours, fonts and website link from the client's `page.toml`, and shows the logo it names beside the client's name, in the font `fonts.wordmark` names ([docs/demo.md](demo.md#the-pages-look)).
 The agent takes that logo from anywhere in the client's repository at the same commit (a PNG, JPEG or WebP image of at most 1 MiB); without one, or with one it cannot take, the page shows the name alone.
-It also names the logo to `demo.sh` as `DEMO_LOGO`, which shows it with the client's name in the owner's dashboard and the widget ([docs/demo.md](demo.md#the-dashboards-logo)); an agent installed before that names none, and the dashboard keeps Chatwoot's logo until the agent is installed in place as above.
+It also names the logo to `demo.sh` as `DEMO_LOGO`, which serves it beside the visitor's page; Chatwoot does not show it, since the owner's dashboard carries the product's name and logo and the widget the client's name ([docs/demo.md](demo.md#the-dashboards-brand)).
 Without a `page.toml`, as for the shop, the page keeps the demo's own look.
 
 ### An instance made before set-mode
