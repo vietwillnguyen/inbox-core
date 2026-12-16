@@ -83,7 +83,7 @@ path = "knowledge/answers.md"    # relative to the configuration file
 | `model` | instagram | A LiteLLM model name. When set, the model decides which posts are events and on which of their dates; unset, every post that names a date is an event on every date it names. |
 | `keep_words` | instagram | Words and phrases that are never names: place names, the organisation's programmes and partners. Matched ignoring case and accents. |
 | `general_posts` | instagram | `skip` (the default) or `keep`: whether a post that is no event, or has no usable date, becomes a background entry. |
-| `past_events` | instagram | `keep` (the default) or `skip`: whether an event that is over stays, worded as past. |
+| `past_events` | instagram | `keep` (the default) or `skip`: whether an event that is over stays, worded as past and listed in the source's "Recent past events" entry. |
 | `date_order` | instagram | `dmy` (the default) or `mdy`: how a date such as 3/4 is read. |
 
 The configuration is validated when it is loaded, with every problem reported at once, and a problem never quotes a deny pattern or an allowed value.
@@ -172,6 +172,15 @@ Each post goes through these steps, in order:
    - an event whose last day is today or later becomes "Upcoming event on Saturday 13 December 2025. From an Instagram post by ... on ...", naming only its days from today on unless they are one run of days that has begun, and its entry expires after that last day;
    - an event that is over becomes "Past event: it took place on ... and is over, so it can no longer be joined.", with no expiry, or nothing with `past_events = "skip"`;
    - any other post is left out, or with `general_posts = "keep"` becomes a background entry that says it announces no upcoming event.
+
+The past events kept are also listed together in one more entry, "Recent past events" (id `<source id>-past-events`), the source's first.
+Its lead sentence reads "The recent events <organisation> has held, newest first, from its Instagram posts: events of any kind, such as socials, parties, fundraisers or activities with children, as listed below."
+Those kinds are only examples of what the list may hold: the lead never claims the organisation held any of them, and it names no specific event.
+It lists each event newest first, by its title and days, with the id of its own "Past event" entry, which holds the details, and says that events still to come are not listed there but each have an "Upcoming event" entry of their own.
+It never expires, and there is none with `past_events = "skip"` or when no kept post is a past event.
+A visitor asking "What recent events have you done?" has no single post that answers it: measured on a real account's synced knowledge, answered from the whole knowledge (`knowledge.answering = "whole"`), the reply named a real past event in none of four runs with the past events only in their own entries, and in four of four with the list.
+Without a lead naming kinds of event, a reply to "have you had any socials or parties lately?" named a real past event in none of four runs; with it, in four of four.
+Without the sentence about events still to come, a reply to "any upcoming events?" pointed to Instagram instead of naming the upcoming events.
 
 The profile's bio becomes one more entry, "About <organisation> (Instagram profile)", in the organisation's own words.
 It is de-identified like a caption (step 1), but never dated, never read by a model and never expires: it is background about the organisation, not an event.

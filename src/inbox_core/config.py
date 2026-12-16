@@ -885,7 +885,8 @@ class KnowledgeSource:
       default, or ``"mdy"``); ``model``, a LiteLLM model name, optionally
       decides which posts announce or report an event and on which of the
       caption's dates. An upcoming event expires after its last day; a past one
-      is worded as past, or left out with ``past_events = "skip"``. A post
+      is worded as past and listed in one "Recent past events" entry, or left
+      out with ``past_events = "skip"``. A post
       that is no event, or has no usable date, is left out unless
       ``general_posts = "keep"``.
 

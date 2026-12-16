@@ -270,7 +270,7 @@ class TestEntries:
 
     def test_other_posts_are_left_out_by_default(self) -> None:
         read = source(Graph()).read()
-        assert len(read.entries) == 2
+        assert len(read.entries) == 3  # the upcoming event, the past one, and the list of past ones
         assert [(s.what, s.reason) for s in read.skipped] == [("/p/Gen1/", "not an event")]
 
     def test_other_posts_may_be_kept_as_background(self) -> None:
@@ -289,7 +289,7 @@ class TestEntries:
         again = source(Graph(), config=config(link_to_source=True)).read().entries
         assert [e.id for e in first] == [e.id for e in again]
         assert all(e.id.startswith("ig-") for e in first)
-        assert first[0].url == "https://www.instagram.com/p/Up1/"
+        assert entries_by_id(first)["Upcoming event"].url == "https://www.instagram.com/p/Up1/"
 
     def test_a_link_off_instagram_is_never_kept(self) -> None:
         odd = media("Odd", "Party on 13/12", link="https://evil.example/p/Odd/")
@@ -349,7 +349,7 @@ class TestEntries:
     def test_with_a_model_today_is_a_candidate_day(self) -> None:
         post = media("Tonight", "Party tonight!")
         model = FakeModel([{"is_event": True, "event_dates": ["2025-12-01"], "title": "Party"}])
-        (entry,) = with_model(Graph(pages=[[post]]), model).read().entries
+        entry = entries_by_id(with_model(Graph(pages=[[post]]), model).read().entries)["Past event"]
         sent = json.loads(model.calls[0]["messages"][1]["content"])
         assert sent["candidate_dates"] == ["2025-12-01"]
         assert entry.title == "Past event: Party (1 December 2025)"
@@ -389,6 +389,65 @@ BIO = (
     "Free English classes for children in Ho Chi Minh City, every Saturday. "
     "Founded by Anna Smith. Message @madeuphearts or call 0905 123 456. https://made-up.example"
 )
+
+
+class TestRecentPastEvents:
+    """Every past event, listed together in one entry, so "what events have you done?" has one."""
+
+    def test_past_events_are_listed_together_newest_first(self) -> None:
+        later = media(
+            "Past2", "Football morning on 22 November, thank you all!", "2025-11-23T02:00:00+0000"
+        )
+        read = source(Graph(pages=[[UPCOMING, PAST, later, GENERAL]])).read()
+        ids = {entry.title.split(" on ", 1)[0]: entry.id for entry in read.entries}
+        recent = next(entry for entry in read.entries if entry.id == "ig-past-events")
+        assert recent.title == "Recent past events"
+        assert recent.text == (
+            "The recent events Made-up Hearts has held, newest first, from its Instagram "
+            "posts: events of any kind, such as socials, parties, fundraisers or activities "
+            "with children, as listed below. Each is over; its own entry has the details. "
+            "Events still to come are not "
+            'listed here: each has an "Upcoming event" entry of its own.\n\n'
+            "- Football morning on 22 November, thank you all!, on Saturday 22 November 2025 "
+            f"[{ids['Past event: Football morning']}]\n"
+            "- Thank you to everyone at our Open Day on 2 November!, on Sunday 2 November 2025 "
+            f"[{ids['Past event: Thank you to everyone at our Open Day']}]"
+        )
+        assert {"event", "past", "recent"} <= set(recent.keywords)
+        assert recent.expires is None
+        assert recent.url is None
+
+    def test_the_list_comes_first_before_the_bio_and_the_posts(self) -> None:
+        read = source(Graph(pages=[[UPCOMING, PAST]], profile=profile())).read()
+        assert [entry.id for entry in read.entries][:2] == ["ig-past-events", "ig-profile"]
+        assert read.read == 2  # posts read; the list is not a post
+
+    def test_an_event_over_several_days_is_listed_with_its_days(self) -> None:
+        fair = media("Fair", "Our fair ran 1-2 November, thank you!", "2025-11-03T02:00:00+0000")
+        read = source(Graph(pages=[[fair]])).read()
+        recent = next(entry for entry in read.entries if entry.id == "ig-past-events")
+        assert "from Saturday 1 November 2025 to Sunday 2 November 2025 [ig-" in recent.text
+
+    def test_without_past_events_there_is_no_list(self) -> None:
+        read = source(Graph(pages=[[UPCOMING]])).read()
+        assert all(entry.id != "ig-past-events" for entry in read.entries)
+        read = source(Graph(), config=config(past_events="skip")).read()
+        assert all(entry.id != "ig-past-events" for entry in read.entries)
+
+    def test_a_left_out_past_event_is_not_listed(self) -> None:
+        read = source(Graph(), config=config(exclude=["/p/Past1/"])).read()
+        assert all(entry.id != "ig-past-events" for entry in read.entries)
+
+    def test_without_an_organisation_name_the_list_is_still_attributed(self) -> None:
+        made = InstagramSource(
+            config(),
+            Graph(pages=[[PAST]]).client(),
+            token=TOKEN,
+            today=TODAY,
+            sleep=lambda _: None,
+        )
+        recent = next(entry for entry in made.read().entries if entry.id == "ig-past-events")
+        assert recent.text.startswith("The recent events the organisation has held, newest first")
 
 
 def profile(biography: str | None = BIO, username: str | None = "madeuphearts") -> dict[str, Any]:
@@ -675,7 +734,7 @@ def test_make_sources_builds_an_instagram_source(tmp_path: Any) -> None:
     )
     assert isinstance(made, InstagramSource)
     assert made.config == config()
-    assert len(made.read().entries) == 2
+    assert len(made.read().entries) == 3  # two posts and the list of past events
 
 
 def test_a_post_is_named_by_its_path_or_its_id() -> None:
