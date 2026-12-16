@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="512" height="512">
+  <!-- inbox-core's mark: a message dropping into a tray. inbox-core.png is this
+       file at 512 by 512 pixels (docs/demo.md, "The dashboard's brand"). -->
+  <title>inbox-core</title>
+  <rect width="32" height="32" rx="7" fill="#2563eb"/>
+  <circle cx="16" cy="9.5" r="3" fill="#ffffff"/>
+  <path d="M6.5 16.5H12l1.8 3h4.4l1.8-3h5.5v6a2.5 2.5 0 0 1-2.5 2.5H9a2.5 2.5 0 0 1-2.5-2.5z" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>
+</svg>

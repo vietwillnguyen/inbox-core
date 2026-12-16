@@ -11,14 +11,17 @@
 # for the draft tab's access checks) and widget attachments, and limits the
 # pages that may embed the widget.
 #
-# The client's logo (docs/demo.md, "The dashboard's logo"); left as it is unless
-# BRAND_LOGO_URL is set, as demo.sh always sets it:
-#   BRAND_LOGO_URL, BRAND_URL
-#                           the logo's address and the client's website. The
-#                           dashboard, its sign-in page and the widget then
-#                           show the logo and the organisation's name, and
-#                           Chatwoot's "Powered by" leads to BRAND_URL. An
-#                           empty BRAND_LOGO_URL puts Chatwoot's own back.
+# The product's name and logo on the owner's dashboard, while the widget keeps
+# the client's (docs/demo.md, "The dashboard's brand"); left as it is unless
+# PRODUCT_LOGO_URL is set, as demo.sh always sets it:
+#   PRODUCT_NAME, PRODUCT_LOGO_URL, BRAND_URL
+#                           the product's name (default inbox-core), its logo's
+#                           address and the client's website. The dashboard
+#                           and its sign-in page then show the product's name
+#                           and logo, the widget hides Chatwoot's "Powered by"
+#                           line, and Chatwoot's emails keep the organisation's
+#                           name and BRAND_URL. An empty PRODUCT_LOGO_URL puts
+#                           Chatwoot's own back, "Powered by" line included.
 #
 # Telling people, with Chatwoot's own features (docs/chatwoot.md, "Telling a
 # person"); each is off unless its variable is set:
@@ -318,36 +321,44 @@ install_settings(instagram) if instagram
 # Email through Gmail, through Chatwoot's Google sign-in; checked at the top.
 install_settings(google) if google
 
-# The client's name and logo on the dashboard, its sign-in page and the widget,
-# as Super Admin > Settings writes branding on editions that offer it. The
+# The product's name and logo on the owner's dashboard and its sign-in page, as
+# Super Admin > Settings writes branding on editions that offer it. The
 # community edition has no page for it, and nothing in it puts Chatwoot's back
 # (the enterprise edition resets these for its free plan): the dashboard reads
 # them from the installation config like any other setting.
-if ENV.key?('BRAND_LOGO_URL')
-  brand_logo = ENV.fetch('BRAND_LOGO_URL')
-  branding = if brand_logo.empty?
+# The widget reads the same LOGO_THUMBNAIL and INSTALLATION_NAME for its
+# "Powered by" line (Chatwoot v4.20.3's app/javascript/shared/components/
+# Branding.vue), so they cannot name the client there and the product on the
+# dashboard: the account's disable_branding feature hides that line instead, and
+# the widget shows the client's name in its header alone.
+if ENV.key?('PRODUCT_LOGO_URL')
+  product_logo = ENV.fetch('PRODUCT_LOGO_URL')
+  hide_powered_by = !product_logo.empty?
+  branding = if product_logo.empty?
                # Chatwoot's own, as config/installation_config.yml ships them.
                names = %w[INSTALLATION_NAME BRAND_NAME LOGO LOGO_DARK LOGO_THUMBNAIL BRAND_URL
                           WIDGET_BRAND_URL DISPLAY_MANIFEST]
                ConfigLoader.new.general_configs.select { |c| names.include?(c['name']) }
                            .to_h { |c| [c['name'], c['value']] }
              else
+               product_name = ENV.fetch('PRODUCT_NAME', '').strip
+               product_name = 'inbox-core' if product_name.empty?
                brand_url = ENV.fetch('BRAND_URL', '')
-               raise 'BRAND_LOGO_URL must be an http(s) address' unless brand_logo.match?(%r{\Ahttps?://\S+\z})
+               raise 'PRODUCT_LOGO_URL must be an http(s) address' unless product_logo.match?(%r{\Ahttps?://\S+\z})
                raise 'BRAND_URL must be an http(s) address' unless brand_url.match?(%r{\Ahttps?://\S+\z})
 
                {
-                 # The tab's title, the sign-in page's heading and the widget's
-                 # "Powered by", which reads Chatwoot's name from it.
-                 'INSTALLATION_NAME' => org_name,
-                 # The name in Chatwoot's emails.
+                 # The tab's title and the sign-in page's heading.
+                 'INSTALLATION_NAME' => product_name,
+                 # The name in Chatwoot's emails, which contacts get too.
                  'BRAND_NAME' => org_name,
                  # The sign-in page, light and dark: one logo for both.
-                 'LOGO' => brand_logo,
-                 'LOGO_DARK' => brand_logo,
-                 # The sidebar, the tab's icon and the widget's "Powered by".
-                 'LOGO_THUMBNAIL' => brand_logo,
-                 # Where "Powered by" leads, in the widget and the emails.
+                 'LOGO' => product_logo,
+                 'LOGO_DARK' => product_logo,
+                 # The sidebar and the tab's icon.
+                 'LOGO_THUMBNAIL' => product_logo,
+                 # Where the emails' "Powered by" leads, and the widget's
+                 # should the line show again.
                  'BRAND_URL' => brand_url,
                  'WIDGET_BRAND_URL' => brand_url,
                  # Off: Chatwoot's own icons, which the tab would show instead
@@ -356,6 +367,13 @@ if ENV.key?('BRAND_LOGO_URL')
                }
              end
   install_settings(branding)
+  # The widget's "Powered by" line, hidden while the dashboard carries the
+  # product's brand. A premium feature on Chatwoot's cloud; the community
+  # edition honours it like any other account feature.
+  if account.feature_enabled?('disable_branding') != hide_powered_by
+    hide_powered_by ? account.enable_features('disable_branding') : account.disable_features('disable_branding')
+    account.save!
+  end
 end
 
 # Every Messenger, Instagram and email inbox the owner has connected is
