@@ -403,9 +403,9 @@ class TestRecentPastEvents:
         recent = next(entry for entry in read.entries if entry.id == "ig-past-events")
         assert recent.title == "Recent past events"
         assert recent.text == (
-            "Every recent event Made-up Hearts has held, newest first, from its Instagram "
-            "posts, whatever kind it was: a social, a party or get-together, a fundraiser, "
-            "or an activity with the children. Each is over; its own entry has the details. "
+            "The recent events Made-up Hearts has held, newest first, from its Instagram "
+            "posts: events of any kind, such as socials, parties, fundraisers or activities "
+            "with children, as listed below. Each is over; its own entry has the details. "
             "Events still to come are not "
             'listed here: each has an "Upcoming event" entry of its own.\n\n'
             "- Football morning on 22 November, thank you all!, on Saturday 22 November 2025 "
@@ -447,7 +447,7 @@ class TestRecentPastEvents:
             sleep=lambda _: None,
         )
         recent = next(entry for entry in made.read().entries if entry.id == "ig-past-events")
-        assert recent.text.startswith("Every recent event the organisation has held, newest first")
+        assert recent.text.startswith("The recent events the organisation has held, newest first")
 
 
 def profile(biography: str | None = BIO, username: str | None = "madeuphearts") -> dict[str, Any]:
