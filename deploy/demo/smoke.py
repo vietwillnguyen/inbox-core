@@ -806,7 +806,8 @@ def signed(secret: str, body: bytes) -> dict[str, str]:
 
 def meta(run: Run, inbox: Inbox) -> None:
     """Send ``inbox`` each question the way Meta does, each from a new sender no one can be."""
-    if run.owner is None:
+    owner = run.owner
+    if owner is None:
         return
     channel = f"{inbox.channel} ({inbox.name or inbox.id})"
     strict = run.args.strict
@@ -839,13 +840,11 @@ def meta(run: Run, inbox: Inbox) -> None:
         )
         return
     for expect in run.each_question():
-        meta_once(run, inbox, channel + expect.label, secret)
+        meta_once(run, owner, inbox, channel + expect.label, secret)
 
 
-def meta_once(run: Run, inbox: Inbox, channel: str, secret: str) -> None:
+def meta_once(run: Run, owner: Owner, inbox: Inbox, channel: str, secret: str) -> None:
     """Send ``inbox`` the question being asked, from one new sender."""
-    if run.owner is None:
-        return
     sender = CHECK_SENDER_PREFIX + secrets.token_hex(8)
     path, body = meta_webhook(inbox, sender, run.expect.question)
     accepted = fetch("POST", f"{run.args.chat}{path}", headers=signed(secret, body), raw=body)
@@ -856,7 +855,6 @@ def meta_once(run: Run, inbox: Inbox, channel: str, secret: str) -> None:
     )
     if accepted.status != 200:
         return
-    owner = run.owner
     contact_id = until(lambda: owner.contact_named(sender), run.args.timeout)
     conversation_id = (
         until(lambda: owner.conversation_of(contact_id, inbox.id), run.args.timeout)
