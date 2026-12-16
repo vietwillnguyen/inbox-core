@@ -391,7 +391,7 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 ### Everything you can open
 
 `up` ends by printing every address and command for the stack it started, and `urls` prints the same list again at any time.
-Run `urls` with the same settings as `up` (the same `.env` or `DEMO_ENV_FILE`, `DEMO_PROJECT`, `DEMO_HTTP_BIND`, `DEMO_CLIENT_DIR`, `DEMO_LOGO` and `DEMO_LITELLM_UI`), so it names the same ports and project.
+Run `urls` with the same settings as `up` (the same `.env` or `DEMO_ENV_FILE`, `DEMO_PROJECT`, `DEMO_HTTP_BIND`, `DEMO_CLIENT_DIR`, `DEMO_LOGO`, `DEMO_PRODUCT_NAME`, `DEMO_PRODUCT_LOGO` and `DEMO_LITELLM_UI`), so it names the same ports and project.
 
 ```sh
 ./deploy/demo/demo.sh urls
@@ -434,7 +434,7 @@ From /path/to/inbox-core:
 | Smoke test, Memory, Containers | `demo.sh smoke`, `memory` and `status` for this project |
 
 The report links name the account the seed made, read from `deploy/demo/.local/tokens.env`; before the first `up` has seeded it, the list says so instead.
-The commands carry every setting you named in the environment that chooses the stack (`DEMO_ENV_FILE`, `DEMO_PROJECT`, the ports, the host names, `DEMO_CLIENT_DIR`, `DEMO_LOGO` and `DEMO_LITELLM_UI`), so they reach the same stack and never another one on the default port; keys and tokens are never printed.
+The commands carry every setting you named in the environment that chooses the stack (`DEMO_ENV_FILE`, `DEMO_PROJECT`, the ports, the host names, `DEMO_CLIENT_DIR`, `DEMO_LOGO` and `DEMO_LITELLM_UI`) or that the seed applies on every run (`DEMO_PRODUCT_NAME` and `DEMO_PRODUCT_LOGO`, an empty one included), so they reach the same stack, seed it with the same brand, and never reach another one on the default port; keys and tokens are never printed.
 
 ### When the dashboard refuses your sign-in
 

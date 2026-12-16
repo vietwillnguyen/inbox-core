@@ -62,6 +62,14 @@ says "the project on each command" "$out" \
   "  Smoke test         DEMO_ENV_FILE=${none} DEMO_PROJECT=second DEMO_HTTP_BIND=127.0.0.1:3990 DEMO_HTTPS_BIND=127.0.0.1:3991 DEMO_LITELLM_UI=on ./deploy/demo/demo.sh smoke"
 says "the LiteLLM dashboard when on" "$out" \
   "  LiteLLM dashboard  http://llm.demo.localhost:3990/ui (user admin, password LITELLM_MASTER_KEY in ${local_dir}/secrets.env)"
+# The product's name and logo, which the seed applies on every run: carried on
+# each command, the logo from where demo.sh was run, and an empty one too.
+out=$(cd "$work" && urls "$none" DEMO_PRODUCT_NAME="Help desk" DEMO_PRODUCT_LOGO=elsewhere/product.png)
+says "the product's name and logo on each command" "$out" \
+  "  Smoke test         DEMO_ENV_FILE=${none} DEMO_PRODUCT_NAME=Help\\ desk DEMO_PRODUCT_LOGO=${work}/elsewhere/product.png ./deploy/demo/demo.sh smoke"
+out=$(urls "$none" DEMO_PRODUCT_LOGO=)
+says "an empty product logo on each command" "$out" \
+  "  Smoke test         DEMO_ENV_FILE=${none} DEMO_PRODUCT_LOGO='' ./deploy/demo/demo.sh smoke"
 out=$(urls "$none" DEMO_LITELLM_UI=private DEMO_LITELLM_UI_PORT=4100)
 says "the LiteLLM dashboard when private" "$out" \
   "  LiteLLM dashboard  http://127.0.0.1:4100/ui on this host only, through a private tunnel (user admin, password LITELLM_MASTER_KEY in ${local_dir}/secrets.env)"

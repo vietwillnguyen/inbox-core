@@ -88,21 +88,25 @@
 # nothing here touches any other container, volume or network (up only counts
 # the other demo projects' running containers, to keep to DEMO_MAX_STACKS).
 set -euo pipefail
-# DEMO_CLIENT_DIR, DEMO_KNOWLEDGE and DEMO_LOGO may be relative to where demo.sh is run from.
+# DEMO_CLIENT_DIR, DEMO_KNOWLEDGE, DEMO_LOGO and DEMO_PRODUCT_LOGO may be relative to where demo.sh is run from.
 CALLER_DIR=$PWD
 # The settings the caller named in the environment that choose the stack (its
-# settings file, project, ports, host names and client), before the settings
-# file is read: the commands urls prints carry them, so they reach this same
-# stack. Never a key or a token. Paths are made absolute, as demo.sh reads them.
+# settings file, project, ports, host names and client) or that the seed
+# applies on every run (the client's logo, the product's name and logo), before
+# the settings file is read: the commands urls prints carry them, so they reach
+# this same stack and seed it the same. Never a key or a token. Paths are made
+# absolute, as demo.sh reads them. An empty DEMO_PRODUCT_LOGO is carried too,
+# since it asks for Chatwoot's own name and logo.
 CALLER_SETTINGS=()
 for name in DEMO_ENV_FILE DEMO_PROJECT DEMO_HTTP_BIND DEMO_HTTPS_BIND DEMO_DOMAIN \
   DEMO_CHAT_HOST DEMO_BOT_HOST DEMO_TLS DEMO_TUNNEL DEMO_LITELLM_UI DEMO_LITELLM_UI_PORT DEMO_CLIENT_DIR \
-  DEMO_KNOWLEDGE DEMO_LOGO; do
+  DEMO_KNOWLEDGE DEMO_LOGO DEMO_PRODUCT_NAME DEMO_PRODUCT_LOGO; do
   value=${!name:-}
-  [ -n "$value" ] || continue
+  [ -n "$value" ] || { [ "$name" = DEMO_PRODUCT_LOGO ] && [ -n "${DEMO_PRODUCT_LOGO+set}" ]; } || continue
   case "$name" in
     DEMO_ENV_FILE) case "$value" in /*) ;; *) value="$(cd "$(dirname "$0")" && pwd)/${value}" ;; esac ;;
-    DEMO_CLIENT_DIR|DEMO_KNOWLEDGE|DEMO_LOGO) case "$value" in /*) ;; *) value="${CALLER_DIR}/${value}" ;; esac ;;
+    DEMO_CLIENT_DIR|DEMO_KNOWLEDGE|DEMO_LOGO|DEMO_PRODUCT_LOGO)
+      case "$value" in ""|/*) ;; *) value="${CALLER_DIR}/${value}" ;; esac ;;
   esac
   CALLER_SETTINGS+=("${name}=$(printf '%q' "$value")")
 done
