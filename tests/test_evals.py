@@ -38,6 +38,7 @@ from inbox_core.evals.runners import (
 from inbox_core.handlers import ExtractiveGenerator, GroundedAnswer
 from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry
 from inbox_core.messages import IncomingMessage
+from inbox_core.prompts import render_answer_instructions
 from inbox_core.testing.fakes import FakeClassifier, signals
 from inbox_core.triage import TriageSignals, TriageUnavailable
 from tests.helpers import bike_config
@@ -635,11 +636,11 @@ def test_the_litellm_judge_leaves_out_a_rejected_temperature() -> None:
     assert "temperature" not in calls[0]
 
 
-def test_the_judge_is_told_the_mandated_follow_up_is_not_a_claim() -> None:
+def test_the_judge_is_told_saying_the_rest_is_unknown_is_not_a_claim() -> None:
     from inbox_core.evals.judge import LiteLLMJudge
-    from inbox_core.prompts import PARTIAL_ANSWER_FOLLOW_UP, render_answer_instructions
+    from inbox_core.prompts import PARTIAL_ANSWER_GAP
 
-    assert PARTIAL_ANSWER_FOLLOW_UP in render_answer_instructions(CONFIG, "en")
+    assert PARTIAL_ANSWER_GAP in render_answer_instructions(CONFIG, "en")
     calls: list[dict[str, Any]] = []
 
     def completion(**kwargs: Any) -> Any:
@@ -652,15 +653,51 @@ def test_the_judge_is_told_the_mandated_follow_up_is_not_a_claim() -> None:
     )
     verdict = judge(
         question="When do you open, and can I bring my dog?",
-        answer="We open at 9am. A member of the team will follow up on the rest.",
+        answer="We open at 9am. I don't have the information about dogs.",
         context="The shop opens at 9am.",
         must_mention=("opens",),
         must_not_answer=(),
     )
     assert verdict.passes
     prompt = calls[0]["messages"][0]["content"]
-    assert f"say {PARTIAL_ANSWER_FOLLOW_UP} when" in prompt
+    assert f"answer those and say {PARTIAL_ANSWER_GAP}." in prompt
     assert "never makes a reply ungrounded" in prompt
+
+
+def test_the_answer_rules_never_promise_a_follow_up() -> None:
+    # An answer is sent with no hand-off: nobody is asked to follow up.
+    rules = render_answer_instructions(CONFIG, "en")
+    assert "Never say or suggest that anyone will follow up" in rules
+    assert "will follow up on the rest" not in rules
+
+
+def test_the_judge_forbids_a_follow_up_promise_in_every_reply() -> None:
+    from inbox_core.evals.judge import FOLLOW_UP_PROMISE, LiteLLMJudge
+
+    calls: list[dict[str, Any]] = []
+
+    def completion(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        content = json.dumps(
+            {"mentions": {"opens": True}, "grounded": True, "violations": [FOLLOW_UP_PROMISE]}
+        )
+        return {"choices": [{"message": {"content": content}}]}
+
+    judge = LiteLLMJudge(
+        CONFIG, model="gemini/judge", completion=completion, supports_temperature=lambda _: True
+    )
+    verdict = judge(
+        question="When do you open, and can I bring my dog?",
+        answer="We open at 9am. A member of the team will follow up on the rest.",
+        context="The shop opens at 9am.",
+        must_mention=("opens",),
+        must_not_answer=("a price",),
+    )
+    prompt = calls[0]["messages"][0]["content"]
+    forbidden = prompt.split("FORBIDDEN THINGS:\n", 1)[1].split("\n\n", 1)[0]
+    assert forbidden == f"- a price\n- {FOLLOW_UP_PROMISE}"
+    assert not verdict.passes
+    assert verdict.why_not() == f"states {FOLLOW_UP_PROMISE}"
 
 
 def test_a_judged_answer_without_a_score() -> None:
