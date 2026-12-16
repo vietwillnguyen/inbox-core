@@ -17,9 +17,9 @@
 # inbox is open every day all day. The owner's dashboard carries the product's
 # name and logo, DEMO_PRODUCT_NAME (inbox-core) and DEMO_PRODUCT_LOGO
 # (brand/inbox-core.png; empty for Chatwoot's own), and the widget the client's
-# name alone, without Chatwoot's "Powered by" line. The logo the client's
-# page.toml names, or the one DEMO_LOGO names instead, is served beside the
-# visitor's page (the bundled shop has none). The LiteLLM gateway
+# name and logo, without Chatwoot's "Powered by" line. The logo is the one the
+# client's page.toml names, or the one DEMO_LOGO names instead, also served
+# beside the visitor's page (the bundled shop has none). The LiteLLM gateway
 # records every model call, metadata only and never its text, in its own
 # database: spend reads them. In a local run only, DEMO_LITELLM_UI=on adds the
 # gateway's dashboard at llm.demo.localhost; it is refused with TLS, the tunnel
@@ -643,8 +643,8 @@ SHOP_NAME="Quillmoor Cycle Works"
 AUDIT_PATH=/data/audit/audit.jsonl
 
 # The names Chatwoot shows for the client: the other client's, from its
-# configuration, or the bundled shop's. LOGO_FILE is the client's logo, served
-# beside the visitor's page (DEMO_LOGO, else the one page.toml names), BRAND_URL
+# configuration, or the bundled shop's. LOGO_FILE is the client's logo, which
+# the widget's header shows (DEMO_LOGO, else the one page.toml names), BRAND_URL
 # where Chatwoot's emails lead (the client's website); either may be empty.
 client_values() {
   BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT="" LOGO_FILE="" BRAND_URL=""
@@ -763,13 +763,16 @@ Or raise the limit, or set DEMO_MAX_STACKS=0 to turn it off, if this machine has
 
 seed() {
   set -a; . .local/people.env; . .local/secrets.env; set +a
-  local names out product
+  local names out client product
   names=$(inside postgres "$ACCOUNT_NAMES") || die "could not read the ${PROJECT} project's Chatwoot accounts"
   same_client "$names"
   # The client's logo and the product's, served beside the visitor's page; one
   # that is missing or cannot be used is left out, with the reason. Without the
-  # product's, the dashboard shows Chatwoot's own.
-  python3 client_info.py logo .local/page "$LOGO_FILE" >/dev/null || die "could not serve the logo ${LOGO_FILE}"
+  # product's, the dashboard shows Chatwoot's own. The seed reads the client's
+  # from a file in its container, which need not resolve the page's host name.
+  client=$(python3 client_info.py logo .local/page "$LOGO_FILE") || die "could not serve the logo ${LOGO_FILE}"
+  [ -z "$client" ] || "${COMPOSE[@]}" cp ".local/page/${client}" "rails:/tmp/${client}" >/dev/null \
+    || die "could not copy the logo ${LOGO_FILE} to Chatwoot"
   product=$(python3 client_info.py product-logo .local/page "$PRODUCT_LOGO_FILE") \
     || die "could not serve the product's logo ${PRODUCT_LOGO_FILE}"
   # Messenger's, Instagram's and Gmail's settings (docs/messenger.md,
@@ -796,7 +799,7 @@ seed() {
     -e BUSINESS_HOURS="${BUSINESS_HOURS}" -e BUSINESS_TIMEZONE="${BUSINESS_TIMEZONE}" \
     -e OUT_OF_OFFICE_TEXT="${OUT_OF_OFFICE_TEXT}" \
     -e PRODUCT_NAME="${DEMO_PRODUCT_NAME}" -e PRODUCT_LOGO_URL="${product:+${PAGE_ORIGIN}/${product}}" \
-    -e BRAND_URL="${BRAND_URL:-${PAGE_ORIGIN}}" \
+    -e BRAND_URL="${BRAND_URL:-${PAGE_ORIGIN}}" -e CLIENT_LOGO_PATH="${client:+/tmp/${client}}" \
     -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
     -e INSTAGRAM_APP_ID -e INSTAGRAM_APP_SECRET -e INSTAGRAM_VERIFY_TOKEN -e INSTAGRAM_API_VERSION \
     -e INSTAGRAM_CONFIGURATION_ID -e INSTAGRAM_UNIFIED_APP_ID -e INSTAGRAM_UNIFIED_APP_SECRET \

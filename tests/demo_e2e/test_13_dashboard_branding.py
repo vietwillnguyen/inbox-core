@@ -3,16 +3,18 @@
 demo.sh serves the product's logo (DEMO_PRODUCT_LOGO, by default inbox-core's
 mark) beside the visitor's page, and the seed sets Chatwoot's branding to it
 and DEMO_PRODUCT_NAME. The widget reads the same settings for its "Powered by"
-line, which the seed hides with the account's disable_branding feature, so the
-widget shows the client's name alone. The client's logo, which DEMO_LOGO names
-here since the bundled shop has none, is served beside the page and Chatwoot
-does not show it. An empty DEMO_PRODUCT_LOGO puts Chatwoot's own back.
+line, which the seed hides with the account's disable_branding feature. The
+client's logo, which DEMO_LOGO names here since the bundled shop has none, is
+served beside the page and is the website inbox's avatar, which the widget's
+header shows beside the client's name; without a logo the inbox has no avatar.
+An empty DEMO_PRODUCT_LOGO puts Chatwoot's own back.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -80,6 +82,13 @@ def widget_hides_powered_by(html: str) -> bool:
     return "disableBranding: true," in html
 
 
+def widget_avatar(html: str) -> str:
+    """The address of the image the widget's header shows; empty without one."""
+    found = re.search(r"avatarUrl: '([^']*)',", html)
+    assert found, "the widget page names no avatar setting"
+    return found.group(1)
+
+
 @pytest.fixture
 def logo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """The bundle seeded with a client's logo, then seeded again without one."""
@@ -96,7 +105,7 @@ def logo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 def test_the_dashboard_shows_the_product_and_the_widget_the_client(
     bundle: dict[str, str], logo: Path
 ) -> None:
-    # The client's logo is served beside the page, and Chatwoot shows none of it.
+    # The client's logo is served beside the page.
     client = httpx.get(f"{bundle['PAGE_ORIGIN']}/logo.png", timeout=20)
     assert client.status_code == 200
     assert client.content == logo.read_bytes()
@@ -126,6 +135,27 @@ def test_the_dashboard_shows_the_product_and_the_widget_the_client(
     html = widget_page(bundle)
     assert widget_hides_powered_by(html)
     assert f"websiteName: '{name}'," in html
+    # And the client's logo beside it, the website inbox's avatar, which
+    # Chatwoot serves resized through the proxy.
+    avatar = widget_avatar(html)
+    assert avatar.endswith("/logo.png")
+    shown = httpx.get(avatar, follow_redirects=True, timeout=30)
+    assert shown.status_code == 200
+    assert shown.headers["content-type"] == "image/png"
+    # A seed run again keeps the stored logo, and so its address.
+    demo("seed")
+    assert widget_avatar(widget_page(bundle)) == avatar
+
+
+def test_without_a_client_logo_the_widget_shows_the_name_alone(
+    bundle: dict[str, str], logo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert widget_avatar(widget_page(bundle))
+    monkeypatch.delenv("DEMO_LOGO")
+    demo("seed")
+    html = widget_page(bundle)
+    assert widget_avatar(html) == ""
+    assert f"websiteName: '{organisation(bundle)}'," in html
 
 
 def test_without_a_product_logo_chatwoot_shows_its_own_again(

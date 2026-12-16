@@ -15,13 +15,18 @@
 # the client's (docs/demo.md, "The dashboard's brand"); left as it is unless
 # PRODUCT_LOGO_URL is set, as demo.sh always sets it:
 #   PRODUCT_NAME, PRODUCT_LOGO_URL, BRAND_URL
-#                           the product's name (default inbox-core), its logo's
-#                           address and the client's website. The dashboard
+#                           the product's name, its logo's address and the
+#                           client's website, each required. The dashboard
 #                           and its sign-in page then show the product's name
 #                           and logo, the widget hides Chatwoot's "Powered by"
 #                           line, and Chatwoot's emails keep the organisation's
 #                           name and BRAND_URL. An empty PRODUCT_LOGO_URL puts
 #                           Chatwoot's own back, "Powered by" line included.
+#
+# The client's logo, which the widget's header shows beside the client's name;
+# left as it is unless CLIENT_LOGO_PATH is set, as demo.sh always sets it:
+#   CLIENT_LOGO_PATH        the logo's file inside this container, which becomes
+#                           the website inbox's avatar; empty removes the avatar.
 #
 # Telling people, with Chatwoot's own features (docs/chatwoot.md, "Telling a
 # person"); each is off unless its variable is set:
@@ -330,7 +335,7 @@ install_settings(google) if google
 # "Powered by" line (Chatwoot v4.20.3's app/javascript/shared/components/
 # Branding.vue), so they cannot name the client there and the product on the
 # dashboard: the account's disable_branding feature hides that line instead, and
-# the widget shows the client's name in its header alone.
+# the widget's header shows the client's name and, below, its logo.
 if ENV.key?('PRODUCT_LOGO_URL')
   product_logo = ENV.fetch('PRODUCT_LOGO_URL')
   hide_powered_by = !product_logo.empty?
@@ -342,8 +347,8 @@ if ENV.key?('PRODUCT_LOGO_URL')
                            .to_h { |c| [c['name'], c['value']] }
              else
                product_name = ENV.fetch('PRODUCT_NAME', '').strip
-               product_name = 'inbox-core' if product_name.empty?
                brand_url = ENV.fetch('BRAND_URL', '')
+               raise 'PRODUCT_NAME must be set' if product_name.empty?
                raise 'PRODUCT_LOGO_URL must be an http(s) address' unless product_logo.match?(%r{\Ahttps?://\S+\z})
                raise 'BRAND_URL must be an http(s) address' unless brand_url.match?(%r{\Ahttps?://\S+\z})
 
@@ -373,6 +378,20 @@ if ENV.key?('PRODUCT_LOGO_URL')
   if account.feature_enabled?('disable_branding') != hide_powered_by
     hide_powered_by ? account.enable_features('disable_branding') : account.disable_features('disable_branding')
     account.save!
+  end
+end
+
+# The client's logo beside its name in the widget's header: the website inbox's
+# avatar, as Settings > Inboxes sets it. Attached only when the file differs
+# from the one stored, so a seed run again uploads nothing.
+if ENV.key?('CLIENT_LOGO_PATH')
+  client_logo = ENV.fetch('CLIENT_LOGO_PATH')
+  if client_logo.empty?
+    inbox.avatar.purge if inbox.avatar.attached?
+  elsif !inbox.avatar.attached? || inbox.avatar.blob.checksum != Digest::MD5.file(client_logo).base64digest
+    File.open(client_logo, 'rb') do |file|
+      inbox.update!(avatar: { io: file, filename: File.basename(client_logo) })
+    end
   end
 end
 
