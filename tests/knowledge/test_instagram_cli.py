@@ -125,11 +125,13 @@ def test_the_next_sync_after_the_event_words_it_as_past(run: Run) -> None:
     assert run(BEFORE) == 0
     (before,) = load_markdown_knowledge(run.out)
     assert run(AFTER) == 0, run.printed()
-    (after,) = load_markdown_knowledge(run.out)
+    listed, after = load_markdown_knowledge(run.out)
     assert after.id == before.id
     assert after.expires is None
     assert after.text.startswith("Past event: it took place on Saturday 13 December 2025")
-    assert "0 added, 1 changed, 0 removed" in run.stdout.getvalue()
+    assert listed.id == "posts-past-events"
+    assert f"on Saturday 13 December 2025 [{after.id}]" in listed.text
+    assert "1 added, 1 changed, 0 removed" in run.stdout.getvalue()
     outcome, reply = answer(run, AFTER)
     assert outcome == "reply"
     assert reply.startswith("Past event")

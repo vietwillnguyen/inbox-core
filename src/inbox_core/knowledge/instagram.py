@@ -48,6 +48,14 @@ timezone:
 - any other post: nothing, or a background entry with
   ``general_posts = "keep"``.
 
+The past events kept are also listed together, newest first, in one "Recent
+past events" entry (:func:`past_events_entry`), the source's first, each by
+its name and days and the id of its own entry. A visitor asking "what events
+have you done?" has no single post that answers it, and a generator given the
+whole knowledge declined or only pointed to Instagram until the list gave it
+one. The list says that events still to come are not in it, or a generator
+read it as "no upcoming events" and pointed to Instagram for those too.
+
 A request that fails after its retries, a model that cannot answer, or a token
 Meta refuses fails the sync with a :class:`SourceError` naming the source and
 the reason, never the token or a caption, and nothing is written: the last
@@ -81,11 +89,13 @@ __all__ = [
     "EventReader",
     "InstagramSource",
     "ModelEventReader",
+    "PastEvent",
     "Post",
     "Profile",
     "Reading",
     "caption_entry",
     "graph_error_reason",
+    "past_events_entry",
     "profile_entry",
 ]
 
@@ -203,6 +213,15 @@ class Reading:
     event: bool
     days: tuple[date, ...] = ()
     title: str | None = None
+
+
+@dataclass(frozen=True)
+class PastEvent:
+    """One past event's entry id, its name and its days, for :func:`past_events_entry`."""
+
+    entry_id: str
+    name: str
+    days: tuple[date, ...]
 
 
 class EventReader(Protocol):
@@ -395,6 +414,23 @@ def _matches(value: str, patterns: Sequence[str]) -> bool:
     return any(fnmatch.fnmatchcase(value, pattern) for pattern in patterns)
 
 
+def _post_title(reading: Reading, caption: str) -> str:
+    return _model_title(reading.title, caption) or _short_title(caption) or "Instagram post"
+
+
+def _post_entry_id(source: KnowledgeSource, post: Post) -> str:
+    return f"{source.id}-{hashlib.sha256(post.id.encode()).hexdigest()[:10]}"
+
+
+def _past_event(
+    source: KnowledgeSource, post: Post, caption: str, reading: Reading, *, today: date
+) -> PastEvent | None:
+    """The event a post's entry reports as over, as :func:`caption_entry` words it, or None."""
+    if not (reading.event and reading.days) or reading.days[-1] >= today:
+        return None
+    return PastEvent(_post_entry_id(source, post), _post_title(reading, caption), reading.days)
+
+
 def caption_entry(
     source: KnowledgeSource,
     post: Post,
@@ -414,8 +450,8 @@ def caption_entry(
         return "no caption text"
     by = f"an Instagram post by {organisation}" if organisation else "an Instagram post"
     source_line = f"From {by} on {describe_days([posted])}."
-    title = _model_title(reading.title, caption) or _short_title(caption) or "Instagram post"
-    entry_id = f"{source.id}-{hashlib.sha256(post.id.encode()).hexdigest()[:10]}"
+    title = _post_title(reading, caption)
+    entry_id = _post_entry_id(source, post)
     url = post.permalink if source.links_to_source and post.permalink else None
     if reading.event and reading.days:
         days = reading.days
@@ -461,6 +497,35 @@ def caption_entry(
         f"{source_line} Background only: it does not announce an upcoming event.\n\n{caption}",
         ("Instagram",),
         url,
+    )
+
+
+def past_events_entry(
+    source: KnowledgeSource, events: Sequence[PastEvent], *, organisation: str
+) -> KnowledgeEntry | None:
+    """One entry listing every past event, newest first; None when there is none.
+
+    Each line names the event and its days, as its own "Past event" entry
+    does, and that entry's id, which holds the details. The list never
+    expires: an event that is over stays over.
+    """
+    if not events:
+        return None
+    who = organisation or "the organisation"
+    newest_first = sorted(events, key=lambda event: event.days[-1], reverse=True)
+    lines = []
+    for event in newest_first:
+        when = describe_days(event.days)
+        on_when = when if when.startswith("from ") else f"on {when}"
+        lines.append(f"- {event.name}, {on_when} [{event.entry_id}]")
+    return KnowledgeEntry(
+        f"{source.id}-past-events",
+        "Recent past events",
+        f"The recent events {who} has held, newest first, from its Instagram posts. "
+        "Each is over; its own entry has the details. Events still to come are not "
+        'listed here: each has an "Upcoming event" entry of its own.\n\n' + "\n".join(lines),
+        ("Instagram", "event", "events", "past", "recent"),
+        None,
     )
 
 
@@ -637,6 +702,7 @@ class InstagramSource:
         posts = self._posts(self._token)
         entries: list[KnowledgeEntry] = []
         skipped: list[Skipped] = []
+        past: list[PastEvent] = []
         for post in posts:
             config = self._config
             if config.include and not _matches(post.path, config.include):
@@ -670,11 +736,19 @@ class InstagramSource:
             )
             if isinstance(made, str):
                 skipped.append(Skipped(config.id, post.path, made))
-            else:
-                entries.append(made)
+                continue
+            entries.append(made)
+            event = _past_event(config, post, caption, reading, today=self._today)
+            if event is not None:
+                past.append(event)
         about = self._profile_read(self._token)
         if isinstance(about, KnowledgeEntry):
             entries.insert(0, about)
         elif about is not None:
             skipped.append(about)
+        # First of the source's entries: measured on a real account's knowledge,
+        # a list after the bio was used less for "any socials lately?".
+        listed = past_events_entry(self._config, past, organisation=self._organisation)
+        if listed is not None:
+            entries.insert(0, listed)
         return SourceRead(tuple(entries), tuple(skipped), len(posts))
