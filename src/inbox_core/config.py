@@ -49,6 +49,7 @@ __all__ = [
     "MAX_REENGAGE_AFTER_HOURS",
     "MAX_SIGN_OFF",
     "MAX_SMOKE_QUESTION",
+    "MAX_SMOKE_QUESTIONS",
     "MAX_VOICE_TONE",
     "NOTIFY_EVENTS",
     "PRICE_POLICIES",
@@ -1285,6 +1286,9 @@ class VoicePolicy:
 MAX_SMOKE_QUESTION = 500
 """The longest smoke question, in characters: one short question, as a visitor writes it."""
 
+MAX_SMOKE_QUESTIONS = 3
+"""The most known questions a client may name: each is one more conversation on every channel."""
+
 
 @dataclass(frozen=True)
 class SmokeCheck:
@@ -1297,7 +1301,8 @@ class SmokeCheck:
     and the service kept the knowledge it answered from. Pick a question the
     knowledge answers plainly, and phrases any correct wording of the answer
     keeps, such as the days it names rather than how it writes the hours. The
-    core itself never reads it.
+    core itself never reads it. A client may name up to
+    :data:`MAX_SMOKE_QUESTIONS` of them (:attr:`ClientConfig.smoke_checks`).
     """
 
     question: str
@@ -1333,8 +1338,10 @@ class ClientConfig:
     handler. ``notifications`` is off by default. ``knowledge`` names the
     sources a knowledge file is synced from; it is empty by default.
     ``voice`` is how replies read (:class:`VoicePolicy`); it is unset by default.
-    ``smoke`` is the known question the demo bundle's smoke test asks
-    (:class:`SmokeCheck`); None when the client names none.
+    ``smoke_checks`` are the known questions the demo bundle's smoke test asks
+    on every channel (:class:`SmokeCheck`), in order; empty when the client
+    names none. ``smoke`` is the first of them, or None, as before a client
+    could name more than one; given only one of the two, the other follows it.
     """
 
     organisation: Organisation
@@ -1345,8 +1352,15 @@ class ClientConfig:
     knowledge: KnowledgePolicy = field(default_factory=KnowledgePolicy)
     voice: VoicePolicy = field(default_factory=VoicePolicy)
     smoke: SmokeCheck | None = None
+    smoke_checks: tuple[SmokeCheck, ...] = ()
 
     def __post_init__(self) -> None:
+        checks = tuple(self.smoke_checks)
+        if not checks and self.smoke is not None:
+            checks = (self.smoke,)
+        object.__setattr__(self, "smoke_checks", checks)
+        if self.smoke is None and checks:
+            object.__setattr__(self, "smoke", checks[0])
         frozen = {
             name: MappingProxyType(dict(texts)) if isinstance(texts, Mapping) else texts
             for name, texts in dict(self.templates).items()
@@ -1384,6 +1398,7 @@ class ClientConfig:
             problems.append(f"delivery.links_label has a label for unconfigured language {code!r}")
         for code in sorted(set(self.voice.languages) - set(languages)):
             problems.append(f"voice.languages has a style for unconfigured language {code!r}")
+        problems.extend(_smoke_problems(self.smoke, self.smoke_checks))
         if problems:
             raise ConfigError(problems)
 
@@ -1446,6 +1461,25 @@ class ClientConfig:
         if reader.problems or config is None:
             raise ConfigError(reader.problems, source)
         return config
+
+
+def _smoke_problems(first: SmokeCheck | None, checks: tuple[SmokeCheck, ...]) -> list[str]:
+    """What is wrong with a client's known questions, taken together."""
+    problems = []
+    if first is not None and checks and first != checks[0]:
+        problems.append("smoke must be the first of smoke_checks")
+    if len(checks) > MAX_SMOKE_QUESTIONS:
+        problems.append(
+            f"smoke names {len(checks)} questions; at most {MAX_SMOKE_QUESTIONS}, "
+            "since each is one more conversation on every channel"
+        )
+    seen: set[str] = set()
+    for check in checks:
+        key = " ".join(check.question.casefold().split())
+        if key in seen:
+            problems.append(f"smoke names the question {check.question!r} twice")
+        seen.add(key)
+    return problems
 
 
 def load_config(path: str | Path) -> ClientConfig:
@@ -1562,20 +1596,51 @@ class _Reader:
                 notifications=notifications,
                 knowledge=knowledge,
                 voice=voice,
-                smoke=smoke,
+                smoke_checks=smoke or (),
             )
         )
 
-    def smoke(self, data: object) -> SmokeCheck | None:
-        table = self.table(data, "smoke", ("question", "answer_contains"))
+    def smoke(self, data: object) -> tuple[SmokeCheck, ...] | None:
+        """The [smoke] table's questions: its own ``question``, then each [[smoke.questions]]."""
+        table = self.table(data, "smoke", ("question", "answer_contains", "questions"))
         if table is None:
             return None
-        phrases = self.strings(table.get("answer_contains", []), "smoke.answer_contains")
+        entries: list[tuple[str, object]] = []
+        if "question" in table or "answer_contains" in table or "questions" not in table:
+            entries.append(("smoke", table))
+        if "questions" in table:
+            listed = table["questions"]
+            if not isinstance(listed, list) or not listed:
+                self.problems.append("smoke.questions must be a list of at least one table")
+                return None
+            entries.extend((f"smoke.questions[{n}]", item) for n, item in enumerate(listed, 1))
+        checks: list[SmokeCheck] = []
+        for where, item in entries:
+            check = self.smoke_check(item, where)
+            if check is not None:
+                checks.append(check)
+        return tuple(checks) if len(checks) == len(entries) else None
+
+    def smoke_check(self, data: object, where: str) -> SmokeCheck | None:
+        """One known question; ``where`` names it in a problem."""
+        allowed = ("question", "answer_contains")
+        table = (
+            data
+            if where == "smoke" and isinstance(data, Mapping)
+            else self.table(data, where, allowed)
+        )
+        if table is None:
+            return None
+        phrases = self.strings(table.get("answer_contains", []), f"{where}.answer_contains")
         if phrases is None:
             return None
-        return self._build(
-            lambda: SmokeCheck(question=table.get("question", ""), answer_contains=phrases)
-        )
+        try:
+            return SmokeCheck(question=table.get("question", ""), answer_contains=phrases)
+        except ConfigError as exc:
+            self.problems.extend(
+                problem.replace("smoke.", f"{where}.", 1) for problem in exc.problems
+            )
+            return None
 
     def voice(self, data: object) -> VoicePolicy | None:
         table = self.table(data, "voice", (*_VOICE_KEYS, "languages"))

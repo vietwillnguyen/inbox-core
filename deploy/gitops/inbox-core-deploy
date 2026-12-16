@@ -47,7 +47,7 @@
 #                                  today and over the last 7 days, with the fallbacks
 #                                  to the next route (numbers only; no lock)
 #   inbox-core-deploy check        run the smoke test on what is running now: every
-#                                  public route, and the client's [smoke] question on
+#                                  public route, and the client's [smoke] questions on
 #                                  the website chat and every Messenger and Instagram
 #                                  inbox (a timer runs it every day)
 #   inbox-core-deploy backup       back the running demo up through BACKUP_COMMAND

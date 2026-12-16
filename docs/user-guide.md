@@ -260,12 +260,14 @@ A change of mode, a redeploy or a rollback ships nothing new, so it adds no entr
 ## Checking the channels end to end
 
 The server checks every channel by itself, so you do not have to.
-On every deploy, every day at about 07:00 UTC, and whenever someone runs it, the smoke test asks one known question on each channel:
+On every deploy, every day at about 07:00 UTC, and whenever someone runs it, the smoke test asks each known question on each channel:
 
 - **The website chat**, as a new visitor, through the same public address and Cloudflare tunnel a real visitor uses.
 - **Messenger and Instagram**, for each inbox connected in the dashboard: a message sent to Chatwoot in Meta's own format and signed with the Meta app's secret, as Meta sends one.
 
-On each channel it checks that the answer contains the words the organisation expects (the question and those words are the `[smoke]` table in Vietnam Hearts' `client.toml`), names no knowledge source to the visitor, and lands in the right inbox in the dashboard; in `draft` mode, that the answer is held for a person instead.
+On each channel it checks that each answer contains the words the organisation expects (the questions and those words are the `[smoke]` table in Vietnam Hearts' `client.toml`), names no knowledge source to the visitor, and lands in the right inbox in the dashboard; in `draft` mode, that the answer is held for a person instead.
+There can be up to three questions, such as one about what the organisation does and one about upcoming events, so the check also notices when knowledge that changes, like the events, stops being answered.
+Each is a `[[smoke.questions]]` entry under the table ([aws.md](aws.md#check-every-channel-on-demand-and-every-day)), and each costs one more short conversation on every channel at each check.
 Then it deletes its own conversation, so the checks leave nothing in the dashboard, and its questions raise no hand-off alert and are assigned to no one.
 
 What happens when a check fails:

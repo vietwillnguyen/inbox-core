@@ -19,16 +19,28 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import secrets
+import subprocess
 import sys
 from collections.abc import Iterator
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import httpx
 import pytest
 
-from tests.demo_e2e.bundle import DEPLOY, rails, refill_message_limit, run_demo, until
+from tests.demo_e2e.bundle import (
+    DEPLOY,
+    LOCAL,
+    project,
+    rails,
+    read_env,
+    refill_message_limit,
+    run_demo,
+    until,
+)
 
 SECRET = "e2e-channel-check-app-secret"
 PAGE_ID = str(100_000_000_000_000 + secrets.randbelow(10**12))
@@ -138,6 +150,82 @@ def test_the_smoke_test_asks_on_messenger_and_instagram_and_leaves_nothing_behin
             "the check's conversation and contact are deleted",
         ):
             assert f"ok   {channel}: {check}" in lines, done.stdout
+    assert check_leftovers() == before
+
+
+# The shop's own question, then one more: the [smoke] table's two forms together.
+SECOND_QUESTION = """
+[[smoke.questions]]
+question = "Where is the shop?"
+answer_contains = ["Lantern Row"]
+"""
+
+
+def run_smoke_with(
+    bundle: dict[str, str], client_toml: Path, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """smoke.py on the running bundle, as demo.sh smoke runs it, asking ``client_toml``'s questions.
+
+    The service keeps the shop's configuration: only the questions differ.
+    """
+    mode = (
+        read_env("service.env").get("INBOX_CORE_MODE", "")
+        if (LOCAL / "service.env").exists()
+        else ""
+    )
+    return subprocess.run(  # noqa: S603 - our own script
+        [  # noqa: S607
+            "python3",
+            str(DEPLOY / "smoke.py"),
+            "--page",
+            bundle["PAGE_ORIGIN"],
+            "--chat",
+            bundle["CHAT_ORIGIN"],
+            "--bot",
+            bundle["BOT_ORIGIN"],
+            "--website-token",
+            bundle["CHATWOOT_WEBSITE_TOKEN"],
+            "--mode",
+            mode,
+            "--client-toml",
+            str(client_toml),
+            "--account-id",
+            bundle["CHATWOOT_ACCOUNT_ID"],
+            "--inbox-id",
+            bundle["CHATWOOT_INBOX_ID"],
+            "--compose-project",
+            project(),
+            "--compose-env-file",
+            str(LOCAL / "bundle.env"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+        env={**os.environ, "CHATWOOT_ADMIN_TOKEN": bundle["CHATWOOT_ADMIN_TOKEN"], **env},
+    )
+
+
+def test_every_smoke_question_is_asked_on_every_channel_and_leaves_nothing_behind(
+    bundle: dict[str, str], meta_inboxes: dict[str, Any], tmp_path: Path
+) -> None:
+    client = tmp_path / "client.toml"
+    client.write_text((DEPLOY / "client" / "client.toml").read_text() + SECOND_QUESTION)
+    refill_message_limit(bundle)
+    before = check_leftovers()
+    done = run_smoke_with(bundle, client, {"FB_APP_SECRET": SECRET, "INSTAGRAM_APP_SECRET": SECRET})
+    lines = done.stdout.splitlines()
+    assert done.returncode == 0, done.stdout
+    assert "     asking the client's 2 questions on each channel" in lines
+    for channel in ("website", f"Messenger ({MESSENGER_NAME})", f"Instagram ({INSTAGRAM_NAME})"):
+        for number in (1, 2):
+            for check in (
+                "the question is answered",
+                "the answer says what the client's [smoke] table expects",
+                "the audit record keeps the answer's sources",
+                "the check's conversation and contact are deleted",
+            ):
+                assert f"ok   {channel}, question {number}: {check}" in lines, done.stdout
     assert check_leftovers() == before
 
 

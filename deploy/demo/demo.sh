@@ -49,9 +49,9 @@
 #                   second administrator with the new email)
 #   modes           the delivery mode the running service gives each kind of channel
 #                   and each inbox in Chatwoot, and where it was set
-#   smoke [--strict] check every public route, and ask the client's [smoke] question on
-#                   the website chat and every Messenger and Instagram inbox: the
-#                   answer, its audit record and its conversation (then deleted);
+#   smoke [--strict] check every public route, and ask each of the client's [smoke]
+#                   questions on the website chat and every Messenger and Instagram
+#                   inbox: the answer, its audit record and its conversation (then deleted);
 #                   an inbox to reconnect or with no app secret warns, or fails with --strict
 #   models          the routes behind the model name "assistant", first route first,
 #                   and what the running gateway serves
@@ -1130,7 +1130,7 @@ case "${1:-help}" in
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
     set -a; . .local/tokens.env; set +a
     # The client the bundle was brought up with, whatever this command was given:
-    # its [smoke] question, asked on every channel.
+    # its [smoke] questions, each asked on every channel.
     smoke_toml=$(sed -n 's/^DEMO_CLIENT_TOML_PATH=//p' .local/bundle.env | tail -n 1)
     smoke_toml=${smoke_toml:-client/client.toml}
     # And the delivery mode the service runs with: draft and off hold answers.
