@@ -394,7 +394,7 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 ### Everything you can open
 
 `up` ends by printing every address and command for the stack it started, and `urls` prints the same list again at any time.
-Run `urls` with the same settings as `up` (the same `.env` or `DEMO_ENV_FILE`, `DEMO_PROJECT`, `DEMO_HTTP_BIND`, `DEMO_CLIENT_DIR`, `DEMO_LOGO` and `DEMO_LITELLM_UI`), so it names the same ports and project.
+Run `urls` with the same settings as `up` (the same `.env` or `DEMO_ENV_FILE`, `DEMO_PROJECT`, `DEMO_HTTP_BIND`, `DEMO_CLIENT_DIR`, `DEMO_LOGO`, `DEMO_PRODUCT_NAME`, `DEMO_PRODUCT_LOGO` and `DEMO_LITELLM_UI`), so it names the same ports and project.
 
 ```sh
 ./deploy/demo/demo.sh urls
@@ -437,7 +437,7 @@ From /path/to/inbox-core:
 | Smoke test, Memory, Containers | `demo.sh smoke`, `memory` and `status` for this project |
 
 The report links name the account the seed made, read from `deploy/demo/.local/tokens.env`; before the first `up` has seeded it, the list says so instead.
-The commands carry every setting you named in the environment that chooses the stack (`DEMO_ENV_FILE`, `DEMO_PROJECT`, the ports, the host names, `DEMO_CLIENT_DIR`, `DEMO_LOGO` and `DEMO_LITELLM_UI`), so they reach the same stack and never another one on the default port; keys and tokens are never printed.
+The commands carry every setting you named in the environment that chooses the stack (`DEMO_ENV_FILE`, `DEMO_PROJECT`, the ports, the host names, `DEMO_CLIENT_DIR` and `DEMO_LITELLM_UI`) or that the seed applies on every run (`DEMO_LOGO`, `DEMO_PRODUCT_NAME` and `DEMO_PRODUCT_LOGO`, an empty `DEMO_PRODUCT_LOGO` included), so they reach the same stack, seed it with the same brand, and never reach another one on the default port; keys and tokens are never printed.
 
 ### When the dashboard refuses your sign-in
 
@@ -706,7 +706,7 @@ The AWS demo reads it from the same directory of the client's repository (`demo_
 eyebrow = "Free classes every week"         # optional: the line above the heading
 headline = "Every child deserves to learn." # optional: in place of the name
 website = "https://example.org"             # optional: https only
-logo = "../static/logo.png"                 # optional: the dashboard's and the changelog's
+logo = "../static/logo.png"                 # optional: the widget's and the changelog's
 
 [page.colors]       # all nine, as #rrggbb
 background = "#fffdf7"   # the page
@@ -733,24 +733,42 @@ A font stylesheet is fetched by the visitor's browser from its host, so a third 
 The seed sets the chat bubble to the brand colour, or back to Chatwoot's own blue without a `page.toml`.
 
 `logo` names a PNG, JPEG or WebP image, relative to `page.toml`; it may sit elsewhere in the client's repository (`../static/logo.png`), and `up` checks only its form, not that it is there.
-The visitor's page does not show it; the owner's dashboard and the widget do ([The dashboard's logo](#the-dashboards-logo)).
+`up` and `seed` serve it beside the visitor's page, as `/logo.png` (or `.jpg` or `.webp`, after the image's kind), and the seed makes it the website inbox's avatar, so the widget's header shows it beside the client's name.
+A logo that is missing, over 1 MiB, or not a PNG, JPEG or WebP image is left out, and `up` says why; the widget then shows the name alone, as it does for a client without a logo.
+The owner's dashboard carries the product's brand instead ([The dashboard's brand](#the-dashboards-brand)).
 The AWS demo's changelog page ([docs/aws.md](aws.md#the-changelog)) takes the same look and shows the logo beside the client's name, set in the `fonts.wordmark` font at weight 600 (the stylesheet must serve that weight), which the visitor's page does not use yet.
 
-#### The dashboard's logo
+#### The dashboard's brand
 
-With a logo, Chatwoot carries the client's name and logo in place of its own.
-`up` and `seed` serve the logo beside the visitor's page, as `/logo.png` (or `.jpg` or `.webp`, after the image's kind), and the seed shows it in the dashboard's sidebar, as the browser tab's icon, on the sign-in page and in the widget's "Powered by" line.
-The organisation's name takes Chatwoot's in the tab's title, the sign-in page's heading and "Powered by <name>", which leads to the `website` (to the visitor's page without one).
+The owner's dashboard carries the product's name and logo, and the widget the client's.
+The seed shows the product's logo in the dashboard's sidebar, as the browser tab's icon and on the sign-in page, and its name in the tab's title and the sign-in page's heading ("Login to inbox-core").
 Chatwoot's own icons and its upgrade notices are turned off with it, so the tab shows the logo.
-One image serves every place, so a square mark suits it best: the sidebar shows it at 16 pixels and the widget at 12, the sign-in page 32 pixels high, in light and dark mode alike.
+The widget's header shows the client's name, the website inbox's, as before, and the client's logo beside it: the seed sets the logo as that inbox's avatar, the setting Chatwoot has for it (Settings > Inboxes), and removes the avatar when the client has no logo.
+The dashboard shows that avatar too, beside the inbox in its settings.
 
-`DEMO_LOGO` names an image to use instead of the one `page.toml` names, relative to where you run `demo.sh`; it works for the bundled shop too, which has none.
-The AWS deploy agent names the logo it fetched from the client's repository this way ([docs/aws.md](aws.md#the-changelog)).
-`demo.sh settings` prints the logo it will use.
-A logo that is missing, over 1 MiB, or not a PNG, JPEG or WebP image is left out, and `up` says why; without one, or once one is taken away, the next `up` or `seed` puts Chatwoot's own name and logo back.
+| Setting | Default | What it does |
+|---|---|---|
+| `DEMO_PRODUCT_NAME` | `inbox-core` | the name the dashboard shows |
+| `DEMO_PRODUCT_LOGO` | `deploy/demo/brand/inbox-core.png` | the logo the dashboard shows, a PNG, JPEG or WebP image of at most 1 MiB, relative to where you run `demo.sh`; empty puts Chatwoot's own name and logo back |
 
-The community edition the bundle runs has no Super Admin page for this, and nothing in it puts Chatwoot's back, so the seed writes Chatwoot's installation settings for branding directly, on every run.
-Nothing else in the dashboard changes: its menus list the same items with and without a logo.
+The product's name and logo live in those two settings and nowhere else, so renaming the product is one change to their defaults in `demo.sh` (and the mark in `deploy/demo/brand/`).
+`up` and `seed` serve the logo beside the visitor's page as `/product.png` (or `.jpg` or `.webp`, after the image's kind).
+`demo.sh settings` prints the name and logo the dashboard will show.
+A logo that is missing, over 1 MiB, or not a PNG, JPEG or WebP image is left out, and `up` says why; the dashboard then shows Chatwoot's own name and logo, and so does an empty `DEMO_PRODUCT_LOGO`.
+
+inbox-core's mark is `deploy/demo/brand/inbox-core.svg`, a white tray and dot on a blue rounded square, which reads at 16 and 32 pixels in light and dark mode alike; one image serves every place, so the sidebar shows it at 16 pixels and the sign-in page 32 pixels high.
+`inbox-core.png` beside it is the same mark at 512 by 512 pixels, since Chatwoot names the tab's icon a PNG; after changing the SVG, make it again from `deploy/demo/brand/`:
+
+```sh
+uv run --no-project --with cairosvg python -c "import cairosvg; cairosvg.svg2png(url='inbox-core.svg', write_to='inbox-core.png')"
+```
+
+The community edition the bundle runs has no Super Admin page for branding, and nothing in it puts Chatwoot's back, so the seed writes Chatwoot's installation settings for branding directly, on every run.
+Those settings are one set for the whole installation, and the widget's "Powered by" line reads two of them, the logo and the name, as the dashboard does (Chatwoot v4.20.3's `Branding.vue`).
+The widget cannot say "Powered by" the client while the dashboard shows the product, so the seed hides that line with the account's `disable_branding` feature (a premium feature on Chatwoot's cloud, which the community edition honours) and turns it back on with Chatwoot's own branding.
+The widget page's title, inside its frame and never shown to a visitor, is the product's name too.
+Chatwoot's emails, which contacts get as well as the owner, keep the organisation's name, and their "Powered by" leads to the client's `website` (to the visitor's page without one).
+Nothing else in the dashboard changes: its menus list the same items with the product's brand and with Chatwoot's.
 
 ### The LiteLLM dashboard
 
@@ -844,7 +862,7 @@ It is marked `demo_e2e`, which the default run deselects, and skips itself if th
 Run it on the stand-in: its spend-cap test restarts the gateway with `docker compose` alone, which does not carry the model's key, and its reload test applies the settings' `DEMO_MODELS` again.
 It posts more than one visitor would from one address, so it runs with raised rate limits and checks that the raised limit holds.
 Everything a visitor or the owner does goes through the proxy.
-It covers: a listed price answered with its page, and a discount and a haggle passed to a person; a hand-off and a held draft assigned to the owner by Chatwoot's rule, each with an assignment notification, and an answered question assigned to nobody, in none of the dashboard's open conversations and listed in the owner's folder for the assistant; the smoke test's own hand-off and held draft assigned to no one and notified to no one, by the rule or, with the owner online, by the inbox's auto-assignment; the inbox's business hours, the out-of-office message once a day while closed (with the assistant still answering) and none while open; a grounded answer reached through the gateway, ending with its public link and with no source id or title shown to the visitor, and its sources in a private note and the audit record; the smoke test itself, and its Messenger and Instagram checks against a made-up page and account in Chatwoot, with no word to Meta; off-topic questions, a booking and a prompt-injection refund demand passed to a person with the holding message; a visitor who ends the chat in the widget and writes again, later or at once, answered by the bot again; a message left for a person opening the conversation, so the widget shows the visitor no typing indicator; repair advice held with its link line, then sent edited from the tab, and another discarded; what is stored on a contact; the owner's name, which the seed takes from the organisation and never takes from an owner who changed it; a logo served beside the page and shown with the organisation's name on the dashboard, its sign-in page and the widget, and Chatwoot's own back without one; the owner's profile photo and a photo in a conversation uploaded through the proxy, and a visitor's uploads refused; which routes are public; the widget's embedding policy; sign-up closed; the reset deleting old conversations and contacts and keeping recent ones; the spend cap failing closed once spent; `reload-models` restarting the gateway alone, from the same image, with inbox-core left running; no visitor text in any container's log; and the rate limit.
+It covers: a listed price answered with its page, and a discount and a haggle passed to a person; a hand-off and a held draft assigned to the owner by Chatwoot's rule, each with an assignment notification, and an answered question assigned to nobody, in none of the dashboard's open conversations and listed in the owner's folder for the assistant; the smoke test's own hand-off and held draft assigned to no one and notified to no one, by the rule or, with the owner online, by the inbox's auto-assignment; the inbox's business hours, the out-of-office message once a day while closed (with the assistant still answering) and none while open; a grounded answer reached through the gateway, ending with its public link and with no source id or title shown to the visitor, and its sources in a private note and the audit record; the smoke test itself, and its Messenger and Instagram checks against a made-up page and account in Chatwoot, with no word to Meta; off-topic questions, a booking and a prompt-injection refund demand passed to a person with the holding message; a visitor who ends the chat in the widget and writes again, later or at once, answered by the bot again; a message left for a person opening the conversation, so the widget shows the visitor no typing indicator; repair advice held with its link line, then sent edited from the tab, and another discarded; what is stored on a contact; the owner's name, which the seed takes from the organisation and never takes from an owner who changed it; the product's name and logo served beside the page and shown on the dashboard and its sign-in page, the widget's "Powered by" line hidden and the client's name and logo in its header, no logo there for a client without one, and Chatwoot's own back without a product logo; the owner's profile photo and a photo in a conversation uploaded through the proxy, and a visitor's uploads refused; which routes are public; the widget's embedding policy; sign-up closed; the reset deleting old conversations and contacts and keeping recent ones; the spend cap failing closed once spent; `reload-models` restarting the gateway alone, from the same image, with inbox-core left running; no visitor text in any container's log; and the rate limit.
 `deploy/tests/model_routes_test.sh` runs the gateway alone against a stand-in for Google's and OpenRouter's APIs: the first route answers, an out-of-credit OpenRouter (`402`) falls back to Gemini on the same call, a new order takes effect with a restart of the gateway's container alone, a call fails when every route fails, and the daily cap is one total across the routes that a restart does not reset.
 
 ### The stand-in model

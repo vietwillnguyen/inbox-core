@@ -4,25 +4,26 @@
     python3 client_info.py seed-env CLIENT_TOML RETENTION
     python3 client_info.py page CLIENT_TOML TEMPLATE CHAT_ORIGIN WEBSITE_TOKEN RETENTION
     python3 client_info.py logo OUT_DIR [LOGO]
+    python3 client_info.py product-logo OUT_DIR [LOGO]
 
 ``check`` exits 1 with a reason when the configuration cannot run in the bundle.
 ``seed-env`` prints shell assignments (quoted for ``eval``) of the names Chatwoot
 is seeded with. ``page`` prints the visitor's page for that client. RETENTION is
 the sentence, without its full stop, that the widget's tagline and the page's
 banner say about keeping conversations (demo.sh's, from DEMO_RESET_DAYS).
-``logo`` puts the logo in OUT_DIR, the visitor page's directory, and prints the
-name it is served by there; it prints nothing when there is no logo or it
-cannot be used, and says why on stderr.
+``logo`` puts the client's logo in OUT_DIR, the visitor page's directory, and
+prints the name it is served by there; it prints nothing when there is no logo
+or it cannot be used, and says why on stderr. ``product-logo`` does the same for
+the product's logo, which the owner's dashboard shows.
 
 A page.toml beside client.toml, when there is one, gives the visitor's page the
 client's own look: colours, fonts, a line above the heading and a link to the
 client's website (docs/demo.md). It may also name a logo and a font for the
 organisation's word mark, which the deploy's changelog page (changelog.py)
-shows beside the name. The logo also brands Chatwoot: the seed shows it, with
-the organisation's name, in the owner's dashboard and the widget. It is read
-here alone, never by the service, whose
-configuration refuses keys it does not know. Without it the page keeps the
-demo's own look.
+shows beside the name. Chatwoot does not show it: the owner's dashboard carries
+the product's name and logo instead (docs/demo.md). It is read here alone,
+never by the service, whose configuration refuses keys it does not know.
+Without it the page keeps the demo's own look.
 
 The bundled shop (deploy/demo/client/) seeds the values written out in demo.sh,
 and its page is page/index.html.tmpl filled in by ``page``. Standard library
@@ -245,7 +246,7 @@ def seed_values(
     The chat bubble takes the brand colour of the client's page.toml, or
     Chatwoot's own without one. LOGO_FILE is the logo page.toml names and
     BRAND_URL its website, each empty without one: demo.sh serves the logo
-    beside the visitor's page and the seed brands the dashboard with it.
+    beside the visitor's page, and Chatwoot's emails link to the website.
     """
     name = str(data["organisation"]["name"]).strip()
     delivery = data.get("delivery") or {}
@@ -293,22 +294,23 @@ def _read_logo(source: Path) -> tuple[bytes, str, str]:
     return content, suffix, ""
 
 
-def write_logo(source: Path | None, out: Path) -> tuple[str, str]:
-    """Put the logo in out as logo.<suffix>: that name, and why there is none.
+def write_logo(source: Path | None, out: Path, stem: str = "logo") -> tuple[str, str]:
+    """Put the logo in out as <stem>.<suffix>: that name, and why there is none.
 
     The name is empty without a usable logo, and the reason empty unless one
     was named: a logo that is missing, over MAX_LOGO_BYTES, or not a PNG, JPEG
     or WebP image is left out. The suffix is the image's kind, read from its
-    first bytes, so the page server names its type. Every other logo.* in out,
-    from an earlier logo, is removed, so a logo taken away is no longer served.
+    first bytes, so the page server names its type. Every other <stem>.* in
+    out, from an earlier logo, is removed, so a logo taken away is no longer
+    served.
     """
     content, suffix, reason = _read_logo(source) if source is not None else (b"", "", "")
-    name = f"logo.{suffix}" if suffix else ""
-    for old in out.glob("logo.*"):
+    name = f"{stem}.{suffix}" if suffix else ""
+    for old in out.glob(f"{stem}.*"):
         if old.name != name:
             old.unlink()
     if name:
-        descriptor, temporary = tempfile.mkstemp(dir=out, prefix=".logo.")
+        descriptor, temporary = tempfile.mkstemp(dir=out, prefix=f".{stem}.")
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(content)
         os.chmod(temporary, 0o644)
@@ -462,7 +464,13 @@ def main(argv: list[str]) -> int:
             case ["logo", out, *logo] if len(logo) <= 1:
                 name, reason = write_logo(Path(logo[0]) if logo and logo[0] else None, Path(out))
                 if reason:
-                    print(f"{reason}; the dashboard keeps Chatwoot's logo", file=sys.stderr)
+                    print(f"{reason}; it is not served", file=sys.stderr)
+                print(name)
+            case ["product-logo", out, *logo] if len(logo) <= 1:
+                source = Path(logo[0]) if logo and logo[0] else None
+                name, reason = write_logo(source, Path(out), "product")
+                if reason:
+                    print(f"{reason}; the dashboard shows Chatwoot's own", file=sys.stderr)
                 print(name)
             case ["page", config, template, chat_origin, website_token, retention]:
                 text = Path(template).read_text(encoding="utf-8")

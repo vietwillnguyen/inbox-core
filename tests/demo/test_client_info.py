@@ -449,6 +449,37 @@ def test_the_logo_command_prints_the_name_demo_sh_serves_it_by(
     assert client_info.main(["logo", str(page), "a", "b"]) == 2
 
 
+def test_the_product_logo_is_served_beside_the_clients_under_its_own_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "mark"
+    source.write_bytes(PNG)
+    page = tmp_path / "page"
+    page.mkdir()
+    (page / "logo.png").write_bytes(JPEG)
+    (page / "product.webp").write_bytes(b"from an earlier product logo")
+    assert client_info.main(["product-logo", str(page), str(source)]) == 0
+    assert capsys.readouterr().out == "product.png\n"
+    # The client's logo is left alone, an earlier product logo removed.
+    assert sorted(p.name for p in page.iterdir()) == ["logo.png", "product.png"]
+    assert (page / "product.png").read_bytes() == PNG
+    # Without one the dashboard shows Chatwoot's own, and says why.
+    assert client_info.main(["product-logo", str(page), str(tmp_path / "gone.png")]) == 0
+    printed = capsys.readouterr()
+    assert printed.out == "\n"
+    assert "the dashboard shows Chatwoot's own" in printed.err
+    assert sorted(p.name for p in page.iterdir()) == ["logo.png"]
+
+
+def test_the_bundled_product_mark_is_a_square_png_the_seed_can_serve() -> None:
+    mark = Path(__file__).resolve().parents[2] / "deploy" / "demo" / "brand" / "inbox-core.png"
+    content = mark.read_bytes()
+    assert client_info.image_suffix(content) == "png"
+    assert len(content) <= client_info.MAX_LOGO_BYTES
+    # The PNG header's width and height.
+    assert content[16:24] == (512).to_bytes(4, "big") * 2
+
+
 def test_without_a_logo_or_word_mark_font_the_word_mark_takes_the_heading_font(
     themed: Path,
 ) -> None:

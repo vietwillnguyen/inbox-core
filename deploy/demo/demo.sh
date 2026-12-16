@@ -14,10 +14,12 @@
 # file other than deploy/demo/.env. DEMO_CLIENT_DIR names another client's
 # directory (its client.toml, and knowledge.md unless DEMO_KNOWLEDGE names the
 # knowledge file) to run instead of the made-up shop in client/; such a client's
-# inbox is open every day all day. The logo its page.toml names, or the one
-# DEMO_LOGO names instead, is served beside the visitor's page and shown, with
-# the organisation's name, in the owner's dashboard and the widget; without
-# one they keep Chatwoot's (the bundled shop has none). The LiteLLM gateway
+# inbox is open every day all day. The owner's dashboard carries the product's
+# name and logo, DEMO_PRODUCT_NAME (inbox-core) and DEMO_PRODUCT_LOGO
+# (brand/inbox-core.png; empty for Chatwoot's own), and the widget the client's
+# name and logo, without Chatwoot's "Powered by" line. The logo is the one the
+# client's page.toml names, or the one DEMO_LOGO names instead, also served
+# beside the visitor's page (the bundled shop has none). The LiteLLM gateway
 # records every model call, metadata only and never its text, in its own
 # database: spend reads them. In a local run only, DEMO_LITELLM_UI=on adds the
 # gateway's dashboard at llm.demo.localhost; it is refused with TLS, the tunnel
@@ -86,21 +88,25 @@
 # nothing here touches any other container, volume or network (up only counts
 # the other demo projects' running containers, to keep to DEMO_MAX_STACKS).
 set -euo pipefail
-# DEMO_CLIENT_DIR, DEMO_KNOWLEDGE and DEMO_LOGO may be relative to where demo.sh is run from.
+# DEMO_CLIENT_DIR, DEMO_KNOWLEDGE, DEMO_LOGO and DEMO_PRODUCT_LOGO may be relative to where demo.sh is run from.
 CALLER_DIR=$PWD
 # The settings the caller named in the environment that choose the stack (its
-# settings file, project, ports, host names and client), before the settings
-# file is read: the commands urls prints carry them, so they reach this same
-# stack. Never a key or a token. Paths are made absolute, as demo.sh reads them.
+# settings file, project, ports, host names and client) or that the seed
+# applies on every run (the client's logo, the product's name and logo), before
+# the settings file is read: the commands urls prints carry them, so they reach
+# this same stack and seed it the same. Never a key or a token. Paths are made
+# absolute, as demo.sh reads them. An empty DEMO_PRODUCT_LOGO is carried too,
+# since it asks for Chatwoot's own name and logo.
 CALLER_SETTINGS=()
 for name in DEMO_ENV_FILE DEMO_PROJECT DEMO_HTTP_BIND DEMO_HTTPS_BIND DEMO_DOMAIN \
   DEMO_CHAT_HOST DEMO_BOT_HOST DEMO_TLS DEMO_TUNNEL DEMO_LITELLM_UI DEMO_LITELLM_UI_PORT DEMO_CLIENT_DIR \
-  DEMO_KNOWLEDGE DEMO_LOGO; do
+  DEMO_KNOWLEDGE DEMO_LOGO DEMO_PRODUCT_NAME DEMO_PRODUCT_LOGO; do
   value=${!name:-}
-  [ -n "$value" ] || continue
+  [ -n "$value" ] || { [ "$name" = DEMO_PRODUCT_LOGO ] && [ -n "${DEMO_PRODUCT_LOGO+set}" ]; } || continue
   case "$name" in
     DEMO_ENV_FILE) case "$value" in /*) ;; *) value="$(cd "$(dirname "$0")" && pwd)/${value}" ;; esac ;;
-    DEMO_CLIENT_DIR|DEMO_KNOWLEDGE|DEMO_LOGO) case "$value" in /*) ;; *) value="${CALLER_DIR}/${value}" ;; esac ;;
+    DEMO_CLIENT_DIR|DEMO_KNOWLEDGE|DEMO_LOGO|DEMO_PRODUCT_LOGO)
+      case "$value" in ""|/*) ;; *) value="${CALLER_DIR}/${value}" ;; esac ;;
   esac
   CALLER_SETTINGS+=("${name}=$(printf '%q' "$value")")
 done
@@ -274,10 +280,15 @@ load_settings() {
   elif [ -n "${DEMO_KNOWLEDGE:-}" ]; then
     die "DEMO_KNOWLEDGE needs DEMO_CLIENT_DIR: the bundled shop uses its own knowledge.md"
   fi
-  # The logo the dashboard and the widget show, instead of the one the client's
-  # page.toml names: the deploy agent names the one it fetched.
+  # The client's logo, instead of the one its page.toml names: the deploy agent
+  # names the one it fetched.
   LOGO_SETTING=""
   [ -z "${DEMO_LOGO:-}" ] || LOGO_SETTING=$(absolute "$DEMO_LOGO")
+  # The product's name and logo, which the owner's dashboard shows; an empty
+  # DEMO_PRODUCT_LOGO shows Chatwoot's own (docs/demo.md, "The dashboard's brand").
+  DEMO_PRODUCT_NAME=${DEMO_PRODUCT_NAME:-inbox-core}
+  PRODUCT_LOGO_FILE=${DEMO_PRODUCT_LOGO-${PWD}/brand/inbox-core.png}
+  [ -z "$PRODUCT_LOGO_FILE" ] || PRODUCT_LOGO_FILE=$(absolute "$PRODUCT_LOGO_FILE")
   case "$DEMO_TLS" in on|off) ;; *) die "DEMO_TLS must be on or off" ;; esac
   case "$DEMO_TUNNEL" in on|off) ;; *) die "DEMO_TUNNEL must be on or off" ;; esac
   # The chat and bot hosts default to subdomains of the page's host. Name them
@@ -636,9 +647,9 @@ SHOP_NAME="Quillmoor Cycle Works"
 AUDIT_PATH=/data/audit/audit.jsonl
 
 # The names Chatwoot shows for the client: the other client's, from its
-# configuration, or the bundled shop's. LOGO_FILE is the logo the dashboard and
-# the widget show (DEMO_LOGO, else the one page.toml names), BRAND_URL where
-# Chatwoot's "Powered by" leads (the client's website); either may be empty.
+# configuration, or the bundled shop's. LOGO_FILE is the client's logo, which
+# the widget's header shows (DEMO_LOGO, else the one page.toml names), BRAND_URL
+# where Chatwoot's emails lead (the client's website); either may be empty.
 client_values() {
   BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT="" LOGO_FILE="" BRAND_URL=""
   if [ -n "$CLIENT_TOML" ]; then
@@ -756,13 +767,18 @@ Or raise the limit, or set DEMO_MAX_STACKS=0 to turn it off, if this machine has
 
 seed() {
   set -a; . .local/people.env; . .local/secrets.env; set +a
-  local names out logo
+  local names out client product
   names=$(inside postgres "$ACCOUNT_NAMES") || die "could not read the ${PROJECT} project's Chatwoot accounts"
   same_client "$names"
-  # The logo, served beside the visitor's page for the dashboard and the widget
-  # to show; one that is missing or cannot be used is left out, with the reason,
-  # and they show Chatwoot's.
-  logo=$(python3 client_info.py logo .local/page "$LOGO_FILE") || die "could not serve the logo ${LOGO_FILE}"
+  # The client's logo and the product's, served beside the visitor's page; one
+  # that is missing or cannot be used is left out, with the reason. Without the
+  # product's, the dashboard shows Chatwoot's own. The seed reads the client's
+  # from a file in its container, which need not resolve the page's host name.
+  client=$(python3 client_info.py logo .local/page "$LOGO_FILE") || die "could not serve the logo ${LOGO_FILE}"
+  [ -z "$client" ] || "${COMPOSE[@]}" cp ".local/page/${client}" "rails:/tmp/${client}" >/dev/null \
+    || die "could not copy the logo ${LOGO_FILE} to Chatwoot"
+  product=$(python3 client_info.py product-logo .local/page "$PRODUCT_LOGO_FILE") \
+    || die "could not serve the product's logo ${PRODUCT_LOGO_FILE}"
   # Messenger's, Instagram's and Gmail's settings (docs/messenger.md,
   # docs/instagram.md, docs/chatwoot.md), when the settings file or the caller's
   # environment has them, go to the seed by name only: compose reads the values
@@ -786,7 +802,8 @@ seed() {
     -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" \
     -e BUSINESS_HOURS="${BUSINESS_HOURS}" -e BUSINESS_TIMEZONE="${BUSINESS_TIMEZONE}" \
     -e OUT_OF_OFFICE_TEXT="${OUT_OF_OFFICE_TEXT}" \
-    -e BRAND_LOGO_URL="${logo:+${PAGE_ORIGIN}/${logo}}" -e BRAND_URL="${BRAND_URL:-${PAGE_ORIGIN}}" \
+    -e PRODUCT_NAME="${DEMO_PRODUCT_NAME}" -e PRODUCT_LOGO_URL="${product:+${PAGE_ORIGIN}/${product}}" \
+    -e BRAND_URL="${BRAND_URL:-${PAGE_ORIGIN}}" -e CLIENT_LOGO_PATH="${client:+/tmp/${client}}" \
     -e FB_APP_ID -e FB_APP_SECRET -e FB_VERIFY_TOKEN -e FACEBOOK_API_VERSION \
     -e INSTAGRAM_APP_ID -e INSTAGRAM_APP_SECRET -e INSTAGRAM_VERIFY_TOKEN -e INSTAGRAM_API_VERSION \
     -e INSTAGRAM_CONFIGURATION_ID -e INSTAGRAM_UNIFIED_APP_ID -e INSTAGRAM_UNIFIED_APP_SECRET \
@@ -1108,6 +1125,11 @@ case "${1:-help}" in
     echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
     echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
     echo "logo:            ${LOGO_FILE:-none}"
+    if [ -n "$PRODUCT_LOGO_FILE" ]; then
+      echo "dashboard:       ${DEMO_PRODUCT_NAME}, ${PRODUCT_LOGO_FILE}"
+    else
+      echo "dashboard:       Chatwoot's own name and logo"
+    fi
     echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
     echo "retention:       ${RETENTION_NOTICE}"
     case "$DEMO_LITELLM_UI" in
