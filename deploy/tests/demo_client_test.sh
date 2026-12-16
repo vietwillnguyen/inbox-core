@@ -102,7 +102,7 @@ TOML
 refuses "a page.toml with unreadable colours" "muted on background has a contrast of" \
   DEMO_CLIENT_DIR=bad-look
 
-# The logo the dashboard and the widget show: none for the bundled shop, the
+# The client's logo, which the widget shows: none for the bundled shop, the
 # one page.toml names, or DEMO_LOGO instead (the deploy agent's), from where
 # demo.sh is run.
 mkdir -p "$work/logo-look"

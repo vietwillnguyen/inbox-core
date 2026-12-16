@@ -22,7 +22,7 @@ the entries is the order they were recorded in, never a clock's.
 page.toml (client_info.py): its colours, fonts and logo, or the demo's own look
 without one. The logo is the file --logo names (where the deploy agent keeps
 the one it fetched), else the one page.toml names; it is copied beside the page
-only when it is a PNG, JPEG or WebP image of at most 1 MiB, as for the dashboard
+only when it is a PNG, JPEG or WebP image of at most 1 MiB, as for the widget
 (client_info.write_logo).
 
 Standard library only, like client_info.py, so it runs wherever demo.sh does,

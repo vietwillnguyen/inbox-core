@@ -434,7 +434,7 @@ From /path/to/inbox-core:
 | Smoke test, Memory, Containers | `demo.sh smoke`, `memory` and `status` for this project |
 
 The report links name the account the seed made, read from `deploy/demo/.local/tokens.env`; before the first `up` has seeded it, the list says so instead.
-The commands carry every setting you named in the environment that chooses the stack (`DEMO_ENV_FILE`, `DEMO_PROJECT`, the ports, the host names, `DEMO_CLIENT_DIR`, `DEMO_LOGO` and `DEMO_LITELLM_UI`) or that the seed applies on every run (`DEMO_PRODUCT_NAME` and `DEMO_PRODUCT_LOGO`, an empty one included), so they reach the same stack, seed it with the same brand, and never reach another one on the default port; keys and tokens are never printed.
+The commands carry every setting you named in the environment that chooses the stack (`DEMO_ENV_FILE`, `DEMO_PROJECT`, the ports, the host names, `DEMO_CLIENT_DIR` and `DEMO_LITELLM_UI`) or that the seed applies on every run (`DEMO_LOGO`, `DEMO_PRODUCT_NAME` and `DEMO_PRODUCT_LOGO`, an empty `DEMO_PRODUCT_LOGO` included), so they reach the same stack, seed it with the same brand, and never reach another one on the default port; keys and tokens are never printed.
 
 ### When the dashboard refuses your sign-in
 
@@ -703,7 +703,7 @@ The AWS demo reads it from the same directory of the client's repository (`demo_
 eyebrow = "Free classes every week"         # optional: the line above the heading
 headline = "Every child deserves to learn." # optional: in place of the name
 website = "https://example.org"             # optional: https only
-logo = "../static/logo.png"                 # optional: the dashboard's and the changelog's
+logo = "../static/logo.png"                 # optional: the widget's and the changelog's
 
 [page.colors]       # all nine, as #rrggbb
 background = "#fffdf7"   # the page

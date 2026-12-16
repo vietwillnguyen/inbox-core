@@ -883,7 +883,7 @@ For a client whose knowledge is synced ([knowledge-sync.md](knowledge-sync.md)),
 Naming the hand-written file instead (such as `answers.md`) runs the demo, but nothing synced from the website, Drive or Instagram ever reaches visitors, however many sync pull requests are merged.
 
 Before every deploy, the agent fetches exactly that commit by its id, never a branch, so a push to the client's repository changes nothing until you name a newer commit, unless the instance follows the branch ([Follow the client's branch](#follow-the-clients-branch)); git checks every object it receives against its id.
-It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, with the client's `page.toml` when the commit has one, and the logo it names for the dashboard and the changelog ([The changelog](#the-changelog)), and keeps the fetched commit, so a redeploy needs no network.
+It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, with the client's `page.toml` when the commit has one, and the logo it names for the widget and the changelog ([The changelog](#the-changelog)), and keeps the fetched commit, so a redeploy needs no network.
 If the commit cannot be fetched or lacks either file, the deploy stops before anything changes: the running release keeps running with its settings, the status says `failed` (the journal has the reason), and the tag is tried again on the next run.
 `sudo inbox-core-deploy status` names the client the host deploys.
 
