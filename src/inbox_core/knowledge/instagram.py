@@ -521,7 +521,9 @@ def past_events_entry(
     return KnowledgeEntry(
         f"{source.id}-past-events",
         "Recent past events",
-        f"The recent events {who} has held, newest first, from its Instagram posts. "
+        f"Every recent event {who} has held, newest first, from its Instagram posts, "
+        "whatever kind it was: a social, a party or get-together, a fundraiser, or an "
+        "activity with the children. "
         "Each is over; its own entry has the details. Events still to come are not "
         'listed here: each has an "Upcoming event" entry of its own.\n\n' + "\n".join(lines),
         ("Instagram", "event", "events", "past", "recent"),

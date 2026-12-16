@@ -174,9 +174,11 @@ Each post goes through these steps, in order:
    - any other post is left out, or with `general_posts = "keep"` becomes a background entry that says it announces no upcoming event.
 
 The past events kept are also listed together in one more entry, "Recent past events" (id `<source id>-past-events`), the source's first.
+Its lead sentence names the kinds of event it covers (socials, parties or get-togethers, fundraisers, and activities with the children), never a specific event.
 It lists each event newest first, by its title and days, with the id of its own "Past event" entry, which holds the details, and says that events still to come are not listed there but each have an "Upcoming event" entry of their own.
 It never expires, and there is none with `past_events = "skip"` or when no kept post is a past event.
 A visitor asking "What recent events have you done?" has no single post that answers it: measured on a real account's synced knowledge, answered from the whole knowledge (`knowledge.answering = "whole"`), the reply named a real past event in none of four runs with the past events only in their own entries, and in four of four with the list.
+Without the kinds of event named in the lead, a reply to "have you had any socials or parties lately?" named a real past event in none of four runs; with them, in four of four.
 Without the sentence about events still to come, a reply to "any upcoming events?" pointed to Instagram instead of naming the upcoming events.
 
 The profile's bio becomes one more entry, "About <organisation> (Instagram profile)", in the organisation's own words.
