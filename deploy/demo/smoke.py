@@ -1,9 +1,9 @@
-"""Smoke test for a running demo bundle: every public route, and one question on every channel.
+"""Smoke test for a running demo bundle: every public route, and each known question everywhere.
 
     ./deploy/demo/demo.sh smoke
 
 Standard library only, so it runs on the server without installing anything.
-It asks one question on the website chat, as a new visitor through the
+It asks each question on the website chat, as a new visitor through the
 widget's own API, and on every Messenger and Instagram inbox connected in
 Chatwoot, as a webhook signed with the Meta app secret the way Meta sends one.
 For each it waits for the service's audit record (read from its file on the
@@ -14,15 +14,22 @@ conversation and its contact, so no check is left in the owner's dashboard.
 It then checks that what must not be public is not.
 Exit code 0 means every check passed. It prints no message text but its own.
 
-The question is the client's own: the ``[smoke]`` table of its client.toml
-(--client-toml) names it and the phrases a correct answer contains. Then, in
+The questions are the client's own: the ``[smoke]`` table of its client.toml
+(--client-toml) names one (``question`` and ``answer_contains``) and may name
+more (each ``[[smoke.questions]]`` entry, with the same two keys), each with
+the phrases a correct answer contains. Each question is its own conversation,
+from its own new visitor or sender, on every channel, so one more question
+costs one more conversation per channel: one model call each, and a few
+seconds while the service answers (at most --timeout for each wait). Then, in
 auto mode, each channel must get an answer containing every phrase (ignoring
 case, accents and spacing), naming no knowledge source, with the audit record
 keeping its sources; in draft mode the answer must be held for a person with
 its sources, reaching nobody yet. A client with no ``[smoke]`` table is asked
 "What does your organisation do?", and each channel need only get a reply
 exactly when the audit record says one was sent (an answer, or the holding
-message of a hand-off), naming no source.
+message of a hand-off), naming no source. With more than one question, each
+check names the channel and the question's number, such as "website,
+question 2".
 
 The mode is each inbox's own: the delivery mode may differ by channel and by
 inbox (DEMO_MODE, DEMO_MODE_CHANNELS and DEMO_MODE_INBOXES, then the
@@ -77,7 +84,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -200,7 +207,7 @@ def until(probe: Callable[[], Any], timeout: float, every: float = 1) -> Any:
 
 @dataclass(frozen=True)
 class Expect:
-    """The question every channel is asked, and what its answer must be.
+    """One question every channel is asked, and what its answer must be.
 
     With ``phrases`` (the client's [smoke] table) the question must be
     answered: sent with every phrase in auto mode, held in draft mode. Without
@@ -210,6 +217,8 @@ class Expect:
     question: str
     phrases: tuple[str, ...] = ()
     mode: str = "off"
+    label: str = ""
+    """What a check's line adds after the channel, such as ", question 2"; empty for one."""
 
     @property
     def strict(self) -> bool:
@@ -217,8 +226,12 @@ class Expect:
         return bool(self.phrases)
 
 
-def expectation(client_toml: str, mode: str) -> Expect:
-    """What to ask, from the client's configuration and the bundle's delivery mode."""
+def expectations(client_toml: str, mode: str) -> list[Expect]:
+    """What to ask, in order, from the client's configuration and the bundle's delivery mode.
+
+    The [smoke] table's own question, then each of its [[smoke.questions]]
+    (the service validates the table when it starts: inbox_core.config).
+    """
     data: dict[str, Any] = {}
     if client_toml:
         with open(client_toml, "rb") as handle:
@@ -227,10 +240,27 @@ def expectation(client_toml: str, mode: str) -> Expect:
     delivery: dict[str, Any] = found if isinstance(found, dict) else {}
     mode = mode or str(delivery.get("mode") or "off")
     smoke = data.get("smoke")
-    if isinstance(smoke, dict) and smoke.get("question"):
-        phrases = tuple(str(p) for p in smoke.get("answer_contains") or [])
-        return Expect(str(smoke["question"]), phrases, mode)
-    return Expect(OTHER_QUESTION, (), mode)
+    tables: list[Any] = []
+    if isinstance(smoke, dict):
+        listed = smoke.get("questions")
+        tables = [smoke, *(listed if isinstance(listed, list) else [])]
+    asked = [
+        Expect(
+            str(table["question"]),
+            tuple(str(p) for p in table.get("answer_contains") or []),
+            mode,
+        )
+        for table in tables
+        if isinstance(table, dict) and table.get("question")
+    ]
+    if len(asked) > 1:
+        asked = [replace(e, label=f", question {n}") for n, e in enumerate(asked, 1)]
+    return asked or [Expect(OTHER_QUESTION, (), mode)]
+
+
+def expectation(client_toml: str, mode: str) -> Expect:
+    """The first question to ask (:func:`expectations`)."""
+    return expectations(client_toml, mode)[0]
 
 
 def folded(text: str) -> str:
@@ -550,10 +580,19 @@ class Run:
 
     args: argparse.Namespace
     expect: Expect
+    """The question being asked now."""
     owner: Owner | None
     results: list[bool] = field(default_factory=list)
     modes: dict[int, dict[str, str]] = field(default_factory=dict)
     """The service's mode for each inbox checked, by inbox id; empty when it could not say."""
+    questions: tuple[Expect, ...] = ()
+    """Every question to ask on each channel, in order; empty for ``expect`` alone."""
+
+    def each_question(self) -> Iterator[Expect]:
+        """Make each question in turn the one being asked."""
+        for expect in self.questions or (self.expect,):
+            self.expect = expect
+            yield expect
 
     def ask_modes(self, inboxes: list[tuple[int, str]]) -> None:
         """Ask the running service the mode of each inbox to check, and check that it says.
@@ -692,26 +731,36 @@ class Run:
 
 
 def website(run: Run) -> None:
-    """Ask on the website chat, as a new visitor through the widget's own API."""
+    """Ask each question on the website chat, each as a new visitor through the widget's API."""
+    for expect in run.each_question():
+        website_once(run, "website" + expect.label)
+
+
+def website_once(run: Run, channel: str) -> None:
+    """Ask the question being asked, as one new visitor."""
     visitor = Visitor(run.args.chat, run.args.website_token)
     conversation_id = visitor.ask(run.expect.question)
     run.results.append(
         check(
-            "website: a visitor's question is taken", conversation_id is not None, visitor.refused
+            f"{channel}: a visitor's question is taken",
+            conversation_id is not None,
+            visitor.refused,
         )
     )
     if conversation_id is None:
         run.results.append(
-            check("website: the service decided what to do with it", False, "no question was taken")
+            check(
+                f"{channel}: the service decided what to do with it", False, "no question was taken"
+            )
         )
         return
     contact_id = None
     try:
-        record = run.decided("website", conversation_id, visitor.replies, run.args.inbox_id)
+        record = run.decided(channel, conversation_id, visitor.replies, run.args.inbox_id)
         if run.owner is not None:
-            contact_id = run.landed("website", conversation_id, run.args.inbox_id, record)
+            contact_id = run.landed(channel, conversation_id, run.args.inbox_id, record)
     finally:
-        run.cleaned("website", conversation_id, contact_id)
+        run.cleaned(channel, conversation_id, contact_id)
 
 
 def meta_secret(channel: str) -> tuple[str, str]:
@@ -756,7 +805,7 @@ def signed(secret: str, body: bytes) -> dict[str, str]:
 
 
 def meta(run: Run, inbox: Inbox) -> None:
-    """Send ``inbox`` a message the way Meta does, from a sender no one can be."""
+    """Send ``inbox`` each question the way Meta does, each from a new sender no one can be."""
     if run.owner is None:
         return
     channel = f"{inbox.channel} ({inbox.name or inbox.id})"
@@ -788,6 +837,14 @@ def meta(run: Run, inbox: Inbox) -> None:
                 "Chatwoot gives no Meta id",
             )
         )
+        return
+    for expect in run.each_question():
+        meta_once(run, inbox, channel + expect.label, secret)
+
+
+def meta_once(run: Run, inbox: Inbox, channel: str, secret: str) -> None:
+    """Send ``inbox`` the question being asked, from one new sender."""
+    if run.owner is None:
         return
     sender = CHECK_SENDER_PREFIX + secrets.token_hex(8)
     path, body = meta_webhook(inbox, sender, run.expect.question)
@@ -880,7 +937,8 @@ def main() -> int:
     results.append(route("Chatwoot's super admin is not public", f"{args.chat}/super_admin", 404))
 
     owner = owner_of(args)
-    run = Run(args, expectation(args.client_toml, args.mode), owner)
+    questions = expectations(args.client_toml, args.mode)
+    run = Run(args, questions[0], owner, questions=tuple(questions))
     inboxes = owner.inboxes() if owner is not None else []
     run.ask_modes(
         [(args.inbox_id, WEBSITE_TYPE)]
@@ -888,7 +946,10 @@ def main() -> int:
         if isinstance(inboxes, list)
         else [(args.inbox_id, WEBSITE_TYPE)]
     )
-    print(f"     asking {'the client' if run.expect.strict else 'a general'} question")
+    if len(questions) > 1:
+        print(f"     asking the client's {len(questions)} questions on each channel")
+    else:
+        print(f"     asking {'the client' if run.expect.strict else 'a general'} question")
     website(run)
     if owner is None:
         skip("Messenger and Instagram", "no CHATWOOT_ADMIN_TOKEN and --account-id to find them")

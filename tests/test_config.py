@@ -435,3 +435,85 @@ class TestSmokeQuestion:
         smoke = load_config(demo).smoke
         assert smoke is not None
         assert smoke.question == "What are your opening hours?"
+
+    def test_the_one_question_form_is_also_the_only_check(self) -> None:
+        config = ClientConfig.from_mapping(
+            self.data({"question": "When do you open?", "answer_contains": ["Monday"]})
+        )
+        assert config.smoke_checks == (SmokeCheck("When do you open?", ("Monday",)),)
+        assert load_config(ORIGIN).smoke_checks == ()
+
+    def test_more_questions_follow_the_first_in_order(self) -> None:
+        config = ClientConfig.from_mapping(
+            self.data(
+                {
+                    "question": "When do you open?",
+                    "answer_contains": ["Monday"],
+                    "questions": [
+                        {"question": "What events are coming up?", "answer_contains": ["Tet"]},
+                        {"question": "Where are you?", "answer_contains": ["Hanoi", "Street"]},
+                    ],
+                }
+            )
+        )
+        assert config.smoke_checks == (
+            SmokeCheck("When do you open?", ("Monday",)),
+            SmokeCheck("What events are coming up?", ("Tet",)),
+            SmokeCheck("Where are you?", ("Hanoi", "Street")),
+        )
+        assert config.smoke == config.smoke_checks[0]
+
+    def test_the_questions_may_stand_alone(self) -> None:
+        config = ClientConfig.from_mapping(
+            self.data({"questions": [{"question": "Events?", "answer_contains": ["Tet"]}]})
+        )
+        assert config.smoke_checks == (SmokeCheck("Events?", ("Tet",)),)
+        assert config.smoke == SmokeCheck("Events?", ("Tet",))
+
+    def test_a_config_built_with_only_smoke_keeps_it_as_its_one_check(self) -> None:
+        check = SmokeCheck("When?", ("noon",))
+        config = load_config(ORIGIN)
+        rebuilt = ClientConfig(organisation=config.organisation, triage=config.triage, smoke=check)
+        assert rebuilt.smoke_checks == (check,)
+
+    @pytest.mark.parametrize(
+        ("smoke", "problem"),
+        [
+            ({"questions": []}, "smoke.questions must be a list of at least one table"),
+            ({"questions": "q"}, "smoke.questions must be a list of at least one table"),
+            ({"questions": ["q"]}, "smoke.questions[1] must be a table"),
+            (
+                {"questions": [{"question": "a", "answer_contains": ["x"]}, {"question": "b"}]},
+                "smoke.questions[2].answer_contains must be a list of at least one",
+            ),
+            (
+                {"questions": [{"question": " ", "answer_contains": ["x"]}]},
+                "smoke.questions[1].question must be a non-empty string",
+            ),
+            (
+                {"questions": [{"question": "a", "answer_contains": ["x"], "name": "n"}]},
+                "smoke.questions[1]: unknown key 'name'",
+            ),
+            (
+                {
+                    "answer_contains": ["x"],
+                    "questions": [{"question": "a", "answer_contains": ["x"]}],
+                },
+                "smoke.question must be a non-empty string",
+            ),
+            (
+                {
+                    "question": "When do you OPEN?",
+                    "answer_contains": ["x"],
+                    "questions": [{"question": "when do  you open?", "answer_contains": ["y"]}],
+                },
+                "smoke names the question 'when do  you open?' twice",
+            ),
+            (
+                {"questions": [{"question": f"q{n}", "answer_contains": ["x"]} for n in range(4)]},
+                "smoke names 4 questions; at most 3",
+            ),
+        ],
+    )
+    def test_wrong_questions_are_refused(self, smoke: object, problem: str) -> None:
+        assert problem in problems_of(lambda: ClientConfig.from_mapping(self.data(smoke)))

@@ -440,7 +440,7 @@ git push origin demo-v0.2.0
 
 Within about five minutes the agent fetches the tag, checks it out, runs `demo.sh up`, then `demo.sh smoke` (up to three attempts) as the gate.
 Tags are compared in version order (`demo-v0.10.0` comes after `demo-v0.9.0`); only tags newer than the current one are deployed.
-The smoke test asks the client's known question on every channel: the website chat and each Messenger and Instagram inbox connected in Chatwoot ([Check every channel](#check-every-channel-on-demand-and-every-day)).
+The smoke test asks each of the client's known questions on every channel: the website chat and each Messenger and Instagram inbox connected in Chatwoot ([Check every channel](#check-every-channel-on-demand-and-every-day)).
 
 ### What happens when one fails
 
@@ -472,7 +472,7 @@ Without `pause`, the next timer run would move forward to the newest tag again.
 
 ### Check every channel, on demand and every day
 
-The smoke test, on every deploy and whenever asked, asks one known question on each channel and checks the answer end to end:
+The smoke test, on every deploy and whenever asked, asks each of the client's known questions on each channel and checks every answer end to end:
 
 - **The website chat**: as a new visitor, through the widget's own API on the public chat host, Cloudflare and the tunnel included.
 - **Messenger and Instagram**: for each inbox connected in Chatwoot, a message posted to Chatwoot's own webhook (`/bot`, `/webhooks/instagram`) on the public chat host, in Meta's format and signed with the Meta app secret from Parameter Store, as Meta sends one.
@@ -486,7 +486,7 @@ In a deploy's gate (a deploy, a rollback, `set-mode`, `set-client` or a restore)
 The daily check and `inbox-core-deploy check` (which runs `demo.sh smoke --strict`) fail on it, and say so.
 For Instagram, the secret is the one the seed gives Chatwoot: `INSTAGRAM_UNIFIED_APP_SECRET`, or else `FB_APP_SECRET`, with `INSTAGRAM_CONFIGURATION_ID` set; `INSTAGRAM_APP_SECRET` without it.
 
-The question and what its answer must say are the client's own, in the `[smoke]` table of its `client.toml` (the shop's asks its opening hours and expects both days it names):
+The questions and what each answer must say are the client's own, in the `[smoke]` table of its `client.toml` (the shop's asks its opening hours and expects both days it names):
 
 ```toml
 [smoke]
@@ -495,8 +495,26 @@ answer_contains = ["Tuesday", "Saturday"]
 ```
 
 Pick phrases any correct wording keeps, such as the days rather than how the hours are written; case, accents and spacing are ignored.
+A client can name up to three questions, so the check also covers knowledge that changes, such as upcoming events: each more question is a `[[smoke.questions]]` entry with the same two keys, asked after the table's own.
+
+```toml
+[smoke]
+question = "What are your opening hours?"
+answer_contains = ["Tuesday", "Saturday"]
+
+[[smoke.questions]]
+question = "What events are coming up?"
+answer_contains = ["Tet"]
+```
+
+The table may also hold only `[[smoke.questions]]` entries; a table with one `question` works as before.
+Every question is asked on every channel, each as its own conversation from its own new visitor or sender, with the same checks, clean-up, warnings and alerts; with more than one, each check's line names the question's number, such as `website, question 2`.
+Each more question costs one more conversation per channel: one model call, and usually a few seconds while it is answered.
+When a channel is broken, each of its conversations waits at most the smoke test's timeout (60 seconds) for each step: about a minute on the website chat and up to three on a Messenger or Instagram inbox, for each of the deploy's three attempts.
+The limit of three keeps a deploy's gate, or a check, within the 90 minutes its service is given.
 A client without the table is asked "What does your organisation do?", and each channel need only get a reply exactly when the audit record says one was sent.
 A tag from before this change refuses the table as an unknown key, so add it to the client only once a tag with this change is deployed; a client commit with it on an older tag is reverted like any commit that fails the smoke test.
+Likewise, a tag from before more questions refuses `[[smoke.questions]]` as an unknown key, so add a question only once a tag that takes it is deployed.
 
 The Messenger and Instagram messages never reach Meta and no person: each comes from a sender id that starts with `inbox-core-check-`, which no Meta account can have (Meta's ids are digits), and `deploy/chatwoot/check_traffic.rb`, which the bundle loads into Chatwoot, has Chatwoot ask Meta nothing about such a sender: no profile lookup, and the bot's replies are kept in the conversation unsent.
 Chatwoot fails to start rather than run without it if an upgrade renames what it changes.

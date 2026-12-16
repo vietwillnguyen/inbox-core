@@ -208,7 +208,7 @@ If the dashboard refuses the sign-in, see [When the dashboard refuses your sign-
 ```
 
 It checks that the page, Chatwoot and the draft tab are served, and that inbox-core's internals and Chatwoot's super-admin pages are not.
-Then it asks the client's known question, from the `[smoke]` table of its `client.toml`, on every channel: as a new visitor on the website chat, and on each Messenger and Instagram inbox connected in Chatwoot as a webhook signed with the Meta app secret from the settings, the way Meta sends one: `FB_APP_SECRET` for Messenger; for Instagram the one the seed gives Chatwoot, `INSTAGRAM_UNIFIED_APP_SECRET` or else `FB_APP_SECRET` with `INSTAGRAM_CONFIGURATION_ID` set, `INSTAGRAM_APP_SECRET` without it.
+Then it asks each of the client's known questions, from the `[smoke]` table of its `client.toml`, on every channel: as a new visitor on the website chat, and on each Messenger and Instagram inbox connected in Chatwoot as a webhook signed with the Meta app secret from the settings, the way Meta sends one: `FB_APP_SECRET` for Messenger; for Instagram the one the seed gives Chatwoot, `INSTAGRAM_UNIFIED_APP_SECRET` or else `FB_APP_SECRET` with `INSTAGRAM_CONFIGURATION_ID` set, `INSTAGRAM_APP_SECRET` without it.
 On each channel it waits for the grounded answer and checks that it contains every phrase the table expects (ignoring case, accents and spacing), that it names no knowledge source to the visitor, and that the service's audit record, read from its file on the service's data volume, keeps the answer's sources.
 It checks through Chatwoot's API that the conversation is in the right inbox with the question and the reply, and then deletes the conversation and its contact, so the checks leave nothing in the dashboard.
 The shop's table asks its opening hours and expects both days it names:
@@ -218,6 +218,9 @@ The shop's table asks its opening hours and expects both days it names:
 question = "What are your opening hours?"
 answer_contains = ["Tuesday", "Saturday"]
 ```
+
+A client can name up to three questions: each more one is a `[[smoke.questions]]` entry with the same two keys, asked after the table's own, each as its own conversation on every channel ([aws.md](aws.md#check-every-channel-on-demand-and-every-day)).
+With more than one, each check's line names the question's number, such as `website, question 2`.
 
 A Messenger or Instagram check comes from a sender id starting `inbox-core-check-`, which no Meta account can have, and `deploy/chatwoot/check_traffic.rb`, loaded into Chatwoot, has Chatwoot ask Meta nothing about it: no profile lookup, and the bot's replies are kept in Chatwoot, unsent.
 The website check's visitor is named with the same prefix.
@@ -684,7 +687,7 @@ The visitor's page shows the organisation's name and summary.
 The configuration's own delivery mode applies: in `draft` mode every answer is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing of it until you do.
 The holding message of a hand-off is the configuration's own fixed text, so it is sent to the visitor at once in `draft` mode too.
 
-`smoke` follows the client the bundle was brought up with, and asks the question in that client's own `[smoke]` table, with the same checks as for the shop.
+`smoke` follows the client the bundle was brought up with, and asks the questions in that client's own `[smoke]` table, with the same checks as for the shop.
 For a client without the table it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode an answer is not sent until you send it, while the holding message is.
 
 Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed into the shop's Chatwoot account.

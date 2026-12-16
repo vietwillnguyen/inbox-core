@@ -111,6 +111,39 @@ def test_the_question_comes_from_the_clients_smoke_table(tmp_path: Path) -> None
     assert smoke.expectation(str(client), "") == smoke.Expect(smoke.OTHER_QUESTION, (), "auto")
 
 
+def test_the_one_question_form_asks_one_question_named_as_before(tmp_path: Path) -> None:
+    client = tmp_path / "client.toml"
+    client.write_text('[smoke]\nquestion = "When?"\nanswer_contains = ["noon"]\n')
+    assert smoke.expectations(str(client), "auto") == [smoke.Expect("When?", ("noon",), "auto")]
+    assert smoke.expectations("", "auto") == [smoke.Expect(smoke.OTHER_QUESTION, (), "auto")]
+
+
+TWO_QUESTIONS = """
+[smoke]
+question = "When do you open?"
+answer_contains = ["Tuesday"]
+
+[[smoke.questions]]
+question = "What events are coming up?"
+answer_contains = ["Tet", "festival"]
+"""
+
+
+def test_every_smoke_question_is_asked_in_order_and_numbered(tmp_path: Path) -> None:
+    client = tmp_path / "client.toml"
+    client.write_text(TWO_QUESTIONS)
+    assert smoke.expectations(str(client), "auto") == [
+        smoke.Expect("When do you open?", ("Tuesday",), "auto", ", question 1"),
+        smoke.Expect("What events are coming up?", ("Tet", "festival"), "auto", ", question 2"),
+    ]
+    client.write_text(
+        TWO_QUESTIONS.replace('[smoke]\nquestion = "When do you open?"\n', "[smoke]\n")
+    )
+    assert smoke.expectations(str(client), "draft") == [
+        smoke.Expect("What events are coming up?", ("Tet", "festival"), "draft")
+    ]
+
+
 def test_the_bundled_shop_names_its_smoke_question() -> None:
     expect = smoke.expectation(str(ROOT / "deploy" / "demo" / "client" / "client.toml"), "")
     assert expect.strict
@@ -217,6 +250,83 @@ def test_an_inbox_with_no_app_secret_names_the_setting_and_fails_only_when_stric
     assert "no INSTAGRAM_UNIFIED_APP_SECRET or FB_APP_SECRET in the settings" in line
 
 
+HOURS_Q = smoke.Expect("When do you open?", ("Tuesday",), "auto", ", question 1")
+EVENTS_Q = smoke.Expect("What events are coming up?", ("Tet",), "auto", ", question 2")
+
+
+def test_each_question_is_its_own_visitor_judged_by_its_own_phrases(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked: list[str] = []
+    answers = {"When do you open?": HOURS, "What events are coming up?": "Nothing planned."}
+
+    class FakeVisitor:
+        def __init__(self, chat: str, token: str) -> None:
+            self.question = ""
+            self.refused = ""
+
+        def ask(self, question: str) -> int:
+            asked.append(question)
+            self.question = question
+            return len(asked)
+
+        def replies(self) -> list[str]:
+            return [answers[self.question]]
+
+    monkeypatch.setattr(smoke, "Visitor", FakeVisitor)
+    monkeypatch.setattr(smoke, "audit_records", lambda *_: [ANSWERED])
+    args = argparse.Namespace(
+        chat="http://127.0.0.1:9", website_token="t", timeout=1, compose_project="p",
+        compose_env_file="f", inbox_id=0,
+    )  # fmt: skip
+    run = smoke.Run(args, HOURS_Q, None, questions=(HOURS_Q, EVENTS_Q))
+    smoke.website(run)
+    out = capsys.readouterr().out.splitlines()
+    assert asked == ["When do you open?", "What events are coming up?"]
+    assert (
+        "ok   website, question 1: the answer says what the client's [smoke] table expects" in out
+    )
+    assert (
+        "FAIL website, question 2: the answer says what the client's [smoke] table expects"
+        " (missing 'Tet')" in out
+    )
+    assert not all(run.results)
+
+
+def test_each_question_goes_to_every_meta_inbox_from_its_own_sender(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("FB_APP_SECRET", "fb")
+    edge = Edge()
+    try:
+        args = argparse.Namespace(chat=f"{edge.origin}/chat", timeout=1, strict=False)
+        owner = smoke.Owner(f"{edge.origin}/chat", 1, "token")
+        run = smoke.Run(args, HOURS_Q, owner, questions=(HOURS_Q, EVENTS_Q))
+        smoke.meta(run, smoke.Inbox(4, "Page", "Messenger", "1234"))
+    finally:
+        edge.close()
+    out = capsys.readouterr().out.splitlines()
+    assert out == [
+        "FAIL Messenger (Page), question 1: Chatwoot takes the signed webhook (HTTP 404)",
+        "FAIL Messenger (Page), question 2: Chatwoot takes the signed webhook (HTTP 404)",
+    ]
+    sent = [json.loads(body)["entry"][0]["messaging"][0] for path, body in edge.posted]
+    assert [m["message"]["text"] for m in sent] == [HOURS_Q.question, EVENTS_Q.question]
+    senders = {m["sender"]["id"] for m in sent}
+    assert len(senders) == 2
+    assert all(sender.startswith("inbox-core-check-") for sender in senders)
+
+
+def test_an_inbox_to_reconnect_warns_once_whatever_the_questions(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run = meta_run()
+    run.questions = (HOURS_Q, EVENTS_Q)
+    smoke.meta(run, RECONNECT)
+    assert run.results == [True]
+    assert len(capsys.readouterr().out.splitlines()) == 1
+
+
 def test_an_inbox_chatwoot_gives_no_meta_id_fails_even_in_a_gate(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -239,6 +349,9 @@ class Edge:
 
     def __init__(self, *, refuse_all: bool = False, statuses: dict[str, int] | None = None) -> None:
         answers = {"/page": 200, "/chat/api": 200, "/bot/tab": 200, **(statuses or {})}
+        posted: list[tuple[str, bytes]] = []
+        self.posted = posted
+        """Every POST that reached the bundle behind the edge: its path and body."""
 
         class Handler(BaseHTTPRequestHandler):
             def _answer(self) -> None:
@@ -260,7 +373,9 @@ class Edge:
                 self._answer()
 
             def do_POST(self) -> None:
-                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if "Python-urllib" not in self.headers.get("User-Agent", ""):
+                    posted.append((self.path, body))
                 self._answer()
 
             def log_message(self, *args: object) -> None:
@@ -277,7 +392,10 @@ class Edge:
 
 
 def run_smoke(
-    edge: Edge, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    edge: Edge,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *more: str,
 ) -> list[str]:
     """Run the smoke test against ``edge`` as another client's bundle: its output lines."""
     monkeypatch.setattr(
@@ -299,6 +417,7 @@ def run_smoke(
             "not-a-file",
             "--timeout",
             "1",
+            *more,
         ],
     )
     try:
@@ -350,6 +469,17 @@ def test_a_question_that_was_not_taken_says_why_nothing_was_decided(
     lines = run_smoke(Edge(), monkeypatch, capsys)
     assert "FAIL website: a visitor's question is taken (HTTP 404)" in lines
     assert "FAIL website: the service decided what to do with it (no question was taken)" in lines
+
+
+def test_a_failed_question_says_which_when_the_client_names_several(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = tmp_path / "client.toml"
+    client.write_text(TWO_QUESTIONS)
+    lines = run_smoke(Edge(), monkeypatch, capsys, "--client-toml", str(client))
+    assert "     asking the client's 2 questions on each channel" in lines
+    for n in (1, 2):
+        assert f"FAIL website, question {n}: a visitor's question is taken (HTTP 404)" in lines
 
 
 MODES_REPORT = {
