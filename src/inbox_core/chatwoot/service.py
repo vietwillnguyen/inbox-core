@@ -30,9 +30,11 @@ newsletter, an out-of-office reply) would otherwise wait in the bot's queue
 until the owner resolves it by hand. So in an email inbox only, a message
 dropped as machine mail by its headers
 (:data:`inbox_core.channels.email.MACHINE_MAIL_GUARDS`, before any model
-call) or skipped by triage (a category the client marked ``skip``, such as
-``automated``) gets the label ``automated`` and the conversation is resolved;
-Chatwoot puts it back in the bot's queue if the sender writes in it again.
+call) or skipped by triage as the ``automated`` category gets the label
+``automated`` and the conversation is resolved; Chatwoot puts it back in the
+bot's queue if the sender writes in it again, and any other outcome for a
+message there takes the label off, so it marks only machine mail. Any other
+skipped category keeps the rule above.
 Only a conversation nobody has had is closed: still ``pending`` in Chatwoot,
 no public reply by a person there (``first_reply_created_at``), none of the
 hand-off labels, and never paused, handed off, left for a person or answered
@@ -163,6 +165,8 @@ SEEN_LABEL = "inbox-core"
 """Put on every conversation the service processes; see ``deploy/chatwoot/seed.rb``."""
 AUTOMATED_LABEL = "automated"
 """Put on an email conversation closed as machine mail; see ``deploy/chatwoot/seed.rb``."""
+AUTOMATED_CATEGORY = "automated"
+"""The triage category whose skipped email is machine mail, as the shipped configs name it."""
 SERVICE_DOWN_LABEL = "inbox-core-unavailable"
 """Put on a conversation the service, or Chatwoot's rule, opened when the service could not."""
 A_PERSON_HAD_IT_LABELS = frozenset(
@@ -452,9 +456,24 @@ class ChatwootService:
         )
         if record.decision == "left_for_person" and conversation.status == "pending":
             self._not_left_waiting(conversation_id)
-        elif channel_kind(conversation.channel) == "email" and _machine_mail(record):
-            self._close_machine_mail(conversation_id)
+        if channel_kind(conversation.channel) == "email":
+            if _machine_mail(record):
+                self._close_machine_mail(conversation_id)
+            elif AUTOMATED_LABEL in conversation.labels:
+                self._no_longer_machine_mail(conversation_id)
         return record
+
+    def _no_longer_machine_mail(self, conversation_id: int) -> None:
+        """Take ``automated`` off a conversation whose new message is not machine mail."""
+        try:
+            self._api.remove_labels(conversation_id, (AUTOMATED_LABEL,))
+        except ChatwootError as exc:
+            self._count("processed", "machine mail label removal failed")
+            logger.warning(
+                "could not take the automated label off conversation %s: %s",
+                conversation_id,
+                exc.status,
+            )
 
     def _close_machine_mail(self, conversation_id: int) -> None:
         """Label and resolve an email conversation nobody has had. Best effort.
@@ -913,10 +932,10 @@ class ChatwootService:
 
 
 def _machine_mail(record: AuditRecord) -> bool:
-    """Whether the message needs nobody: machine mail by its headers, or a skipped category."""
+    """Whether the message needs nobody: machine mail by its headers, or triaged ``automated``."""
     if record.decision == "dropped":
         return record.guard in MACHINE_MAIL_GUARDS
-    return record.decision == "skipped"
+    return record.decision == "skipped" and record.category == AUTOMATED_CATEGORY
 
 
 def create_app(service: ChatwootService) -> FastAPI:

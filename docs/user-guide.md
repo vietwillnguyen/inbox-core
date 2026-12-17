@@ -149,7 +149,7 @@ What is different with email:
 
 - The assistant reads only what the person wrote, not the earlier messages quoted under it, and it reads the subject too, so a question written only in the subject is answered.
 - Mail no person wrote is closed for you: automatic replies such as an out-of-office message, notifications from a "no-reply" address, newsletters, receipts and the like get no answer and no hand-off, the label **automated**, and the conversation is resolved.
-  Look under the **automated** label to see them; if the sender writes in the same thread again, the conversation comes back.
+  Look under the **automated** label to see them; if the sender writes in the same thread again, the conversation comes back, and the label comes off once a real message arrives in it.
   A conversation you or a colleague replied in, or that was handed to you, is never closed this way.
 - Reply in the dashboard, not in Gmail.
   A reply typed in Gmail goes out, but Chatwoot does not see it, so the assistant does not know a person answered.

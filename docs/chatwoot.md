@@ -172,9 +172,11 @@ Chatwoot v4.20.3 records an email differently from a chat message, and the conne
 ### Machine mail is closed
 
 Notifications, newsletters, receipts and out-of-office replies would otherwise wait in the bot's queue, unanswered, until someone resolved them by hand.
-In an email inbox only, a message dropped as machine mail by its headers (above), or skipped by triage (a category the client marked `skip`, such as `automated`), gets the label `automated` and its conversation is resolved.
+In an email inbox only, a message dropped as machine mail by its headers (above), or skipped by triage as the `automated` category, gets the label `automated` and its conversation is resolved.
+A message in any other category the client marked `skip` gets no reply and its status is left unchanged, as in the website chat.
 The label goes on first, so the conversation can be found under it even if resolving fails; a failure is logged and counted (`machine mail close failed` in the service's counters) and the message is not processed again.
 If the sender writes in the same thread again, Chatwoot puts the conversation back in the bot's queue (`pending`), and the new message is handled like any other.
+Once a message in that conversation is handled as anything but machine mail, the label `automated` comes off, so it marks only conversations closed as machine mail; a failure to take it off is logged and counted (`machine mail label removal failed`) and changes nothing else.
 
 A conversation a person has had is never closed this way, whatever arrives in it:
 

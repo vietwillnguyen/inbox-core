@@ -12,8 +12,8 @@ website chat, and these tests cover each:
   (``content_attributes.email.auto_reply``), not dropped, by Chatwoot;
 - the question may be only in the subject (``content_attributes.email.subject``);
 - machine mail (an automatic reply, a no-reply sender, bulk mail, or what
-  triage skips) is labelled ``automated`` and resolved, unless a person has
-  had the conversation, where a chat's status is left alone;
+  triage files as ``automated``) is labelled ``automated`` and resolved, unless a
+  person has had the conversation, where a chat's status is left alone;
 - Chatwoot renders Liquid (``{{ ... }}``, ``{% ... %}``) in every outgoing
   message before storing and sending it (``Liquidable``,
   ``Messages::MessageBuilder#process_liquid_in_email_body``).
@@ -22,13 +22,19 @@ website chat, and these tests cover each:
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from inbox_core.channels.email import EmailDetails
 from inbox_core.chatwoot.email import escape_liquid, read_email
-from tests.chatwoot.conftest import Stack, message_payload, resolved_payload
+from tests.chatwoot.conftest import (
+    Stack,
+    build_stack,
+    message_payload,
+    resolved_payload,
+)
 
 EMAIL = "Channel::Email"
 QUESTION = "What are your opening hours?"
@@ -236,6 +242,77 @@ class TestMachineMail:
         found = stack.chatwoot.conversations[78]
         assert (found["status"], "automated" in found["labels"]) == ("pending", True)
         assert processed(stack)["machine mail close failed"] == 1
+        assert stack.slept == []
+
+
+def skipping_press(tmp_path: Path) -> Path:
+    """The worked example's configuration with ``press`` marked ``skip`` too."""
+    from inbox_core.examples.demo import EXAMPLE_DIR
+
+    text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+    press = 'name = "press"\nescalates_to = "needs_executive"\n'
+    assert press in text
+    path = tmp_path / "client-skipping-press.toml"
+    path.write_text(text.replace(press, 'name = "press"\nescalates_to = "skip"\n', 1))
+    return path
+
+
+class TestOnlyTheAutomatedCategoryIsMachineMail:
+    def test_another_skipped_category_is_left_as_it_is(self, tmp_path: Path) -> None:
+        stack = build_stack(tmp_path, env={"INBOX_CORE_CONFIG": str(skipping_press(tmp_path))})
+        try:
+            text = "I am a journalist and would like an interview."
+            by_email(stack, 79, 790, text, email_attributes(quoted=text, full=text))
+            last = stack.audit.records[-1]
+            assert (last.decision, last.category) == ("skipped", "press")
+            assert statuses(stack, 79) == []
+            assert stack.chatwoot.conversations[79]["status"] == "pending"
+            assert "automated" not in stack.chatwoot.conversations[79]["labels"]
+            assert stack.chatwoot.public_messages(79) == []
+            assert "machine mail closed" not in processed(stack)
+        finally:
+            stack.parts.store.close()
+
+
+class TestTheLabelComesOffWhenAPersonWrites:
+    """A closed thread that comes back with a real message is no longer machine mail."""
+
+    def closed_then_back(self, stack: Stack, conversation_id: int) -> None:
+        attributes = email_attributes(quoted=AWAY, full=AWAY, auto_reply=True)
+        by_email(stack, conversation_id, conversation_id * 10, AWAY, attributes)
+        assert closed(stack, conversation_id)
+        # Message#reopen_resolved_conversation puts it back in the bot's queue.
+        stack.chatwoot.conversations[conversation_id]["status"] = "pending"
+
+    def test_an_answered_message(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 92)
+        by_email(stack, 92, 921, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        assert record(stack)[0] == "answered"
+        assert stack.chatwoot.conversations[92]["labels"] == ["inbox-core"]
+        assert stack.chatwoot.conversations[92]["status"] == "pending"
+
+    def test_a_handed_off_message(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 93)
+        damage = "The drill I borrowed stopped working and burned my hand"
+        by_email(stack, 93, 931, damage, email_attributes(quoted=damage, full=damage))
+        assert record(stack)[0] == "handed_off"
+        labels = stack.chatwoot.conversations[93]["labels"]
+        assert "automated" not in labels
+        assert "handoff" in labels
+
+    def test_more_machine_mail_keeps_it(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 94)
+        attributes = email_attributes(quoted=AWAY, full=AWAY, auto_reply=True)
+        by_email(stack, 94, 941, AWAY, attributes)
+        assert closed(stack, 94)
+
+    def test_a_failed_removal_is_counted_and_changes_nothing_else(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 95)
+        stack.chatwoot.failures["/labels"] = 1
+        by_email(stack, 95, 951, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        assert [r.decision for r in stack.audit.records] == ["dropped", "answered"]
+        assert "automated" in stack.chatwoot.conversations[95]["labels"]
+        assert processed(stack)["machine mail label removal failed"] == 1
         assert stack.slept == []
 
 

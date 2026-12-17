@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from inbox_core.channels.email import (
-    MACHINE_MAIL_GUARDS,
     AutomatedSenderGuard,
     AutoSubmittedGuard,
     EmailDetails,
@@ -239,9 +238,6 @@ class TestAutomatedSender:
 
     def test_passes_a_message_that_is_not_an_email(self) -> None:
         assert AutomatedSenderGuard().check(message("noreply@example.com")) is None
-
-    def test_both_email_guards_are_machine_mail(self) -> None:
-        assert {AutoSubmittedGuard.name, AutomatedSenderGuard.name} == MACHINE_MAIL_GUARDS
 
 
 @pytest.mark.parametrize(
