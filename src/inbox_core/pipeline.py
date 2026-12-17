@@ -1274,6 +1274,26 @@ class Pipeline:
         found = self._store.find_conversation(channel, thread_key)
         return found is not None and found.status != "bot"
 
+    def a_person_had_it(self, channel: str, thread_key: str) -> bool:
+        """Whether a person has ever had this conversation, as the store recorded it.
+
+        True while it is paused (a hand-off or a person's reply), when any
+        message in it was handed off or left for a person, and when a person
+        sent a held draft there: a reply sent from the draft tab goes out with
+        the bot's token, so only the store knows a person chose it. A
+        conversation the store has never seen was had by nobody.
+        """
+        found = self._store.find_conversation(channel, thread_key)
+        if found is None:
+            return False
+        if found.status != "bot":
+            return True
+        return any(
+            (m.direction == "inbound" and m.action in PERSON_HAS_IT)
+            or m.review_outcome in SENT_BY_A_PERSON
+            for m in self._store.messages_in(found.id)
+        )
+
     def resume(self, channel: str, thread_key: str) -> bool:
         """Give a conversation back to the bot. A person's decision; False if it is unknown.
 

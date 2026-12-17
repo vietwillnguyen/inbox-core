@@ -55,7 +55,7 @@ import httpx
 from sqlalchemy import create_engine
 
 from inbox_core.alerts import ALERT_URL_SETTING, OperatorAlerts, with_operator_alerts
-from inbox_core.channels.email import AutoSubmittedGuard
+from inbox_core.channels.email import AutomatedSenderGuard, AutoSubmittedGuard
 from inbox_core.chatwoot.api import ChatwootApi
 from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
@@ -390,9 +390,10 @@ def build_service(
             notifications=notifications,
             alerts=operator_alerts(config, source, store),
             mode_override=overrides,
-            # An automatic email (an out-of-office reply) is dropped before
-            # any other guard: it needs neither an answer nor a person.
-            guards=(AutoSubmittedGuard(), *default_guards()),
+            # Machine mail (an out-of-office reply, a notification from a
+            # no-reply address, bulk mail) is dropped before any other guard:
+            # it needs neither an answer nor a person, whatever its size.
+            guards=(AutoSubmittedGuard(), AutomatedSenderGuard(), *default_guards()),
             # Every reply staff make reaches the service: in Chatwoot, and from
             # Meta's apps as echoes (inbox_core.chatwoot.webhook).
             sees_person_replies=True,

@@ -122,6 +122,7 @@ So a message left for a person (who replied or was handed it) in a `pending` con
 A person's reply opens it before the pause is recorded; if Chatwoot will not open it, the reply is retried and the pause is not recorded.
 An automated or dropped message, which needs no reply, changes no status, so the indicator stays until the visitor writes again.
 Snoozing would put the conversation in agents' queues when the visitor writes again (`Message#reopen_conversation` opens a snoozed conversation), and resolving would show the visitor a finished conversation and, in an inbox with a satisfaction survey, send one.
+That holds for the website chat, Messenger and Instagram; an email inbox has no typing indicator and nobody watching, so machine mail there is labelled `automated` and resolved instead ([Machine mail](#machine-mail-is-closed)).
 
 Every conversation the service processes gets the label `inbox-core`.
 An answer the bot sends is the answer alone: the visitor never sees a source id or title.
@@ -159,10 +160,36 @@ Chatwoot v4.20.3 records an email differently from a chat message, and the conne
 - **The subject.** The subject (`content_attributes.email.subject`) goes to the core with the text, so a question written only in the subject is answered rather than dropped as empty.
 - **Automatic replies.** Chatwoot flags an email with `Auto-Submitted` other than `no`, or `X-Autoreply: yes`, as `auto_reply` but still passes it to the bot.
   The connection drops it (`AutoSubmittedGuard`, reason `auto-submitted message`) before any other guard: an out-of-office message needs neither an answer nor a person, and answering one could start a loop between two machines.
+- **No-reply senders and bulk mail.** Mail from an address that takes no replies (`no-reply@`, `noreply@`, `do-not-reply@`, `notifications-noreply@`, `mailer-daemon@` and the like) is dropped too (`AutomatedSenderGuard`, reason `no-reply sender`), with no model call.
+  The address is the one Chatwoot keeps in `content_attributes.email.from`: `Reply-To` if the mail has one, else `From`, so mail from a no-reply address whose replies go to a person is not dropped.
+  The same guard drops mail carrying `List-Unsubscribe`, or `Precedence: bulk`, `list` or `junk`, but Chatwoot v4.20.3 keeps neither header: of the mail's headers it records only `X-Original-From`, `X-Original-Sender` and `X-Forwarded-For` (`MailPresenter#headers_data`).
+  The connection reads the two from `content_attributes.email.headers` should a later Chatwoot keep them; until then a newsletter from an ordinary address goes to triage, whose `automated` category skips it.
 - **Threading.** The email's `Message-ID` and `References` are kept with the message (`EmailDetails`); Chatwoot threads the reply itself (`In-Reply-To`, `References`, `Re:` subject).
 - **Liquid.** Chatwoot renders Liquid (`{{ ... }}`, `{% ... %}`) in every message it creates, on every channel, with the contact, conversation and account as variables, and once more in an email's body.
   So every reply and note the connection posts is escaped first: Chatwoot renders the escaped text back to exactly what was written, and `{{ contact.name }}` in an answer is sent as those characters, not replaced.
   Text in backticks is left as it is, since Chatwoot never renders inside it.
+
+### Machine mail is closed
+
+Notifications, newsletters, receipts and out-of-office replies would otherwise wait in the bot's queue, unanswered, until someone resolved them by hand.
+In an email inbox only, a message dropped as machine mail by its headers (above), or skipped by triage (a category the client marked `skip`, such as `automated`), gets the label `automated` and its conversation is resolved.
+The label goes on first, so the conversation can be found under it even if resolving fails; a failure is logged and counted (`machine mail close failed` in the service's counters) and the message is not processed again.
+If the sender writes in the same thread again, Chatwoot puts the conversation back in the bot's queue (`pending`), and the new message is handled like any other.
+
+A conversation a person has had is never closed this way, whatever arrives in it:
+
+- Chatwoot must still have it in the bot's queue (`pending`): a hand-off, a held draft or a person opening it takes it out;
+- no person has replied in it: Chatwoot's `first_reply_created_at`, set at a user's first public reply and never cleared;
+- it carries none of `handoff`, `draft-pending`, `classifier-unavailable` or `inbox-core-unavailable`;
+- the service's store has never seen it paused, handed off or left for a person, and no person sent a held draft in it (a draft goes out with the bot's token, so only the store knows a person chose it).
+
+Each skip is counted as `machine mail kept: a person had it`.
+An out-of-office reply to a person's answer therefore stays where it is, for that person to see.
+
+Resolving sends nothing to the sender: Chatwoot sends a satisfaction survey only in an inbox with `csat_survey_enabled` (`CsatSurveyListener`), which an inbox starts with off, and the seed keeps it off on every email inbox on each run, since a survey there would be emailed to whatever sent the machine mail.
+Chatwoot's `conversation_resolved` webhook then reaches the service, which finds nothing to resume.
+
+The website chat, Messenger and Instagram keep their rule: a skipped or dropped message changes no status there.
 
 Email has no reply window and no length limit: a reply goes out as one message whenever it is sent.
 Private notes (sources, hand-off notes) are never emailed.
@@ -372,7 +399,7 @@ uv run pytest -m e2e tests/e2e
 
 It is marked `e2e`, which the default run deselects, and it skips itself if the stack is not up.
 It switches the service's mode and `show_sources` as it goes and leaves them in `auto` and off; it takes about four minutes.
-It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding an answer and nothing of it reaching the visitor, and a hand-off's holding message sent at once; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; the log proof above; and an email inbox, whose emails are handed to Chatwoot's own `Imap::ImapMailbox` as if fetched from the mailbox, with nothing sent or received: a reply answered from the visitor's words and not the quoted thread, an automatic reply dropped, a question only in the subject answered, the seed attaching the bot to the inbox, Liquid in a reply sent as written, and the service-down fallback rule sending nothing by email; and, in one running service with `stack.sh mode auto email=draft`, the website chat answered at once while the email inbox holds a draft, each audit record, note and the draft tab saying which mode applied and where it was set, the held draft sent from the tab, and an inbox's own mode coming before its channel's.
+It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding an answer and nothing of it reaching the visitor, and a hand-off's holding message sent at once; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; the log proof above; and an email inbox, whose emails are handed to Chatwoot's own `Imap::ImapMailbox` as if fetched from the mailbox, with nothing sent or received: a reply answered from the visitor's words and not the quoted thread, an automatic reply dropped, labelled `automated` and resolved with no survey, mail from a no-reply address closed the same way with no model call, mail triage skips closed, an out-of-office reply in a thread a person answered left open, the seed turning an email inbox's satisfaction survey back off, a question only in the subject answered, the seed attaching the bot to the inbox, Liquid in a reply sent as written, and the service-down fallback rule sending nothing by email; and, in one running service with `stack.sh mode auto email=draft`, the website chat answered at once while the email inbox holds a draft, each audit record, note and the draft tab saying which mode applied and where it was set, the held draft sent from the tab, and an inbox's own mode coming before its channel's.
 
 ## Evidence
 

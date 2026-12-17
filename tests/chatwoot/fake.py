@@ -96,6 +96,9 @@ class FakeChatwoot:
             "contact_name": contact_name,
             "last_activity_at": 1_700_000_000,
             "created_at": 1_700_000_000,
+            # Conversation#first_reply_created_at, which the show view sends
+            # as an integer: 0 until a person's first public reply.
+            "first_reply_created_at": 0,
         }
         self.contacts.add(contact)
 
@@ -116,7 +119,9 @@ class FakeChatwoot:
         """Add a message. ``echo`` is a reply typed outside Chatwoot (no sender).
 
         ``attributes`` are more ``content_attributes``, such as the
-        ``image_type`` Chatwoot puts on an Instagram story mention.
+        ``image_type`` Chatwoot puts on an Instagram story mention. A
+        person's public reply (a user's, or an echo) marks the conversation's
+        first reply, as ``Message#dispatch_create_events`` does.
         """
         found: dict[str, Any] = {
             "id": message_id,
@@ -138,6 +143,10 @@ class FakeChatwoot:
                 for n in range(attachments)
             ]
         self.messages[message_id] = found
+        conversation = self.conversations.get(conversation_id)
+        human = message_type == 1 and not private and (echo or sender_type == "User")
+        if human and conversation is not None and not conversation["first_reply_created_at"]:
+            conversation["first_reply_created_at"] = found["created_at"]
 
     def public_messages(self, conversation_id: int) -> list[str]:
         return [
@@ -258,6 +267,7 @@ class FakeChatwoot:
             "last_activity_at": conversation["last_activity_at"],
             "created_at": conversation["created_at"],
             "can_reply": self._can_reply(conversation, mine),
+            "first_reply_created_at": conversation.get("first_reply_created_at", 0),
             "meta": {
                 "sender": {"id": conversation["contact"], "name": conversation["contact_name"]},
                 "channel": conversation["channel"],

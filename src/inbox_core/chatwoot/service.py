@@ -24,6 +24,22 @@ would put the conversation in agents' queues when the visitor writes again, and
 resolving would show the visitor a finished conversation and may send a
 survey, so the indicator is left until the visitor's next message.
 
+**Machine mail is closed.** Email has no typing indicator and no visitor
+watching the conversation, and mail no person wrote (a notification, a
+newsletter, an out-of-office reply) would otherwise wait in the bot's queue
+until the owner resolves it by hand. So in an email inbox only, a message
+dropped as machine mail by its headers
+(:data:`inbox_core.channels.email.MACHINE_MAIL_GUARDS`, before any model
+call) or skipped by triage (a category the client marked ``skip``, such as
+``automated``) gets the label ``automated`` and the conversation is resolved;
+Chatwoot puts it back in the bot's queue if the sender writes in it again.
+Only a conversation nobody has had is closed: still ``pending`` in Chatwoot,
+no public reply by a person there (``first_reply_created_at``), none of the
+hand-off labels, and never paused, handed off, left for a person or answered
+with a draft a person sent, as the store recorded it. Best effort: a failure
+is logged and counted, and the message stays handled. The website chat,
+Messenger and Instagram keep the rule above.
+
 **Back in the bot's queue means the bot's again.** Every pause is recorded
 after the conversation left ``pending``: a hand-off opens it before pausing,
 and so does a person's reply. A paused conversation that Chatwoot has put back
@@ -96,6 +112,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from inbox_core.channels.email import MACHINE_MAIL_GUARDS
 from inbox_core.chatwoot._service_api.routes import build_router
 from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, ConversationFacts, MessageFacts
 from inbox_core.chatwoot.email import EmailMessage, read_email
@@ -111,7 +128,13 @@ from inbox_core.chatwoot.tab_auth import (
 from inbox_core.chatwoot.webhook import DeliveryLog, WebhookEvent, check_webhook, classify_event
 from inbox_core.config import ClientConfig
 from inbox_core.delivery import Delivery, DeliveryMode, ModeChoice, ReleaseRefusedError
-from inbox_core.handoff import REVIEW_LABEL, HandOffActions, HandOffRequest
+from inbox_core.handoff import (
+    HANDOFF_LABEL,
+    REVIEW_LABEL,
+    UNAVAILABLE_LABEL,
+    HandOffActions,
+    HandOffRequest,
+)
 from inbox_core.messages import IncomingMessage, OutboundReply, make_sender_key
 from inbox_core.pipeline import AuditRecord, Pipeline
 from inbox_core.review import (
@@ -138,6 +161,14 @@ logger = logging.getLogger("inbox_core.chatwoot")
 CHANNEL = "chatwoot"
 SEEN_LABEL = "inbox-core"
 """Put on every conversation the service processes; see ``deploy/chatwoot/seed.rb``."""
+AUTOMATED_LABEL = "automated"
+"""Put on an email conversation closed as machine mail; see ``deploy/chatwoot/seed.rb``."""
+SERVICE_DOWN_LABEL = "inbox-core-unavailable"
+"""Put on a conversation the service, or Chatwoot's rule, opened when the service could not."""
+A_PERSON_HAD_IT_LABELS = frozenset(
+    {HANDOFF_LABEL, REVIEW_LABEL, UNAVAILABLE_LABEL, SERVICE_DOWN_LABEL}
+)
+"""Labels that say a conversation was handed to a person, so it is never closed as machine mail."""
 CHECK_CONTACT_PREFIX = "inbox-core-check-"
 """How the demo's channel checks name their contact (``deploy/demo/smoke.py``).
 
@@ -421,7 +452,42 @@ class ChatwootService:
         )
         if record.decision == "left_for_person" and conversation.status == "pending":
             self._not_left_waiting(conversation_id)
+        elif channel_kind(conversation.channel) == "email" and _machine_mail(record):
+            self._close_machine_mail(conversation_id)
         return record
+
+    def _close_machine_mail(self, conversation_id: int) -> None:
+        """Label and resolve an email conversation nobody has had. Best effort.
+
+        The store is read first and Chatwoot after it, as in
+        :meth:`_back_in_the_bots_queue`: a hand-off or a person's reply is
+        recorded only after the conversation left ``pending``.
+        """
+        try:
+            if self._pipeline.a_person_had_it(CHANNEL, str(conversation_id)):
+                self._count("processed", "machine mail kept: a person had it")
+                return
+            conversation = self._api.get_conversation(conversation_id)
+            if (
+                conversation.status != "pending"
+                or conversation.person_replied
+                or A_PERSON_HAD_IT_LABELS.intersection(conversation.labels)
+            ):
+                self._count("processed", "machine mail kept: a person had it")
+                return
+            # Labelled first, so it is findable even if resolving fails.
+            self._api.add_labels(conversation_id, (AUTOMATED_LABEL,))
+            self._api.resolve_conversation(conversation_id)
+        except Exception as exc:
+            self._count("processed", "machine mail close failed")
+            logger.warning(
+                "could not close conversation %s as machine mail: %s",
+                conversation_id,
+                exc.status if isinstance(exc, ChatwootError) else type(exc).__name__,
+            )
+            return
+        self._count("processed", "machine mail closed")
+        logger.info("conversation %s closed as machine mail", conversation_id)
 
     def _not_left_waiting(self, conversation_id: int) -> None:
         """Open a ``pending`` conversation left for a person. Best effort.
@@ -560,7 +626,7 @@ class ChatwootService:
             category=self._config.triage.fallback_category,
             tier="needs_admin",
             reason="the assistant could not process this message",
-            labels=("handoff", "inbox-core-unavailable"),
+            labels=(HANDOFF_LABEL, SERVICE_DOWN_LABEL),
             note=(
                 "inbox-core could not process the latest message, so it was not answered.\n"
                 f"Reason: {failure[:120] or 'unknown'}."
@@ -844,6 +910,13 @@ class ChatwootService:
             self._api.add_private_note(conversation_id, text)
         except ChatwootError as exc:
             logger.warning("review note failed: %s", exc.status)
+
+
+def _machine_mail(record: AuditRecord) -> bool:
+    """Whether the message needs nobody: machine mail by its headers, or a skipped category."""
+    if record.decision == "dropped":
+        return record.guard in MACHINE_MAIL_GUARDS
+    return record.decision == "skipped"
 
 
 def create_app(service: ChatwootService) -> FastAPI:

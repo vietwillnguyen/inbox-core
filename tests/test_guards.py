@@ -6,7 +6,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from inbox_core.channels.email import AutoSubmittedGuard, EmailDetails
+from inbox_core.channels.email import (
+    MACHINE_MAIL_GUARDS,
+    AutomatedSenderGuard,
+    AutoSubmittedGuard,
+    EmailDetails,
+    is_no_reply_address,
+)
 from inbox_core.guards import (
     EmptyMessageGuard,
     Guard,
@@ -192,3 +198,86 @@ def test_the_email_guard_drops_an_automatic_reply(headers: dict[str, str]) -> No
 @pytest.mark.parametrize("headers", [{}, {"auto-submitted": "no"}])
 def test_the_email_guard_passes_an_email_a_person_wrote(headers: dict[str, str]) -> None:
     assert AutoSubmittedGuard().check(email(headers)) is None
+
+
+class TestAutomatedSender:
+    """Bulk and list mail, and mail from an address that takes no replies."""
+
+    @pytest.mark.parametrize(
+        ("headers", "reason"),
+        [
+            ({"list-unsubscribe": "<mailto:leave@lists.example.org>"}, "List-Unsubscribe"),
+            ({"precedence": "bulk"}, "Precedence"),
+            ({"precedence": "list"}, "Precedence"),
+            ({"precedence": " Junk "}, "Precedence"),
+            ({"from": "notifications-noreply@social.example"}, "no-reply"),
+            ({"from": "no-reply@accounts.example.com"}, "no-reply"),
+            ({"from": "MAILER-DAEMON@mail.example.net"}, "no-reply"),
+            ({"from": "noreply@a.example, do-not-reply@b.example"}, "no-reply"),
+        ],
+    )
+    def test_drops_machine_mail(self, headers: dict[str, str], reason: str) -> None:
+        verdict = AutomatedSenderGuard().check(email(headers))
+        assert verdict is not None
+        assert verdict.action == "drop"
+        assert reason in verdict.reason
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {},
+            {"from": "someone@example.com"},
+            {"list-unsubscribe": "  "},
+            {"precedence": "first-class"},
+            # One address a person reads is enough to keep it.
+            {"from": "noreply@a.example, someone@example.com"},
+            {"from": ""},
+        ],
+    )
+    def test_passes_an_email_a_person_may_have_written(self, headers: dict[str, str]) -> None:
+        assert AutomatedSenderGuard().check(email(headers)) is None
+
+    def test_passes_a_message_that_is_not_an_email(self) -> None:
+        assert AutomatedSenderGuard().check(message("noreply@example.com")) is None
+
+    def test_both_email_guards_are_machine_mail(self) -> None:
+        assert {AutoSubmittedGuard.name, AutomatedSenderGuard.name} == MACHINE_MAIL_GUARDS
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "noreply@example.com",
+        "no-reply@example.com",
+        "no_reply@example.com",
+        "no.reply@example.com",
+        "donotreply@example.com",
+        "do-not-reply@example.com",
+        "do_not_reply@example.com",
+        "notifications-noreply@example.com",
+        "jobs-noreply@example.com",
+        "noreply-support@example.com",
+        "NoReply@Example.com",
+        "<noreply@example.com>",
+        "mailer-daemon@example.com",
+    ],
+)
+def test_a_no_reply_address(address: str) -> None:
+    assert is_no_reply_address(address)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "someone@example.com",
+        "reply@example.com",
+        "noreplyneeded@example.com",
+        "knoreply@example.com",
+        "notifications@example.com",
+        "hello@noreply.example.com",
+        "noreply",
+        "",
+    ],
+)
+def test_an_address_a_person_may_read(address: str) -> None:
+    assert not is_no_reply_address(address)

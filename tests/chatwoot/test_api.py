@@ -67,6 +67,41 @@ def test_open_assign_and_label() -> None:
     ]
 
 
+def test_resolve() -> None:
+    seen, client = recording(body={"payload": {"success": True, "current_status": "resolved"}})
+    client.resolve_conversation(4)
+    (request,) = seen
+    assert request.url.path == "/api/v1/accounts/1/conversations/4/toggle_status"
+    assert json.loads(request.content) == {"status": "resolved"}
+
+
+def test_a_refused_resolve_raises() -> None:
+    _, client = recording(status=403)
+    with pytest.raises(ChatwootError) as caught:
+        client.resolve_conversation(4)
+    assert caught.value.status == 403
+
+
+@pytest.mark.parametrize(
+    ("first_reply", "replied"),
+    [(0, False), (None, False), (1_700_000_100, True), (1_700_000_100.5, True)],
+)
+def test_a_persons_first_reply_is_read(first_reply: object, replied: bool) -> None:
+    fake = FakeChatwoot()
+    fake.conversation(4)
+    fake.conversations[4]["first_reply_created_at"] = first_reply
+    assert api(fake).get_conversation(4).person_replied is replied
+
+
+def test_an_older_chatwoot_without_the_first_reply_says_nobody_replied() -> None:
+    fake = FakeChatwoot()
+    fake.conversation(4)
+    shown = fake._show(fake.conversations[4])
+    shown.pop("first_reply_created_at")
+    _, client = recording(body=shown)
+    assert client.get_conversation(4).person_replied is False
+
+
 def test_remove_labels_keeps_the_rest_and_skips_a_no_op() -> None:
     fake = FakeChatwoot()
     fake.conversation(4)
