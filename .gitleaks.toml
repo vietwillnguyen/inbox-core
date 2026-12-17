@@ -1,4 +1,12 @@
-# Secret scan configuration. The default rules apply in full; nothing is
-# allow-listed, so a real key anywhere in the history fails the scan.
+# Secret scan configuration. The default rules apply in full, so a real key
+# anywhere in the history fails the scan. The one exception below is a known
+# false positive, matched by its exact value rather than by file or commit.
 [extend]
 useDefault = true
+
+# deploy/aws/variables.tf maps DEMO_SMTP_PASSWORD to the name of the SSM
+# parameter that holds the key, "resend-api-key", not to the key itself.
+[[allowlists]]
+description = "SSM parameter name for the Resend API key, not a password"
+regexTarget = "secret"
+regexes = ['''^"resend-api-key"$''']

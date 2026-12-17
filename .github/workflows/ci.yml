@@ -167,6 +167,8 @@ jobs:
           ./deploy/tests/demo_retention_test.sh
       - name: demo.sh's limit on demo stacks running at once
         run: ./deploy/tests/demo_stack_cap_test.sh
+      - name: demo.sh's SMTP settings for Chatwoot's email
+        run: ./deploy/tests/demo_mail_test.sh
       - name: What the gateway asks of OpenRouter
         run: ./deploy/tests/openrouter_privacy_test.sh
       - name: The gateway's model routes, fallback and shared daily cap

@@ -100,9 +100,10 @@ run "defaults" {
         "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/google-oauth-client-secret",
         "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/models",
         "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/openrouter-api-key",
+        "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/resend-api-key",
       ]
     }
-    error_message = "the role may read exactly the tunnel token, the models parameter, both model keys, the optional alert URL and the optional Google client"
+    error_message = "the role may read exactly the tunnel token, the models parameter, both model keys, the optional alert URL, the optional Google client and the optional Resend key"
   }
   assert {
     condition = (
@@ -146,12 +147,13 @@ run "defaults" {
     error_message = "without demo_client the host runs the bundled shop"
   }
   assert {
-    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url GEMINI_API_KEY=/inbox-core/demo/gemini-api-key GOOGLE_OAUTH_CLIENT_ID=/inbox-core/demo/google-oauth-client-id GOOGLE_OAUTH_CLIENT_SECRET=/inbox-core/demo/google-oauth-client-secret OPENROUTER_API_KEY=/inbox-core/demo/openrouter-api-key\"")
-    error_message = "the alert webhook, both model keys and the Google client are read when their parameters exist, and skipped when not"
+    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url DEMO_SMTP_PASSWORD=/inbox-core/demo/resend-api-key GEMINI_API_KEY=/inbox-core/demo/gemini-api-key GOOGLE_OAUTH_CLIENT_ID=/inbox-core/demo/google-oauth-client-id GOOGLE_OAUTH_CLIENT_SECRET=/inbox-core/demo/google-oauth-client-secret OPENROUTER_API_KEY=/inbox-core/demo/openrouter-api-key\"")
+    error_message = "the alert webhook, both model keys, the Google client and the Resend key are read when their parameters exist, and skipped when not"
   }
   assert {
     condition = output.optional_parameters == {
       DEMO_ALERT_URL             = "/inbox-core/demo/alert-url"
+      DEMO_SMTP_PASSWORD         = "/inbox-core/demo/resend-api-key"
       GEMINI_API_KEY             = "/inbox-core/demo/gemini-api-key"
       GOOGLE_OAUTH_CLIENT_ID     = "/inbox-core/demo/google-oauth-client-id"
       GOOGLE_OAUTH_CLIENT_SECRET = "/inbox-core/demo/google-oauth-client-secret"
@@ -524,7 +526,7 @@ run "a_model_key_named_in_both_maps_is_required" {
     error_message = "a key in secret_parameters is required, as an instance made before the keys were optional had it"
   }
   assert {
-    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url GEMINI_API_KEY=/inbox-core/demo/gemini-api-key GOOGLE_OAUTH_CLIENT_ID=/inbox-core/demo/google-oauth-client-id GOOGLE_OAUTH_CLIENT_SECRET=/inbox-core/demo/google-oauth-client-secret\"")
+    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url DEMO_SMTP_PASSWORD=/inbox-core/demo/resend-api-key GEMINI_API_KEY=/inbox-core/demo/gemini-api-key GOOGLE_OAUTH_CLIENT_ID=/inbox-core/demo/google-oauth-client-id GOOGLE_OAUTH_CLIENT_SECRET=/inbox-core/demo/google-oauth-client-secret\"")
     error_message = "and it is not read a second time as an optional one"
   }
 }
