@@ -223,6 +223,7 @@ The instance reads, before every deploy:
 | `/inbox-core/demo/gemini-api-key`, `/inbox-core/demo/openrouter-api-key` | SecureString, optional | You (the `optional_parameters` output) |
 | `/inbox-core/demo/alert-url` | SecureString, optional | You ([step 8](#8-alerts-to-discord-optional-any-time)) |
 | `/inbox-core/demo/google-oauth-client-id`, `/inbox-core/demo/google-oauth-client-secret` | SecureString, optional | You, for the Gmail inbox ([chatwoot.md, "Email"](chatwoot.md#email)) |
+| `/inbox-core/demo/resend-api-key` | SecureString, optional | You, for Chatwoot's email ([Settings and secrets](#settings-and-secrets)) |
 
 Create the model keys before `terraform apply`; if no route has its key when the instance boots, the first deploy fails and is tried again every five minutes.
 
@@ -402,7 +403,7 @@ A password changed there is in Chatwoot's database: it survives every redeploy, 
 | The model routes in use, first route first | `sudo inbox-core-deploy models` in a shell on the instance (and `models=` in `status`); the setting itself is the `models` parameter in Parameter Store ([Switch or reorder the model](#switch-or-reorder-the-model)) |
 | The model spend: the window against the daily budget, and calls and cost by route, channel and purpose, today and over 7 days | `sudo inbox-core-deploy spend` in a shell on the instance ([Model spend](#model-spend)) |
 | The LiteLLM dashboard | Off unless turned on, and then only through Session Manager port forwarding from your machine, never a public address ([The LiteLLM dashboard, privately](#the-litellm-dashboard-privately)) |
-| The model keys, the tunnel token and the Gmail inbox's Google client | Parameter Store, under the names in `terraform output optional_parameters` and `secret_parameters` |
+| The model keys, the tunnel token, the Gmail inbox's Google client and the Resend key | Parameter Store, under the names in `terraform output optional_parameters` and `secret_parameters` |
 | Your AWS sign-in | The `vnlabs` profile in `~/.aws/config`, signed in with `aws login --profile vnlabs`; the instance keeps no AWS key, it uses its instance role |
 | The Cloudflare API token, for `terraform apply` only | `~/.config/inbox-core/infra.env` on your machine ([step 4](#4-the-cloudflare-tunnel)) |
 
@@ -824,6 +825,29 @@ So it takes one replacement, with its data kept, which is the same one [the mode
 
 That rollout is a decision of its own, like the models parameter's: until it is made, the old instance runs on without email.
 
+### An instance made before Chatwoot's email
+
+Chatwoot's email needs two things an older instance does not have: the role's permission to read `/inbox-core/demo/resend-api-key`, and the parameter's name in the secrets fetcher's list, `/etc/inbox-core/ssm-secrets.conf`, which first boot wrote from the user data and later tags never refresh.
+`sudo grep -c resend-api-key /etc/inbox-core/ssm-secrets.conf` prints `0` on such an instance.
+It keeps working as it is after every later tag, sending no email.
+The security group already lets it out on 587 (since the Gmail inbox); an instance made before that needs [that replacement](#an-instance-made-before-the-gmail-inbox) instead, which brings this as well.
+
+A plain `terraform apply` would replace the instance, because the parameter's name is in its user data.
+Refresh it in place instead, keeping the instance and its data, once a tag with this change is deployed on it:
+
+1. Create the parameter ([Settings and secrets](#settings-and-secrets)).
+2. Give the role the parameter, and nothing else: `terraform plan -target=aws_iam_role_policy.read_secrets` shows the role policy updated in place and nothing replaced; then `terraform apply -target=aws_iam_role_policy.read_secrets`.
+3. Add the parameter to the fetcher's list on the instance, and deploy:
+
+   ```sh
+   sudo sed -i 's|^OPTIONAL_PARAMETERS="|&DEMO_SMTP_PASSWORD=/inbox-core/demo/resend-api-key |' /etc/inbox-core/ssm-secrets.conf
+   sudo /usr/local/libexec/inbox-core/fetch-secrets 2>/dev/null | grep -c '^DEMO_SMTP_PASSWORD='   # 1, without printing it
+   sudo inbox-core-deploy redeploy
+   ```
+
+The deploy agent itself needs no new version: it hands every secret the fetcher prints to `demo.sh`, which gives the SMTP settings to Chatwoot.
+After this, an untargeted `terraform plan` still says `must be replaced` for the instance, because its user data is older than the code's: the replacement adds nothing the instance lacks, so make it when it suits ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)), and until then apply other changes with `-target`, or check that a plan replaces nothing else.
+
 ### Settings and secrets
 
 - A new model key, another model or another order: put the key or the routes into Parameter Store, then `sudo inbox-core-deploy reload-models` on the instance, which restarts the gateway alone ([Switch or reorder the model](#switch-or-reorder-the-model)).
@@ -838,6 +862,10 @@ That rollout is a decision of its own, like the models parameter's: until it is 
   Then connect the mailbox in the dashboard ([chatwoot.md, "Email"](chatwoot.md#email)).
   The seed's `inbox-core unavailable` rule only sends its holding message in the website chat, never by email ([chatwoot.md](chatwoot.md#when-the-service-is-down)).
   An instance made before the Gmail inbox cannot read them yet ([below](#an-instance-made-before-the-gmail-inbox)).
+- Chatwoot's email (password resets, invitations and the owner's notifications): create or change `/inbox-core/demo/resend-api-key` with `put_secret` ([step 6](#6-the-model-keys-in-parameter-store)), a Resend API key with sending access in the account where `vnlabs.dev` is verified, then `sudo inbox-core-deploy redeploy`, which gives Chatwoot Resend's SMTP server and sends as `inbox-core <no-reply@vnlabs.dev>` ([demo.md](demo.md#email-from-chatwoot)).
+  The sender and the server are host settings (`DEMO_MAIL_SENDER`, `DEMO_SMTP_ADDRESS`, `DEMO_SMTP_PORT`, `DEMO_SMTP_USERNAME`), in `demo_extra_settings` for a new instance.
+  Delete the parameter and redeploy to stop sending email.
+  An instance made before this change cannot read it yet ([below](#an-instance-made-before-chatwoots-email)).
 - Instagram's Unified Login configuration ID ([instagram.md](instagram.md#2-give-chatwoot-the-settings)) is not a secret, so it is a host setting rather than a parameter.
   On a running instance, add it to `/etc/inbox-core/demo.settings`, which the agent reads before every deploy, and redeploy, in a shell on the instance ([Shell access](#shell-access)):
 
@@ -1060,7 +1088,7 @@ Each backup is one archive (`demo.sh backup`) of everything a restore onto a fre
 - The dashboard sign-in (`.local/people.env`).
 
 The database is dumped in one transaction and the service's SQLite database copied through SQLite's backup API, so the demo keeps running while it is backed up.
-A backup does not hold what Parameter Store holds (the model keys and routes, the tunnel token, the Meta settings, the alert webhook), nor the host settings in the user data, nor `set-mode` and `set-client`'s choices ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)): a new instance gets those as before.
+A backup does not hold what Parameter Store holds (the model keys and routes, the tunnel token, the Meta settings, the alert webhook, the Resend key), nor the host settings in the user data, nor `set-mode` and `set-client`'s choices ([in place](#switch-draft-and-auto-or-update-the-knowledge-in-place)): a new instance gets those as before.
 Nor does it hold the gateway's spend records, on purpose: they are monitoring data kept 90 days, a restore keeps the instance's own, and a new instance starts them afresh ([Model spend](#model-spend)).
 
 | What | Choice, and why |

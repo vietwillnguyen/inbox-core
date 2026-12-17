@@ -22,7 +22,12 @@ x-logging: &logging
 x-chatwoot: &chatwoot
   # The -ce image is built with enterprise/ deleted: MIT only. Pinned; upgrade on purpose.
   image: chatwoot/chatwoot:v4.20.3-ce
-  env_file: .local/chatwoot.env
+  env_file:
+    - .local/chatwoot.env
+    # Its SMTP settings, empty when email is off. Not required, so a command
+    # run before demo.sh up writes it still reads this file.
+    - path: .local/mail.env
+      required: false
   environment:
     NODE_ENV: production
     RAILS_ENV: production

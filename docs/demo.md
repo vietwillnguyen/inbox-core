@@ -260,7 +260,7 @@ Repair advice waits in the dashboard with the `draft-pending` label.
 Open the conversation and its `inbox-core drafts` tab; sign in to the tab once per session with your personal access token (avatar, Profile settings, Access token).
 Send, edit and send, or discard; a staff note records who did what.
 Chatwoot assigns the held draft to the owner and notifies them (see [How it behaves](#how-it-behaves)); a draft no one approves is never sent, and the reset deletes it with its conversation.
-The bundle sets up no email server, so the notification is the dashboard's own (the bell, and the browser's push notifications if the owner allows them); to have it emailed, give Chatwoot SMTP settings (`SMTP_*` and `MAILER_SENDER_EMAIL` in its environment).
+The notification is the dashboard's own (the bell, and the browser's push notifications if the owner allows them), and an email as well once Chatwoot can send email ([Email from Chatwoot](#email-from-chatwoot)).
 
 ### The spend cap
 
@@ -361,6 +361,27 @@ Any other kind of URL turns these off, with a line in the watch's log, and `demo
 A notification that cannot be sent is recorded in the audit record and changes nothing else.
 Alerts are best effort: a value that is not one URL, or that Apprise cannot read, turns them off with a warning in `up`'s output or the service's log, and the demo runs without them.
 On AWS the deploy agent sends its own alerts (a failed, rolled-back or reverted deploy) to the same webhook ([aws.md](aws.md#alerts-and-uptime)).
+
+### Email from Chatwoot
+
+Chatwoot sends its own email through an SMTP server: a forgotten password's reset link, a team member's invitation, and the owner's notifications of the hand-offs and held drafts assigned to them.
+The bundle sets up no mail server of its own; with `DEMO_SMTP_PASSWORD` in the settings, `up` gives Chatwoot [Resend](https://resend.com)'s SMTP server, and without it Chatwoot sends no email at all.
+
+| Setting | Default | What it is |
+|---|---|---|
+| `DEMO_SMTP_PASSWORD` | none: no email | The SMTP password: a Resend API key with sending access. A secret: on AWS it is the optional parameter `/inbox-core/demo/resend-api-key` ([aws.md](aws.md#6-the-model-keys-in-parameter-store)) |
+| `DEMO_SMTP_ADDRESS` | `smtp.resend.com` | The SMTP server |
+| `DEMO_SMTP_PORT` | `587` | Its port: STARTTLS on 587, TLS from the start on 465 |
+| `DEMO_SMTP_USERNAME` | `resend` | The SMTP user name |
+| `DEMO_MAIL_SENDER` | `inbox-core <no-reply@vnlabs.dev>` | The sender every email shows |
+
+The sender's domain must be verified in the Resend account the key belongs to: `vnlabs.dev` is, with Resend's DKIM record (`resend._domainkey`) and its SPF records (`send` and `rsend`) in the domain's DNS.
+For another domain, add it in Resend, put the records Resend shows into its DNS, and set `DEMO_MAIL_SENDER` to an address at it.
+
+`up` writes the settings to `deploy/demo/.local/mail.env`, readable by its owner only and read by Chatwoot's `rails` and `sidekiq` containers alone, says `email from Chatwoot through smtp.resend.com:587 as ...` (never the password), and `demo.sh settings` shows the same as `email:`.
+A password, server, user name or sender holding a quote or a line break, or a port that is not a number, turns email off with a warning, and the demo runs without it; so does taking the password away, at the next `up`.
+
+What still sends no email: the website chat's visitors (the seed turns off the transcript email and the replies by email to a visitor who left), and a Chatwoot email inbox, which sends through its own mailbox (Gmail's, for the demo's, [chatwoot.md](chatwoot.md#email)), never through these settings.
 
 ### Rate limits
 

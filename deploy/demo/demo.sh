@@ -268,6 +268,7 @@ load_settings() {
     echo "demo.sh: DEMO_ALERT_URL is not one Apprise URL, such as https://discord.com/api/webhooks/<id>/<token>; alerts are off" >&2
     DEMO_ALERT_URL=
   fi
+  mail_settings
   model_routes
   # Another client's configuration and knowledge, instead of the bundled shop's.
   # The stand-in's rules stay the shop's.
@@ -475,7 +476,60 @@ WEB_CONCURRENCY=0
 RAILS_MAX_THREADS=5
 SIDEKIQ_CONCURRENCY=5
 ENV
+  write_mail
   write_gateway
+}
+
+# Chatwoot's email (its password resets, invitations and notifications), from
+# DEMO_SMTP_PASSWORD: Resend's SMTP server by default, each part replaceable by
+# a setting. Without the password, or with a value that cannot be written as it
+# is, Chatwoot gets no SMTP settings and sends no email; MAIL_OFF says why.
+mail_settings() {
+  DEMO_SMTP_PASSWORD=${DEMO_SMTP_PASSWORD:-}
+  DEMO_SMTP_ADDRESS=${DEMO_SMTP_ADDRESS:-smtp.resend.com}
+  DEMO_SMTP_PORT=${DEMO_SMTP_PORT:-587}
+  DEMO_SMTP_USERNAME=${DEMO_SMTP_USERNAME:-resend}
+  DEMO_MAIL_SENDER=${DEMO_MAIL_SENDER:-inbox-core <no-reply@vnlabs.dev>}
+  MAIL_OFF=""
+  local name value
+  if [ -z "$DEMO_SMTP_PASSWORD" ]; then
+    MAIL_OFF="no DEMO_SMTP_PASSWORD"
+    return
+  fi
+  # Each value goes into Chatwoot's env file in single quotes, which compose
+  # takes literally: no quote and no line break can be in one.
+  for name in DEMO_SMTP_PASSWORD DEMO_SMTP_ADDRESS DEMO_SMTP_USERNAME DEMO_MAIL_SENDER; do
+    value=${!name}
+    case "$value" in
+      *"'"*|*$'\n'*|*$'\r'*) MAIL_OFF="${name} holds a quote or a line break"; return ;;
+    esac
+  done
+  [[ "$DEMO_SMTP_PORT" =~ ^[0-9]{1,5}$ ]] || MAIL_OFF="DEMO_SMTP_PORT is not a port number"
+}
+
+# Chatwoot's SMTP settings, in a file only rails and sidekiq read (not postgres
+# or redis, which read chatwoot.env); empty when email is off, so taking the
+# password away turns email off at the next up. Never printed.
+write_mail() {
+  umask 077
+  if [ -n "$MAIL_OFF" ]; then
+    : > .local/mail.env
+    echo "demo.sh: email from Chatwoot is off (${MAIL_OFF}): no password resets, invitations or notification emails" >&2
+    return
+  fi
+  cat > .local/mail.env <<ENV
+SMTP_ADDRESS='${DEMO_SMTP_ADDRESS}'
+SMTP_PORT='${DEMO_SMTP_PORT}'
+SMTP_USERNAME='${DEMO_SMTP_USERNAME}'
+SMTP_PASSWORD='${DEMO_SMTP_PASSWORD}'
+MAILER_SENDER_EMAIL='${DEMO_MAIL_SENDER}'
+ENV
+  # Port 465 speaks TLS from the start (Chatwoot's SMTP_TLS); any other port
+  # upgrades with STARTTLS, Chatwoot's default.
+  if [ "$((10#$DEMO_SMTP_PORT))" -eq 465 ]; then
+    printf "SMTP_TLS='true'\nSMTP_ENABLE_STARTTLS_AUTO='false'\n" >> .local/mail.env
+  fi
+  echo "demo.sh: email from Chatwoot through ${DEMO_SMTP_ADDRESS}:${DEMO_SMTP_PORT} as ${DEMO_MAIL_SENDER}"
 }
 
 # The gateway's settings and its "assistant" routes, and the spend watch's
@@ -1143,6 +1197,11 @@ case "${1:-help}" in
     alerts=off
     [ -n "$DEMO_ALERT_URL" ] && alerts=on
     echo "alerts:          ${alerts}"
+    if [ -n "$MAIL_OFF" ]; then
+      echo "email:           off (${MAIL_OFF})"
+    else
+      echo "email:           ${DEMO_SMTP_ADDRESS}:${DEMO_SMTP_PORT} as ${DEMO_MAIL_SENDER}"
+    fi
     spend_alerts=off
     if python3 -I litellm/spend_report.py is-discord <<<"$DEMO_ALERT_URL" >/dev/null 2>&1; then spend_alerts=on; fi
     echo "spend alerts:    ${spend_alerts}"

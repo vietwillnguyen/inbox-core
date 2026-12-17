@@ -288,7 +288,7 @@ In the demo bundle's end-to-end suite (`tests/demo_e2e/test_7_prices_and_alerts.
 - the inbox has the configured hours, timezone and message;
 - with today set to closed, a visitor gets the out-of-office message once, and the assistant's answer as well; with today set to open, no out-of-office message.
 
-Not verified: delivery by email (the bundle has no SMTP server) or push (it has no VAPID keys), which are Chatwoot's own delivery of the same notification records.
+Not verified: delivery by email (the checks' stack has no SMTP server; the demo bundle has one only with `DEMO_SMTP_PASSWORD`, [demo.md](demo.md#email-from-chatwoot)) or push (it has no VAPID keys), which are Chatwoot's own delivery of the same notification records.
 
 ## The draft tab
 
