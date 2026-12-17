@@ -52,6 +52,16 @@ fail() {
   exit 1
 }
 ok() { passed=$((passed + 1)); echo "ok   $*"; }
+# The report and the watch read the records by the UTC day of the clock they run
+# under. A part of the test that makes or dates records on one day must read
+# them on that day: if fewer than $1 seconds are left of the UTC day, wait for
+# the next one first.
+clear_of_midnight() {
+  local left=$((86400 - $(date -u +%s) % 86400))
+  [ "$left" -lt "$1" ] || return 0
+  echo "     ${left}s left of the UTC day: waiting for the next one"
+  sleep $((left + 2))
+}
 
 docker network create "$net" >/dev/null
 docker run -d --name "$prefix-redis" --network "$net" --network-alias redis \
@@ -210,6 +220,8 @@ wait_rows() {
   fail "expected ${1} rows, found $(rows)"
 }
 
+# The calls below are today's for show, which runs well within five minutes.
+clear_of_midnight 300
 answer 200 200
 [ "$(ask web_widget 3 triage)" = 200 ] || fail "a call on the first route"
 [ "$(ask messenger 12 answer)" = 200 ] || fail "a second call on the first route"
@@ -301,12 +313,18 @@ while [ "$(count_older 90)" != 0 ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 1
 ok "rows past the 90 days are deleted; younger ones stay"
 
 # The watch: a window at 60% of the budget, the summaries running since long
-# ago, and today's answered calls on the first route moved to yesterday. Only
-# the answered ones: the gateway passes over a route for 5 seconds after a 429,
-# so whether the refused call above names the first route or the second depends
-# on how fast this ran.
-sql "UPDATE \"LiteLLM_SpendLogs\" SET \"startTime\" = \"startTime\" - interval '1 day'
-     WHERE \"startTime\" > now() - interval '1 day' AND model_id = 'assistant-gemini' AND status = 'success'" >/dev/null
+# ago, and this run's answered calls on the first route put on yesterday, its
+# other calls on today. Only the answered ones: the gateway passes over a route
+# for 5 seconds after a 429, so whether the refused call above names the first
+# route or the second depends on how fast this ran. By the day the watch reads,
+# not by when the calls were made: the run may have started the day before. The
+# watch and the checks below take well within three minutes.
+clear_of_midnight 180
+sql "UPDATE \"LiteLLM_SpendLogs\" SET \"startTime\" =
+       CASE WHEN model_id = 'assistant-gemini' AND status = 'success'
+            THEN date_trunc('day', now() AT TIME ZONE 'UTC') - interval '12 hours'
+            ELSE now() AT TIME ZONE 'UTC' END
+     WHERE \"startTime\" > now() - interval '1 day'" >/dev/null
 moved=$(sql "SELECT count(*) FROM \"LiteLLM_SpendLogs\"
              WHERE \"startTime\"::date = (now() AT TIME ZONE 'UTC')::date - 1")
 [ "$moved" -ge 1 ] || fail "no row moved to yesterday"
