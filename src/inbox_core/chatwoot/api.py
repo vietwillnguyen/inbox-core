@@ -129,6 +129,10 @@ class ConversationFacts:
     (24 hours after the visitor's last message, on Messenger) has closed
     (``app/services/conversations/message_window_service.rb``).
     ``contact_name`` is the contact's name, hidden from ``repr``.
+    ``person_replied`` says a person has sent a public reply in the
+    conversation: Chatwoot sets ``first_reply_created_at`` at a user's first
+    one, or a reply echoed from Meta's apps, never at a bot's, an automation's
+    or a campaign's (``Message#human_response?``), and never clears it.
     """
 
     id: int
@@ -141,6 +145,7 @@ class ConversationFacts:
     channel: str = ""
     can_reply: bool = True
     contact_name: str = field(default="", repr=False)
+    person_replied: bool = False
 
 
 @dataclass(frozen=True)
@@ -304,6 +309,18 @@ class ChatwootApi:
             ),
         )
 
+    def resolve_conversation(self, conversation_id: int) -> None:
+        """Set the conversation to ``resolved``; Chatwoot reopens it if the contact writes again."""
+        self._check(
+            "resolve",
+            lambda: toggle_status_of_a_conversation.sync_detailed(
+                self.account_id,
+                conversation_id,
+                client=self._client,
+                body=ToggleStatusOfAConversationBody(status="resolved"),
+            ),
+        )
+
     def assign(self, conversation_id: int, user_id: int) -> None:
         """Assign the conversation to an agent."""
         self._check(
@@ -386,6 +403,11 @@ class ChatwootApi:
             # Only an explicit false closes the window: an older Chatwoot that
             # does not report it keeps today's behaviour.
             can_reply=parsed.can_reply is not False,
+            # Chatwoot sends 0 for a conversation nobody has replied in.
+            person_replied=bool(
+                isinstance(parsed.first_reply_created_at, int | float)
+                and parsed.first_reply_created_at > 0
+            ),
         )
 
     def profile(self, user_token: str) -> AgentProfile:

@@ -405,8 +405,17 @@ email_inboxes = account.inboxes.where(channel_type: 'Channel::Email').to_a
 (page_inboxes + instagram_inboxes + email_inboxes).each do |channel_inbox|
   AgentBotInbox.find_or_initialize_by(inbox: channel_inbox).update!(account: account, agent_bot: bot, status: :active)
 end
+# The bot resolves machine mail (an out-of-office reply, a notification from a
+# no-reply address, a newsletter) in an email inbox, and Chatwoot sends a
+# satisfaction survey on every resolution in an inbox that has one on
+# (CsatSurveyListener, CsatSurveyService#should_send_csat_survey?), by email to
+# whatever sent that mail. An inbox starts with the survey off; this keeps it
+# off, so a resolution in an email inbox never sends one.
+email_inboxes.each do |email_inbox|
+  email_inbox.update!(csat_survey_enabled: false) if email_inbox.csat_survey_enabled?
+end
 
-(%w[inbox-core handoff draft-pending classifier-unavailable inbox-core-unavailable inbox-core-assigns] +
+(%w[inbox-core handoff draft-pending classifier-unavailable inbox-core-unavailable inbox-core-assigns automated] +
   category_labels).each do |title|
   account.labels.find_or_create_by!(title: title)
 end

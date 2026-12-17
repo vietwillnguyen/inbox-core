@@ -15,13 +15,24 @@ Read as the visitor's, the quoted thread would put the assistant's own
 earlier answers, prices included, in front of the classifier.
 :func:`read_email` returns the trimmed text, by Chatwoot's own rule.
 
-**Automatic replies.** Chatwoot flags an email with an ``Auto-Submitted``
+**Machine mail.** Chatwoot flags an email with an ``Auto-Submitted``
 header other than ``no``, or ``X-Autoreply: yes``, as ``auto_reply``, and
 still passes it to the agent bot (``MailPresenter#auto_reply?``).
 :func:`read_email` puts that flag in :class:`EmailDetails` as RFC 3834's
 ``Auto-Submitted: auto-replied``, where
 :class:`inbox_core.channels.email.AutoSubmittedGuard` drops it: an answer to an
 out-of-office message would only start a loop between two machines.
+It also records the sender, as ``from``: Chatwoot keeps the address a reply
+would go to (``Reply-To``, else ``From``), lower-cased
+(``MailPresenter#from``), where
+:class:`inbox_core.channels.email.AutomatedSenderGuard` drops mail from a
+``no-reply`` address. That guard reads ``List-Unsubscribe`` and
+``Precedence`` too, but Chatwoot v4.20.3 keeps no other header of the mail
+than ``X-Original-From``, ``X-Original-Sender`` and ``X-Forwarded-For``
+(``MailPresenter#headers_data``): :func:`read_email` copies the two from
+``content_attributes.email.headers`` should a later Chatwoot keep them, and
+until then bulk mail from an ordinary address is left to triage's own
+category for it.
 
 **The subject.** An email's question may be only in its subject, with an
 empty body. :func:`read_email` returns it, and the core reads it with the
@@ -44,10 +55,12 @@ from dataclasses import dataclass, field
 
 from inbox_core.channels.email import EmailDetails
 
-__all__ = ["AUTO_REPLIED", "EmailMessage", "escape_liquid", "read_email"]
+__all__ = ["AUTO_REPLIED", "LIST_HEADERS", "EmailMessage", "escape_liquid", "read_email"]
 
 AUTO_REPLIED = {"auto-submitted": "auto-replied"}
 """The header :func:`read_email` records for a message Chatwoot flags as ``auto_reply``."""
+LIST_HEADERS = ("list-unsubscribe", "precedence")
+"""Headers :func:`read_email` copies from Chatwoot's ``headers``, should it keep them."""
 
 # Liquidable#modified_liquid_content wraps each `code` span in {% raw %}, so
 # Chatwoot never renders inside one: the same spans are left as they are.
@@ -107,9 +120,25 @@ def read_email(content_attributes: Mapping[str, object]) -> EmailMessage | None:
         details=EmailDetails(
             rfc_message_id=message_id if isinstance(message_id, str) else "",
             references=_strings(email.get("references")),
-            headers=dict(AUTO_REPLIED) if email.get("auto_reply") is True else {},
+            headers=_headers(email),
         ),
     )
+
+
+def _headers(email: Mapping[str, object]) -> dict[str, str]:
+    """The headers the email guards read, by lower-case name."""
+    headers: dict[str, str] = {}
+    if email.get("auto_reply") is True:
+        headers.update(AUTO_REPLIED)
+    senders = ", ".join(a.strip() for a in _strings(email.get("from")) if a.strip())
+    if senders:
+        headers["from"] = senders
+    kept = email.get("headers")
+    if isinstance(kept, Mapping):
+        for name, value in kept.items():
+            if isinstance(name, str) and isinstance(value, str) and name.lower() in LIST_HEADERS:
+                headers[name.lower()] = value
+    return headers
 
 
 def escape_liquid(text: str) -> str:

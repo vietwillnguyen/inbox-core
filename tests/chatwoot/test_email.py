@@ -11,6 +11,9 @@ website chat, and these tests cover each:
 - an out-of-office or other automatic reply is only flagged
   (``content_attributes.email.auto_reply``), not dropped, by Chatwoot;
 - the question may be only in the subject (``content_attributes.email.subject``);
+- machine mail (an automatic reply, a no-reply sender, bulk mail, or what
+  triage files as ``automated``) is labelled ``automated`` and resolved, unless a
+  person has had the conversation, where a chat's status is left alone;
 - Chatwoot renders Liquid (``{{ ... }}``, ``{% ... %}``) in every outgoing
   message before storing and sending it (``Liquidable``,
   ``Messages::MessageBuilder#process_liquid_in_email_body``).
@@ -19,13 +22,19 @@ website chat, and these tests cover each:
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from inbox_core.channels.email import EmailDetails
 from inbox_core.chatwoot.email import escape_liquid, read_email
-from tests.chatwoot.conftest import Stack, message_payload
+from tests.chatwoot.conftest import (
+    Stack,
+    build_stack,
+    message_payload,
+    resolved_payload,
+)
 
 EMAIL = "Channel::Email"
 QUESTION = "What are your opening hours?"
@@ -45,6 +54,7 @@ def email_attributes(
     full: str,
     subject: str = "Re: Opening hours",
     auto_reply: bool = False,
+    sender: str = "visitor@example.org",
 ) -> dict[str, Any]:
     """``content_attributes`` as Chatwoot's mailbox stores them (``MailPresenter``)."""
     text_content: dict[str, Any] = {"full": full, "reply": full}
@@ -56,7 +66,7 @@ def email_attributes(
             "in_reply_to": ["hello@example.org"],
             "references": ["first@mail.example.org"],
             "subject": subject,
-            "from": ["visitor@example.org"],
+            "from": [sender],
             "to": ["hello@example.org"],
             "text_content": text_content,
             "html_content": {},
@@ -80,7 +90,7 @@ def by_email(
     if conversation_id not in stack.chatwoot.conversations:
         stack.chatwoot.conversation(conversation_id, channel=EMAIL)
     stack.chatwoot.message(message_id, conversation_id, content, attributes=attributes)
-    payload = message_payload(conversation_id, message_id, content)
+    payload = message_payload(conversation_id, message_id, content, channel=EMAIL)
     payload["content_attributes"] = attributes
     return stack.webhook(payload)
 
@@ -121,10 +131,29 @@ class TestTheVisitorsOwnWords:
         assert record(stack) == ("dropped", "empty message")
 
 
+def statuses(stack: Stack, conversation_id: int) -> list[str]:
+    return [
+        b for kind, cid, b in stack.chatwoot.writes if kind == "status" and cid == conversation_id
+    ]
+
+
+def closed(stack: Stack, conversation_id: int) -> bool:
+    """Labelled ``automated`` and resolved, as machine mail is."""
+    found = stack.chatwoot.conversations[conversation_id]
+    return found["status"] == "resolved" and "automated" in found["labels"]
+
+
+def processed(stack: Stack) -> dict[str, int]:
+    return dict(stack.parts.service.counts["processed"])
+
+
+AWAY = "I am out of the office until Monday."
+NOTIFICATION = "You have 3 new connection requests. View them now."
+
+
 class TestAnAutomaticReply:
     def test_is_dropped_and_not_answered(self, stack: Stack) -> None:
-        text = "I am out of the office until Monday."
-        by_email(stack, 43, 630, text, email_attributes(quoted=text, full=text, auto_reply=True))
+        by_email(stack, 43, 630, AWAY, email_attributes(quoted=AWAY, full=AWAY, auto_reply=True))
         assert record(stack) == ("dropped", "auto-submitted message")
         assert stack.chatwoot.public_messages(43) == []
         assert stack.chatwoot.notes(43) == []
@@ -132,6 +161,286 @@ class TestAnAutomaticReply:
     def test_a_person_writing_is_still_answered(self, stack: Stack) -> None:
         by_email(stack, 44, 640, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
         assert record(stack)[0] == "answered"
+
+
+class TestMachineMail:
+    """Mail no person wrote is labelled ``automated`` and resolved, and asks no model."""
+
+    def test_an_automatic_reply_is_closed(self, stack: Stack) -> None:
+        by_email(stack, 70, 700, AWAY, email_attributes(quoted=AWAY, full=AWAY, auto_reply=True))
+        assert record(stack) == ("dropped", "auto-submitted message")
+        assert closed(stack, 70)
+        assert statuses(stack, 70) == ["resolved"]
+        assert processed(stack)["machine mail closed"] == 1
+
+    def test_a_no_reply_sender_is_closed_without_a_model_call(self, stack: Stack) -> None:
+        attributes = email_attributes(
+            quoted=NOTIFICATION,
+            full=NOTIFICATION,
+            subject="New connection requests",
+            sender="notifications-noreply@social.example",
+        )
+        by_email(stack, 71, 710, NOTIFICATION, attributes)
+        last = stack.audit.records[-1]
+        assert (last.decision, last.guard, last.reason) == (
+            "dropped",
+            "email_automated_sender",
+            "no-reply sender",
+        )
+        assert (last.classifier, last.category) == ("", "")
+        assert closed(stack, 71)
+        assert stack.chatwoot.public_messages(71) == []
+        assert stack.chatwoot.notes(71) == []
+
+    @pytest.mark.parametrize(
+        "headers",
+        [{"List-Unsubscribe": "<https://news.example/leave>"}, {"Precedence": "bulk"}],
+    )
+    def test_bulk_mail_is_closed(self, stack: Stack, headers: dict[str, str]) -> None:
+        attributes = email_attributes(quoted=NOTIFICATION, full=NOTIFICATION)
+        attributes["email"]["headers"] = headers
+        by_email(stack, 72, 720, NOTIFICATION, attributes)
+        assert record(stack)[0] == "dropped"
+        assert stack.audit.records[-1].guard == "email_automated_sender"
+        assert closed(stack, 72)
+
+    def test_what_triage_skips_is_closed(self, stack: Stack) -> None:
+        # No header gives it away; the classifier's skipped category does.
+        text = "Automatic reply: I am out of the office"
+        by_email(stack, 73, 730, text, email_attributes(quoted=text, full=text))
+        assert record(stack)[0] == "skipped"
+        assert closed(stack, 73)
+        assert stack.chatwoot.public_messages(73) == []
+
+    def test_the_label_is_added_to_the_ones_there(self, stack: Stack) -> None:
+        by_email(stack, 74, 740, AWAY, email_attributes(quoted=AWAY, full=AWAY, auto_reply=True))
+        assert stack.chatwoot.conversations[74]["labels"] == ["inbox-core", "automated"]
+
+    def test_a_person_writing_is_answered_and_left_open(self, stack: Stack) -> None:
+        by_email(stack, 75, 750, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        assert record(stack)[0] == "answered"
+        assert statuses(stack, 75) == []
+        assert "automated" not in stack.chatwoot.conversations[75]["labels"]
+
+    def test_an_empty_email_is_not_machine_mail(self, stack: Stack) -> None:
+        by_email(stack, 76, 760, "", email_attributes(quoted="", full="", subject=""))
+        assert record(stack) == ("dropped", "empty message")
+        assert statuses(stack, 76) == []
+        assert "automated" not in stack.chatwoot.conversations[76]["labels"]
+
+    def test_sent_again_it_is_closed_once(self, stack: Stack) -> None:
+        attributes = email_attributes(quoted=AWAY, full=AWAY, auto_reply=True)
+        by_email(stack, 77, 770, AWAY, attributes)
+        by_email(stack, 77, 770, AWAY, attributes)
+        assert record(stack)[0] == "duplicate"
+        assert statuses(stack, 77) == ["resolved"]
+
+    def test_a_failed_resolve_still_labels_it_and_is_not_retried(self, stack: Stack) -> None:
+        stack.chatwoot.failures["/toggle_status"] = 1
+        by_email(stack, 78, 780, AWAY, email_attributes(quoted=AWAY, full=AWAY, auto_reply=True))
+        assert [r.decision for r in stack.audit.records] == ["dropped"]
+        found = stack.chatwoot.conversations[78]
+        assert (found["status"], "automated" in found["labels"]) == ("pending", True)
+        assert processed(stack)["machine mail close failed"] == 1
+        assert stack.slept == []
+
+
+def skipping_press(tmp_path: Path) -> Path:
+    """The worked example's configuration with ``press`` marked ``skip`` too."""
+    from inbox_core.examples.demo import EXAMPLE_DIR
+
+    text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+    press = 'name = "press"\nescalates_to = "needs_executive"\n'
+    assert press in text
+    path = tmp_path / "client-skipping-press.toml"
+    path.write_text(text.replace(press, 'name = "press"\nescalates_to = "skip"\n', 1))
+    return path
+
+
+class TestOnlyTheAutomatedCategoryIsMachineMail:
+    def test_another_skipped_category_is_left_as_it_is(self, tmp_path: Path) -> None:
+        stack = build_stack(tmp_path, env={"INBOX_CORE_CONFIG": str(skipping_press(tmp_path))})
+        try:
+            text = "I am a journalist and would like an interview."
+            by_email(stack, 79, 790, text, email_attributes(quoted=text, full=text))
+            last = stack.audit.records[-1]
+            assert (last.decision, last.category) == ("skipped", "press")
+            assert statuses(stack, 79) == []
+            assert stack.chatwoot.conversations[79]["status"] == "pending"
+            assert "automated" not in stack.chatwoot.conversations[79]["labels"]
+            assert stack.chatwoot.public_messages(79) == []
+            assert "machine mail closed" not in processed(stack)
+        finally:
+            stack.parts.store.close()
+
+
+class TestTheLabelComesOffWhenAPersonWrites:
+    """A closed thread that comes back with a real message is no longer machine mail."""
+
+    def closed_then_back(self, stack: Stack, conversation_id: int) -> None:
+        attributes = email_attributes(quoted=AWAY, full=AWAY, auto_reply=True)
+        by_email(stack, conversation_id, conversation_id * 10, AWAY, attributes)
+        assert closed(stack, conversation_id)
+        # Message#reopen_resolved_conversation puts it back in the bot's queue.
+        stack.chatwoot.conversations[conversation_id]["status"] = "pending"
+
+    def test_an_answered_message(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 92)
+        by_email(stack, 92, 921, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        assert record(stack)[0] == "answered"
+        assert stack.chatwoot.conversations[92]["labels"] == ["inbox-core"]
+        assert stack.chatwoot.conversations[92]["status"] == "pending"
+
+    def test_a_handed_off_message(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 93)
+        damage = "The drill I borrowed stopped working and burned my hand"
+        by_email(stack, 93, 931, damage, email_attributes(quoted=damage, full=damage))
+        assert record(stack)[0] == "handed_off"
+        labels = stack.chatwoot.conversations[93]["labels"]
+        assert "automated" not in labels
+        assert "handoff" in labels
+
+    def test_more_machine_mail_keeps_it(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 94)
+        attributes = email_attributes(quoted=AWAY, full=AWAY, auto_reply=True)
+        by_email(stack, 94, 941, AWAY, attributes)
+        assert closed(stack, 94)
+
+    def test_the_same_machine_mail_delivered_again_keeps_it(self, stack: Stack) -> None:
+        attributes = email_attributes(quoted=AWAY, full=AWAY, auto_reply=True)
+        by_email(stack, 96, 960, AWAY, attributes)
+        assert closed(stack, 96)
+        by_email(stack, 96, 960, AWAY, attributes)
+        assert record(stack)[0] == "duplicate"
+        assert closed(stack, 96)
+
+    def test_a_message_the_service_could_not_process(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 97)
+
+        def down(*args: object, **kwargs: object) -> object:
+            raise ConnectionError("database unavailable")
+
+        stack.parts.store.is_handled = down  # type: ignore[method-assign,assignment]
+        by_email(stack, 97, 971, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        assert processed(stack)["fallback"] == 1
+        labels = stack.chatwoot.conversations[97]["labels"]
+        assert "automated" not in labels
+        assert {"handoff", "inbox-core-unavailable"} <= set(labels)
+        assert stack.chatwoot.conversations[97]["status"] == "open"
+
+    def test_a_failed_removal_is_counted_and_changes_nothing_else(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 95)
+        stack.chatwoot.failures["/labels"] = 1
+        by_email(stack, 95, 951, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        assert [r.decision for r in stack.audit.records] == ["dropped", "answered"]
+        assert "automated" in stack.chatwoot.conversations[95]["labels"]
+        assert processed(stack)["machine mail label removal failed"] == 1
+        assert stack.slept == []
+
+
+class TestNeverClosedOnceAPersonHadIt:
+    def auto_reply(self, stack: Stack, conversation_id: int, message_id: int) -> None:
+        attributes = email_attributes(quoted=AWAY, full=AWAY, auto_reply=True)
+        by_email(stack, conversation_id, message_id, AWAY, attributes)
+
+    def test_a_handed_off_conversation(self, stack: Stack) -> None:
+        damage = "The drill I borrowed stopped working and burned my hand"
+        by_email(stack, 80, 800, damage, email_attributes(quoted=damage, full=damage))
+        assert record(stack)[0] == "handed_off"
+        assert stack.parts.pipeline.a_person_had_it("chatwoot", "80")
+        assert not stack.parts.pipeline.a_person_had_it("chatwoot", "8080")
+        self.auto_reply(stack, 80, 801)
+        assert record(stack)[0] == "left_for_person"
+        assert stack.chatwoot.conversations[80]["status"] == "open"
+        assert "resolved" not in statuses(stack, 80)
+        assert "automated" not in stack.chatwoot.conversations[80]["labels"]
+
+    def test_one_handed_off_before_and_given_back(self, stack: Stack) -> None:
+        damage = "The drill I borrowed stopped working and burned my hand"
+        by_email(stack, 81, 810, damage, email_attributes(quoted=damage, full=damage))
+        # Resolved in the dashboard, then the next mail puts it back in the
+        # bot's queue (Message#reopen_resolved_conversation).
+        stack.chatwoot.conversations[81]["status"] = "resolved"
+        stack.webhook(resolved_payload(81))
+        assert not stack.parts.pipeline.is_paused("chatwoot", "81")
+        stack.chatwoot.conversations[81]["status"] = "pending"
+        self.auto_reply(stack, 81, 811)
+        assert record(stack)[0] == "dropped"
+        assert stack.chatwoot.conversations[81]["status"] == "pending"
+        assert "automated" not in stack.chatwoot.conversations[81]["labels"]
+        assert processed(stack)["machine mail kept: a person had it"] == 1
+
+    def test_one_a_person_replied_in(self, stack: Stack) -> None:
+        by_email(stack, 82, 820, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        stack.chatwoot.message(821, 82, "Hello from a person", message_type=1, sender_type="User")
+        stack.webhook(message_payload(82, 821, "x", message_type="outgoing", sender_type="user"))
+        assert stack.parts.pipeline.is_paused("chatwoot", "82")
+        # Resolved, given back to the bot, then an out-of-office reply to the
+        # person's answer: only Chatwoot still knows a person replied.
+        stack.chatwoot.conversations[82]["status"] = "resolved"
+        stack.webhook(resolved_payload(82))
+        stack.chatwoot.conversations[82]["status"] = "pending"
+        assert not stack.parts.pipeline.a_person_had_it("chatwoot", "82")
+        self.auto_reply(stack, 82, 822)
+        assert record(stack)[0] == "dropped"
+        assert stack.chatwoot.conversations[82]["status"] == "pending"
+        assert "automated" not in stack.chatwoot.conversations[82]["labels"]
+
+    def test_one_a_person_opened(self, stack: Stack) -> None:
+        stack.chatwoot.conversation(83, channel=EMAIL)
+        stack.chatwoot.conversations[83]["status"] = "open"
+        self.auto_reply(stack, 83, 830)
+        assert record(stack)[0] == "dropped"
+        assert statuses(stack, 83) == []
+        assert "automated" not in stack.chatwoot.conversations[83]["labels"]
+
+    def test_one_labelled_for_a_person(self, stack: Stack) -> None:
+        stack.chatwoot.conversation(84, channel=EMAIL)
+        stack.chatwoot.conversations[84]["labels"] = ["inbox-core-unavailable"]
+        self.auto_reply(stack, 84, 840)
+        assert statuses(stack, 84) == []
+
+    def test_one_with_a_draft_a_person_sent(self, draft_stack: Stack) -> None:
+        stack = draft_stack
+        by_email(stack, 85, 850, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        assert record(stack)[0] == "answer_held"
+        found = stack.parts.store.find_conversation("chatwoot", "85")
+        assert found is not None
+        (draft,) = stack.parts.pipeline.drafts.pending(found.id)
+        # Sent with the bot's token: Chatwoot does not count it as a person's reply.
+        stack.parts.pipeline.drafts.send(draft.id, reviewer="chatwoot-agent:5")
+        assert stack.chatwoot.conversations[85]["first_reply_created_at"] == 0
+        stack.chatwoot.conversations[85].update(status="pending", labels=["inbox-core"])
+        self.auto_reply(stack, 85, 851)
+        assert record(stack)[0] == "dropped"
+        assert stack.parts.pipeline.a_person_had_it("chatwoot", "85")
+        assert stack.chatwoot.conversations[85]["status"] == "pending"
+        assert "automated" not in stack.chatwoot.conversations[85]["labels"]
+
+
+class TestOtherChannelsKeepTheirStatus:
+    @pytest.mark.parametrize(
+        "channel", ["Channel::WebWidget", "Channel::FacebookPage", "Channel::Instagram"]
+    )
+    def test_a_skipped_message_is_not_resolved(self, stack: Stack, channel: str) -> None:
+        stack.chatwoot.conversation(90, channel=channel)
+        stack.visitor_says(90, 900, "Automatic reply: I am out of the office")
+        assert record(stack)[0] == "skipped"
+        assert statuses(stack, 90) == []
+        assert stack.chatwoot.conversations[90]["status"] == "pending"
+        assert "automated" not in stack.chatwoot.conversations[90]["labels"]
+        assert "machine mail closed" not in processed(stack)
+
+    def test_email_attributes_on_another_channel_change_nothing(self, stack: Stack) -> None:
+        # Only the inbox's channel, as Chatwoot reports it, makes a message email.
+        stack.chatwoot.conversation(91, channel="Channel::WebWidget")
+        attributes = email_attributes(quoted=AWAY, full=AWAY, auto_reply=True)
+        stack.chatwoot.message(910, 91, AWAY, attributes=attributes)
+        payload = message_payload(91, 910, AWAY)
+        payload["content_attributes"] = attributes
+        stack.webhook(payload)
+        assert record(stack)[0] == "dropped"
+        assert statuses(stack, 91) == []
 
 
 class TestTheSubject:
@@ -163,7 +472,7 @@ class TestReadEmail:
         assert found.details == EmailDetails(
             rfc_message_id="visitor-reply@mail.example.org",
             references=("first@mail.example.org",),
-            headers={},
+            headers={"from": "visitor@example.org"},
         )
 
     def test_falls_back_to_the_html_part_as_chatwoot_does(self) -> None:
@@ -184,7 +493,50 @@ class TestReadEmail:
     def test_an_automatic_reply_is_marked_as_rfc_3834_does(self) -> None:
         found = read_email(email_attributes(quoted="away", full="away", auto_reply=True))
         assert found is not None
-        assert found.details.headers == {"auto-submitted": "auto-replied"}
+        assert found.details.headers["auto-submitted"] == "auto-replied"
+
+    def test_records_every_sender_address(self) -> None:
+        attributes = email_attributes(quoted="x", full="x")
+        attributes["email"]["from"] = ["a@example.org", " b@example.org "]
+        found = read_email(attributes)
+        assert found is not None
+        assert found.details.headers["from"] == "a@example.org, b@example.org"
+
+    def test_copies_only_the_list_headers_chatwoot_may_keep(self) -> None:
+        # Chatwoot v4.20.3 keeps only X-Original-From, X-Original-Sender and
+        # X-Forwarded-For (MailPresenter#headers_data); List-Unsubscribe and
+        # Precedence are read should a later version keep them.
+        attributes = email_attributes(quoted="x", full="x")
+        attributes["email"]["headers"] = {
+            "List-Unsubscribe": "<mailto:leave@lists.example.org>",
+            "precedence": "bulk",
+            "x-original-from": "someone@example.org",
+            "x-forwarded-for": "hello@example.org",
+        }
+        found = read_email(attributes)
+        assert found is not None
+        assert found.details.headers == {
+            "from": "visitor@example.org",
+            "list-unsubscribe": "<mailto:leave@lists.example.org>",
+            "precedence": "bulk",
+        }
+
+    def test_odd_headers_are_ignored(self) -> None:
+        attributes = email_attributes(quoted="x", full="x")
+        attributes["email"]["from"] = "visitor@example.org"
+        attributes["email"]["headers"] = ["not", "a", "mapping"]
+        found = read_email(attributes)
+        assert found is not None
+        assert found.details.headers == {"from": "visitor@example.org"}
+        attributes["email"]["headers"] = {"precedence": ["bulk"]}
+        attributes["email"]["from"] = None
+        found = read_email(attributes)
+        assert found is not None
+        assert found.details.headers == {}
+
+    def test_the_sender_is_hidden_from_repr(self) -> None:
+        found = read_email(email_attributes(quoted="x", full="x"))
+        assert "visitor@example.org" not in repr(found)
 
     def test_hides_what_the_email_says_from_repr(self) -> None:
         found = read_email(email_attributes(quoted=QUESTION, full=QUESTION, subject="Secret"))

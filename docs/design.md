@@ -258,6 +258,8 @@ The core ships three channel-neutral guards:
 The extension point for channel-specific guards is the same `Guard` protocol.
 A channel guard reads its own extension, for example `message.extension_as(EmailDetails).headers`, and is passed to the pipeline with `default_guards()`.
 `channels.email.AutoSubmittedGuard` is one: it drops an automatic email (`Auto-Submitted` other than `no`), and the Chatwoot service runs it before the defaults, since an out-of-office message needs no person whatever its size.
+`channels.email.AutomatedSenderGuard` is another, run right after it: it drops bulk and list mail (`List-Unsubscribe`, or `Precedence: bulk`, `list` or `junk`) and mail from an address that takes no replies (`no-reply@`, `notifications-noreply@`, `mailer-daemon@`), so machine mail is recognised by the signals mail software sets before any model is asked.
+`channels.email.MACHINE_MAIL_GUARDS` names the two, so a channel can tell a drop as machine mail from a drop for being empty or a flood.
 A guard that raises fails closed to `hand_off`, and its reason keeps only the exception's type name.
 Verdict reasons are capped at 120 characters and must be fixed phrases, because they reach the audit record.
 
@@ -844,6 +846,13 @@ done
   So a visitor's message left for a person in a `pending` conversation opens it.
   A skipped or dropped message, which needs no reply, changes no status and leaves the indicator until the visitor writes again: that is the cost.
   Snoozing would stop the indicator, but `Message#reopen_conversation` opens a snoozed conversation when the visitor writes again, putting a conversation the bot still answers in agents' queues for good; resolving would show the visitor a finished conversation and an inbox with `csat_survey_enabled` would send a survey, for a message the client chose to skip.
+- **Machine mail is closed, in email only.** None of that reasoning holds for an email inbox: there is no typing indicator and no visitor watching, and leaving machine mail in the bot's queue only means the owner resolves notifications and newsletters by hand.
+  So a message dropped by a machine-mail guard (`MACHINE_MAIL_GUARDS`) or skipped by triage as the `automated` category in an email inbox gets the label `automated`, and the conversation is resolved; a later message in the thread puts it back in the bot's queue, and once one is handled as anything but machine mail the label comes off.
+  Another skipped category keeps the chat rule in email too: its name says nothing about the mail being machine-written, so the label would be wrong.
+  Headers come first because they are cheap, deterministic and set by the sending software itself, the order help desks and mail providers use; the triage category catches what carries no such header.
+  It never closes a conversation a person has had: Chatwoot must still say `pending`, report no person's reply (`first_reply_created_at`) and show no hand-off label, and the store must never have paused it, handed it off, left a message in it for a person or recorded a person sending a held draft there.
+  The store is read before Chatwoot, as on the resume paths; a person replying between that read and the resolve is the remaining window, and Chatwoot reopens the conversation on the sender's next message either way.
+  The seed keeps the satisfaction survey off on email inboxes, the cost being that a client cannot turn it on for email without changing the seed.
   Chatwoot's typing toggle does not help: the indicator comes from the status and who wrote last, not from a typing event.
   A person's reply in a `pending` conversation opens it before the pause is recorded; if opening fails, the webhook is retried and the pause is never recorded while Chatwoot still says `pending`.
 - **Resolved means finished.** On `conversation_resolved` (an agent, an automation, or the visitor's "End conversation" in the widget), the service re-reads the conversation and, if Chatwoot says resolved or pending, calls `Pipeline.resume`, so the visitor's next message is the bot's again instead of being left for a person who has closed the conversation.

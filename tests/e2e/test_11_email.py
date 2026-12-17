@@ -67,11 +67,26 @@ puts({{ id: inbox.id }}.to_json)
     return inbox_id
 
 
-def deliver(inbox_id: int, *, subject: str, body: str, headers: str = "") -> dict[str, Any]:
-    """Chatwoot reads one email from the mailbox; its conversation and the stored message."""
+def deliver(
+    inbox_id: int,
+    *,
+    subject: str,
+    body: str,
+    headers: str = "",
+    sender: str = "",
+    in_reply_to: str = "",
+) -> dict[str, Any]:
+    """Chatwoot reads one email from the mailbox; its conversation and the stored message.
+
+    ``sender`` is the From address (a new visitor's by default); ``in_reply_to``
+    is an earlier email's ``message_id``, which Chatwoot threads it under.
+    """
     message_id = f"{uuid.uuid4().hex}@mail.example.org"
+    sender = sender or f"visitor-{uuid.uuid4().hex[:8]}@example.org"
+    if in_reply_to:
+        headers = f"In-Reply-To: <{in_reply_to}>\r\n{headers}"
     raw = (
-        f"From: An Visitor <visitor-{uuid.uuid4().hex[:8]}@example.org>\r\n"
+        f"From: An Visitor <{sender}>\r\n"
         f"To: {MAILBOX}\r\n"
         f"Subject: {subject}\r\n"
         f"Message-ID: <{message_id}>\r\n"
@@ -91,7 +106,17 @@ puts({{ conversation: message.conversation.display_id, content: message.content,
         processed: message.processed_message_content,
         auto_reply: message.content_attributes.dig('email', 'auto_reply') }}.to_json)
 """)
+    found["message_id"] = message_id
     return found
+
+
+def closed_as_machine_mail(admin: Agent, conversation_id: int) -> bool:
+    found = admin.conversation(conversation_id)
+    return found["status"] == "resolved" and "automated" in found["labels"]
+
+
+def surveys(admin: Agent, conversation_id: int) -> list[dict[str, Any]]:
+    return [m for m in admin.messages(conversation_id) if m.get("content_type") == "input_csat"]
 
 
 def public_replies(admin: Agent, conversation_id: int) -> list[str]:
@@ -129,7 +154,81 @@ def test_an_automatic_reply_is_not_answered(inbox: int, admin: Agent) -> None:
     conversation_id = stored["conversation"]
     record = until(lambda: audit_for(conversation_id), timeout=30)[-1]
     assert (record["decision"], record["reason"]) == ("dropped", "auto-submitted message")
+    assert until(lambda: closed_as_machine_mail(admin, conversation_id), timeout=30)
     quiet_for(lambda: bool(public_replies(admin, conversation_id)), 3)
+    assert surveys(admin, conversation_id) == []
+
+
+def test_mail_from_a_no_reply_address_is_closed_without_a_model_call(
+    inbox: int, admin: Agent
+) -> None:
+    stored = deliver(
+        inbox,
+        subject="You have 3 new connection requests",
+        body="See who wants to connect with you.",
+        sender="notifications-noreply@social.example",
+    )
+    conversation_id = stored["conversation"]
+    record = until(lambda: audit_for(conversation_id), timeout=30)[-1]
+    assert (record["decision"], record["guard"], record["reason"]) == (
+        "dropped",
+        "email_automated_sender",
+        "no-reply sender",
+    )
+    assert record["classifier"] == ""
+    assert until(lambda: closed_as_machine_mail(admin, conversation_id), timeout=30)
+    assert public_replies(admin, conversation_id) == []
+    assert surveys(admin, conversation_id) == []
+
+
+def test_what_triage_skips_is_closed(inbox: int, admin: Agent) -> None:
+    stored = deliver(
+        inbox,
+        subject="Your receipt",
+        body="Automatic reply: I am out of the office",
+    )
+    conversation_id = stored["conversation"]
+    record = until(lambda: audit_for(conversation_id), timeout=30)[-1]
+    assert record["decision"] == "skipped"
+    assert until(lambda: closed_as_machine_mail(admin, conversation_id), timeout=30)
+    assert public_replies(admin, conversation_id) == []
+
+
+def test_a_thread_a_person_replied_in_is_never_closed(inbox: int, admin: Agent) -> None:
+    sender = f"visitor-{uuid.uuid4().hex[:8]}@example.org"
+    first = deliver(inbox, subject="Opening hours", body=QUESTION, sender=sender)
+    conversation_id = first["conversation"]
+    until(lambda: audit_for(conversation_id), timeout=30)
+    admin.reply(conversation_id, "Hello, a person here: we open at nine.")
+    until(lambda: admin.conversation(conversation_id)["status"] == "open", timeout=30)
+    # Resolved by the person, it is the bot's again; then an out-of-office
+    # reply to the person's answer lands in the same thread.
+    resolved = admin.call(
+        "POST", f"/conversations/{conversation_id}/toggle_status", {"status": "resolved"}
+    )
+    resolved.raise_for_status()
+    away = deliver(
+        inbox,
+        subject="Automatic reply: Opening hours",
+        body="I am out of the office until Monday.",
+        headers="Auto-Submitted: auto-replied\r\n",
+        sender=sender,
+        in_reply_to=first["message_id"],
+    )
+    assert away["conversation"] == conversation_id
+    record = until(
+        lambda: [r for r in audit_for(conversation_id) if r["decision"] == "dropped"], timeout=30
+    )[-1]
+    assert record["reason"] == "auto-submitted message"
+    quiet_for(lambda: closed_as_machine_mail(admin, conversation_id), 4)
+    assert admin.conversation(conversation_id)["status"] == "pending"
+
+
+def test_the_seed_keeps_the_satisfaction_survey_off(inbox: int) -> None:
+    rails(f"Inbox.find({inbox}).update!(csat_survey_enabled: true)")
+    stack("seed")
+    found = ruby_json(f"puts({{ csat: Inbox.find({inbox}).csat_survey_enabled }}.to_json)")
+    assert found == {"csat": False}
 
 
 def test_a_question_only_in_the_subject_is_answered(inbox: int, admin: Agent) -> None:
