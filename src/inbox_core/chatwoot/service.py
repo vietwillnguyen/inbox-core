@@ -390,6 +390,8 @@ class ChatwootService:
                 holding_delivered=delivered in ("sent", "held"),
                 mode=self._fallback_mode(event),
             )
+            if channel_kind(event.channel_type) == "email":
+                self._no_longer_machine_mail(conversation_id)
 
     def _handle_once(
         self, event: WebhookEvent, text: str, email: EmailMessage | None = None

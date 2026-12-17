@@ -90,7 +90,7 @@ def by_email(
     if conversation_id not in stack.chatwoot.conversations:
         stack.chatwoot.conversation(conversation_id, channel=EMAIL)
     stack.chatwoot.message(message_id, conversation_id, content, attributes=attributes)
-    payload = message_payload(conversation_id, message_id, content)
+    payload = message_payload(conversation_id, message_id, content, channel=EMAIL)
     payload["content_attributes"] = attributes
     return stack.webhook(payload)
 
@@ -313,6 +313,20 @@ class TestTheLabelComesOffWhenAPersonWrites:
         by_email(stack, 96, 960, AWAY, attributes)
         assert record(stack)[0] == "duplicate"
         assert closed(stack, 96)
+
+    def test_a_message_the_service_could_not_process(self, stack: Stack) -> None:
+        self.closed_then_back(stack, 97)
+
+        def down(*args: object, **kwargs: object) -> object:
+            raise ConnectionError("database unavailable")
+
+        stack.parts.store.is_handled = down  # type: ignore[method-assign,assignment]
+        by_email(stack, 97, 971, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        assert processed(stack)["fallback"] == 1
+        labels = stack.chatwoot.conversations[97]["labels"]
+        assert "automated" not in labels
+        assert {"handoff", "inbox-core-unavailable"} <= set(labels)
+        assert stack.chatwoot.conversations[97]["status"] == "open"
 
     def test_a_failed_removal_is_counted_and_changes_nothing_else(self, stack: Stack) -> None:
         self.closed_then_back(stack, 95)
