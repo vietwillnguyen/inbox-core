@@ -80,6 +80,7 @@ The demo's own channel checks ([below](#checking-the-channels-end-to-end)) delet
 | `handoff` | The assistant passed it to a person |
 | `draft-pending` | A reply is waiting for you in the draft tab |
 | `inbox-core-unavailable` | The assistant could not process a message (for example the model was unreachable), so the visitor got the holding message |
+| `automated` | An email no person wrote (an automatic reply, a notification, a newsletter), closed for you ([email](#email)) |
 | a category name | What the assistant decided the message was about, from Vietnam Hearts' own list of categories |
 
 ### Reading the private notes
