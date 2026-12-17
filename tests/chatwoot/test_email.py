@@ -306,6 +306,14 @@ class TestTheLabelComesOffWhenAPersonWrites:
         by_email(stack, 94, 941, AWAY, attributes)
         assert closed(stack, 94)
 
+    def test_the_same_machine_mail_delivered_again_keeps_it(self, stack: Stack) -> None:
+        attributes = email_attributes(quoted=AWAY, full=AWAY, auto_reply=True)
+        by_email(stack, 96, 960, AWAY, attributes)
+        assert closed(stack, 96)
+        by_email(stack, 96, 960, AWAY, attributes)
+        assert record(stack)[0] == "duplicate"
+        assert closed(stack, 96)
+
     def test_a_failed_removal_is_counted_and_changes_nothing_else(self, stack: Stack) -> None:
         self.closed_then_back(stack, 95)
         stack.chatwoot.failures["/labels"] = 1

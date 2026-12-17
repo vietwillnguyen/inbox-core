@@ -165,6 +165,8 @@ SEEN_LABEL = "inbox-core"
 """Put on every conversation the service processes; see ``deploy/chatwoot/seed.rb``."""
 AUTOMATED_LABEL = "automated"
 """Put on an email conversation closed as machine mail; see ``deploy/chatwoot/seed.rb``."""
+NOT_HANDLED_NOW = frozenset({"duplicate", "busy", "incomplete"})
+"""Decisions that are no outcome for the message itself, so they leave its labels alone."""
 AUTOMATED_CATEGORY = "automated"
 """The triage category whose skipped email is machine mail, as the shipped configs name it."""
 SERVICE_DOWN_LABEL = "inbox-core-unavailable"
@@ -459,7 +461,7 @@ class ChatwootService:
         if channel_kind(conversation.channel) == "email":
             if _machine_mail(record):
                 self._close_machine_mail(conversation_id)
-            elif AUTOMATED_LABEL in conversation.labels:
+            elif record.decision not in NOT_HANDLED_NOW and AUTOMATED_LABEL in conversation.labels:
                 self._no_longer_machine_mail(conversation_id)
         return record
 
