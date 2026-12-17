@@ -5,7 +5,7 @@
 # Without DEMO_SMTP_PASSWORD Chatwoot gets no SMTP settings at all, as before
 # mail existed. With it, Chatwoot's rails and sidekiq get Resend's server, its
 # user name, the password and the sender, from an env file only they read and
-# only the owner can read; a setting can replace each default. A password that
+# only the owner can read; DEMO_MAIL_SENDER replaces the sender. A password that
 # cannot be written safely turns mail off with a warning rather than stopping
 # the deploy, and the password never reaches demo.sh's output.
 #
@@ -46,8 +46,7 @@ project=inboxcore-mailtest-demo
 password='re_test_not_a_real_key_0123456789'
 
 up() {
-  out=$(cd "$demo" && env -u DEMO_SMTP_PASSWORD -u DEMO_SMTP_ADDRESS -u DEMO_SMTP_PORT \
-    -u DEMO_SMTP_USERNAME -u DEMO_MAIL_SENDER \
+  out=$(cd "$demo" && env -u DEMO_SMTP_PASSWORD -u DEMO_MAIL_SENDER \
     PATH="$work/bin:$PATH" DEMO_MAX_STACKS=0 DEMO_PROJECT="$project" "$@" ./demo.sh up 2>&1 || true)
   [[ "$out" == *"STOPPED BY THE TEST"* ]] || fail "up did not reach Chatwoot's containers"
 }
@@ -98,27 +97,22 @@ for service in postgres redis; do
 done
 ok "rails and sidekiq get them; postgres and redis do not"
 
-up DEMO_SMTP_PASSWORD="$password" DEMO_SMTP_ADDRESS=smtp.example.com DEMO_SMTP_PORT=465 \
-  DEMO_SMTP_USERNAME=someone DEMO_MAIL_SENDER='Shop <hello@example.com>'
-expected="SMTP_ADDRESS='smtp.example.com'
-SMTP_PORT='465'
-SMTP_USERNAME='someone'
+up DEMO_SMTP_PASSWORD="$password" DEMO_MAIL_SENDER='Shop <hello@example.com>'
+expected="SMTP_ADDRESS='smtp.resend.com'
+SMTP_PORT='587'
+SMTP_USERNAME='resend'
 SMTP_PASSWORD='${password}'
-MAILER_SENDER_EMAIL='Shop <hello@example.com>'
-SMTP_TLS='true'
-SMTP_ENABLE_STARTTLS_AUTO='false'"
-[ "$(cat "$mail")" = "$expected" ] || fail "the settings did not replace the defaults: $(cat "$mail")"
-ok "each setting replaces its default, and port 465 speaks TLS from the start"
+MAILER_SENDER_EMAIL='Shop <hello@example.com>'"
+[ "$(cat "$mail")" = "$expected" ] || fail "DEMO_MAIL_SENDER did not replace the sender: $(cat "$mail")"
+[[ "$out" == *"email from Chatwoot through smtp.resend.com:587 as Shop <hello@example.com>"* ]] ||
+  fail "up did not say the new sender"
+ok "DEMO_MAIL_SENDER replaces the default sender"
 
 up DEMO_SMTP_PASSWORD="it's-quoted"
 if grep -q . "$mail"; then fail "a password with a quote was written: $(cat "$mail")"; fi
 [[ "$out" == *"email from Chatwoot is off"* ]] || fail "up did not say that email is off"
 [[ "$out" != *"it's-quoted"* ]] || fail "up printed the password"
 ok "a password with a quote turns email off, with a warning that does not print it"
-
-up DEMO_SMTP_PASSWORD="$password" DEMO_SMTP_PORT=smtp
-if grep -q . "$mail"; then fail "a port that is not a number was written: $(cat "$mail")"; fi
-ok "a port that is not a number turns email off"
 
 up
 if grep -q . "$mail"; then fail "taking the password away left settings behind: $(cat "$mail")"; fi

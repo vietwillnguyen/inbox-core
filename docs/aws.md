@@ -862,8 +862,9 @@ After this, an untargeted `terraform plan` still says `must be replaced` for the
   Then connect the mailbox in the dashboard ([chatwoot.md, "Email"](chatwoot.md#email)).
   The seed's `inbox-core unavailable` rule only sends its holding message in the website chat, never by email ([chatwoot.md](chatwoot.md#when-the-service-is-down)).
   An instance made before the Gmail inbox cannot read them yet ([below](#an-instance-made-before-the-gmail-inbox)).
-- Chatwoot's email (password resets, invitations and the owner's notifications): create or change `/inbox-core/demo/resend-api-key` with `put_secret` ([step 6](#6-the-model-keys-in-parameter-store)), a Resend API key with sending access in the account where `vnlabs.dev` is verified, then `sudo inbox-core-deploy redeploy`, which gives Chatwoot Resend's SMTP server and sends as `inbox-core <no-reply@vnlabs.dev>` ([demo.md](demo.md#email-from-chatwoot)).
-  The sender and the server are host settings (`DEMO_MAIL_SENDER`, `DEMO_SMTP_ADDRESS`, `DEMO_SMTP_PORT`, `DEMO_SMTP_USERNAME`), in `demo_extra_settings` for a new instance.
+- Chatwoot's email (password resets, invitations and the owner's notifications): create or change `/inbox-core/demo/resend-api-key` with `put_secret` ([step 6](#6-the-model-keys-in-parameter-store)), a Resend API key with sending access in an account where the sender's domain is verified (`vnlabs.dev` was verified on 2026-12-17), then `sudo inbox-core-deploy redeploy`, which gives Chatwoot Resend's SMTP server and sends as `inbox-core <no-reply@vnlabs.dev>` ([demo.md](demo.md#email-from-chatwoot)).
+  The sender is a host setting (`DEMO_MAIL_SENDER`), in `demo_extra_settings` for a new instance.
+  A send that fails, for example from a domain that is not verified, shows only in Chatwoot's `sidekiq` logs, while `redeploy` still reports email as on.
   Delete the parameter and redeploy to stop sending email.
   An instance made before this change cannot read it yet ([below](#an-instance-made-before-chatwoots-email)).
 - Instagram's Unified Login configuration ID ([instagram.md](instagram.md#2-give-chatwoot-the-settings)) is not a secret, so it is a host setting rather than a parameter.
