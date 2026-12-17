@@ -571,6 +571,7 @@ The mode may also differ by kind of channel or by inbox, so the website chat can
 ```sh
 sudo inbox-core-deploy set-mode auto --channel web_widget  # or messenger, instagram, email
 sudo inbox-core-deploy set-mode draft --inbox 12           # a Chatwoot inbox, by the number in its settings page's address
+sudo inbox-core-deploy set-mode draft --channel email      # before connecting a Gmail inbox, while the rest runs auto
 sudo inbox-core-deploy set-mode default --channel web_widget  # drop that setting: back to the user data's, else the rest of the order
 sudo inbox-core-deploy status              # set_mode_channels, set_mode_inboxes, and modes_* for every channel and inbox
 ```
@@ -832,7 +833,10 @@ That rollout is a decision of its own, like the models parameter's: until it is 
 - The delivery mode and the client's commit are changed on the instance, without a new one ([above](#switch-draft-and-auto-or-update-the-knowledge-in-place)).
   So are the model routes, in Parameter Store ([above](#switch-or-reorder-the-model)).
 - An alert webhook: create or change `/inbox-core/demo/alert-url` ([step 8](#8-alerts-to-discord-optional-any-time)), then `sudo inbox-core-deploy redeploy`.
-- The Gmail inbox's Google client: create or change `/inbox-core/demo/google-oauth-client-id` and `/inbox-core/demo/google-oauth-client-secret` with `put_secret` ([step 6](#6-the-model-keys-in-parameter-store)), then `sudo inbox-core-deploy redeploy`, which gives them to Chatwoot; then connect the mailbox in the dashboard ([chatwoot.md, "Email"](chatwoot.md#email)).
+- The Gmail inbox's Google client: create or change `/inbox-core/demo/google-oauth-client-id` and `/inbox-core/demo/google-oauth-client-secret` with `put_secret` ([step 6](#6-the-model-keys-in-parameter-store)), then `sudo inbox-core-deploy redeploy`, which gives them to Chatwoot.
+  Then `sudo inbox-core-deploy set-mode draft --channel email` before connecting the mailbox, so a mode for every channel such as `set-mode auto` does not reach email and every email answer waits in the draft tab; `set-mode` redeploys and runs the seed, which attaches the bot to every email inbox, so it comes first.
+  Then connect the mailbox in the dashboard ([chatwoot.md, "Email"](chatwoot.md#email)).
+  The seed's `inbox-core unavailable` rule only sends its holding message in the website chat, never by email ([chatwoot.md](chatwoot.md#when-the-service-is-down)).
   An instance made before the Gmail inbox cannot read them yet ([below](#an-instance-made-before-the-gmail-inbox)).
 - Instagram's Unified Login configuration ID ([instagram.md](instagram.md#2-give-chatwoot-the-settings)) is not a secret, so it is a host setting rather than a parameter.
   On a running instance, add it to `/etc/inbox-core/demo.settings`, which the agent reads before every deploy, and redeploy, in a shell on the instance ([Shell access](#shell-access)):

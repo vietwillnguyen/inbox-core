@@ -190,12 +190,17 @@ Chatwoot keeps the access Google grants (a refresh token for the whole mailbox) 
    The seed writes both into Chatwoot's installation config, where Chatwoot reads them, and turns off Chatwoot's "Sign in with Google" for the dashboard, which the same client would otherwise offer: people sign in with a password.
    The Chatwoot containers get the client ID in their environment too, which is what makes the dashboard offer a Gmail inbox.
    A demo without the two values deploys as before, with no email.
-3. **Connect the mailbox.** In the dashboard, **Settings, Inboxes, Add Inbox, Email, Google**, and sign in to Google as the mailbox.
+3. **Hold email in draft first.** Before connecting the mailbox, set the email channel to `draft`, so every answer waits in the draft tab while the website chat keeps its own mode:
+   on AWS, `sudo inbox-core-deploy set-mode draft --channel email` ([aws.md](aws.md#switch-draft-and-auto-or-update-the-knowledge-in-place)); with the demo bundle elsewhere, `DEMO_MODE_CHANNELS=email=draft` in `deploy/demo/.env`; locally, `stack.sh mode auto email=draft`.
+   A host mode for every channel (such as the demo's `set-mode auto`) would otherwise apply to the new inbox too.
+   On AWS, `set-mode` redeploys, which runs the seed, so setting it after the mailbox is connected would attach the bot first.
+   `draft` still sends the client's fixed texts by itself, such as the hand-off's holding message ([design.md](design.md#delivery)); only `off` (`set-mode off --inbox <id>`) sends nothing.
+4. **Connect the mailbox.** In the dashboard, **Settings, Inboxes, Add Inbox, Email, Google**, and sign in to Google as the mailbox.
    On "Google hasn't verified this app", choose **Advanced**, then **Go to ... (unsafe)**: the app is the organisation's own client from step 1.
    Allow access to Gmail; Chatwoot creates the inbox, named after the account.
-4. **Attach the assistant.** Run the seed again (`sudo inbox-core-deploy redeploy` on AWS, `stack.sh seed` locally): it attaches the bot to every email inbox, and makes the person on call a member, as for Messenger and Instagram.
+5. **Attach the assistant.** Run the seed again (`sudo inbox-core-deploy redeploy` on AWS, `stack.sh seed` locally): it attaches the bot to every email inbox, and makes the person on call a member, as for Messenger and Instagram.
    Until then the inbox is Chatwoot's alone, which is a good moment to look at it.
-5. **Try it in draft mode first.** Send the mailbox a question the knowledge answers from your own address, and check that the draft (or, in `auto`, the reply) arrives in the conversation and, once sent, in your own mail, in the thread.
+6. **Try it in draft mode first.** Send the mailbox a question the knowledge answers from your own address, and check that the draft (or, in `auto`, the reply) arrives in the conversation and, once sent, in your own mail, in the thread.
 
 The email path is outbound only from the host: IMAP over TLS (993) and mail submission (587) to Google, which the AWS security group allows (`deploy/aws/network.tf`).
 
@@ -213,7 +218,7 @@ It then fetches only mail from the day before onwards (each fetch searches the m
 
 The local end-to-end suite checks the email path against the real Chatwoot without a mailbox ([below](#the-end-to-end-suite)).
 The demo's channel checks (`demo.sh smoke`) do not cover email yet: a check through the Gmail inbox would make Chatwoot send a real email through Gmail to the check's address.
-After connecting or reauthorizing the mailbox, check it by hand as in step 5.
+After connecting or reauthorizing the mailbox, check it by hand as in step 6.
 
 ## Telling a person
 
@@ -320,7 +325,10 @@ What remains: anyone holding an agent's Chatwoot access token can sign in as tha
 If the service cannot finish a message (the store, a model or Chatwoot's API failing), it retries with back-off, then sends the client's holding text through the core's delivery rules, under the mode of the webhook's inbox and channel (the strictest mode configured anywhere when the webhook names neither), which send it in `draft` mode too (once per conversation per process, or again after the conversation is resolved) and opens the conversation with a note and the label `inbox-core-unavailable`.
 
 If the whole service is down, Chatwoot opens the conversation itself ("marked open by system due to an error with the agent bot") and tells the visitor nothing.
-The seed adds an automation rule for that: on `conversation_opened`, if the conversation has no labels, send a holding message and add `inbox-core-unavailable`.
+The seed adds an automation rule for that, `inbox-core unavailable`: on `conversation_opened`, if the conversation is in a website widget inbox and has no labels, send a holding message and add `inbox-core-unavailable`.
+The rule names the account's website inboxes by id, so a website inbox added later in the dashboard gets it on the next seed run.
+Email, Messenger and Instagram inboxes never get it: there an unlabelled conversation is also opened for reasons that are not an outage, such as mail Chatwoot imported before the bot was attached, a resolved conversation reopened by new mail, or a person changing its status, and the rule would send the holding message to a real person, by email for an email inbox.
+A seed run on an older stack updates the rule in place.
 The widget shows that message as from "Bot", Chatwoot's name for an automation.
 Because the service labels every conversation it processes and labels a hand-off before opening it, the rule does not fire for an agent taking over a conversation the bot handled, nor for a normal hand-off.
 
@@ -364,7 +372,7 @@ uv run pytest -m e2e tests/e2e
 
 It is marked `e2e`, which the default run deselects, and it skips itself if the stack is not up.
 It switches the service's mode and `show_sources` as it goes and leaves them in `auto` and off; it takes about four minutes.
-It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding an answer and nothing of it reaching the visitor, and a hand-off's holding message sent at once; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; the log proof above; and an email inbox, whose emails are handed to Chatwoot's own `Imap::ImapMailbox` as if fetched from the mailbox, with nothing sent or received: a reply answered from the visitor's words and not the quoted thread, an automatic reply dropped, a question only in the subject answered, the seed attaching the bot to the inbox, and Liquid in a reply sent as written; and, in one running service with `stack.sh mode auto email=draft`, the website chat answered at once while the email inbox holds a draft, each audit record, note and the draft tab saying which mode applied and where it was set, the held draft sent from the tab, and an inbox's own mode coming before its channel's.
+It covers: an answer in the widget with no source in it, and its sources in a private note the widget does not show; with `show_sources` on, an answer ending with its public link and no id or title, an answer from an entry without a page with no line, and an approved draft reaching the widget with the line the reviewer saw; a hand-off with its holding message, labels, note and assignment; a hand-off and a held draft each notifying only the service's assignee, once, with the seed's rule configured for someone else, and an answered conversation notifying nobody; a person replying silencing the bot; draft mode holding an answer and nothing of it reaching the visitor, and a hand-off's holding message sent at once; a draft sent as written, sent edited, and discarded from the tab; the hostile cases (no session, a session signed with another secret, the bot's token trying to sign in, a replayed send, another conversation's draft with this conversation's token, an expired session signed with the real secret, a draft already sent, cross-origin requests and the framing policy, and an agent removed from the inbox); the service-down fallback and that neither a hand-off nor an agent taking over triggers it; the retention job in Chatwoot and the core; the log proof above; and an email inbox, whose emails are handed to Chatwoot's own `Imap::ImapMailbox` as if fetched from the mailbox, with nothing sent or received: a reply answered from the visitor's words and not the quoted thread, an automatic reply dropped, a question only in the subject answered, the seed attaching the bot to the inbox, Liquid in a reply sent as written, and the service-down fallback rule sending nothing by email; and, in one running service with `stack.sh mode auto email=draft`, the website chat answered at once while the email inbox holds a draft, each audit record, note and the draft tab saying which mode applied and where it was set, the held draft sent from the tab, and an inbox's own mode coming before its channel's.
 
 ## Evidence
 

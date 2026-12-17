@@ -425,12 +425,23 @@ app.save!
 # never saw, opened by Chatwoot's bot-failure path (or by a person from the
 # status menu). Conditions on the assignee do not work: inbox auto-assignment
 # gives the conversation to an online agent as Chatwoot opens it.
+# The rule is limited to the account's website widget inboxes. In an email,
+# Messenger or Instagram inbox an unlabelled conversation is opened for other
+# reasons too: mail Chatwoot imported before the bot was attached, a resolved
+# conversation reopened by new mail, or a person changing its status. There
+# the rule would send the holding message to a real person, by email for an
+# email inbox. A website inbox added later in the dashboard gets the rule on
+# the next seed run.
+website_inbox_ids = account.inboxes.where(channel_type: 'Channel::WebWidget').order(:id).pluck(:id)
 rule = AutomationRule.find_or_initialize_by(account: account, name: 'inbox-core unavailable')
 rule.update!(
-  description: 'Holding message when the inbox-core service could not be reached',
+  description: 'Holding message on the website chat when the inbox-core service could not be reached',
   event_name: 'conversation_opened',
   active: true,
-  conditions: [{ attribute_key: 'labels', filter_operator: 'is_not_present', values: [], query_operator: nil }],
+  conditions: [
+    { attribute_key: 'labels', filter_operator: 'is_not_present', values: [], query_operator: 'AND' },
+    { attribute_key: 'inbox_id', filter_operator: 'equal_to', values: website_inbox_ids, query_operator: nil }
+  ],
   actions: [
     { action_name: 'send_message', action_params: [fallback_text] },
     { action_name: 'add_label', action_params: ['inbox-core-unavailable'] }
