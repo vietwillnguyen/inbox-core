@@ -171,3 +171,29 @@ def test_a_reply_with_liquid_is_sent_as_written(
     email = escaped["content_attributes"]["email"]
     assert email["text_content"]["full"] == written
     assert "{{ contact.name }}" in email["html_content"]["full"]
+
+
+def test_the_fallback_rule_never_emails_the_holding_message(inbox: int, admin: Agent) -> None:
+    # The seed's "inbox-core unavailable" rule is for the website chat only:
+    # in an email inbox an unlabelled conversation is also opened by imported
+    # mail, a reopened thread or a person, and the rule would email a real
+    # sender (docs/chatwoot.md, "When the service is down").
+    stack("stop-service")
+    try:
+        conversation_id = deliver(inbox, subject="Opening hours", body=QUESTION)["conversation"]
+
+        def opened_by_chatwoot() -> bool:
+            activity = [
+                str(m.get("content") or "")
+                for m in admin.messages(conversation_id)
+                if m["message_type"] == 2
+            ]
+            return any("error with the agent bot" in a for a in activity)
+
+        until(opened_by_chatwoot, timeout=60)
+        assert admin.conversation(conversation_id)["status"] == "open"
+        # Give the rule time to misfire if it were going to.
+        quiet_for(lambda: bool(public_replies(admin, conversation_id)), 6)
+        assert "inbox-core-unavailable" not in admin.conversation(conversation_id)["labels"]
+    finally:
+        stack("start-service")
