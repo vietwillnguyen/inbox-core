@@ -2,10 +2,11 @@
 
 Scored summaries of real-model runs belong here: numbers, category names, case ids and redacted error reasons only, never keys, message text or raw provider responses.
 
-**No real-model run has been recorded yet.**
-The test suite uses fakes only, so the model path (classification and generation through LiteLLM) is unproven.
+One real-model run is recorded: [Vietnam Hearts, 2026-12-06](vietnam-hearts-2026-12-06.md), on 114 cases with `openrouter/google/gemini-3.5-flash-lite`.
+Both gates passed (executive recall 100%, groundedness 90.0% and 92.0%), after configuration changes, and it covers one client.
+The test suite itself still uses fakes only.
 
-To produce the first summary, with `inbox-core[litellm]` installed and `GEMINI_API_KEY` set in the environment:
+To record another run, with `inbox-core[litellm]` installed and `GEMINI_API_KEY` set in the environment:
 
 ```sh
 uv run python -m inbox_core.evals triage \
