@@ -21,6 +21,11 @@ holds instead of the client's own, so a voice can be measured before a client
 uses it. ``groundedness`` also reports the answer rate, the share of answerable cases
 answered rather than handed to a person, and with ``--answerable-only`` reads a
 set of answerable cases alone, such as short, casual phrasings.
+``--extra-body '{"provider": {"data_collection": "deny", "zdr": true}}'`` sends
+that JSON object with every model call (the classifier, the answer and the
+judge), as OpenRouter's provider preferences, so a run can measure the route a
+deployment uses without a wrapper script. It is merged into each call's own
+``extra_body``, which keeps the gateway tags.
 ``triage`` exits 1 when the executive recall gate fails or any case could not
 be classified, ``groundedness`` when correctness is below 90 percent or the
 answer rate below ``--min-answer-rate``, and ``calibrate`` when any case could
@@ -97,6 +102,12 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--golden", required=True, type=Path)
         command.add_argument("--model", default=DEFAULT_MODEL)
         command.add_argument("--api-base", default=None, help="a LiteLLM gateway URL")
+        command.add_argument(
+            "--extra-body",
+            type=_json_object,
+            default=None,
+            help='a JSON object sent with every model call, such as {"provider": {"zdr": true}}',
+        )
         command.add_argument("--out", type=Path, default=None, help="write a JSON summary here")
         command.add_argument("--require-every-language", action="store_true")
 
@@ -170,6 +181,31 @@ def _share(text: str) -> float:
     if not 0 <= value <= 1:
         raise argparse.ArgumentTypeError(f"must be a number between 0 and 1, not {text!r}")
     return value
+
+
+def _json_object(text: str) -> dict[str, Any]:
+    """A JSON object, for argparse."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be valid JSON") from None
+    if not isinstance(value, dict):
+        raise argparse.ArgumentTypeError("must be a JSON object")
+    return value
+
+
+def _with_extra_body(
+    completion: Callable[..., Any], extra_body: dict[str, Any] | None
+) -> Callable[..., Any]:
+    """``completion`` with ``extra_body`` merged into each call's own ``extra_body``."""
+    if not extra_body:
+        return completion
+
+    def call(**kwargs: Any) -> Any:
+        merged = {**extra_body, **kwargs.get("extra_body", {})}
+        return completion(**{**kwargs, "extra_body": merged})
+
+    return call
 
 
 def _view(args: argparse.Namespace, say: Callable[[str], None]) -> int:
@@ -269,7 +305,7 @@ def _main(
         print(str(exc), file=sys.stderr)
         return 2
     # Inside the retry, so a retried call's tokens are counted too.
-    meter = UsageMeter(raw)
+    meter = UsageMeter(_with_extra_body(raw, getattr(args, "extra_body", None)))
     # A free-tier key runs out within one eval: wait out a 429 rather than score it.
     call = RateLimitRetry(meter, sleep=sleep)
     config = load_config(args.config)
@@ -323,6 +359,8 @@ def _main(
         say(f"language accuracy {percentage(metrics.language_accuracy)}")
         say(f"executive recall  {percentage(metrics.executive_recall)} (the gate: 100.0%)")
         say(f"errors            {len(metrics.errors)}")
+        for case_id, expected, actual in sorted(metrics.tier_misses):
+            say(f"tier miss         {case_id}: expected {expected}, got {actual}")
         _report_errors(say, metrics.errors, len(cases))
         _write(args.out, {**meta, **summary})
         if args.records is not None:

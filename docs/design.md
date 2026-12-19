@@ -336,6 +336,7 @@ The groundedness evaluation judges the handler's text against the knowledge entr
 `InMemoryRetriever` is BM25 over titles, keywords and text, with no embeddings and no network, for tests, demos and small knowledge bases.
 It marks phrase matches and ranks them first, then the rest, each by score; a phrase match never changes a score.
 It ignores case and accents, so "lop hoc" finds "Lớp học" and "cafe" finds "café"; the trade-off is that words differing only in their accents, such as Spanish "si" and "sí", are the same search term.
+  The default stop list holds English, Spanish and Vietnamese function words ("các", "bạn", "của", "cho", "mình"), folded the same way, so "bạn" also drops "bàn" and "bán"; question words such as "đâu" and "khi nào" stay search terms.
 `load_markdown_knowledge` reads `## <id> <title>` sections, each optionally starting with a `Keywords:` line, which is how an English entry can be found by a question in another language, a `URL:` line naming the entry's public page, and an `Expires: YYYY-MM-DD` line, in any order.
 That file can be written by hand or built by `python -m inbox_core.knowledge sync` from a website, a link-shared Drive folder, an Instagram account's own post captions and hand-written answers, behind a secret gate and a reviewed pull request ([`knowledge-sync.md`](knowledge-sync.md)).
 `ExtractiveGenerator` returns the best passage verbatim; `adapters.litellm.LiteLLMGenerator` asks a model, under instructions rendered from the client config by `prompts.render_answer_instructions`.

@@ -113,7 +113,10 @@ class Section:
 
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-_BOLD_LINE = re.compile(r"^(?:\*\*|__)(?P<text>[^*_].*?)(?:\*\*|__)\s*\\?$")
+_BOLD_LINE = re.compile(
+    r"^(?:\*\*|__)(?P<text>[^*_].*?)(?:\*\*|__)(?:\s+(?P<note>[*_][^*_].*[*_]))?\s*\\?$"
+)
+"""Bold text, optionally followed by an italic note: ``**Name (Optional)** *a note*``."""
 _IMAGE = re.compile(r"!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])")
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _REFERENCE = re.compile(r"^\s*\[[^\]]+\]:\s*\S.*$")
@@ -165,6 +168,7 @@ def split_sections(markdown: str, *, bold_headings: bool = False) -> list[Sectio
     path: list[tuple[int, str, bool]] = []
     body: list[str] = []
     last_real = 0
+    note: str | None = None
 
     def flush() -> None:
         text = "\n".join(body).strip()
@@ -177,6 +181,7 @@ def split_sections(markdown: str, *, bold_headings: bool = False) -> list[Sectio
             last_real = level
             kept = [h for h in path if not h[2] and h[0] < level]
             heading = (level, title, False)
+            note = None
         elif (
             bold_headings
             and (match := _BOLD_LINE.match(line.strip()))
@@ -184,19 +189,23 @@ def split_sections(markdown: str, *, bold_headings: bool = False) -> list[Sectio
         ):
             kept = [h for h in path if not h[2]]
             heading = (min(last_real + 1, 6), title, True)
+            note = match.group("note")
         else:
             body.append(line.rstrip())
             continue
         flush()
         path = [*kept, heading]
-        body = []
+        # The italic note after a bold heading is the section's first line.
+        body = [note] if note else []
     flush()
     return sections
 
 
-def _excluded(path: Sequence[str], patterns: Iterable[str]) -> str | None:
+def _excluded(path: Sequence[str], patterns: Iterable[str], title: str | None) -> str | None:
+    """The first pattern matching a heading of ``path``, leaving out the document's ``title``."""
+    headings = path[1:] if title is not None and len(path) > 1 else path
     for pattern in patterns:
-        if any(re.search(pattern, heading) for heading in path):
+        if any(re.search(pattern, heading) for heading in headings):
             return pattern
     return None
 
@@ -223,10 +232,15 @@ def document_entries(
     sections = split_sections(
         clean_markdown(document.markdown), bold_headings=source.type == "google_drive"
     )
+    # A heading above every section is the page's own title. Matching it would
+    # let a pattern meant for one section, such as "donat", exclude the whole
+    # page; the title is still matched for the text directly beneath it.
+    first = {section.path[0] for section in sections if section.path}
+    page_heading = next(iter(first)) if len(first) == 1 else None
     for position, section in enumerate(sections, start=1):
         path = section.path or (document.title,)
         title = path[-1] or document.title
-        if _excluded(path, source.exclude_sections):
+        if _excluded(path, source.exclude_sections, page_heading):
             skipped.append(
                 Skipped(source.id, f"{document.key} section {position}", "excluded section")
             )

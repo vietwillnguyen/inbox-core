@@ -297,6 +297,10 @@ def triage_summary(
         "missed_executive_case_ids": sorted(
             {line.split(":", 1)[0] for line in metrics.missed_executive}
         ),
+        "tier_misses": [
+            {"case": case_id, "expected": expected, "actual": actual}
+            for case_id, expected, actual in sorted(metrics.tier_misses)
+        ],
         "per_category": {
             name: {
                 "support": counts.support,

@@ -674,3 +674,71 @@ def test_an_error_echoing_an_email_about_money_is_one_case_error(
     assert "errors            1" in printed
     assert "out of credits" not in printed
     assert json.loads(out_path.read_text(encoding="utf-8"))["errors"] == 1
+
+
+PREFERENCES = {"provider": {"data_collection": "deny", "zdr": True}}
+"""OpenRouter's provider preferences, as the demo sends them (EVAL_RESULTS follow-up 5)."""
+
+
+@pytest.mark.parametrize("command", ["triage", "groundedness"])
+def test_extra_body_reaches_every_model_call(files: dict[str, Path], command: str) -> None:
+    sent: list[dict[str, Any]] = []
+
+    class Recording(FakeCompletion):
+        def __call__(self, **kwargs: Any) -> dict[str, Any]:
+            sent.append(kwargs.get("extra_body", {}))
+            return super().__call__(**kwargs)
+
+    argv = [*base(files, command), "--extra-body", json.dumps(PREFERENCES)]
+    if command == "groundedness":
+        argv += ["--knowledge", str(files["knowledge"]), "--min-score", "0.1"]
+    code, printed = run(argv, Recording())
+    assert code == 0, printed
+    assert len(sent) > 3
+    assert all(body["provider"] == PREFERENCES["provider"] for body in sent)
+
+
+def test_extra_body_keeps_the_gateway_tags(files: dict[str, Path]) -> None:
+    sent: list[dict[str, Any]] = []
+
+    class Recording(FakeCompletion):
+        def __call__(self, **kwargs: Any) -> dict[str, Any]:
+            sent.append(kwargs["extra_body"])
+            return super().__call__(**kwargs)
+
+    argv = [
+        *base(files, "triage"),
+        "--model",
+        "litellm_proxy/assistant",
+        "--extra-body",
+        json.dumps(PREFERENCES),
+    ]
+    code, printed = run(argv, Recording())
+    assert code == 0, printed
+    assert all(body["provider"] == PREFERENCES["provider"] for body in sent)
+    assert all("purpose:triage" in body["metadata"]["tags"] for body in sent)
+
+
+def test_without_extra_body_a_direct_call_sends_none(files: dict[str, Path]) -> None:
+    sent: list[dict[str, Any]] = []
+
+    class Recording(FakeCompletion):
+        def __call__(self, **kwargs: Any) -> dict[str, Any]:
+            sent.append(kwargs)
+            return super().__call__(**kwargs)
+
+    code, printed = run(base(files, "triage"), Recording())
+    assert code == 0, printed
+    assert all("extra_body" not in call for call in sent)
+
+
+@pytest.mark.parametrize("text", ["not json", "[1, 2]", '"zdr"'])
+def test_a_bad_extra_body_is_refused_before_any_call(
+    files: dict[str, Path], text: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeCompletion()
+    with pytest.raises(SystemExit) as stopped:
+        run([*base(files, "triage"), "--extra-body", text], fake)
+    assert stopped.value.code == 2
+    assert fake.calls == 0
+    assert "--extra-body" in capsys.readouterr().err

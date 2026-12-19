@@ -138,8 +138,48 @@ _SPANISH_STOPWORDS = (
     "lo",
     "al",
 )
-DEFAULT_STOPWORDS = frozenset((*_ENGLISH_STOPWORDS, *_SPANISH_STOPWORDS))
-"""A small English and Spanish stop list. Pass your own for other languages.
+# Matched with accents folded, so "bạn" also stops "bàn" and "bán": the price of
+# matching text typed without accents. Words that fold into a name or a content
+# word ("đã" and "Đà Nẵng", "nhà") are left out.
+_VIETNAMESE_STOPWORDS = (
+    "các",
+    "những",
+    "của",
+    "và",
+    "với",
+    "cho",
+    "trong",
+    "được",
+    "có",
+    "không",
+    "này",
+    "đó",
+    "thì",
+    "mà",
+    "để",
+    "một",
+    "bạn",
+    "mình",
+    "tôi",
+    "ạ",
+    "nhé",
+    "vậy",
+    "cũng",
+    "sẽ",
+    "đang",
+    "rằng",
+    "từ",
+    "về",
+    "tại",
+    "theo",
+    "như",
+    "nên",
+    "hay",
+    "hoặc",
+    "rất",
+)
+DEFAULT_STOPWORDS = frozenset((*_ENGLISH_STOPWORDS, *_SPANISH_STOPWORDS, *_VIETNAMESE_STOPWORDS))
+"""A small English, Spanish and Vietnamese stop list. Pass your own for other languages.
 
 "when" and "where" are deliberately kept as search terms: in an inbox they carry
 the intent of the question (opening hours, location).

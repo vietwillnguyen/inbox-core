@@ -421,6 +421,25 @@ class TestRunners:
         assert not metrics.passes_executive_gate()
         assert any("refund-en" in line for line in metrics.missed_executive)
 
+    def test_the_summary_names_a_needs_admin_case_that_was_answered(self, tmp_path: Path) -> None:
+        # EVAL_RESULTS follow-up 6: only needs_executive misses were named.
+        cases = self.cases(tmp_path)
+        fake = self.perfect(cases)
+        answered = dict(fake.by_message)
+        answered["golden-booking-es"] = signals("faq", language="es")
+        metrics = evaluate_triage(FakeClassifier(by_message=answered), cases, CONFIG.triage)
+        summary = triage_summary(metrics, classifier="fake", threshold=0.6, cases=len(cases))
+        assert summary["tier_misses"] == [
+            {"case": "booking-es", "expected": "needs_admin", "actual": "auto_answer"}
+        ]
+        assert summary["missed_executive_case_ids"] == []
+
+    def test_a_perfect_run_has_no_tier_misses(self, tmp_path: Path) -> None:
+        cases = self.cases(tmp_path)
+        metrics = evaluate_triage(self.perfect(cases), cases, CONFIG.triage)
+        summary = triage_summary(metrics, classifier="fake", threshold=0.6, cases=len(cases))
+        assert summary["tier_misses"] == []
+
     def test_threshold_sweep_reuses_one_pass_of_calls(self, tmp_path: Path) -> None:
         cases = self.cases(tmp_path)
         fake = self.perfect(cases)
