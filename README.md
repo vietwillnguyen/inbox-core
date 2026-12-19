@@ -5,7 +5,7 @@ Fail-closed triage and delivery core for inbox assistants.
 > **Status: pre-release (0.x).**
 > The interface may change between minor versions until 1.0.
 > It is installed from tagged GitHub releases and is not published to PyPI.
-> **One real-model run is recorded:** the test suite uses fakes only, but one client's 114-case golden set was scored against Gemini 3.5 Flash-Lite on 2026-12-06 and passed both gates, after configuration changes, for that one client ([summary](docs/evidence/vietnam-hearts-2026-12-06.md)).
+> **Real-model results are recorded for one client:** the test suite uses fakes only, but one client's 114-case golden set was scored against Gemini 3.5 Flash-Lite on 2026-12-06 and passed both gates, after configuration changes, for that one client ([summary](docs/evidence/vietnam-hearts-2026-12-06.md)); runs on the demo shop's golden set are in [`docs/demo.md`](docs/demo.md).
 > The evaluation runner is described under [Evaluating](#evaluating).
 
 ## What it is
@@ -291,7 +291,7 @@ python -m inbox_core.evals groundedness --config client.toml --golden golden.tom
 python -m inbox_core.evals calibrate --config client.toml --golden golden.toml --answers answers.json
 ```
 
-One real-model run is recorded in [`docs/evidence/`](docs/evidence/README.md), with its caveats; that page also says how to record another.
+One real client's results are recorded in [`docs/evidence/`](docs/evidence/README.md), with its caveats; that page also says how to record another.
 What does run in CI is what can be wrong for free: golden-set validation, including that every case's `expected_tier` is what `derive_tier` actually returns for it under the client's table, and the metric arithmetic.
 Summaries written to disk hold numbers, category names, case ids and the redacted reason each failed case gave, never message text or keys.
 

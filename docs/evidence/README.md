@@ -2,7 +2,7 @@
 
 Scored summaries of real-model runs belong here: numbers, category names, case ids and redacted error reasons only, never keys, message text or raw provider responses.
 
-One real-model run is recorded: [Vietnam Hearts, 2026-12-06](vietnam-hearts-2026-12-06.md), on 114 cases with `openrouter/google/gemini-3.5-flash-lite`.
+Results from one real client are recorded: [Vietnam Hearts, 2026-12-06](vietnam-hearts-2026-12-06.md), on 114 cases with `openrouter/google/gemini-3.5-flash-lite`.
 Both gates passed (executive recall 100%, groundedness 90.0% and 92.0%), after configuration changes, and it covers one client.
 The test suite itself still uses fakes only.
 

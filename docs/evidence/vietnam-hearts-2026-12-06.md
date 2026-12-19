@@ -1,6 +1,7 @@
 # Real-model run: Vietnam Hearts, 2026-12-06
 
-The first recorded run of inbox-core against a real model, on one real client's configuration and golden set.
+The first real client's results recorded in `docs/evidence`: three scored runs of inbox-core against a real model, on one client's configuration and golden set.
+Runs on the made-up demo shop's golden set are recorded in [`docs/demo.md`](../demo.md).
 This page holds numbers, category names, case ids and short reasons only.
 The per-case records, which hold message text, stay with the client and are not published.
 
@@ -27,7 +28,7 @@ The same model judged its own answers.
 | Groundedness correctness (gate: 90%) | 90.0% (45 of 50) | 92.0% (46 of 50) | 92.0% (46 of 50) |
 | Groundedness judged / refused / errors | 47 / 3 / 0 | 48 / 2 / 0 | 48 / 2 / 0 |
 
-Before the configuration changes described below, the same set scored 97.9% executive recall (46 of 47, 59 of 60 reached a person) and 71.4% groundedness (35 of 49).
+Before the configuration changes described below, the same set less one case (113 triage cases, 49 groundedness cases) scored 97.9% executive recall (46 of 47, 59 of 60 reached a person) and 71.4% groundedness (35 of 49).
 
 ## Misses
 
@@ -80,4 +81,3 @@ These are safe but not automatic.
   One organisation's questions and knowledge say little about another's.
 - The model judged its own answers, and a single run of 50 groundedness cases moves 2 points per case.
 - Later runs on this client's changed knowledge (2026-12-07 to 2026-12-14) exist but are not summarised here.
-  No newer scored run has been produced for this repository's follow-up work, so none is included.
