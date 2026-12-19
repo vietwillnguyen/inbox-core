@@ -157,9 +157,10 @@ def split_sections(markdown: str, *, bold_headings: bool = False) -> list[Sectio
     """One :class:`Section` per heading that has text under it.
 
     Text before the first heading is a section with an empty path. With
-    ``bold_headings``, a line that is only bold text is a heading one level
-    below the last real heading, for documents that use bold paragraphs as
-    headings.
+    ``bold_headings``, a line that is only bold text, or bold text followed by
+    an italic note, is a heading one level below the last real heading, for
+    documents that use bold paragraphs as headings. The note is the first line
+    of the section.
     """
     sections: list[Section] = []
     # (level, title, from a bold line). A bold-line heading sits under the
@@ -201,9 +202,9 @@ def split_sections(markdown: str, *, bold_headings: bool = False) -> list[Sectio
     return sections
 
 
-def _excluded(path: Sequence[str], patterns: Iterable[str], title: str | None) -> str | None:
-    """The first pattern matching a heading of ``path``, leaving out the document's ``title``."""
-    headings = path[1:] if title is not None and len(path) > 1 else path
+def _excluded(path: Sequence[str], patterns: Iterable[str], has_title: bool) -> str | None:
+    """The first pattern matching a heading of ``path``, leaving out its page title heading."""
+    headings = path[1:] if has_title and len(path) > 1 else path
     for pattern in patterns:
         if any(re.search(pattern, heading) for heading in headings):
             return pattern
@@ -222,9 +223,10 @@ def document_entries(
     Each entry is titled with its own heading; the headings above it and the
     document's title become its keywords. Sections with less than
     :data:`MIN_SECTION_CHARS` of text are dropped. In a Google Drive document,
-    a line that is only bold text is a heading. A section left out is named by
-    its document's key and its position, never its heading, which is not
-    checked by the gate and may hold the very value it was excluded for.
+    a line that is only bold text, or bold text and an italic note, is a
+    heading. A section left out is named by its document's key and its
+    position, never its heading, which is not checked by the gate and may
+    hold the very value it was excluded for.
     """
     entries: list[KnowledgeEntry] = []
     skipped: list[Skipped] = []
@@ -232,15 +234,16 @@ def document_entries(
     sections = split_sections(
         clean_markdown(document.markdown), bold_headings=source.type == "google_drive"
     )
-    # A heading above every section is the page's own title. Matching it would
-    # let a pattern meant for one section, such as "donat", exclude the whole
-    # page; the title is still matched for the text directly beneath it.
+    # One heading that every headed section sits under is the page's title.
+    # Matching it for the sections below would let a pattern meant for one
+    # section, such as "donat", exclude the whole page; it is still matched
+    # for the text directly beneath it. Text before any heading is not headed.
     first = {section.path[0] for section in sections if section.path}
-    page_heading = next(iter(first)) if len(first) == 1 else None
+    has_title = len(first) == 1
     for position, section in enumerate(sections, start=1):
         path = section.path or (document.title,)
         title = path[-1] or document.title
-        if _excluded(path, source.exclude_sections, page_heading):
+        if _excluded(path, source.exclude_sections, has_title):
             skipped.append(
                 Skipped(source.id, f"{document.key} section {position}", "excluded section")
             )

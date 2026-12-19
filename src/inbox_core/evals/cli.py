@@ -305,7 +305,7 @@ def _main(
         print(str(exc), file=sys.stderr)
         return 2
     # Inside the retry, so a retried call's tokens are counted too.
-    meter = UsageMeter(_with_extra_body(raw, getattr(args, "extra_body", None)))
+    meter = UsageMeter(_with_extra_body(raw, args.extra_body))
     # A free-tier key runs out within one eval: wait out a 429 rather than score it.
     call = RateLimitRetry(meter, sleep=sleep)
     config = load_config(args.config)

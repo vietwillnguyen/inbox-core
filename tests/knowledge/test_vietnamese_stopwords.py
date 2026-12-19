@@ -1,4 +1,4 @@
-"""Vietnamese function words do not decide which entry answers (inbox EVAL_RESULTS follow-up 4)."""
+"""Vietnamese function words do not decide which entry answers."""
 
 from __future__ import annotations
 
@@ -7,27 +7,27 @@ import pytest
 from inbox_core.knowledge import DEFAULT_STOPWORDS, InMemoryRetriever, KnowledgeEntry, fold
 
 ENTRIES = (
-    KnowledgeEntry("hours", "Giờ học", "Lớp học của các bạn nhỏ diễn ra vào chiều thứ Năm."),
+    KnowledgeEntry("hours", "Giờ mở cửa", "Thư viện mở cửa vào chiều thứ Bảy hằng tuần."),
+    KnowledgeEntry("books", "Tặng sách", "Bạn có thể tặng sách thiếu nhi cho thư viện."),
+    # Dense with the function words a polite question carries, and about nothing.
     KnowledgeEntry(
-        "where", "Địa điểm", "Các lớp của chúng tôi ở một trường học tại quận Bình Thạnh."
-    ),
-    KnowledgeEntry(
-        "donate", "Quyên góp", "Bạn có thể quyên góp sách cho các em nhỏ của chúng tôi."
+        "chatter",
+        "Lời chào",
+        "Các bạn của mình cho các bạn, các bạn cho mình, của các bạn và của mình.",
     ),
 )
 
 
 @pytest.mark.parametrize(
-    ("query", "expected"),
+    "query",
     [
-        ("Các bạn cho mình hỏi lớp học diễn ra khi nào", "hours"),
-        ("cac ban cho minh hoi lop hoc dien ra khi nao", "hours"),
-        ("Mình muốn quyên góp sách của các bạn", "donate"),
+        "Các bạn cho mình hỏi thư viện mở cửa khi nào",
+        "cac ban cho minh hoi thu vien mo cua khi nao",
     ],
 )
-def test_function_words_do_not_decide_the_ranking(query: str, expected: str) -> None:
+def test_function_words_do_not_decide_the_ranking(query: str) -> None:
     found = InMemoryRetriever(ENTRIES).search(query, limit=1)
-    assert [passage.entry.id for passage in found] == [expected]
+    assert [passage.entry.id for passage in found] == ["hours"]
 
 
 def test_a_question_of_function_words_alone_finds_nothing() -> None:
@@ -36,8 +36,8 @@ def test_a_question_of_function_words_alone_finds_nothing() -> None:
 
 def test_function_words_add_no_score() -> None:
     retriever = InMemoryRetriever(ENTRIES)
-    plain = retriever.search("quyên góp sách", limit=3)
-    padded = retriever.search("các bạn của mình cho quyên góp sách", limit=3)
+    plain = retriever.search("tặng sách thiếu nhi", limit=3)
+    padded = retriever.search("các bạn của mình cho tặng sách thiếu nhi", limit=3)
     assert [(p.entry.id, p.score) for p in padded] == [(p.entry.id, p.score) for p in plain]
 
 

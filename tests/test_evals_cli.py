@@ -677,7 +677,7 @@ def test_an_error_echoing_an_email_about_money_is_one_case_error(
 
 
 PREFERENCES = {"provider": {"data_collection": "deny", "zdr": True}}
-"""OpenRouter's provider preferences, as the demo sends them (EVAL_RESULTS follow-up 5)."""
+"""OpenRouter's provider preferences, as the demo sends them."""
 
 
 @pytest.mark.parametrize("command", ["triage", "groundedness"])

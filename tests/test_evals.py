@@ -422,7 +422,7 @@ class TestRunners:
         assert any("refund-en" in line for line in metrics.missed_executive)
 
     def test_the_summary_names_a_needs_admin_case_that_was_answered(self, tmp_path: Path) -> None:
-        # EVAL_RESULTS follow-up 6: only needs_executive misses were named.
+        # A miss on any tier is named, not only needs_executive.
         cases = self.cases(tmp_path)
         fake = self.perfect(cases)
         answered = dict(fake.by_message)
