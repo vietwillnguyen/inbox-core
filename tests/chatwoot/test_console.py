@@ -1,8 +1,8 @@
 """The console in the inbox-core tab: why this reply, the administrators' views, adding a source.
 
-Intent, from the captain's brief for the console frame: "This conversation" shows why a
-reply was made, from the audit record; Overview and Knowledge are for Chatwoot
-administrators only; "Add a source by link" lands as a request for a reviewed change;
+Intent: "This conversation" shows why a reply was made, from the audit record;
+Overview and Knowledge are for Chatwoot administrators only;
+"Add a source by link" lands as a request for a reviewed change;
 and no view shows message text a person did not open.
 """
 
@@ -17,7 +17,6 @@ from typing import Any, ClassVar
 import pytest
 
 from inbox_core.chatwoot.console import jsonl_audit_reader, memory_audit_reader, why_view
-from inbox_core.delivery import DeliveryMode
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.pipeline import AuditRecord
 from tests.chatwoot.conftest import PUBLIC_ORIGIN, Stack, build_stack
@@ -162,6 +161,16 @@ class TestWhyThisReply:
         assert get(stack, "/tab/conversations/22/why", other).status_code == 403
         assert stack.client.get("/tab/conversations/22/why").status_code == 401
 
+    def test_only_the_asked_conversations_messages_are_explained(self, stack: Stack) -> None:
+        stack.visitor_says(30, 500, QUESTION)
+        stack.visitor_says(31, 501, "I need to speak to a person about a damaged order")
+        session = session_of(stack, ADMIN_TOKEN)
+        for conversation, decision in ((30, "answered"), (31, "handed off")):
+            messages = get(stack, f"/tab/conversations/{conversation}/why", session).json()[
+                "messages"
+            ]
+            assert [m["decision"] for m in messages] == [decision]
+
     def test_a_service_that_keeps_no_audit_record_says_so(self) -> None:
         assert why_view(None, channel="chatwoot", thread_key="20", titles={}) == {
             "kept": False,
@@ -267,7 +276,6 @@ class TestTheAdministratorsViews:
         modes = {c["kind"]: (c["mode"], c["state"]) for c in body["channels"]}
         assert modes["email"] == ("off", "Off")
         assert modes["messenger"] == ("auto", "Answering automatically")
-        assert DeliveryMode.OFF.value == "off"
 
     def test_messages_older_than_seven_days_are_not_counted(self, tmp_path: Path) -> None:
         stack = build_stack(tmp_path, mode="auto")

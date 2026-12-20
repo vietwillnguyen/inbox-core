@@ -374,7 +374,7 @@ Without this, the send would be recorded as done while Meta refused the message 
 The website widget has no window, so nothing changes there.
 See [messenger.md](messenger.md#the-24-hour-rule) for why this relies on Chatwoot's Human Agent setting staying off.
 
-What remains: anyone holding an agent's Chatwoot access token can sign in as that agent (as they can to Chatwoot's API); a session is valid until it expires even if the agent is removed from the inbox meanwhile (the inbox list is fixed at sign-in, so keep the session short); and the reply is posted with the bot's token, so it shows in the widget as from the bot, with the note recording the agent.
+What remains: anyone holding an agent's Chatwoot access token can sign in as that agent (as they can to Chatwoot's API); a session is valid until it expires even if the agent is removed from the inbox, or stops being an administrator, meanwhile (the inbox list and the administrator flag are fixed at sign-in, so keep the session short); and the reply is posted with the bot's token, so it shows in the widget as from the bot, with the note recording the agent.
 
 ## The console
 
@@ -390,7 +390,7 @@ Everything below is read when the page asks, from files the service keeps: nothi
 - **Knowledge** (administrators only): each source in the client's configuration with what it provides, the last sync's time and result, entries kept, sections the secret gate refused, and the Instagram token's expiry.
   The sync writes these with `--status`; `INSTAGRAM_TOKEN_EXPIRES` (`YYYY-MM-DD`) in its environment records the expiry.
   *Add a source* takes a link to a website, a shared Drive folder or a Google Sheet and only records it as a request.
-  A person on the crew side turns the request into a change to the client's configuration, which the client approves as a pull request.
+  The operator turns the request into a change to the client's configuration, which the client approves as a pull request.
   That step is not built yet.
 
 Chatwoot says whether an agent is an administrator when they sign in (`role` in their profile), and the session carries it, signed.

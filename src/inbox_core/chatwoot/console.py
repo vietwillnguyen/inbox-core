@@ -15,7 +15,7 @@ missing file is a view that says so, never an error.
 
 **Sources by link.** A link an administrator adds is only *recorded* as a
 request (:class:`SourceRequests`). Nothing is fetched and no configuration is
-written: a person on the crew side turns the request into a change to the
+written: the operator turns the request into a change to the
 client's configuration, which the client approves as a pull request.
 """
 
@@ -33,7 +33,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from inbox_core.config import KnowledgeSource
-from inbox_core.delivery import CHANNEL_NAMES, ModeChoice
+from inbox_core.delivery import CHANNEL_NAMES, ModeChoice, mode_origin
 from inbox_core.knowledge import is_public_url
 
 __all__ = [
@@ -68,10 +68,8 @@ _FIELDS_TEXT = (
     "thread_key",
     "category",
     "tier",
-    "classifier",
     "decision",
     "reason",
-    "handler",
     "mode",
     "mode_from",
     "delivery",
@@ -136,7 +134,7 @@ def _clean(data: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(confidence, int | float) and not isinstance(confidence, bool)
         else None
     )
-    for name in ("sources", "handoff_failures", "notifications", "checks", "tags"):
+    for name in ("sources", "handoff_failures", "notifications", "checks"):
         clean[name] = _strings(data.get(name))
     retrieved = []
     for entry in data.get("retrieved") or []:
@@ -168,17 +166,7 @@ def _mode_origin(mode_from: str) -> str:
     layer, _, level = mode_from.partition(" ")
     if layer not in ("override", "client") or not level:
         return ""
-    return _origin(layer, level)
-
-
-def _origin(layer: str, level: str) -> str:
-    whose = "the runtime setting" if layer == "override" else "the client's setting"
-    if level.startswith("channel "):
-        kind = level.removeprefix("channel ")
-        return f"{whose} for {CHANNEL_NAMES.get(kind, kind)}"
-    if level.startswith("inbox "):
-        return f"{whose} for inbox {level.removeprefix('inbox ')}"
-    return f"{whose} for every channel"
+    return mode_origin(layer, level)
 
 
 def _step(
