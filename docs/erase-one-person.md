@@ -32,7 +32,7 @@ Run this in the service's container, with `ACCOUNT` and `CONTACT` set to the ids
 It prints how many messages lost their content; 0 means there was nothing left or the ids are wrong, so check them before trusting it.
 
 ```sh
-# in deploy/chatwoot for the local stack, in deploy/demo for the demo bundle:
+# the local stack, run in deploy/chatwoot; the demo bundle's invocation is below:
 docker compose -p inboxcore -f compose.yaml exec -T -e ACCOUNT=1 -e CONTACT=42 inbox-core /app/.venv/bin/python -c '
 import os
 from sqlalchemy import create_engine
