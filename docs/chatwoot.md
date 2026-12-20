@@ -386,14 +386,16 @@ Everything below is read when the page asks, from files the service keeps: nothi
 - **This conversation** (every agent who may see it): the held draft, then *Why this reply* for the conversation's newest messages, from the audit record: the guard, the model's triage, the tier decided in code, the history read, the knowledge entries looked at and which were used, the checks run in code, the delivery mode and result, and the cost.
   History and cost are not in the audit record yet and say so.
   Without `INBOX_CORE_AUDIT_PATH` the view says no audit record is kept.
-- **Overview** (administrators only): each kind of channel with its delivery mode, where it was set and its state; for the last seven days, the messages handled, answered, held, handed off, how many hand-offs reached a person (no hand-off step failed), and drafts sent as written or edited (from the review queue).
+- **Overview** (administrators only): one row per inbox the administrator can see, as Chatwoot listed them at sign-in, each with its own delivery mode and where it was set (an inbox's own setting from `INBOX_CORE_MODE_INBOXES` shows here); for the last seven days, the messages handled, answered, held, handed off, how many hand-offs reached a person (no hand-off step failed), and drafts sent as written or edited (from the review queue).
 - **Knowledge** (administrators only): each source in the client's configuration with what it provides, the last sync's time and result, entries kept, sections the secret gate refused, and the Instagram token's expiry.
   The sync writes these with `--status`; `INSTAGRAM_TOKEN_EXPIRES` (`YYYY-MM-DD`) in its environment records the expiry.
-  *Add a source* takes a link to a website, a shared Drive folder or a Google Sheet and only records it as a request.
-  The operator turns the request into a change to the client's configuration, which the client approves as a pull request.
-  That step is not built yet.
+  *Add a source* takes a link to a website, a shared Drive folder or a Google Sheet and only records it as a request, then tells the operator through `INBOX_CORE_ALERT_URL` (the request's id and type, never the link; best effort, the request is kept either way).
+  The page says it is recorded for the team that runs inbox-core and is not in the knowledge yet.
+  The operator adds it to the client's configuration by hand.
+  Turning a request into a reviewed configuration change, and syncing from the console, are not built yet.
+  Nothing writes the sync status in the nightly GitHub Actions run either, so without a `--status` file written where the service can read it the Knowledge view says no sync result is kept.
 
-Chatwoot says whether an agent is an administrator when they sign in (`role` in their profile), and the session carries it, signed.
+Chatwoot says whether an agent is an administrator when they sign in (`role` in their profile), and the session carries it, signed, with the administrator's inbox list (id, channel type, name) for the Overview.
 The service refuses the two administrator views, and the request to add a source, to everyone else, whatever the page shows.
 
 ## When the service is down

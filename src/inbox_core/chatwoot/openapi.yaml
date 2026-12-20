@@ -317,7 +317,7 @@ paths:
     get:
       operationId: assistant_overview
       tags: [console]
-      summary: Each channel's delivery mode and state, and the last seven days' figures
+      summary: Each inbox's delivery mode, and the last seven days' figures
       description: For Chatwoot administrators only. Counts and settings, never message text.
       security:
         - tabSession: []
@@ -369,8 +369,8 @@ paths:
       description: >-
         For Chatwoot administrators only, from the tab's own origin. Only
         records the request: nothing is fetched or configured here. The
-        request lands as a change to the client's configuration that the
-        client approves as a pull request.
+        request is kept for the operator, who is alerted, to add to the client's
+        configuration.
       security:
         - tabSession: []
       requestBody:
@@ -576,24 +576,27 @@ components:
         messages:
           type: array
           items: {$ref: "#/components/schemas/WhyMessage"}
-    OverviewChannel:
+    OverviewInbox:
       type: object
-      required: [kind, name, mode, state, origin]
+      required: [inbox_id, name, channel, mode, origin]
       properties:
-        kind: {type: string}
+        inbox_id: {type: integer}
         name: {type: string}
+        channel: {type: string}
         mode:
           type: string
           enum: ["off", draft, auto]
-        state: {type: string}
-        origin: {type: string}
+        origin:
+          type: string
+          description: Where that mode was set, as a phrase such as "the client's setting for email"
     Overview:
       type: object
-      required: [channels, audit_kept, since, week]
+      required: [inboxes, audit_kept, since, week]
       properties:
-        channels:
+        inboxes:
           type: array
-          items: {$ref: "#/components/schemas/OverviewChannel"}
+          description: The administrator's inboxes as Chatwoot listed them at sign-in
+          items: {$ref: "#/components/schemas/OverviewInbox"}
         audit_kept: {type: boolean}
         since: {type: string}
         week:

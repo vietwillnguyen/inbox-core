@@ -33,7 +33,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from inbox_core.config import KnowledgeSource
-from inbox_core.delivery import CHANNEL_NAMES, ModeChoice, mode_origin
+from inbox_core.delivery import ModeChoice, mode_origin
 from inbox_core.knowledge import is_public_url
 
 __all__ = [
@@ -328,32 +328,44 @@ def _week(records: Iterable[Mapping[str, Any]], since: datetime) -> WeekFigures:
     return WeekFigures(messages, answered, held, handed, reached)
 
 
-STATE_TEXT = {
-    "auto": "Answering automatically",
-    "draft": "Holding drafts for review",
-    "off": "Off",
+_CHANNEL_LABELS = {
+    "web_widget": "Website chat",
+    "messenger": "Messenger",
+    "instagram": "Instagram",
+    "email": "Email",
 }
+
+
+def _channel_label(kind: str, channel_type: str) -> str:
+    return _CHANNEL_LABELS.get(kind) or channel_type.removeprefix("Channel::") or "Other channel"
 
 
 def overview_view(
     reader: AuditReader | None,
     *,
-    mode_for: Callable[[str], ModeChoice],
+    inboxes: Sequence[tuple[int, str, str]],
+    mode_for: Callable[[str, str], ModeChoice],
+    kind_of: Callable[[str], str],
     outcomes: Callable[[datetime, datetime], dict[str, int]],
     now: datetime,
 ) -> dict[str, Any]:
-    """Each channel's delivery mode and state, and the last seven days' figures."""
+    """Each inbox with its own delivery mode, and the last seven days' figures.
+
+    ``inboxes`` are the administrator's inboxes as Chatwoot listed them at
+    sign-in, as (id, channel type, name).
+    """
     naive = now.astimezone(UTC).replace(tzinfo=None)
     since = naive - timedelta(days=7)
-    channels = []
-    for kind, name in CHANNEL_NAMES.items():
-        choice = mode_for(kind)
-        channels.append(
+    rows = []
+    for inbox_id, channel_type, name in inboxes:
+        kind = kind_of(channel_type)
+        choice = mode_for(kind, str(inbox_id))
+        rows.append(
             {
-                "kind": kind,
-                "name": name,
+                "inbox_id": inbox_id,
+                "name": name or f"Inbox {inbox_id}",
+                "channel": _channel_label(kind, channel_type),
                 "mode": choice.mode.value,
-                "state": STATE_TEXT.get(choice.mode.value, choice.mode.value),
                 "origin": choice.origin(),
             }
         )
@@ -366,7 +378,7 @@ def overview_view(
     if records is not None:
         week.update(asdict(_week(records, since)))
     return {
-        "channels": channels,
+        "inboxes": rows,
         "audit_kept": records is not None,
         "since": since.replace(tzinfo=UTC).isoformat(),
         "week": week,

@@ -18,6 +18,7 @@ import pytest
 
 from inbox_core.chatwoot.console import jsonl_audit_reader, memory_audit_reader, why_view
 from inbox_core.examples.demo import EXAMPLE_DIR
+from inbox_core.notify import RecordingTransport
 from inbox_core.pipeline import AuditRecord
 from tests.chatwoot.conftest import PUBLIC_ORIGIN, Stack, build_stack
 from tests.chatwoot.fake import ADMIN_TOKEN, AGENT_TOKEN, OTHER_AGENT_TOKEN
@@ -71,13 +72,14 @@ STATUS = {
 }
 
 
-def console_stack(tmp_path: Path, **kwargs: Any) -> Stack:
+def console_stack(tmp_path: Path, env_extra: dict[str, str] | None = None, **kwargs: Any) -> Stack:
     config = tmp_path / "client.toml"
     config.write_text((EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8") + SOURCES)
     env = {
         "INBOX_CORE_CONFIG": str(config),
         "INBOX_CORE_KNOWLEDGE_STATUS": str(tmp_path / "status.json"),
         "INBOX_CORE_SOURCE_REQUESTS": str(tmp_path / "requests.jsonl"),
+        **(env_extra or {}),
     }
     return build_stack(tmp_path, env=env, **kwargs)
 
@@ -252,14 +254,22 @@ class TestTheAdministratorsViews:
         assert send(stack, session, draft).status_code == 200
         stack.visitor_says(22, 402, "I need to speak to a person about a damaged order")
         body = get(stack, "/tab/assistant/overview", admin(stack)).json()
-        assert [c["kind"] for c in body["channels"]] == [
-            "web_widget",
-            "messenger",
-            "instagram",
-            "email",
+        assert body["inboxes"] == [
+            {
+                "inbox_id": 1,
+                "name": "Inbox 1",
+                "channel": "Website chat",
+                "mode": "draft",
+                "origin": "the runtime setting for every channel",
+            },
+            {
+                "inbox_id": 2,
+                "name": "Inbox 2",
+                "channel": "Website chat",
+                "mode": "draft",
+                "origin": "the runtime setting for every channel",
+            },
         ]
-        assert {c["mode"] for c in body["channels"]} == {"draft"}
-        assert body["channels"][0]["state"] == "Holding drafts for review"
         assert body["audit_kept"] is True
         week = body["week"]
         assert week["messages"] == 3
@@ -270,12 +280,20 @@ class TestTheAdministratorsViews:
         assert week["drafts_sent_edited"] == 0
         assert week["answered"] == 0
 
-    def test_a_mode_set_for_one_channel_shows_on_that_channel(self, tmp_path: Path) -> None:
-        stack = build_stack(tmp_path, env={"INBOX_CORE_MODE_CHANNELS": "email=off"}, mode="auto")
+    def test_an_inboxs_own_mode_shows_beside_its_channels(self, tmp_path: Path) -> None:
+        stack = build_stack(
+            tmp_path,
+            env={"INBOX_CORE_MODE_CHANNELS": "email=off", "INBOX_CORE_MODE_INBOXES": "2=auto"},
+            mode="draft",
+        )
+        stack.chatwoot.conversation(40, inbox=1, channel="Channel::Email")
+        stack.chatwoot.conversation(41, inbox=2, channel="Channel::FacebookPage")
         body = get(stack, "/tab/assistant/overview", admin(stack)).json()
-        modes = {c["kind"]: (c["mode"], c["state"]) for c in body["channels"]}
-        assert modes["email"] == ("off", "Off")
-        assert modes["messenger"] == ("auto", "Answering automatically")
+        rows = {r["inbox_id"]: r for r in body["inboxes"]}
+        assert (rows[1]["channel"], rows[1]["mode"]) == ("Email", "off")
+        assert rows[1]["origin"] == "the runtime setting for email"
+        assert (rows[2]["channel"], rows[2]["mode"]) == ("Messenger", "auto")
+        assert rows[2]["origin"] == "the runtime setting for inbox 2"
 
     def test_messages_older_than_seven_days_are_not_counted(self, tmp_path: Path) -> None:
         stack = build_stack(tmp_path, mode="auto")
@@ -437,6 +455,38 @@ class TestAddingASource:
         )
         assert response.status_code == 403
         assert not (tmp_path / "requests.jsonl").exists()
+
+    def test_each_request_alerts_the_operator_without_the_link(self, tmp_path: Path) -> None:
+        stack = console_stack(tmp_path, env_extra={"INBOX_CORE_ALERT_URL": "json://alerts.example"})
+        sent: list[tuple[str, str]] = []
+        service = stack.parts.service
+        assert service._operator_alerts is not None
+        service._operator_alerts._transport = RecordingTransport()
+        session = admin(stack)
+        assert (
+            request_source(stack, session, "https://www.example.com/secret-ish?k=1").status_code
+            == 200
+        )
+        transport = service._operator_alerts._transport
+        assert isinstance(transport, RecordingTransport)
+        sent = transport.sent
+        assert len(sent) == 1
+        assert "website source (request source-request-1)" in sent[0][1]
+        assert "example.com" not in sent[0][0] + sent[0][1]
+
+    def test_a_failing_alert_does_not_lose_the_request(self, tmp_path: Path) -> None:
+        stack = console_stack(tmp_path, env_extra={"INBOX_CORE_ALERT_URL": "json://alerts.example"})
+        service = stack.parts.service
+        assert service._operator_alerts is not None
+
+        class Down:
+            def notify_staff(self, title: str, body: str) -> None:
+                raise RuntimeError("down")
+
+        service._operator_alerts._transport = Down()
+        response = request_source(stack, admin(stack), "https://www.example.com/a")
+        assert response.status_code == 200
+        assert len((tmp_path / "requests.jsonl").read_text().splitlines()) == 1
 
     def test_a_service_with_no_request_list_says_so(self, stack: Stack) -> None:
         response = request_source(stack, admin(stack), "https://www.example.com/a")

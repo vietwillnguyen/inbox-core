@@ -419,6 +419,7 @@ def build_service(
         sink = ChatwootReplySink(api, sleep=sleep or time.sleep)
         handoff = ChatwootHandOff(api, assignee_id=settings.assignee_id)
         notifications = chatwoot_notifications(settings, config, source)
+        alerts = operator_alerts(config, source, store)
         pipeline = Pipeline(
             config=config,
             classifier=classifier,
@@ -429,7 +430,7 @@ def build_service(
             audit=audit,
             handoff_actions=handoff,
             notifications=notifications,
-            alerts=operator_alerts(config, source, store),
+            alerts=alerts,
             history=history,
             mode_override=overrides,
             # Machine mail (an out-of-office reply, a notification from a
@@ -459,6 +460,7 @@ def build_service(
             fallback_delivery=fallback,
             source_titles={entry.id: entry.title for entry in entries},
             audit_reader=console_audit_reader(audit),
+            operator_alerts=alerts,
             knowledge_status=Path(status_path) if status_path else None,
             source_requests=(
                 SourceRequests(Path(requests_path), configured=config.knowledge.sources)

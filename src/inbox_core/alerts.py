@@ -135,3 +135,17 @@ class OperatorAlerts:
             self._release(key)
             raise
         return "sent"
+
+    def source_requested(self, kind: str, request_id: str) -> None:
+        """Alert that an administrator asked for a knowledge source. Raises on failure.
+
+        Sent for every request, not once a day: each one waits for a person. It
+        carries the request's id and type only; the link is in the request list.
+        """
+        title = f"{self._organisation}: a knowledge source was requested"
+        body = (
+            f"Alert: source_requested\nAn administrator asked to add a {kind.replace('_', ' ')} "
+            f"source (request {request_id}). It is in the request list and is not in the "
+            "knowledge until you add it to the client's configuration."
+        )
+        self._transport.notify_staff(title, body)

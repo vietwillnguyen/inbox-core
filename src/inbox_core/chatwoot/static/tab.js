@@ -268,17 +268,18 @@
   }
 
   function renderOverview(data) {
-    const channels = $("overview-channels");
-    channels.replaceChildren();
-    for (const channel of data.channels) {
+    const inboxes = $("overview-channels");
+    inboxes.replaceChildren();
+    for (const inbox of data.inboxes) {
       const row = el("li", "rows__item");
       const name = el("div", "rows__main");
-      name.appendChild(el("b", "", channel.name));
-      name.appendChild(el("span", "muted", channel.origin));
+      name.appendChild(el("b", "", inbox.name));
+      name.appendChild(el("span", "muted", `${inbox.channel}, ${inbox.origin}`));
       row.appendChild(name);
-      row.appendChild(el("span", "pill pill--mode-" + channel.mode, `${channel.mode}: ${channel.state}`));
-      channels.appendChild(row);
+      row.appendChild(el("span", "pill pill--mode-" + inbox.mode, inbox.mode));
+      inboxes.appendChild(row);
     }
+    if (!data.inboxes.length) inboxes.appendChild(el("li", "muted", "No inboxes were listed when you signed in."));
     $("overview-note").textContent = data.audit_kept
       ? "Counts of messages inbox-core handled since " + when(data.since) + "."
       : "This service keeps no audit record, so message counts are not available. Reviewed drafts are counted from the review queue.";
@@ -382,7 +383,7 @@
     }
     input.value = "";
     await loadView("/tab/assistant/knowledge", renderKnowledge);
-    status("Requested. It is waiting for your review.", "ok");
+    status("Recorded for the team that runs inbox-core. It is not in your knowledge yet.", "ok");
   });
 
   $("sign-in-form").addEventListener("submit", async (event) => {

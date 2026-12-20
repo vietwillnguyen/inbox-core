@@ -104,7 +104,7 @@ class ServiceApi(Protocol):
         self,
         request: Request,
     ) -> Response | Any:
-        """Each channel's delivery mode and state, and the last seven days' figures"""
+        """Each inbox's delivery mode, and the last seven days' figures"""
         ...
 
     async def list_drafts(
@@ -288,7 +288,7 @@ def build_router(api: ServiceApi) -> APIRouter:
     @router.get(
         "/tab/assistant/overview",
         operation_id="assistant_overview",
-        summary="Each channel's delivery mode and state, and the last seven days' figures",
+        summary="Each inbox's delivery mode, and the last seven days' figures",
         response_model=Overview,
         responses={
             401: {"model": Problem},

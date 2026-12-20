@@ -118,16 +118,22 @@ class WhyView(BaseModel):
     messages: List[WhyMessage]
 
 
-class OverviewChannel(BaseModel):
-    kind: str
+class OverviewInbox(BaseModel):
+    inbox_id: int
     name: str
+    channel: str
     mode: Literal["off", "draft", "auto"]
-    state: str
-    origin: str
+    origin: str = Field(
+        ...,
+        description='Where that mode was set, as a phrase such as "the client\'s setting for email"',
+    )
 
 
 class Overview(BaseModel):
-    channels: List[OverviewChannel]
+    inboxes: List[OverviewInbox] = Field(
+        ...,
+        description="The administrator's inboxes as Chatwoot listed them at sign-in",
+    )
     audit_kept: bool
     since: str
     week: Dict[str, int]

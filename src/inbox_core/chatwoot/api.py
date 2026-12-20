@@ -164,6 +164,15 @@ class AgentProfile:
 
 
 @dataclass(frozen=True)
+class InboxFacts:
+    """An inbox the signed-in agent may see: its id, name and Chatwoot channel type."""
+
+    id: int
+    name: str
+    channel_type: str
+
+
+@dataclass(frozen=True)
 class ConversationSummary:
     """A conversation in a listing: its id, contact and last activity (UTC)."""
 
@@ -473,6 +482,10 @@ class ChatwootApi:
 
     def inbox_ids(self, user_token: str) -> frozenset[int]:
         """The inboxes ``user_token``'s owner may see in this account, asked with that token."""
+        return frozenset(inbox.id for inbox in self.inboxes(user_token))
+
+    def inboxes(self, user_token: str) -> tuple[InboxFacts, ...]:
+        """Those inboxes with their names and channel types, asked with that token."""
         client = self._authenticated(user_token)
         response = self._check(
             "inboxes", lambda: list_all_inboxes.sync_detailed(self.account_id, client=client)
@@ -480,8 +493,12 @@ class ChatwootApi:
         parsed = response.parsed
         if not isinstance(parsed, ListAllInboxesResponse200) or isinstance(parsed.payload, Unset):
             raise ChatwootError("inboxes", int(response.status_code))
-        found = (_int(inbox.id) for inbox in parsed.payload)
-        return frozenset(i for i in found if i is not None)
+        found = [
+            InboxFacts(i, _str(inbox.name), _str(inbox.channel_type))
+            for inbox in parsed.payload
+            if (i := _int(inbox.id)) is not None
+        ]
+        return tuple(found)
 
     def list_conversations(self, page: int) -> tuple[ConversationSummary, ...]:
         """One page of every conversation in the account, any status, any assignee."""

@@ -115,6 +115,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from inbox_core.alerts import OperatorAlerts
 from inbox_core.channels.email import MACHINE_MAIL_GUARDS
 from inbox_core.chatwoot._service_api.routes import build_router
 from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, ConversationFacts, MessageFacts
@@ -257,6 +258,7 @@ class ChatwootService:
         fallback_delivery: Delivery,
         source_titles: Mapping[str, str] | None = None,
         audit_reader: AuditReader | None = None,
+        operator_alerts: OperatorAlerts | None = None,
         knowledge_status: Path | None = None,
         source_requests: SourceRequests | None = None,
         submit: Submit = thread_submit,
@@ -272,6 +274,7 @@ class ChatwootService:
         self._fallback = fallback_delivery
         self._titles = dict(source_titles or {})
         self._audit_reader = audit_reader
+        self._operator_alerts = operator_alerts
         self._knowledge_status = knowledge_status
         self._source_requests = source_requests
         self._submit = submit
@@ -805,11 +808,13 @@ class ChatwootService:
     async def assistant_overview(self, request: Request) -> Any:
         """Channels with their delivery mode, and the last seven days' figures."""
         try:
-            self._administrator(request)
+            session = self._administrator(request)
             return await run_in_threadpool(
                 overview_view,
                 self._audit_reader,
-                mode_for=lambda kind: self._pipeline.drafts.mode_for(kind),
+                inboxes=session.inbox_info,
+                mode_for=lambda kind, inbox: self._pipeline.drafts.mode_for(kind, inbox),
+                kind_of=channel_kind,
                 outcomes=self._store.review_outcomes_between,
                 now=self._now(),
             )
@@ -830,6 +835,15 @@ class ChatwootService:
         except _Refused as refused:
             return self._refuse(refused)
 
+    def _tell_operator(self, recorded: Mapping[str, Any]) -> None:
+        """Best effort: the request is kept whether or not the alert goes out."""
+        if self._operator_alerts is None:
+            return
+        try:
+            self._operator_alerts.source_requested(str(recorded["type"]), str(recorded["id"]))
+        except Exception as exc:
+            logger.warning("source request alert failed: %s", type(exc).__name__)
+
     async def request_knowledge_source(self, request: Request, body: Any) -> Any:
         """Record a link an administrator wants added as a source; nothing is fetched."""
         try:
@@ -838,7 +852,7 @@ class ChatwootService:
             if self._source_requests is None:
                 raise _Refused(503, "this service keeps no list of requested sources", "no queue")
             try:
-                return await run_in_threadpool(
+                recorded = await run_in_threadpool(
                     self._source_requests.add,
                     str(body.link),
                     by=session.reviewer,
@@ -846,6 +860,8 @@ class ChatwootService:
                 )
             except SourceRequestError as exc:
                 raise _Refused(exc.status, exc.error, "source request refused") from None
+            await run_in_threadpool(self._tell_operator, recorded)
+            return recorded
         except _Refused as refused:
             return self._refuse(refused)
 
@@ -867,7 +883,8 @@ class ChatwootService:
             profile = self._api.profile(token)
             if account not in profile.roles:
                 raise _Refused(403, "not a member of this account", "not in account")
-            inboxes = self._api.inbox_ids(token)
+            facts = self._api.inboxes(token)
+            inboxes = frozenset(inbox.id for inbox in facts)
         except ChatwootError as exc:
             if exc.status in (401, 403):
                 raise _Refused(401, "Chatwoot did not accept that token", "token refused") from None
@@ -878,6 +895,7 @@ class ChatwootService:
             inbox_ids=inboxes,
             ttl=self._settings.session_seconds,
             administrator=profile.roles.get(account) == ADMIN_ROLE,
+            inbox_info=[(i.id, i.channel_type, i.name) for i in facts],
         )
         logger.info("draft tab sign-in: agent %s", profile.id)
         return {

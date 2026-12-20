@@ -61,7 +61,7 @@
 
   <div id="view-overview" class="stack" hidden>
     <section class="card">
-      <h2>Channels</h2>
+      <h2>Inboxes</h2>
       <ul class="rows" id="overview-channels"></ul>
     </section>
     <section class="card">
@@ -76,7 +76,7 @@
     <div id="knowledge-sources" class="stack"></div>
     <section class="card" id="knowledge-add">
       <h2>Add a source</h2>
-      <p class="muted">Paste a link to a website or a shared Drive folder. It is not fetched now: it goes to your account's reviewed configuration, and you approve it there.</p>
+      <p class="muted">Paste a link to a website, a shared Drive folder or a Google Sheet. It is recorded for the team that runs inbox-core, who are alerted. Nothing is fetched, and it is not in your knowledge until they add it.</p>
       <form id="source-form" class="form" autocomplete="off">
         <div class="field">
           <label for="source-link">Link</label>
@@ -84,7 +84,7 @@
         </div>
         <div class="row"><button type="submit" class="primary" id="source-button">Request this source</button></div>
       </form>
-      <h3 class="after-form">Waiting for review</h3>
+      <h3 class="after-form">Requested, not added yet</h3>
       <ul class="rows" id="knowledge-requests"></ul>
     </section>
   </div>
