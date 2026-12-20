@@ -48,7 +48,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 | `INBOX_CORE_TAB_SECRET` | At least 32 characters; signs draft-tab sessions |
 | `INBOX_CORE_TAB_SESSION_SECONDS` | How long a tab sign-in lasts; default 1800, between 60 and 28800 |
 | `INBOX_CORE_DATABASE_URL`, `INBOX_CORE_ENCRYPTION_KEYS` | The core's SQL store and its key setting (required: the store is the draft queue) |
-| `CHATWOOT_HISTORY_TOKEN` | Optional: an agent's or administrator's access token, needed only when the client config sets `[history]` (a bot's token may not list messages). The service stops at start-up without it when history is on (see [Reading the conversation so far](#reading-the-conversation-so-far)) |
+| `CHATWOOT_HISTORY_TOKEN` | Optional: the access token of a dedicated agent who belongs only to the client's inboxes (never an administrator's: the service never holds one), needed only when the client config sets `[history]` (a bot's token may not list messages). The service stops at start-up without it when history is on (see [Reading the conversation so far](#reading-the-conversation-so-far)) |
 | `INBOX_CORE_ASSIGNEE_ID` | Optional agent id that hand-offs and held drafts are assigned to. The service assigns right after it opens the conversation, so Chatwoot notifies that agent of the assignment, and it adds the label `inbox-core-assigns`, so the seed's hand-off rule stands down (see [Telling a person](#telling-a-person)) |
 | `INBOX_CORE_MODE` | Optional runtime override of the delivery mode for every channel; anything unknown reads as `off` |
 | `INBOX_CORE_MODE_CHANNELS`, `INBOX_CORE_MODE_INBOXES` | Optional runtime overrides for a kind of channel and for an inbox, as `web_widget=auto,email=draft` and `12=off` (see [Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)); an entry that is not a channel kind or inbox id with `off`, `draft` or `auto` stops the service at start-up |
@@ -324,7 +324,8 @@ Not verified: delivery by email (the checks' stack has no SMTP server; the demo 
 
 A client that sets `[history]` in its config has the assistant read the conversation so far, so a follow-up is understood and an earlier answer is not repeated (see "The conversation so far" in [design.md](design.md)).
 
-A bot's token may not list a conversation's messages (see "Webhook authenticity"), so the service reads them with a second token, `CHATWOOT_HISTORY_TOKEN`: an agent's, who can see the conversation's inbox, or an administrator's.
+A bot's token may not list a conversation's messages (see "Webhook authenticity"), so the service reads them with a second token, `CHATWOOT_HISTORY_TOKEN`: a dedicated agent's, who belongs only to the client's inboxes and can see their conversations.
+It is never an administrator's token: the long-running service holds this token, and "Retention" keeps an administrator's out of it.
 The service lists the messages before the one it is handling (`before=<message id>`), and Chatwoot sends the latest 20 of them.
 A conversation with many notes or activity messages may therefore show fewer turns than `history.turns`.
 
@@ -336,6 +337,9 @@ Each message becomes one turn, by who wrote it:
 | Outgoing message posted by the agent bot | `assistant` |
 | Outgoing message from a person, or typed in Meta's apps (`external_echo`) | `staff` |
 | Private notes, activity messages, templates, anything else | left out |
+
+Turning `[history]` on sends up to `history.turns` earlier messages of the conversation to the model provider, the team's own replies included.
+The client's published privacy wording must say so before it is turned on.
 
 The turns are read live for each message and kept in memory only for that message.
 They are never stored, logged or written to the audit record, which keeps only how many turns and earlier answers there were and which signals fired.

@@ -478,6 +478,32 @@ class TestThePipelineReadsTheConversationSoFar:
         ]
         assert (record.history_turns, record.history_answers) == (3, 0)
 
+    def test_a_holding_message_is_not_an_earlier_answer(self) -> None:
+        """A hand-off nobody answered must not make the visitor's next message a repeat."""
+        seeing = Seeing(FakeClassifier(default=signals("faq")))
+        sent = (CUSTOMER, HistoryTurn("assistant", HOLDING))
+        h = pipeline_with(ScriptedHistory(sent), seeing, handlers=HandlerRegistry({"faq": seeing}))
+        record = h.pipeline.process(message("And on Sunday?"))
+        assert (record.history_turns, record.history_answers) == (1, 0)
+        assert seeing.given_to_classifier == [(CUSTOMER,)]
+        assert not follow_up_asked(
+            dataclasses.replace(message("x"), history=seeing.given_to_classifier[0])
+        )
+
+    def test_the_identity_answer_and_a_disclosed_holding_message_are_not_answers_either(
+        self,
+    ) -> None:
+        client = reading()
+        identity = client.identity_text("en")
+        sent = (
+            HistoryTurn("assistant", identity),
+            HistoryTurn("assistant", "  " + HOLDING.replace(" ", "\n")),
+            HistoryTurn("assistant", ANSWER),
+        )
+        h = pipeline_with(ScriptedHistory(sent), FakeClassifier(default=signals("faq")))
+        record = h.pipeline.process(message("And on Sunday?"))
+        assert (record.history_turns, record.history_answers) == (1, 1)
+
     def test_a_client_that_reads_no_history_never_calls_the_reader(self) -> None:
         reader = ScriptedHistory(TURNS)
         h = pipeline_with(reader, FakeClassifier(default=signals("faq")), client=config("auto"))

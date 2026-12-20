@@ -1494,6 +1494,34 @@ class ClientConfig:
         disclosure = self.delivery.disclosure
         return disclosure.get(language) or disclosure.get(self.triage.default_language)
 
+    def fixed_reply_texts(self) -> frozenset[str]:
+        """Every fixed text the service sends in any language: not answers to a question.
+
+        The holding message, the still-waiting note and the identity answer,
+        and the disclosure line that may open any reply. History skips a
+        message that holds one, so a hand-off is never read as an answer that
+        missed.
+        """
+        languages = {
+            *self.triage.languages,
+            *self.delivery.holding,
+            *self.delivery.still_waiting,
+            *self.delivery.identity,
+            *IDENTITY_LANGUAGES,
+            *STILL_WAITING_TEXTS,
+        }
+        found = {
+            text
+            for language in languages
+            for text in (
+                self.holding_text(language),
+                self.still_waiting_text(language),
+                self.identity_text(language),
+            )
+            if text
+        }
+        return frozenset(found)
+
     def still_waiting_text(self, language: str) -> str | None:
         """The still-waiting note for ``language``.
 

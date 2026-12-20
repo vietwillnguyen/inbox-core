@@ -7,7 +7,8 @@ sender wrote, what the assistant answered and what a person on the team wrote.
 Private notes (staff talking among themselves, and the core's own notes about
 sources and hand-offs), activity messages and templates are left out.
 
-It needs its own token, an agent's or an administrator's: Chatwoot does not let
+It needs its own token, a dedicated agent's (never an administrator's, which the
+service does not hold): Chatwoot does not let
 a bot's token list messages (``docs/chatwoot.md``, "Reading the conversation so
 far"). Chatwoot sends the latest 20 messages before the one asked about, so a
 conversation full of notes may show fewer turns than ``history.turns``.

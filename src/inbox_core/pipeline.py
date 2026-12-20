@@ -837,6 +837,11 @@ class Pipeline:
     def _with_history(self, message: IncomingMessage, draft: _Draft) -> IncomingMessage:
         """``message`` with the conversation so far, bounded; unchanged for a client with none.
 
+        The service's own fixed texts (the holding message, the still-waiting
+        note, the identity answer) are not turns: a hand-off is not an answer
+        that missed, and counting it would hand off a visitor who writes again
+        after one nobody answered.
+
         Any failure of the reader, whatever it raises, is the same answer: the
         message cannot be answered blind. Only the exception's type name is
         logged, since a reader's error can carry what it read.
@@ -853,7 +858,14 @@ class Pipeline:
                 type(exc).__name__,
             )
             raise _HistoryUnavailable from None
-        turns = bound_turns(found, limit=policy.turns, max_chars=policy.max_chars)
+        fixed = tuple(" ".join(text.split()) for text in self._config.fixed_reply_texts())
+        answers = [
+            turn
+            for turn in found
+            if turn.role != "assistant"
+            or not any(text in " ".join(turn.text.split()) for text in fixed)
+        ]
+        turns = bound_turns(answers, limit=policy.turns, max_chars=policy.max_chars)
         draft.history_turns = len(turns)
         draft.history_answers = sum(1 for turn in turns if turn.role == "assistant")
         return replace(message, history=turns)

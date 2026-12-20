@@ -419,7 +419,7 @@ class ChatwootApi:
     def messages_before(self, conversation_id: int, message_id: int) -> tuple[MessageFacts, ...]:
         """The messages before ``message_id``, oldest first: Chatwoot's latest 20 of them.
 
-        Needs an agent's or an administrator's token: a bot's may not list
+        Needs a dedicated agent's token: a bot's may not list
         messages (``BOT_ACCESSIBLE_ENDPOINTS``), and Chatwoot answers it 401.
         Private notes and activity messages are in the list; the caller picks.
         """

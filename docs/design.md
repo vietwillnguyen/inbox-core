@@ -593,6 +593,10 @@ They are never stored, logged, put in an exception or written to the audit recor
   A model that volunteers them when they were not asked is not believed.
 - **The reply cap is a backstop.**
   With history on, `delivery.max_bot_replies_per_conversation` may be at most 10 (the hand-off, not the cap, ends a conversation the assistant cannot help with); until a client turns history on it stays at 1.
+- **Privacy.**
+  Turning history on sends up to `history.turns` earlier messages, the team's own replies included, to the model provider; the client's privacy wording must cover that first.
+- **The service's fixed texts are not answers.**
+  The holding message, the still-waiting note and the identity answer are left out of the history, so a visitor who writes again after a hand-off nobody answered is not handed off again.
 - **Fail closed.**
   If history is on and the reader fails, the message is handed to a person with the tag `history:unavailable` and the classifier is not called.
 

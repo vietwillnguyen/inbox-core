@@ -125,7 +125,7 @@ def with_history(tmp_path: Path, replies: int = 5) -> Any:
 class TestTheServiceReadsTheConversation:
     def test_a_follow_up_after_an_answer_that_missed_goes_to_a_person(self, tmp_path: Path) -> None:
         unhelpful: TriageSignals = dataclasses.replace(signals("faq"), says_unhelpful=True)
-        classifier = FakeClassifier(by_message={"12": unhelpful}, default=signals("faq"))
+        classifier = FakeClassifier(by_message={"200": unhelpful}, default=signals("faq"))
         stack = build_stack(
             tmp_path,
             config=with_history(tmp_path),
@@ -133,17 +133,15 @@ class TestTheServiceReadsTheConversation:
             history_token=AGENT_TOKEN,
         )
         try:
+            stack.chatwoot.records_sends = True
             first = stack.visitor_says(CONVERSATION, 10, "What time do you open?")
             assert first.status_code == 200
             assert stack.chatwoot.public_messages(CONVERSATION)
-            stack.chatwoot.message(
-                11, CONVERSATION, "answer", message_type=1, sender_type="AgentBot"
-            )
-            stack.visitor_says(CONVERSATION, 12, "That did not help.")
+            stack.visitor_says(CONVERSATION, 200, "That did not help.")
             records = stack.audit.records
             assert [r.decision for r in records[-2:]] == ["answered", "handed_off"]
             assert records[-1].follow_up == ("says_unhelpful",)
-            assert records[-1].history_turns >= 1
+            assert records[-1].history_answers == 1
         finally:
             stack.parts.store.close()
 
