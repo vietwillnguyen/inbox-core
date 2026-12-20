@@ -1,0 +1,238 @@
+# inbox-core strategy
+
+inbox-core is the open-source core of an assistant that answers an inbox and hands off to a person when a message is unclear, sensitive, or needs a decision only the organisation can make.
+This document says what it is, what it is for, what is built and what is planned.
+Where a line says "built", the repository has the code and tests for it; everything else is planned.
+
+## What inbox-core is
+
+For each inbound message, inbox-core produces one outcome: an answer sent, a draft held for a person, or a hand-off, and one audit record of why.
+It runs inside an organisation's own Chatwoot, so staff work in one inbox for every channel.
+It serves any organisation or business that answers customers through Chatwoot.
+No industry is chosen yet; the interviews in the validation section choose the first paying segment.
+The first proof is a live organisation run by the project's owner, and each feature is shown there before it is offered to anyone else.
+
+What it is not: a channel, an inbox or ticketing screen, a model provider, or an agent that commits an organisation to anything a person has not confirmed.
+It does not promise that an answer is correct; it promises that an unsure, sensitive or failed message reaches a person.
+
+The library and the hosted service are separate.
+The library stays MIT-licensed and channel-neutral: it has no channel code and never imports a channel module.
+A hosted service is built on the library by its operator, with one Chatwoot installation and one inbox-core service per client.
+
+## Against free Chatwoot and Captain
+
+Chatwoot is the open-source inbox.
+Its community edition, under the MIT licence, already gives an organisation a shared inbox, canned responses, automation rules, a help center and editor AI for staff on the account's own OpenAI key.
+Captain is Chatwoot's assistant for customer conversations.
+It is licensed under Chatwoot's Enterprise License and charged per agent.
+inbox-core does not copy Captain's code; this comparison describes Captain from Chatwoot's public documentation, as checked on 2026-12-18.
+
+| Need | Free Chatwoot | Captain | inbox-core |
+|---|---|---|---|
+| One inbox for web, Messenger, Instagram, email and WhatsApp | Built | Built | Uses Chatwoot's inbox |
+| Quick replies with no model | Canned responses, macros, automation rules | Not applicable | Templates after a model classifies; planned, see the roadmap |
+| Bot name and avatar | Built (agent bot) | Built | Name only today; name and icon planned |
+| Help center | Built | Built | Not needed |
+| Editor AI for staff | Built, on the account's own OpenAI key | Copilot | Not planned |
+| Learning from a website, Drive and Instagram | No | Crawl and PDFs, model-written question and answer pairs, live and unreviewed | Built: a nightly sync into reviewed pull requests |
+| Finding a rule in a long document | No | Embeddings, top five, no score floor | Keyword search today; hybrid search planned |
+| Deciding the hand-off | No | The model calls a hand-off tool | Decided in code from the client's table (built) |
+| Never stating a price the reply cannot cite | No | Not checked in customer replies | Checked in code on every reply (built) |
+| Holding drafts for a person | No | Copilot suggests on request | Held drafts with sources, send, edit and discard (built) |
+| Any model | No | OpenAI only | Any model through LiteLLM, switched at run time (built) |
+| Remembering the customer | Notes by hand | Model-written contact notes | Planned, after the conversation history |
+| Suggesting answers from gaps | No | From human replies, ranked, approved by an admin | Planned |
+| Actions through MCP | No | Admin-approved tools pinned to a hash | Later |
+| Licence | MIT | Chatwoot Enterprise License | MIT for the library |
+
+The pitch, in one line: an assistant that never states a price it cannot cite, holds what it is unsure of for a person, and runs on any model inside the organisation's own Chatwoot.
+
+## Principles
+
+**Code decides, models report.**
+A model reports a message's category, language, confidence and whether it mentions money or asks for a person.
+Code decides the tier, the recipient and the delivery mode from the client's own table.
+A model's output that the table does not list is refused, not coerced.
+
+**Fail closed, to a person.**
+Every failure ends with a person being told, never with a guessed answer or a silent drop.
+Defaults are the safe settings: delivery is `off` or `draft`, prices are handed off, and every optional feature is off.
+
+**One path to the public, with a person in front of it.**
+Exactly one code path can send to the public.
+`off` sends nothing, `draft` never sends, and `auto` sends only what every gate allows.
+
+**Actions undo themselves or wait.**
+An action runs alone only when it is on the client's allow list, runs under its own cap, undoes itself unless a person confirms it, and the reply says it is provisional.
+Anything else is proposed and waits for a person.
+
+**Content stays out of everything but the reply.**
+Message text never reaches a log, a notification or an audit record; those carry identifiers, categories, tiers, decisions and counts.
+Stored text is encrypted or not stored.
+
+**Claims match evidence.**
+A client's quality is measured against its own golden set before any category sends automatically.
+An unproven claim is labelled as unproven.
+
+**Verdicts on the draft's open questions, decided on 2026-12-03.**
+
+- **H-7, dates and prices for every client (yes).**
+  A reply may state a price, or promise a date, time or deadline, only when the knowledge it cites states it.
+  Code checks this for every client, and a reply that fails goes to a person.
+  The price check is built; the same check for dates, times and deadlines is planned.
+- **H-3, the conversation so far (yes, with four points).**
+  The assistant reads the conversation so far.
+  It hands off after one answer that did not land: the customer says it did not help, rephrases the same question, or asks for a person.
+  A backstop cap of about 5 to 10 replies only stops loops, alongside the daily caps.
+  Until the conversation history is built, the cap stays at one.
+- **H-5, the demo as a production profile (no).**
+  The public demo bundle stays a documented reference that people can copy, not a supported production profile.
+  The hosted service has its own stack, kept in a private repository, because client configuration is real data.
+
+## Hosting
+
+The owner chose layout A on 2026-12-19: one shared Chatwoot, with an account and an inbox-core service per client.
+
+- Each client has its own Chatwoot account, configuration, knowledge, model key and store.
+- A **core** is one running inbox-core service. It reads one client's messages from Chatwoot and answers them with that client's own configuration, knowledge, model key and stored messages.
+- Staff of every client sign in at the same Chatwoot address with their own logins, and each sees only their own client's account.
+  The operator belongs to every account so it can set them up.
+- The draft's H-4, one core for many clients, is not adopted. The core stays single-client.
+
+| Layout | Isolation | Ship fast |
+|---|---|---|
+| **A. One shared Chatwoot, an account and one core per client (chosen)** | Each client has its own account, configuration, keys and store; a bug in the shared Chatwoot could reach every account | Medium: accounts and a service per client exist; adding a client must not rebuild the server |
+| B. One full stack per client (the demo bundle) | Strongest | Fast: it exists |
+| C. One multi-client core (the draft's H-4) | One bug in the core could cross organisations | Slow: a tenant layer in the core |
+
+A shared Chatwoot uses one Meta app for the whole installation.
+So before a second client's Facebook Pages connect, the operator's Meta app must be a Tech Provider.
+A stack per client lets each client verify its own Meta app.
+
+Product code (the console, knowledge sources, checks and channel glue) stays in this public repository, with made-up organisations only.
+Hosted configuration and client data stay in a private repository.
+
+## The console
+
+The console is inbox-core's own web page.
+Chatwoot shows it as the **inbox-core tab** through its built-in Dashboard Apps feature.
+Chatwoot runs unmodified, from its stock community image, so nothing patches Chatwoot and its upgrades need no change.
+Chatwoot shows a Dashboard App only inside a conversation, so the admin views open from any conversation's inbox-core tab.
+
+Inside a conversation, the tab shows the held draft (built) and *why this reply*: the guard, triage, tier, knowledge used, checks and delivery, step by step, from the audit record (built as the draft tab; the step view is planned).
+
+Administrators see these views:
+
+| View | Shows | Changes |
+|---|---|---|
+| Overview | Channels and their mode; the last 7 days' messages, answered, held and handed off; hand-offs that reached a person | None in phase 1 |
+| Knowledge | Each source, its last sync time and result, entries, sections refused by the secret gate, token expiry; conflicts waiting for a choice | A source added by link or in the configuration; every change still lands as a reviewed pull request |
+| Responses | The triage map: every category grouped by who answers (the assistant, coordinators, a senior person, nobody); tone; fixed replies and the disclosure line; *try a message* | Read-only in phase 1; edits go through the configuration's pull request |
+| Model and cost | Route order, which model answers, spend against the daily cap, the last 7 days by route, channel and purpose, each key's tier and remaining credit | Route order and keys change at run time |
+| Identity | The agent's name and icon, as staff and visitors see them | Name and icon, written to the configuration and set on Chatwoot's agent bot |
+
+The console changes only run-time settings.
+A route order or key change restarts the model gateway alone, in seconds to a minute, after every channel is checked; if the check fails, the old order returns (the reload is built).
+Nothing the console does may rebuild an image or replace a server.
+
+## Knowledge sources
+
+- **Built:** a website's main content, its robots file and its sitemap; a link-shared Google Drive folder; the client's own Instagram post captions; hand-written answers.
+  Each heading becomes one entry.
+  A secret gate refuses passwords, codes, keys, email addresses and phone numbers.
+  A nightly sync opens pull requests that a person merges.
+- **Phase 1, planned:** published Google Sheet tabs, read as CSV, so a reply can cite a published progress chart or price list.
+- **Phase 2, planned:** PDF and Office files, a folder's subfolders, a Facebook Page's posts, and pages that need JavaScript to render.
+- **For non-technical users:** paste a link or pick a Drive folder in the console; the sync turns it into a configuration change and a pull request that the client approves in the console.
+  **For technical users:** the same sources in a TOML configuration, in their own repository.
+- **Last sync:** the time, the result, entries added, changed and removed, refused sections, and when a social token expires.
+- **Conflicting knowledge:** hand-written answers come first today.
+  The planned sync flags an entry whose own page no longer states its amounts, links, payment methods or named services, and two entries that state different values for the same thing.
+  An entry in conflict on a money topic is left out of answers until a person chooses, so that topic goes to a person meanwhile.
+- **Search, phase 2:** hybrid search (keyword plus embeddings behind the existing retriever protocol), sections sized so that a long document's rules stay apart, and citations to the page or section.
+  Whole-knowledge answering stays for small knowledge bases.
+- **Knowledge map, phase 2:** a graph of sources, entries and the categories whose questions cited them, built from audit records that hold identifiers only, so a client can see which entries nobody uses.
+
+## Channels
+
+| Channel | State | Notes |
+|---|---|---|
+| Website chat | Built | Answers at once in `auto` |
+| Messenger and Instagram | Built; waiting on Meta | Going live needs the operator's business verification and App Review. Messaging is limited to a 24-hour reply window, so a draft approved later cannot be sent |
+| Email through Chatwoot's email inbox (Gmail) | Built | Machine mail is labelled and closed; drafts by default |
+| WhatsApp | Phase 2, through Chatwoot's own WhatsApp Cloud inbox | Chatwoot-native, as preferred. Meta does not allow general-purpose AI assistants on its Business API; inbox-core is business-specific. Since 2026-10-01 Meta charges for every service message, so each client's WhatsApp account needs a payment method on file |
+| Zalo | Only if the interviews ask | Chatwoot has no Zalo inbox, so it would need an adapter. A side bot goes against the preference for Chatwoot-native channels |
+
+Chatwoot-native channels are preferred over side bots, so every channel reaches the organisation through one Chatwoot dashboard.
+The interviews decide the order of WhatsApp and Zalo.
+
+## Model, cost and keys
+
+- Any model through LiteLLM (built).
+  The gateway maps one name, `assistant`, to an ordered list of routes with fallback (built).
+- A daily spend cap that fails closed, and spend records that hold metadata only (built).
+- A key is written once, stored in the platform's secret store, and never shown again; only its last four characters appear.
+- Paying clients use a billed key, chosen on 2026-12-19.
+  Google's free tier stays for the demo and for trials.
+  Under its terms, Google may use prompts and responses on the free tier, and people at Google may read them, so the privacy wording for any free-tier route must say so before anything goes public.
+- Cost per 1,000 messages is to be measured over a real month; it is not estimated here.
+
+## Name and icon
+
+Each client's agent has a name and a small icon.
+Chatwoot's agent bot already takes a name and an avatar.
+The configuration gains the agent's name and icon, the seed sets them on the bot, and the disclosure line can use the name.
+The Identity view in the console is planned.
+
+## Validation
+
+The first proof is the live organisation's eval results, which are to be published.
+Measured on that organisation first, and then per client:
+
+- Executive recall of 100 percent on the golden set before a category sends automatically.
+- Groundedness of 90 percent or more.
+- Every hand-off reaches a senior person.
+- Drafts sent as written at 80 percent or more for two weeks before a category goes `auto`.
+- A first reply under a minute in `auto`.
+- Cost per 1,000 messages, measured.
+
+Before any hosted pilot, five interviews with organisations or businesses of any kind that answer customer messages.
+Each takes about 20 minutes and asks:
+
+1. How many messages a week, on which channels, and who answers at night and at weekends?
+2. Which questions come again and again, and where is the answer written today?
+3. When did a wrong price, date or promise cost the organisation, and what did it cost?
+4. Has the organisation tried Meta's business AI or a local chatbot, and was it good enough?
+5. Would the organisation pay for an assistant that answers from its own knowledge and hands the rest to staff, at the price tested?
+6. Who would approve the assistant's answers in the first weeks?
+
+Decision rules: go toward a hosted pilot if five or more say they would pay at the price tested.
+Stop if they say Meta's business AI is good enough.
+Put WhatsApp or Zalo first by which one they use.
+The first paying segment is the kind of organisation that says yes most clearly.
+
+## Roadmap
+
+**Phase 1, proved on the first organisation and ready for a first client of any kind:**
+
+1. The conversation so far, and the hand-off after a miss (H-3).
+2. The console in the inbox-core tab: Overview and Knowledge.
+3. Published sheets as a knowledge source, and conflicting knowledge flagged.
+4. The console's Responses view (triage map, tone, fixed replies, *try a message*) and Identity view.
+5. The console's Model and cost view, with route and key changes at run time.
+6. A plan for the multi-client hosting stack, which asks before it builds.
+7. Privacy wording, a processing agreement and the filings, drafted for a lawyer.
+
+**Phase 2, after the interviews:** fixed replies before the model; gap suggestions from people's answers; hybrid search, PDF and Office files; the knowledge map; WhatsApp through Chatwoot; staff notes on contacts; an operator view across clients; Zalo if asked.
+
+**Phase 3, self-serve setup:** a simple console for setting up a client without help; the funnel from a conversation to a booking or a purchase link; comment-to-message; and actions through MCP, under the undo-or-wait rule.
+
+## Open points
+
+- **H-4, one hosted service for many clients:** answered on 2026-12-19 with layout A. The core stays single-client, with one core per client in a shared Chatwoot.
+- **H-6, a Gmail connection beside Chatwoot:** met another way. Gmail arrives through Chatwoot's email inbox, which is built, so no separate Gmail connection is planned.
+- **H-8, translating unsupported languages:** later. A reviewer usually cannot read the language, so a translated draft is hard to check.
+- **H-9, an encrypted debug transcript of model calls:** later. *Try a message* covers most diagnosis without stored content.
+- **H-10, release 1.0:** after the eval results are published. Until then the model path is unproven, and the README says so.
+- **H-11, team routing:** later. Chatwoot's teams and assignment cover small clients.
+- **H-12, storage of plain text:** later. Until it is decided, stored text stays encrypted or not stored, as in the principles above.
