@@ -626,7 +626,7 @@ components:
         at: {type: string}
     KnowledgeView:
       type: object
-      required: [status_kept, result, at, detail, sources, requests, can_request]
+      required: [status_kept, result, at, detail, sources, requests, can_request, operator_alerted]
       properties:
         status_kept: {type: boolean}
         result: {type: string}
@@ -639,6 +639,7 @@ components:
           type: array
           items: {$ref: "#/components/schemas/SourceRequestRecord"}
         can_request: {type: boolean}
+        operator_alerted: {type: boolean}
     SourceRequest:
       type: object
       required: [link]

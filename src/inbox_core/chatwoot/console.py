@@ -425,6 +425,7 @@ def knowledge_view(
     requests: SourceRequests | None,
     *,
     now: datetime,
+    operator_alerted: bool = False,
 ) -> dict[str, Any]:
     """Every configured source with its last sync, and the sources waiting for review."""
     status = _status(status_path)
@@ -474,6 +475,7 @@ def knowledge_view(
         "sources": rows,
         "requests": requests.pending() if requests is not None else [],
         "can_request": requests is not None,
+        "operator_alerted": operator_alerted,
     }
 
 

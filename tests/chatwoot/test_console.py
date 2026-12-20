@@ -488,6 +488,17 @@ class TestAddingASource:
         assert response.status_code == 200
         assert len((tmp_path / "requests.jsonl").read_text().splitlines()) == 1
 
+    def test_the_knowledge_view_says_whether_the_operator_is_alerted(self, tmp_path: Path) -> None:
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        silent = console_stack(tmp_path / "a")
+        alerted = console_stack(
+            tmp_path / "b", env_extra={"INBOX_CORE_ALERT_URL": "json://alerts.example"}
+        )
+        path = "/tab/assistant/knowledge"
+        assert get(silent, path, admin(silent)).json()["operator_alerted"] is False
+        assert get(alerted, path, admin(alerted)).json()["operator_alerted"] is True
+
     def test_a_service_with_no_request_list_says_so(self, stack: Stack) -> None:
         response = request_source(stack, admin(stack), "https://www.example.com/a")
         assert response.status_code == 503

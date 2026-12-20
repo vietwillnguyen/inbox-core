@@ -339,6 +339,7 @@
     }
     if (!data.sources.length) list.appendChild(el("p", "muted", "No knowledge sources are set up."));
     $("knowledge-add").hidden = !data.can_request;
+    $("knowledge-alerted").hidden = !data.operator_alerted;
     renderRequests(data.requests);
   }
 

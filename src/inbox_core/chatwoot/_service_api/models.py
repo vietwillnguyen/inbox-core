@@ -167,6 +167,7 @@ class KnowledgeView(BaseModel):
     sources: List[KnowledgeSourceRow]
     requests: List[SourceRequestRecord]
     can_request: bool
+    operator_alerted: bool
 
 
 class SourceRequest(BaseModel):

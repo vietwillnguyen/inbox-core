@@ -831,6 +831,7 @@ class ChatwootService:
                 self._knowledge_status,
                 self._source_requests,
                 now=self._now(),
+                operator_alerted=self._operator_alerts is not None,
             )
         except _Refused as refused:
             return self._refuse(refused)
