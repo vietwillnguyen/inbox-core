@@ -384,7 +384,7 @@ Chatwoot shows a Dashboard App only inside a conversation, so every view opens f
 Everything below is read when the page asks, from files the service keeps: nothing rebuilds an image or replaces a server, and no view shows message text a person did not open.
 
 - **This conversation** (every agent who may see it): the held draft, then *Why this reply* for the conversation's newest messages, from the audit record: the guard, the model's triage, the tier decided in code, the history read, the knowledge entries looked at and which were used, the checks run in code, the delivery mode and result, and the cost.
-  History and cost are not in the audit record yet and say so.
+  History says how many earlier messages were read, or that the conversation could not be read; cost is not in the audit record yet and says so.
   Without `INBOX_CORE_AUDIT_PATH` the view says no audit record is kept.
 - **Overview** (administrators only): one row per inbox the administrator can see, as Chatwoot listed them at sign-in, each with its own delivery mode and where it was set (an inbox's own setting from `INBOX_CORE_MODE_INBOXES` shows here); for the last seven days, the messages handled, answered, held, handed off, how many hand-offs reached a person (no hand-off step failed), and drafts sent as written or edited (from the review queue).
 - **Knowledge** (administrators only): each source in the client's configuration with what it provides, the last sync's time and result, entries kept, sections the secret gate refused, and the Instagram token's expiry.

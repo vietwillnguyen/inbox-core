@@ -35,6 +35,7 @@ from urllib.parse import urlsplit
 from inbox_core.config import KnowledgeSource
 from inbox_core.delivery import ModeChoice, mode_origin
 from inbox_core.knowledge import is_public_url
+from inbox_core.pipeline import HISTORY_UNAVAILABLE
 
 __all__ = [
     "ADMIN_ROLE",
@@ -134,8 +135,11 @@ def _clean(data: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(confidence, int | float) and not isinstance(confidence, bool)
         else None
     )
-    for name in ("sources", "handoff_failures", "notifications", "checks"):
+    for name in ("sources", "handoff_failures", "notifications", "checks", "tags"):
         clean[name] = _strings(data.get(name))
+    clean["history_recorded"] = "history_turns" in data
+    clean["history_turns"] = _count(data.get("history_turns"))
+    clean["history_answers"] = _count(data.get("history_answers"))
     retrieved = []
     for entry in data.get("retrieved") or []:
         if isinstance(entry, dict) and isinstance(entry.get("id"), str):
@@ -160,6 +164,17 @@ def _moment(text: str) -> datetime | None:
 
 def _words(text: str) -> str:
     return text.replace("_", " ")
+
+
+def _history_text(record: Mapping[str, Any]) -> str:
+    if HISTORY_UNAVAILABLE in record["tags"]:
+        return "The conversation so far could not be read, so a person was asked."
+    if not record["history_recorded"]:
+        return "Not recorded for this message."
+    turns, answers = record["history_turns"], record["history_answers"]
+    if not turns:
+        return "No earlier messages were read for this message."
+    return f"Read {turns} earlier message{'s' if turns != 1 else ''}, {answers} of them replies."
 
 
 def _mode_origin(mode_from: str) -> str:
@@ -259,7 +274,7 @@ def _why_message(record: Mapping[str, Any], titles: Mapping[str, str]) -> dict[s
                 else "Not reached.",
                 code=True,
             ),
-            _step("history", "History", "Not recorded for this message.", code=False),
+            _step("history", "History", _history_text(record), code=False),
             _step(
                 "knowledge",
                 "Knowledge",

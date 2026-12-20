@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -19,7 +20,7 @@ import pytest
 from inbox_core.chatwoot.console import jsonl_audit_reader, memory_audit_reader, why_view
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.notify import RecordingTransport
-from inbox_core.pipeline import AuditRecord
+from inbox_core.pipeline import HISTORY_UNAVAILABLE, AuditRecord
 from tests.chatwoot.conftest import PUBLIC_ORIGIN, Stack, build_stack
 from tests.chatwoot.fake import ADMIN_TOKEN, AGENT_TOKEN, OTHER_AGENT_TOKEN
 from tests.chatwoot.test_tab import (
@@ -70,6 +71,30 @@ STATUS = {
     ],
     "token_expires": {"posts": "2027-03-15"},
 }
+
+
+def guarded_record() -> AuditRecord:
+    """An audit record for a message a guard dropped, with no history read."""
+    return AuditRecord(
+        at="2026-12-19T10:00:00",
+        channel="chatwoot",
+        thread_key="20",
+        message_id="m1",
+        conversation_id=1,
+        category="",
+        tier="",
+        confidence=None,
+        classifier="",
+        decision="dropped",
+        reason="automated sender",
+        handler="",
+        mode="auto",
+        delivery="none",
+        held_because="",
+        sources=(),
+        guard="auto_submitted",
+        tags=(),
+    )
 
 
 def console_stack(tmp_path: Path, env_extra: dict[str, str] | None = None, **kwargs: Any) -> Stack:
@@ -138,7 +163,7 @@ class TestWhyThisReply:
             "Delivery mode: draft, the runtime setting for every channel."
         )
         assert {"label": "Held because", "value": "draft mode"} in steps["delivery"]["items"]
-        assert steps["history"]["result"] == "Not recorded for this message."
+        assert steps["history"]["result"] == "No earlier messages were read for this message."
         assert steps["cost"]["result"] == "Not recorded for this message."
 
     def test_an_answer_sent_on_its_own_says_so(self, stack: Stack) -> None:
@@ -180,34 +205,50 @@ class TestWhyThisReply:
         }
 
     def test_a_message_a_guard_stopped_shows_the_guard_and_nothing_after_it(self) -> None:
-        record = AuditRecord(
-            at="2026-12-19T10:00:00",
+        view = why_view(
+            memory_audit_reader(lambda: [guarded_record()]),
             channel="chatwoot",
             thread_key="20",
-            message_id="m1",
-            conversation_id=1,
-            category="",
-            tier="",
-            confidence=None,
-            classifier="",
-            decision="dropped",
-            reason="automated sender",
-            handler="",
-            mode="auto",
-            delivery="none",
-            held_because="",
-            sources=(),
-            guard="auto_submitted",
-            tags=(),
-        )
-        view = why_view(
-            memory_audit_reader(lambda: [record]), channel="chatwoot", thread_key="20", titles={}
+            titles={},
         )
         steps = {s["key"]: s for s in view["messages"][0]["steps"]}
         assert steps["guard"]["result"] == "Stopped by the auto submitted guard."
         assert steps["triage"]["result"] == "Not triaged."
         assert steps["tier"]["result"] == "Not reached."
         assert steps["delivery"]["result"] == "Nothing was sent. Delivery mode: auto."
+
+    @pytest.mark.parametrize(
+        ("changes", "expected"),
+        [
+            (
+                {"history_turns": 3, "history_answers": 1},
+                "Read 3 earlier messages, 1 of them replies.",
+            ),
+            ({"history_turns": 1}, "Read 1 earlier message, 0 of them replies."),
+            ({}, "No earlier messages were read for this message."),
+            (
+                {"tags": (HISTORY_UNAVAILABLE,)},
+                "The conversation so far could not be read, so a person was asked.",
+            ),
+        ],
+    )
+    def test_the_history_step_says_what_the_pipeline_read(
+        self, changes: dict[str, Any], expected: str
+    ) -> None:
+        record = replace(guarded_record(), **changes)
+        view = why_view(
+            memory_audit_reader(lambda: [record]), channel="chatwoot", thread_key="20", titles={}
+        )
+        steps = {s["key"]: s for s in view["messages"][0]["steps"]}
+        assert steps["history"]["result"] == expected
+
+    def test_a_record_written_before_history_existed_says_so(self, tmp_path: Path) -> None:
+        path = tmp_path / "audit.jsonl"
+        line = {"at": "2026-12-19T10:00:00", "channel": "chatwoot", "thread_key": "20"}
+        path.write_text(json.dumps(line) + "\n")
+        view = why_view(jsonl_audit_reader(path), channel="chatwoot", thread_key="20", titles={})
+        steps = {s["key"]: s for s in view["messages"][0]["steps"]}
+        assert steps["history"]["result"] == "Not recorded for this message."
 
 
 class TestReadingTheAuditFile:
