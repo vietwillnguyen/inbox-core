@@ -1,0 +1,56 @@
+# The Fernhill Tool Library is made up. Fernhill is not a real town, and nothing
+# here describes a real organisation, person or address. A test fixture for
+# [history]: a client whose assistant reads the conversation so far, so a
+# follow-up is understood and an answer that did not land goes to a person.
+
+[organisation]
+name = "Fernhill Tool Library"
+summary = "a made-up, volunteer-run library that lends tools in the fictional town of Fernhill"
+
+[triage]
+confidence_threshold = 0.6
+fallback_category = "other"
+prices = "always_hand_off"
+
+[triage.languages]
+en = "English"
+
+[[triage.categories]]
+name = "faq"
+auto_answer = true
+description = "a general question about the library: opening hours, where it is, which tools it lends, how long a loan lasts, how to join, what to bring"
+
+[[triage.categories]]
+name = "donation_offer"
+description = "the sender offers tools or time to the library"
+
+[[triage.categories]]
+name = "refund"
+escalates_to = "needs_executive"
+description = "the sender wants money back, or disputes a charge or a deposit"
+
+[[triage.categories]]
+name = "complaint"
+escalates_to = "needs_executive"
+description = "a complaint about a volunteer, a tool or how the sender was treated"
+
+[[triage.categories]]
+name = "other"
+description = "a real person writing about something none of the above covers"
+
+[[triage.categories]]
+name = "automated"
+escalates_to = "skip"
+description = "not written by a person: newsletters, receipts, out-of-office replies"
+
+[delivery]
+mode = "auto"
+auto_languages = ["en"]
+# Six earlier messages are read; the number of automatic replies per conversation
+# only stops loops, because a message that did not land goes to a person.
+max_bot_replies_per_conversation = 6
+holding = { en = "Thanks for writing to the Fernhill Tool Library. A volunteer will reply here." }
+
+[history]
+turns = 6
+max_chars = 300

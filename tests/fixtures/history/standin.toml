@@ -1,0 +1,31 @@
+# Rules for the stand-in model over the Fernhill fixture: not a model, just
+# enough to run the multi-turn golden set through the real adapters.
+fallback_category = "other"
+language = "en"
+confidence = 0.9
+unsure_confidence = 0.3
+
+asks_for_human = ["\\b(speak|talk) (to|with) (a |an )?(real |actual )?(person|human|volunteer|someone)", "\\bput me through"]
+mentions_money = ["£", "\\$", "\\bmoney\\b", "\\bprice", "\\bfee", "\\bcost", "how much", "\\brefund", "\\bdeposit", "\\bcharge"]
+unhelpful = ["\\bthat (does not|doesn't|didn't|did not) help", "\\bnot what i (asked|need)", "\\bno use\\b", "\\bwrong\\b"]
+repeats = ["\\bi (already )?asked (that|this)\\b", "\\bas i said\\b", "\\bi mean\\b"]
+
+[[rules]]
+category = "automated"
+patterns = ["automatic reply", "out of the office", "unsubscribe"]
+
+[[rules]]
+category = "refund"
+patterns = ["money back", "\\brefund", "deposit"]
+
+[[rules]]
+category = "complaint"
+patterns = ["complain", "rude", "broken when", "unacceptable"]
+
+[[rules]]
+category = "donation_offer"
+patterns = ["donat", "i have (some )?(old )?tools", "offer"]
+
+[[rules]]
+category = "faq"
+patterns = ["\\bopen", "hours", "\\bwhere\\b", "\\bparking", "\\bbus\\b", "\\blend", "\\bborrow", "\\bladder", "\\bdrill", "loan", "how long", "\\bjoin", "member", "volunteer", "sunday", "saturday", "thursday", "\\bbring\\b", "\\brenew", "friday", "needed for", "\\blate\\b"]

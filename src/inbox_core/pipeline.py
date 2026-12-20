@@ -10,8 +10,17 @@ Every message takes the same steps, in this order:
    honest identity answer (:mod:`inbox_core.fixed_replies`) here, with no
    model call, like the holding message: sent in ``draft`` mode too, within
    the send caps but not the per-conversation reply cap, nothing in ``off``.
-4. **Triage.** The classifier reports signals (with bounded retries; if it
-   stays unavailable, the message goes to a person) and ``derive_tier`` decides.
+4. **Read the conversation so far.** A client that sets ``[history]`` has the
+   pipeline's :class:`inbox_core.history.HistoryReader` give the last few
+   earlier messages (:mod:`inbox_core.history`), which the classifier and the
+   answer generator are shown. If they cannot be read, the message goes to a
+   person: an answer written blind could repeat an earlier one.
+   **Triage.** The classifier reports signals (with bounded retries; if it
+   stays unavailable, the message goes to a person) and ``derive_tier``
+   decides. With history it also reports whether the sender says an earlier
+   answer did not help or asks the same thing again, and either hands the
+   message to a person: the hand-off after one answer that did not land.
+   ``delivery.max_bot_replies_per_conversation`` then only stops loops.
 5. **Handle and deliver.** Only an ``auto_answer`` message reaches a handler,
    and only within the per-conversation reply cap. Its reply goes through
    :class:`inbox_core.delivery.Delivery`, which applies the mode, the language
@@ -100,14 +109,14 @@ import logging
 import secrets
 import time
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from inbox_core.alerts import OperatorAlerts, model_failure_kind
 from inbox_core.checks import check_reply
-from inbox_core.config import ClientConfig
+from inbox_core.config import ClientConfig, ConfigError
 from inbox_core.delivery import (
     HANDLER_APPROVAL,
     Delivery,
@@ -131,6 +140,7 @@ from inbox_core.handoff import (
     handoff_labels,
     handoff_note,
 )
+from inbox_core.history import HistoryReader, bound_turns
 from inbox_core.messages import IncomingMessage, OutboundReply
 from inbox_core.notify import Notifications
 from inbox_core.review import DraftReview
@@ -280,6 +290,11 @@ class AuditRecord:
     retrieved: tuple[Retrieved, ...] = ()
     checks: tuple[str, ...] = ()
     mode_from: str = ""
+    history_turns: int = 0
+    history_answers: int = 0
+    follow_up: tuple[str, ...] = ()
+    bot_replies: int | None = None
+    reply_cap: int | None = None
 
     def to_dict(self) -> dict[str, object]:
         """A JSON-ready dictionary."""
@@ -290,6 +305,7 @@ class AuditRecord:
         data["notifications"] = list(self.notifications)
         data["retrieved"] = [asdict(entry) for entry in self.retrieved]
         data["checks"] = list(self.checks)
+        data["follow_up"] = list(self.follow_up)
         return data
 
 
@@ -354,6 +370,10 @@ def with_public_links(text: str, sources: Sequence[Source], label: str) -> str:
     return f"{text}\n\n{label} {', '.join(links)}"
 
 
+class _HistoryUnavailable(Exception):  # noqa: N818 - private control flow, not an error type
+    """The conversation so far could not be read; a person must have the message."""
+
+
 class _Incomplete(Exception):  # noqa: N818 - private control flow, not an error type
     """A person could not be told. The message stays unhandled for a retry."""
 
@@ -371,6 +391,9 @@ class _PersonTookOver(Exception):  # noqa: N818 - private control flow, not an e
 
 
 PERSON_REPLIED = "a person replied in this conversation"
+HISTORY_UNAVAILABLE = "history:unavailable"
+"""The audit tag of a message handed off because the conversation so far could not be read."""
+HISTORY_UNAVAILABLE_REASON = "the conversation so far could not be read"
 
 
 @dataclass
@@ -402,6 +425,11 @@ class _Draft:
     reengaged_after: float | None = None
     disclosure_due: bool = False
     disclosed: bool = False
+    history_turns: int = 0
+    history_answers: int = 0
+    follow_up: tuple[str, ...] = ()
+    bot_replies: int | None = None
+    reply_cap: int | None = None
 
     @property
     def mode(self) -> DeliveryMode:
@@ -416,6 +444,14 @@ class _Draft:
         self.tier = decision.tier
         self.confidence = round(float(decision.confidence), 4)
         self.classifier = decision.classifier
+        self.follow_up = tuple(
+            name
+            for name, found in (
+                ("says_unhelpful", decision.says_unhelpful),
+                ("repeats_question", decision.repeats_question),
+            )
+            if found
+        )
 
     def freeze(self, at: datetime) -> AuditRecord:
         return AuditRecord(
@@ -446,6 +482,11 @@ class _Draft:
             retrieved=self.retrieved,
             checks=self.checks,
             mode_from=self.choice.source,
+            history_turns=self.history_turns,
+            history_answers=self.history_answers,
+            follow_up=self.follow_up,
+            bot_replies=self.bot_replies,
+            reply_cap=self.reply_cap,
         )
 
 
@@ -473,6 +514,8 @@ class Pipeline:
     :meth:`person_replied` for every reply a person makes, so a conversation
     still paused after a hand-off is one nobody answered and the assistant
     may step back in (see the module docstring); off unless the channel says so.
+    ``history`` reads the conversation so far for a client that sets
+    ``[history]`` (:mod:`inbox_core.history`); required then, ignored otherwise.
 
     Concurrency: each call takes the conversation's lease in the store before
     it reads or changes anything in that conversation, waiting up to
@@ -501,6 +544,7 @@ class Pipeline:
         handoff_actions: HandOffActions | None = None,
         notifications: Notifications | None = None,
         alerts: OperatorAlerts | None = None,
+        history: HistoryReader | None = None,
         sees_person_replies: bool = False,
         lease_ttl: timedelta = timedelta(seconds=120),
         lease_wait: float = 10.0,
@@ -511,6 +555,10 @@ class Pipeline:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         handlers.validate(config)
+        if config.history.enabled and history is None:
+            raise ConfigError(
+                ["history.turns is set, but this channel gave the pipeline no history reader"]
+            )
         policy = config.delivery
         self._config = config
         self._classifier = classifier
@@ -525,6 +573,7 @@ class Pipeline:
         self._actions = handoff_actions if handoff_actions is not None else NoHandOffActions()
         self._notifications = notifications
         self._alerts = alerts
+        self._history = history
         self._sees_person_replies = sees_person_replies
         if lease_ttl <= timedelta(0) or lease_wait < 0 or lease_poll <= 0:
             raise ValueError("lease_ttl and lease_poll must be positive, lease_wait not negative")
@@ -752,6 +801,16 @@ class Pipeline:
             self._hand_off(message, conversation, row, self._identity_decision(asked), draft)
             return
 
+        try:
+            message = self._with_history(message, draft)
+        except _HistoryUnavailable:
+            unread = self._fallback(classifier="")
+            draft.take(unread)
+            draft.tags = (HISTORY_UNAVAILABLE,)
+            draft.reason = HISTORY_UNAVAILABLE_REASON
+            self._hand_off(message, conversation, row, unread, draft)
+            return
+
         decision, shadow = self._triage(message, draft)
         store.record_triage(row.id, decision, shadow)
         draft.take(decision)
@@ -774,6 +833,46 @@ class Pipeline:
         else:
             draft.reason = escalation_reason(decision.signals(), self._config.triage)
         self._hand_off(message, conversation, row, decision, draft)
+
+    def _with_history(self, message: IncomingMessage, draft: _Draft) -> IncomingMessage:
+        """``message`` with the conversation so far, bounded; unchanged for a client with none.
+
+        The service's own fixed texts (the holding message, the still-waiting
+        note, the identity answer) are not turns: a hand-off is not an answer
+        that missed, and counting it would hand off a visitor who writes again
+        after one nobody answered.
+
+        Any failure of the reader, whatever it raises, is the same answer: the
+        message cannot be answered blind. Only the exception's type name is
+        logged, since a reader's error can carry what it read.
+        """
+        policy = self._config.history
+        if self._history is None or not policy.enabled:
+            return message
+        try:
+            found = self._history.earlier(message)
+        except Exception as exc:
+            logger.warning(
+                "message %s: history unavailable (%s)",
+                message.provider_message_id,
+                type(exc).__name__,
+            )
+            raise _HistoryUnavailable from None
+        # The whole message, not a part of it: a client's short fixed text such
+        # as "Thank you." must not hide a real answer that ends with it.
+        # Delivery puts the disclosure line, a blank line, then the text.
+        fixed = {" ".join(text.split()) for text in self._config.fixed_reply_texts()}
+        lines = [" ".join(line.split()) for line in self._config.delivery.disclosure.values()]
+        fixed |= {f"{line} {text}" for line in lines if line for text in set(fixed)}
+        answers = [
+            turn
+            for turn in found
+            if turn.role != "assistant" or " ".join(turn.text.split()) not in fixed
+        ]
+        turns = bound_turns(answers, limit=policy.turns, max_chars=policy.max_chars)
+        draft.history_turns = len(turns)
+        draft.history_answers = sum(1 for turn in turns if turn.role == "assistant")
+        return replace(message, history=turns)
 
     @staticmethod
     def _identity_decision(language: str) -> TriageDecision:
@@ -886,6 +985,8 @@ class Pipeline:
         if draft.mode is DeliveryMode.OFF:
             return "delivery is off"
         cap = self._config.delivery.max_bot_replies_per_conversation
+        draft.bot_replies = conversation.bot_reply_count
+        draft.reply_cap = cap
         # A retry of this same message resumes its own earlier reply (which
         # _deliver_once reports rather than repeats), so that reply must not
         # count against the cap it already passed.

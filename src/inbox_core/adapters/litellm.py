@@ -27,7 +27,12 @@ from typing import Any
 from inbox_core.config import ClientConfig
 from inbox_core.handlers import GenerationRequest
 from inbox_core.messages import CHANNEL_KINDS, IncomingMessage
-from inbox_core.prompts import REFUSAL_SENTINEL, classifier_input, render_triage_prompts
+from inbox_core.prompts import (
+    REFUSAL_SENTINEL,
+    classifier_input,
+    follow_up_asked,
+    render_triage_prompts,
+)
 from inbox_core.triage import TriageSignals, TriageUnavailable, signals_from_payload
 
 __all__ = [
@@ -277,8 +282,12 @@ class LiteLLMClassifier:
         supports_temperature: Callable[[str], bool] = model_supports_temperature,
     ) -> None:
         self._policy = config.triage
-        self._system = render_triage_prompts(config).system
+        prompts = render_triage_prompts(config)
+        self._system = prompts.system
+        # The prompt carries the follow-up questions only for a client that reads history.
+        self._follow_up_possible = bool(prompts.says_unhelpful)
         self._schema = _schema(config)
+        self._follow_up_schema = _schema(config, follow_up=True)
         self._model = model
         self._completion = completion if completion is not None else load_completion()
         self._api_key = api_key
@@ -294,6 +303,7 @@ class LiteLLMClassifier:
 
     def classify(self, message: IncomingMessage) -> TriageSignals:
         """One structured call, validated against the client's table."""
+        follow_up = self._follow_up_possible and follow_up_asked(message)
         kwargs: dict[str, Any] = {
             "model": self._model,
             "messages": [
@@ -305,7 +315,11 @@ class LiteLLMClassifier:
             ],
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {"name": "triage", "schema": self._schema, "strict": True},
+                "json_schema": {
+                    "name": "triage",
+                    "schema": self._follow_up_schema if follow_up else self._schema,
+                    "strict": True,
+                },
             },
             **self._temperature,
             "timeout": self._timeout,
@@ -338,6 +352,7 @@ class LiteLLMClassifier:
                     message.text,
                     message.subject or "",
                     json.dumps(classifier_input(message), ensure_ascii=False),
+                    *(turn.text for turn in message.history),
                     self._api_key or "",
                 ),
             )
@@ -352,11 +367,15 @@ class LiteLLMClassifier:
                 f"LiteLLM returned non-JSON for {message.provider_message_id}"
             ) from None
         return signals_from_payload(
-            payload, self._policy, classifier=self.name, message_id=message.provider_message_id
+            payload,
+            self._policy,
+            classifier=self.name,
+            message_id=message.provider_message_id,
+            follow_up=follow_up,
         )
 
 
-def _schema(config: ClientConfig) -> dict[str, Any]:
+def _schema(config: ClientConfig, *, follow_up: bool = False) -> dict[str, Any]:
     policy = config.triage
     properties: dict[str, Any] = {
         "category": {"type": "string", "enum": [rule.name for rule in policy.categories]},
@@ -371,12 +390,32 @@ def _schema(config: ClientConfig) -> dict[str, Any]:
     if policy.answers_published_money:
         # Asked only of a client that names published money topics.
         properties["asks_published_money"] = {"type": "boolean"}
+    if follow_up:
+        # Asked only of a message whose conversation so far holds an answer of the assistant's.
+        properties["says_unhelpful"] = {"type": "boolean"}
+        properties["repeats_question"] = {"type": "boolean"}
     return {
         "type": "object",
         "properties": properties,
         "required": list(properties),
         "additionalProperties": False,
     }
+
+
+_SPEAKERS = {"customer": "Sender", "assistant": "Assistant", "staff": "Staff"}
+
+
+def _with_history(question: str, request: GenerationRequest) -> str:
+    """``question`` after the conversation so far, all in the one user message.
+
+    One message rather than chat turns: a provider may refuse a conversation
+    that opens with an assistant turn, and in a user message the earlier turns
+    are plainly quoted data, not turns the model is to continue.
+    """
+    if not request.history:
+        return question
+    earlier = "\n".join(f"{_SPEAKERS[turn.role]}: {turn.text}" for turn in request.history)
+    return f"Earlier messages, oldest first:\n{earlier}\n\nLatest message:\n{question}"
 
 
 class LiteLLMGenerator:
@@ -425,7 +464,7 @@ class LiteLLMGenerator:
             "model": self._model,
             "messages": [
                 {"role": "system", "content": f"{request.instructions}\n\nContext:\n{context}"},
-                {"role": "user", "content": question},
+                {"role": "user", "content": _with_history(question, request)},
             ],
             **self._temperature,
             "timeout": self._timeout,

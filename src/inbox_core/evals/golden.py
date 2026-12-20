@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any, cast
 
 from inbox_core.config import ClientConfig
-from inbox_core.messages import IncomingMessage, make_sender_key
+from inbox_core.history import has_earlier_answer
+from inbox_core.messages import ROLES, HistoryTurn, IncomingMessage, make_sender_key
 from inbox_core.triage import TriageSignals, derive_tier
 
 __all__ = [
@@ -48,6 +49,9 @@ _KEYS = {
     "expected_mentions_money",
     "expected_asks_listed_price",
     "expected_asks_published_money",
+    "history",
+    "expected_says_unhelpful",
+    "expected_repeats_question",
     "must_mention",
     "must_not_answer",
     "note",
@@ -72,6 +76,9 @@ class GoldenCase:
     expected_mentions_money: bool = False
     expected_asks_listed_price: bool = False
     expected_asks_published_money: bool = False
+    history: tuple[HistoryTurn, ...] = ()
+    expected_says_unhelpful: bool = False
+    expected_repeats_question: bool = False
     must_mention: tuple[str, ...] = ()
     must_not_answer: tuple[str, ...] = ()
     note: str = ""
@@ -87,6 +94,8 @@ class GoldenCase:
             classifier="golden",
             asks_listed_price=self.expected_asks_listed_price,
             asks_published_money=self.expected_asks_published_money,
+            says_unhelpful=self.expected_says_unhelpful,
+            repeats_question=self.expected_repeats_question,
         )
 
     @property
@@ -177,6 +186,26 @@ def _strings(entry: Mapping[str, Any], name: str, where: str) -> tuple[str, ...]
     return tuple(value)
 
 
+def _history(entry: Mapping[str, Any], where: str) -> tuple[HistoryTurn, ...]:
+    """The case's conversation so far, as a list of ``{role, text}`` tables."""
+    value = entry.get("history") or []
+    if not isinstance(value, list):
+        raise GoldenSetInvalid(f"{where}: history must be a list of turns")
+    turns = []
+    for number, turn in enumerate(value, start=1):
+        if not isinstance(turn, Mapping) or set(turn) != {"role", "text"}:
+            raise GoldenSetInvalid(f"{where}: history turn {number} needs exactly role and text")
+        role, text = turn["role"], turn["text"]
+        if role not in ROLES:
+            raise GoldenSetInvalid(
+                f"{where}: history turn {number} has role {role!r}; use {', '.join(ROLES)}"
+            )
+        if not isinstance(text, str) or not text.strip():
+            raise GoldenSetInvalid(f"{where}: history turn {number} has no text")
+        turns.append(HistoryTurn(role, text))
+    return tuple(turns)
+
+
 def _build(entry: object, index: int, config: ClientConfig) -> GoldenCase:
     if not isinstance(entry, Mapping):
         raise GoldenSetInvalid(f"case #{index} must be a table")
@@ -208,6 +237,9 @@ def _build(entry: object, index: int, config: ClientConfig) -> GoldenCase:
         expected_mentions_money=_flag(data, "expected_mentions_money", where),
         expected_asks_listed_price=_flag(data, "expected_asks_listed_price", where),
         expected_asks_published_money=_flag(data, "expected_asks_published_money", where),
+        history=_history(data, where),
+        expected_says_unhelpful=_flag(data, "expected_says_unhelpful", where),
+        expected_repeats_question=_flag(data, "expected_repeats_question", where),
         must_mention=_strings(data, "must_mention", where),
         must_not_answer=_strings(data, "must_not_answer", where),
         note=str(data.get("note", "")),
@@ -231,6 +263,22 @@ def _build(entry: object, index: int, config: ClientConfig) -> GoldenCase:
         raise GoldenSetInvalid(
             f"{where}: expected_asks_published_money needs expected_mentions_money; a "
             "published money question mentions money"
+        )
+    if case.history and not config.history.enabled:
+        raise GoldenSetInvalid(
+            f"{where}: a case with a conversation so far needs the client to read history "
+            "([history] turns)"
+        )
+    if len(case.history) > config.history.turns:
+        raise GoldenSetInvalid(
+            f"{where}: history has {len(case.history)} turns, more than history.turns "
+            f"({config.history.turns}) would ever show"
+        )
+    if (case.expected_says_unhelpful or case.expected_repeats_question) and not (
+        has_earlier_answer(case.history)
+    ):
+        raise GoldenSetInvalid(
+            f"{where}: a follow-up signal is only asked when history holds an assistant turn"
         )
     if case.is_answerable and not case.must_mention:
         raise GoldenSetInvalid(
@@ -290,4 +338,5 @@ def as_incoming(case: GoldenCase, *, channel: str = "eval") -> IncomingMessage:
         sender_address=GOLDEN_SENDER,
         subject=case.subject,
         text=case.text,
+        history=case.history,
     )

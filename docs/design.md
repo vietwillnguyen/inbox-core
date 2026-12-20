@@ -526,7 +526,7 @@ Errors name the setting, the key id and caller-supplied ids, never key material 
 2. Record: the conversation and the inbound row are written before any side effect; a conversation a person owns is `left_for_person`, unless the assistant steps back in (see "Stepping back in after an unanswered hand-off").
 3. Guard: `dropped`, or straight to a person unclassified.
    A message that only asks whether the assistant is a bot gets the fixed identity answer here, with no classifier call (see "The identity question").
-4. Triage: the classifier with bounded retries (default 3 attempts, backoff 0.5 s then 2 s); still unavailable means `needs_admin` with the fallback category.
+4. Read the conversation so far, when the client sets `[history]` (see below), then triage: the classifier with bounded retries (default 3 attempts, backoff 0.5 s then 2 s); still unavailable means `needs_admin` with the fallback category.
 5. Handle and deliver: only `auto_answer`, only within the per-conversation reply cap, and only while delivery is not `off`.
 6. Hand off: the holding message (the client's fixed text, so sent in `draft` mode too), the notifier, then the pause, then `handled`.
 7. Notify: with `notifications`, a finished hand-off or held draft is announced, best effort (see "Notifications").
@@ -575,6 +575,33 @@ flowchart TD
 
 Two exits can happen at any step and are left out of the picture: a person replying while the message is processed makes it `left_for_person` before anything is delivered, and a lost lease or an unexpected error makes it `incomplete`.
 Every path emits exactly one audit record.
+
+### The conversation so far: read it, and hand off after a miss
+
+A client that sets `[history]` (`turns`, `max_chars`) has the pipeline read a bounded number of earlier messages of the conversation before it triages.
+The reader is a port (`inbox_core.history.HistoryReader`); the Chatwoot service's implementation is in [chatwoot.md](chatwoot.md#reading-the-conversation-so-far).
+The turns, oldest first, each cut to `max_chars`, travel on `IncomingMessage.history` to the classifier and the grounded answer and nowhere else.
+They are never stored, logged, put in an exception or written to the audit record.
+
+- **A follow-up is understood.**
+  The classifier sees the earlier messages with who wrote each.
+  The answer prompt gets them as context only: an earlier assistant reply is not a fact, an answer states only what the cited passages say, answers what the latest message asks even when that restates a fact an earlier reply gave, never repeats a whole earlier reply, and the price and payment checks run against the passages as before.
+  When nothing is retrieved for the latest message, retrieval is tried once more with the sender's earlier question in front of it.
+- **One answer that did not land hands off.**
+  When an earlier assistant answer is in the history, the classifier is also asked `says_unhelpful` (the sender says it did not help) and `repeats_question` (the sender asks again what was answered).
+  They are signals only.
+  `derive_tier` decides, in the same rule that sends an unsupported language or an explicit request for a person to `needs_admin`; an executive category or money still outranks them, and a skip category still skips.
+  A model that volunteers them when they were not asked is not believed.
+- **The reply cap is a backstop.**
+  With history on, `delivery.max_bot_replies_per_conversation` may be at most 10 (the hand-off, not the cap, ends a conversation the assistant cannot help with); until a client turns history on it stays at 1.
+- **Privacy.**
+  Turning history on sends up to `history.turns` earlier messages, the team's own replies included, to the model provider; the client's privacy wording must cover that first.
+- **The service's fixed texts are not answers.**
+  The holding message, the still-waiting note and the identity answer are left out of the history, so a visitor who writes again after a hand-off nobody answered is not handed off again.
+- **Fail closed.**
+  If history is on and the reader fails, the message is handed to a person with the tag `history:unavailable` and the classifier is not called.
+
+The audit record carries `history_turns`, `history_answers`, `follow_up` (the signals that fired), `bot_replies` and `reply_cap`, which the console's "why this reply" step reads.
 
 ### Concurrency: one worker per conversation
 
@@ -734,7 +761,7 @@ It has no field for the sender's text, subject, name, address or phone number, s
 Failure never changes the reply path: an exception is logged by type, recorded as `notification` in `handoff_failures` and as `<event>:failed` in the audit record's `notifications`, and the reply, hand-off, pause and handled mark are exactly as without a notifier.
 A transport method is `notify_staff`, deliberately not send-shaped: it never reaches the public, and the delivery source-walk test keeps it that way.
 
-The audit record holds the channel, thread and message ids, the conversation id, category, tier, confidence, classifier, decision, reason, handler, mode and where it came from (`mode_from`), delivery outcome, the reason a reply was held, source ids, the guard, the handler's tags, the failed best-effort steps and the notifications attempted (`hand_off:sent`, `draft_held:quiet`, `hand_off:failed`).
+The audit record holds the channel, thread and message ids, the conversation id, category, tier, confidence, classifier, decision, reason, handler, mode and where it came from (`mode_from`), delivery outcome, the reason a reply was held, source ids, the guard, the handler's tags, the failed best-effort steps, the history counts and follow-up signals (`history_turns`, `history_answers`, `follow_up`, `bot_replies`, `reply_cap`) and the notifications attempted (`hand_off:sent`, `draft_held:quiet`, `hand_off:failed`).
 So that a live answer or refusal can be traced without running retrieval again, it also holds `retrieved`, every knowledge entry a retrieving handler looked at (its id, score and whether it was used, near misses included), and `checks`, the reply's post-check outcomes (`payments:none`, `payments:stated`, `prices:unstated` and so on, from `inbox_core.checks`).
 Answering from retrieved passages, an entry is used when it was given to the generator: it cleared the minimum score or was a phrase match, was current, and was within the handler's limit.
 Answering from the whole knowledge, every entry is given to the generator, so an entry is used only when the reply cites it, and a reply that cites none records every entry as unused.
@@ -813,6 +840,9 @@ What was given up: a person who leaves a hand-off unanswered for 12 hours no lon
 A golden set is a TOML or YAML list of cases validated against the client's config.
 `expected_tier` is never trusted as written: it is recomputed with `derive_tier` from the case's expected signals at confidence 1.0, so a golden set cannot drift from the policy it measures.
 Every `auto_answer` case needs `must_mention` facts, or the judge has nothing to check.
+
+A case may carry `history` (earlier `{role, text}` turns, at most the client's `history.turns`), and `expected_says_unhelpful` or `expected_repeats_question` when the history holds an assistant turn.
+`tests/fixtures/history/` is a made-up tool library with such a set; before a client turns history on, run its own multi-turn set against the real model: executive recall must stay at 100 percent and groundedness at 90 percent or more.
 
 The runners take their model-backed parts as arguments, so they are tested in CI with fakes; `python -m inbox_core.evals` builds the real LiteLLM ones on demand, and its tests inject a fake completion so the whole command runs offline.
 The runners also take an optional per-case callback; the command uses it for `--records`, a JSON Lines file with each case's text, prediction or answer, retrieved entries, the judge's reason, latency and tokens.

@@ -21,16 +21,19 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol, TypeVar, runtime_checkable
+from typing import Literal, Protocol, TypeVar, runtime_checkable
 
 __all__ = [
     "CHANNEL_KINDS",
+    "ROLES",
     "ChannelAdapter",
     "ChannelExtension",
+    "HistoryTurn",
     "IncomingMessage",
     "Labeller",
     "OutboundReply",
     "PollingChannel",
+    "Role",
     "make_sender_key",
 ]
 
@@ -55,6 +58,28 @@ class ChannelExtension:
 
 
 ExtensionT = TypeVar("ExtensionT", bound=ChannelExtension)
+
+
+Role = Literal["customer", "assistant", "staff"]
+"""Who wrote an earlier message: the sender, this assistant, or a person on the team."""
+
+ROLES: tuple[Role, ...] = ("customer", "assistant", "staff")
+
+
+@dataclass(frozen=True)
+class HistoryTurn:
+    """One earlier message in the conversation, as the model is shown it.
+
+    Only who wrote it and what it says: no id, time or address. ``text`` is
+    hidden from ``repr`` so that logging or raising with a turn cannot leak it.
+    """
+
+    role: Role
+    text: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if self.role not in ROLES:
+            raise ValueError(f"role must be one of {', '.join(ROLES)}")
 
 
 def _require(values: dict[str, str]) -> None:
@@ -86,8 +111,15 @@ class IncomingMessage:
     test): it is handled like any other, but a hand-off or held draft it
     causes sends no notification and is assigned to no one by the pipeline.
 
-    ``text``, ``subject`` and ``sender_address`` are hidden from ``repr`` so
-    that logging or raising with a message object cannot leak what it says.
+    ``history`` is the conversation so far: a bounded number of earlier
+    messages, oldest first, never including this one. The pipeline fills it
+    (see :mod:`inbox_core.history`); a channel leaves it empty. It is read
+    only by the classifier and the answer generator, held in memory for one
+    call, and never stored, logged or audited by the core.
+
+    ``text``, ``subject``, ``sender_address`` and ``history`` are hidden from
+    ``repr`` so that logging or raising with a message object cannot leak
+    what it says.
     """
 
     channel: str
@@ -103,6 +135,7 @@ class IncomingMessage:
     check: bool = False
     channel_kind: str = ""
     inbox: str = ""
+    history: tuple[HistoryTurn, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         _require(

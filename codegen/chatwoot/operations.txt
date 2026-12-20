@@ -10,3 +10,4 @@ listAllInboxes                          # which inboxes that agent may see
 conversationList                        # retention: find old conversations
 contactConversations                    # retention: does a contact have any left
 contactDelete                           # retention: delete a contact with none left
+list-all-messages                       # history: the messages before one (an agent's token; a bot token may not)

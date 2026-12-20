@@ -29,7 +29,10 @@ from inbox_core.chatwoot._chatwoot_api.api.conversations import (
     toggle_status_of_a_conversation,
 )
 from inbox_core.chatwoot._chatwoot_api.api.inboxes import list_all_inboxes
-from inbox_core.chatwoot._chatwoot_api.api.messages import create_a_new_message_in_a_conversation
+from inbox_core.chatwoot._chatwoot_api.api.messages import (
+    create_a_new_message_in_a_conversation,
+    list_all_messages,
+)
 from inbox_core.chatwoot._chatwoot_api.api.profile import fetch_profile
 from inbox_core.chatwoot._chatwoot_api.client import AuthenticatedClient
 from inbox_core.chatwoot._chatwoot_api.models.assign_a_conversation_body import (
@@ -48,6 +51,9 @@ from inbox_core.chatwoot._chatwoot_api.models.conversation_message_create_payloa
 from inbox_core.chatwoot._chatwoot_api.models.conversation_show import ConversationShow
 from inbox_core.chatwoot._chatwoot_api.models.list_all_inboxes_response_200 import (
     ListAllInboxesResponse200,
+)
+from inbox_core.chatwoot._chatwoot_api.models.list_all_messages_response_200 import (
+    ListAllMessagesResponse200,
 )
 from inbox_core.chatwoot._chatwoot_api.models.message import Message
 from inbox_core.chatwoot._chatwoot_api.models.toggle_status_of_a_conversation_body import (
@@ -182,6 +188,26 @@ def _str(value: object) -> str:
     return "" if isinstance(value, Unset) or value is None else str(value)
 
 
+_SENDER_KINDS = {"contact": "Contact", "user": "User", "agent_bot": "AgentBot"}
+"""``sender.type`` as the message list sends it, in the spelling ``sender_type`` uses."""
+
+
+def _sender_type(message: Message) -> str:
+    """Who sent ``message``: its ``sender_type``, else the list's nested ``sender.type``.
+
+    Chatwoot's message list leaves ``sender_type`` null and names the sender in
+    a ``sender`` object, such as ``{"type": "agent_bot"}``; the conversation's
+    own messages carry ``sender_type``.
+    """
+    own = _str(message.sender_type)
+    if own:
+        return own
+    sender = message.sender
+    if isinstance(sender, Unset):
+        return ""
+    return _SENDER_KINDS.get(str(sender.additional_properties.get("type", "")), "")
+
+
 def _message_facts(message: Message) -> MessageFacts | None:
     found = _int(message.id)
     if found is None:
@@ -204,7 +230,7 @@ def _message_facts(message: Message) -> MessageFacts | None:
         id=found,
         message_type=MESSAGE_TYPES.get(kind, "") if isinstance(kind, int) else "",
         private=message.private is True,
-        sender_type=_str(message.sender_type),
+        sender_type=_sender_type(message),
         content=content,
         attachments=attachments,
         external_echo=attributes.get("external_echo") is True,
@@ -409,6 +435,25 @@ class ChatwootApi:
                 and parsed.first_reply_created_at > 0
             ),
         )
+
+    def messages_before(self, conversation_id: int, message_id: int) -> tuple[MessageFacts, ...]:
+        """The messages before ``message_id``, oldest first: Chatwoot's latest 20 of them.
+
+        Needs a dedicated agent's token: a bot's may not list
+        messages (``BOT_ACCESSIBLE_ENDPOINTS``), and Chatwoot answers it 401.
+        Private notes and activity messages are in the list; the caller picks.
+        """
+        response = self._check(
+            "list messages",
+            lambda: list_all_messages.sync_detailed(
+                self.account_id, conversation_id, client=self._client, before=message_id
+            ),
+        )
+        parsed = response.parsed
+        if not isinstance(parsed, ListAllMessagesResponse200) or isinstance(parsed.payload, Unset):
+            raise ChatwootError("list messages", int(response.status_code))
+        found = [_message_facts(item) for item in parsed.payload]
+        return tuple(sorted((m for m in found if m is not None), key=lambda m: m.id))
 
     def profile(self, user_token: str) -> AgentProfile:
         """Who ``user_token`` belongs to, asked of Chatwoot with that token."""

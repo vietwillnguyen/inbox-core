@@ -27,9 +27,13 @@ The four rules, in this order, and the order is the design:
 2. Otherwise a skipped category (``automated``) is ``skip``, whatever the
    confidence and even if the text "asks for a person": an auto-responder
    saying "contact my colleague" must not start a loop.
-3. Otherwise an unsupported language, an explicit ask for a person, or a
-   confidence below the threshold (or not a finite number) is ``needs_admin``.
-   This is the fail-closed rule.
+3. Otherwise an unsupported language, an explicit ask for a person, a message
+   that says the assistant's earlier answer did not help or repeats a
+   question it already answered, or a confidence below the threshold (or not
+   a finite number) is ``needs_admin``. This is the fail-closed rule, and the
+   hand-off after one answer that did not land (the last two signals are
+   asked only when the conversation so far holds an answer of the
+   assistant's).
 4. Otherwise ``auto_answer`` if the category may be auto-answered, and
    ``needs_admin`` for everything else, including a category the table does
    not list.
@@ -62,6 +66,7 @@ __all__ = [
     "is_confident",
     "is_price_question",
     "is_published_money_question",
+    "missed_answer",
     "signals_from_payload",
 ]
 
@@ -101,6 +106,12 @@ class TriageSignals:
     ``triage.published_money_topics``: every mention of money in the message
     is only a general question about one of them. It is false for everyone
     else.
+
+    ``says_unhelpful`` and ``repeats_question`` are asked only when the
+    conversation so far holds an answer of the assistant's
+    (:func:`inbox_core.history.has_earlier_answer`): the message says that
+    answer did not help, and the message asks again, in other words, what that
+    answer was given for. Each is false whenever it was not asked.
     """
 
     category: str
@@ -111,6 +122,8 @@ class TriageSignals:
     classifier: str
     asks_listed_price: bool = False
     asks_published_money: bool = False
+    says_unhelpful: bool = False
+    repeats_question: bool = False
 
     def as_record(self) -> dict[str, object]:
         """A JSON-ready form holding categories, codes and numbers only."""
@@ -126,6 +139,10 @@ class TriageSignals:
             record["asks_listed_price"] = True
         if self.asks_published_money:
             record["asks_published_money"] = True
+        if self.says_unhelpful:
+            record["says_unhelpful"] = True
+        if self.repeats_question:
+            record["repeats_question"] = True
         return record
 
 
@@ -146,6 +163,8 @@ class TriageDecision(TriageSignals):
             classifier=self.classifier,
             asks_listed_price=self.asks_listed_price,
             asks_published_money=self.asks_published_money,
+            says_unhelpful=self.says_unhelpful,
+            repeats_question=self.repeats_question,
         )
 
     def with_tier(self, tier: Tier) -> TriageDecision:
@@ -199,6 +218,15 @@ def is_published_money_question(signals: TriageSignals, policy: TriagePolicy) ->
     )
 
 
+def missed_answer(signals: TriageSignals) -> bool:
+    """Whether the sender says the assistant's earlier answer did not land.
+
+    Either they say it did not help, or they ask the same thing again. Only
+    ever true for a message classified with the conversation so far.
+    """
+    return bool(signals.says_unhelpful or signals.repeats_question)
+
+
 def _escalating_money(signals: TriageSignals, policy: TriagePolicy) -> bool:
     """A mention of money the client has not chosen to let through."""
     return bool(signals.mentions_money_or_commitment) and not (
@@ -219,6 +247,7 @@ def derive_tier(signals: TriageSignals, policy: TriagePolicy) -> Tier:
     if (
         signals.language not in policy.languages
         or signals.asks_for_human
+        or missed_answer(signals)
         or not is_confident(signals.confidence, policy)
     ):
         return "needs_admin"
@@ -239,6 +268,8 @@ def decide(signals: TriageSignals, policy: TriagePolicy) -> TriageDecision:
         classifier=signals.classifier,
         asks_listed_price=signals.asks_listed_price,
         asks_published_money=signals.asks_published_money,
+        says_unhelpful=signals.says_unhelpful,
+        repeats_question=signals.repeats_question,
         tier=derive_tier(signals, policy),
     )
 
@@ -255,6 +286,10 @@ def escalation_reason(signals: TriageSignals, policy: TriagePolicy) -> str:
         return "mentions money or a commitment"
     if signals.asks_for_human:
         return "the sender asked for a person"
+    if signals.says_unhelpful:
+        return "the sender says the earlier answer did not help"
+    if signals.repeats_question:
+        return "the sender asked again what the assistant already answered"
     if signals.language not in policy.languages:
         shown = signals.language if _SAFE_CODE.match(signals.language) else "code"
         return f"unsupported language {shown}"
@@ -269,17 +304,25 @@ def escalation_reason(signals: TriageSignals, policy: TriagePolicy) -> str:
 _SIGNAL_FLAGS = ("asks_for_human", "mentions_money_or_commitment")
 _PRICE_FLAG = "asks_listed_price"
 _PUBLISHED_MONEY_FLAG = "asks_published_money"
+_FOLLOW_UP_FLAGS = ("says_unhelpful", "repeats_question")
 
 
 def signals_from_payload(
-    payload: object, policy: TriagePolicy, *, classifier: str, message_id: str
+    payload: object,
+    policy: TriagePolicy,
+    *,
+    classifier: str,
+    message_id: str,
+    follow_up: bool = False,
 ) -> TriageSignals:
     """Validate a classifier's raw answer against the client's table, or raise.
 
     Shared by every adapter so they refuse the same things. ``asks_listed_price``
     is required, and read, only when the client's ``triage.prices`` answers
     prices; ``asks_published_money`` only when the client names
-    ``triage.published_money_topics``. A category outside
+    ``triage.published_money_topics``; ``says_unhelpful`` and
+    ``repeats_question`` only when ``follow_up`` says the classifier asked
+    them (the conversation so far holds an answer of the assistant's). A category outside
     the table is a malformed answer, not a new category: mapping it to a
     default would let a model typo choose a tier. Exception messages carry the
     message id and the field name, never the offending value, because a model
@@ -313,6 +356,8 @@ def signals_from_payload(
         flags = (*flags, _PRICE_FLAG)
     if policy.answers_published_money:
         flags = (*flags, _PUBLISHED_MONEY_FLAG)
+    if follow_up:
+        flags = (*flags, *_FOLLOW_UP_FLAGS)
     for name in flags:
         if not isinstance(payload.get(name), bool):
             raise TriageUnavailable(f"{classifier} returned a non-boolean {name} for {message_id}")
@@ -329,6 +374,9 @@ def signals_from_payload(
         asks_published_money=(
             bool(payload.get(_PUBLISHED_MONEY_FLAG)) if policy.answers_published_money else False
         ),
+        # Read only when asked; a model that volunteers them unasked is not believed.
+        says_unhelpful=bool(payload.get("says_unhelpful")) if follow_up else False,
+        repeats_question=bool(payload.get("repeats_question")) if follow_up else False,
     )
 
 

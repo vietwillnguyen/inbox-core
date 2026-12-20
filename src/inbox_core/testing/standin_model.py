@@ -15,6 +15,10 @@ LiteLLM adapters make, in the shape they expect:
   ``asks_published_money`` (for a client that names
   ``triage.published_money_topics``), it answers yes when a
   ``published_money`` pattern matches and no ``unpublished_money`` pattern does.
+  When the input carries ``earlier_messages`` with a message from the
+  assistant, it also answers ``says_unhelpful`` (an ``unhelpful`` pattern
+  matches) and ``repeats_question`` (a ``repeats`` pattern matches, or the
+  message is the same words as an earlier message from the sender).
 - **Grounded answers** (:class:`inbox_core.adapters.litellm.LiteLLMGenerator`):
   the system message ends with ``Context:`` and the retrieved passages. The
   reply is the first passage's text, verbatim, or the refusal sentinel when
@@ -54,6 +58,8 @@ _KEYS = {
     "unlisted_price",
     "published_money",
     "unpublished_money",
+    "unhelpful",
+    "repeats",
     "rules",
 }
 _ASKS_LISTED_PRICE = "asks_listed_price:"
@@ -76,6 +82,11 @@ def _patterns(values: object, where: str) -> tuple[re.Pattern[str], ...]:
     return tuple(compiled)
 
 
+def _words(text: str) -> str:
+    """``text`` as lower-case words only, so punctuation and case never hide a repeat."""
+    return " ".join(re.findall(r"\w+", text.lower()))
+
+
 def _any(patterns: Sequence[re.Pattern[str]], text: str) -> bool:
     return any(pattern.search(text) for pattern in patterns)
 
@@ -96,6 +107,8 @@ class StandInModel:
     unlisted_price: tuple[re.Pattern[str], ...] = ()
     published_money: tuple[re.Pattern[str], ...] = ()
     unpublished_money: tuple[re.Pattern[str], ...] = ()
+    unhelpful: tuple[re.Pattern[str], ...] = ()
+    repeats: tuple[re.Pattern[str], ...] = ()
 
     @classmethod
     def from_file(cls, path: str | Path) -> StandInModel:
@@ -143,6 +156,8 @@ class StandInModel:
             unlisted_price=_patterns(data.get("unlisted_price", []), "unlisted_price"),
             published_money=_patterns(data.get("published_money", []), "published_money"),
             unpublished_money=_patterns(data.get("unpublished_money", []), "unpublished_money"),
+            unhelpful=_patterns(data.get("unhelpful", []), "unhelpful"),
+            repeats=_patterns(data.get("repeats", []), "repeats"),
         )
 
     def complete(self, messages: Sequence[Mapping[str, Any]]) -> str:
@@ -172,8 +187,12 @@ class StandInModel:
             shown = json.loads(user_content)
         except json.JSONDecodeError:
             shown = None
+        earlier: list[Mapping[str, Any]] = []
         if isinstance(shown, Mapping):
             text = f"{shown.get('subject') or ''}\n{shown.get('body') or ''}"
+            found_earlier = shown.get("earlier_messages")
+            if isinstance(found_earlier, list):
+                earlier = [turn for turn in found_earlier if isinstance(turn, Mapping)]
         else:
             text = user_content
         category, confidence = self.fallback_category, self.unsure_confidence
@@ -195,6 +214,15 @@ class StandInModel:
         if asks_published_money:
             found["asks_published_money"] = _any(self.published_money, text) and not _any(
                 self.unpublished_money, text
+            )
+        if any(turn.get("from") == "assistant" for turn in earlier):
+            body = _words(str(shown.get("body") or "")) if isinstance(shown, Mapping) else ""
+            asked_before = {
+                _words(str(t.get("text") or "")) for t in earlier if t.get("from") == "sender"
+            }
+            found["says_unhelpful"] = _any(self.unhelpful, text)
+            found["repeats_question"] = _any(self.repeats, text) or (
+                bool(body) and body in asked_before
             )
         return found
 
