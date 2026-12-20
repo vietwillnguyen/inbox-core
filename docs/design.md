@@ -584,7 +584,7 @@ They are never stored, logged, put in an exception or written to the audit recor
 
 - **A follow-up is understood.**
   The classifier sees the earlier messages with who wrote each.
-  The answer prompt gets them as context only: an earlier assistant reply is not a fact, an answer states only what the cited passages say, and the price and payment checks run against the passages as before.
+  The answer prompt gets them as context only: an earlier assistant reply is not a fact, an answer states only what the cited passages say, answers what the latest message asks even when that restates a fact an earlier reply gave, never repeats a whole earlier reply, and the price and payment checks run against the passages as before.
   When nothing is retrieved for the latest message, retrieval is tried once more with the sender's earlier question in front of it.
 - **One answer that did not land hands off.**
   When an earlier assistant answer is in the history, the classifier is also asked `says_unhelpful` (the sender says it did not help) and `repeats_question` (the sender asks again what was answered).

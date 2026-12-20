@@ -269,7 +269,9 @@ class TestWhatTheModelsAreShown:
         assert EARLIER_MESSAGES_RULE not in plain
         assert EARLIER_MESSAGES_RULE in earlier
         assert "not facts" in earlier
-        assert "INSUFFICIENT_CONTEXT" in EARLIER_MESSAGES_RULE
+        assert "never repeat a whole earlier reply" in EARLIER_MESSAGES_RULE
+        assert "nothing new" not in EARLIER_MESSAGES_RULE
+        assert "only when the context cannot answer" in EARLIER_MESSAGES_RULE
 
 
 def classifier_over(config: ClientConfig, answers: dict[str, Any]) -> tuple[Any, list[Any]]:

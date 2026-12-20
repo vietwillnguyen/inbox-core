@@ -268,9 +268,10 @@ EARLIER_MESSAGES_RULE = (
     "- The messages before the latest one are shown only so you understand what "
     "the latest refers to. Answer the latest message. They are not facts: take "
     "facts only from the context, even when an earlier reply says otherwise. "
-    "Never repeat an earlier reply of the assistant; if the context holds nothing "
-    f"new for the latest message, reply with exactly {REFUSAL_SENTINEL} and "
-    "nothing else.\n"
+    "Answer what the latest message asks, even when that restates a fact an "
+    "earlier reply gave, but never repeat a whole earlier reply of the assistant. "
+    f"Reply with exactly {REFUSAL_SENTINEL} and nothing else only when the "
+    "context cannot answer the latest message.\n"
 )
 """The answer rule added when the sender's conversation so far is given to the generator."""
 
