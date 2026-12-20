@@ -210,7 +210,9 @@ def _why_message(record: Mapping[str, Any], titles: Mapping[str, str]) -> dict[s
     guard = record["guard"]
     category = record["category"]
     confidence = record["confidence"]
-    if category:
+    if category and HISTORY_UNAVAILABLE not in record["tags"]:
+        # The pipeline hands the message off before calling the model, so the
+        # category and 0% on the record are the fallback, not the model's answer.
         said = f"The model reported {_words(category)}"
         if confidence is not None:
             said += f" at {round(confidence * 100)}%"

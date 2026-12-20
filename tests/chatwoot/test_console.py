@@ -249,6 +249,19 @@ class TestWhyThisReply:
         steps = {s["key"]: s for s in view["messages"][0]["steps"]}
         assert steps["history"]["result"] == expected
 
+    def test_a_message_handed_off_for_unreadable_history_was_not_triaged(self) -> None:
+        record = replace(
+            guarded_record(),
+            category="other",
+            confidence=0.0,
+            tags=(HISTORY_UNAVAILABLE,),
+        )
+        view = why_view(
+            memory_audit_reader(lambda: [record]), channel="chatwoot", thread_key="20", titles={}
+        )
+        steps = {s["key"]: s for s in view["messages"][0]["steps"]}
+        assert steps["triage"]["result"] == "Not triaged."
+
     def test_a_record_written_before_history_existed_says_so(self, tmp_path: Path) -> None:
         path = tmp_path / "audit.jsonl"
         line = {"at": "2026-12-19T10:00:00", "channel": "chatwoot", "thread_key": "20"}
