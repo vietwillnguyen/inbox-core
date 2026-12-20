@@ -255,6 +255,7 @@ A deployable bundle for one small server (4 GB of memory plus a 2 GB swap file, 
 Switching to the real model, Gemini Flash-Lite straight from Google with OpenRouter as the fallback, is one setting.
 With no `deploy/demo/.env` it runs on your own machine at http://demo.localhost:3930, over plain HTTP; to have Gemini answer there, pass `DEMO_MODELS=openrouter` and `OPENROUTER_API_KEY` in the command's environment, never in a file in the repository (or `DEMO_MODELS=gemini` and `GEMINI_API_KEY` to call Google directly, or `DEMO_MODELS=gemini,openrouter` with both keys for Google first and OpenRouter when it fails; [Running it locally](docs/demo.md#running-it-locally)).
 [`docs/demo.md`](docs/demo.md) is the runbook: sizing, DNS, settings, bring-up, smoke test, reset and teardown.
+[`docs/hosted.md`](docs/hosted.md) runs many clients beside one shared Chatwoot, added and removed at run time.
 [`docs/aws.md`](docs/aws.md) runs it on AWS with Terraform, behind a Cloudflare Tunnel with no inbound port, deployed by pushing a release tag that the server pulls and smoke-tests.
 [`docs/user-guide.md`](docs/user-guide.md) is for the person looking after the hosted demo day to day: every page to look at, what it shows, and what to do when something looks wrong.
 

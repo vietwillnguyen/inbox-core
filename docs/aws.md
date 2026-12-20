@@ -958,7 +958,7 @@ A tag from before history refuses the `[history]` table, and one from before the
 So turn it on in this order:
 
 1. Make the client's published privacy wording say that earlier messages of a conversation, the team's replies included, go to the model provider.
-2. Deploy a tag that has the reader: on the instance, `grep -q HISTORY_READER /opt/inbox-core/deploy/chatwoot/seed.rb` succeeds for the `current` tag in `sudo inbox-core-deploy status`.
+2. Deploy a tag that has the reader: on the instance, `grep -q HISTORY_READER /opt/inbox-core/deploy/chatwoot/seed_account.rb` succeeds for the `current` tag in `sudo inbox-core-deploy status`.
 3. Merge the client's change that sets `[history]`, with `delivery.max_bot_replies_per_conversation` at most 10, or name its commit with `set-client`.
 
 The owner's dashboard then lists the reader under Settings > Agents, as "History reader (inbox-core, not a person)".

@@ -84,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        config: [deploy/aws, deploy/aws/state-bucket]
+        config: [deploy/aws, deploy/aws/state-bucket, deploy/hosted/aws]
     env:
       TERRAFORM_VERSION: "1.17.2"
       TFLINT_VERSION: "0.66.0"
@@ -129,6 +129,8 @@ jobs:
       - name: Scan deploy/aws
         # Every skipped check carries its reason next to the resource.
         run: uvx --from checkov==3.4.4 checkov -d deploy/aws --framework terraform --compact --quiet
+      - name: Scan deploy/hosted/aws
+        run: uvx --from checkov==3.4.4 checkov -d deploy/hosted/aws --framework terraform --compact --quiet
 
   shell:
     name: shell scripts (shellcheck, deploy agent, bootstrap, tunnel proxy)
@@ -187,6 +189,19 @@ jobs:
         run: ./deploy/tests/uptime_test.sh
       - name: The release script, against a local remote
         run: ./deploy/tests/release_test.sh
+      - name: The multi-client host's bootstrap, in a container
+        run: docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 sh -c 'apt-get update -q >/dev/null && apt-get install -y -q git python3 >/dev/null && /src/deploy/tests/hosted_bootstrap_test.sh'
+
+  hosted-e2e:
+    name: multi-client host end to end (shared Chatwoot, clients added and removed live)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the service image
+        run: docker build -f deploy/chatwoot/Dockerfile --build-arg EXTRAS="--extra chatwoot --extra litellm --extra notify" -t inboxcore/inbox-core:demo .
+      - name: Add two clients, remove one, release and roll back
+        run: ./deploy/tests/hosted_e2e.sh
 
   tunnel-e2e:
     name: tunnel mode end to end (deploy agent, smoke test through a stand-in edge, rollback)

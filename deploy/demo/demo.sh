@@ -876,7 +876,7 @@ seed() {
     -e INSTAGRAM_APP_ID -e INSTAGRAM_APP_SECRET -e INSTAGRAM_VERIFY_TOKEN -e INSTAGRAM_API_VERSION \
     -e INSTAGRAM_CONFIGURATION_ID -e INSTAGRAM_UNIFIED_APP_ID -e INSTAGRAM_UNIFIED_APP_SECRET \
     -e GOOGLE_OAUTH_CLIENT_ID -e GOOGLE_OAUTH_CLIENT_SECRET \
-    rails bundle exec rails runner - < ../chatwoot/seed.rb)
+    rails bundle exec rails runner - < <(cd ../chatwoot && cat seed_common.rb seed_installation.rb seed_account.rb))
   (umask 077 && grep -E '^CHATWOOT_[A-Z_]+=' <<<"$out" > .local/tokens.env.new)
   mv .local/tokens.env.new .local/tokens.env
   chmod 600 .local/tokens.env

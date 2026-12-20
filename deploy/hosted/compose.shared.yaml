@@ -1,0 +1,125 @@
+# The hosted stack's shared part: one Chatwoot (Community Edition, an account
+# per client), its database and Redis, the proxy and the tunnel. A client's
+# inbox-core service is another compose project (compose.client.yaml) on the
+# same network, added and removed without touching anything here.
+#
+# Run by deploy/hosted/inbox-core-host, which writes the files in
+# ${HOSTED_STATE}/shared first and names the project and the network. Only the
+# proxy publishes a port, on loopback: the tunnel is the way in.
+name: ${HOSTED_PROJECT:-inbox-core-shared}
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+x-chatwoot: &chatwoot
+  image: chatwoot/chatwoot:v4.20.3-ce
+  env_file:
+    - ${HOSTED_STATE}/shared/chatwoot.env
+    # The installation's mail settings (Resend's SMTP), empty when email is off.
+    - path: ${HOSTED_STATE}/shared/mail.env
+      required: false
+  environment:
+    NODE_ENV: production
+    RAILS_ENV: production
+    INSTALLATION_ENV: docker
+    # The dashboard offers a Gmail inbox only when this is set here.
+    GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+  volumes:
+    - storage_data:/app/storage
+  depends_on: [postgres, redis]
+  restart: unless-stopped
+  logging: *logging
+  networks: [hosted]
+
+services:
+  proxy:
+    image: traefik:v3.6.2
+    command:
+      - --entrypoints.web.address=:80
+      # Every file in the routes folder is a client's (or Chatwoot's) routes; a
+      # new, changed or deleted file takes effect without a restart.
+      - --providers.file.directory=/etc/traefik/routes
+      - --providers.file.watch=true
+      - --entrypoints.web.forwardedHeaders.insecure=${HOSTED_TRUST_FORWARDED:-true}
+      - --log.level=WARN
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+    ports:
+      - "${HOSTED_HTTP_BIND:-127.0.0.1:80}:80"
+    volumes:
+      - ${HOSTED_STATE}/routes:/etc/traefik/routes:ro
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+    networks:
+      hosted:
+        aliases: [proxy]
+
+  rails:
+    <<: *chatwoot
+    entrypoint: docker/entrypoints/rails.sh
+    command: ["bundle", "exec", "rails", "s", "-p", "3000", "-b", "0.0.0.0"]
+    mem_limit: 1g
+
+  sidekiq:
+    <<: *chatwoot
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+    mem_limit: 1g
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    env_file: ${HOSTED_STATE}/shared/chatwoot.env
+    environment:
+      POSTGRES_DB: chatwoot
+      POSTGRES_USER: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    mem_limit: 512m
+    logging: *logging
+    networks: [hosted]
+
+  redis:
+    image: redis:7-alpine
+    env_file: ${HOSTED_STATE}/shared/chatwoot.env
+    command: ["sh", "-c", "redis-server --requirepass \"$$REDIS_PASSWORD\" --save 300 1"]
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+    networks: [hosted]
+
+  # Tunnel mode only: connects out to Cloudflare, which hands every request for
+  # the chat host and the wildcard's tab hosts to the proxy.
+  tunnel:
+    image: cloudflare/cloudflared:2026.10.7
+    profiles: [tunnel]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    env_file: ${HOSTED_STATE}/shared/tunnel.env
+    depends_on: [proxy]
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+    networks: [hosted]
+
+  # The 404 for every host name no route names.
+  page:
+    image: busybox:1.37
+    # An empty folder to serve: every path is a 404.
+    command: ["sh", "-c", "mkdir -p /www && exec httpd -f -p 8080 -h /www"]
+    restart: unless-stopped
+    mem_limit: 32m
+    logging: *logging
+    networks: [hosted]
+
+volumes:
+  storage_data:
+  postgres_data:
+  redis_data:
+
+networks:
+  hosted:
+    name: ${HOSTED_NETWORK:-inbox-core-hosted}
+    external: true

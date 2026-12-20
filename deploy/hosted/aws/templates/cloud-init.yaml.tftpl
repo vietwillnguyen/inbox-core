@@ -1,0 +1,27 @@
+#cloud-config
+# The multi-client host's first boot. Nothing here is a client or a secret:
+# it names where to read settings (Parameter Store under ${parameter_prefix},
+# the private client repository and the parameter holding its read-only
+# deploy key, and the release tag pattern), and the host reads everything else
+# from there on every run. Rendered by deploy/hosted/aws/main.tf.
+
+runcmd:
+  - [snap, wait, system, seed.loaded]
+  # The AWS CLI, for the settings step only (Ubuntu 24.04 packages it as a snap).
+  - [snap, install, aws-cli, --classic]
+  - [git, clone, --quiet, "${repository_url}", /opt/inbox-core]
+  - - /opt/inbox-core/deploy/hosted/bootstrap.sh
+    - --checkout
+    - /opt/inbox-core
+    - --region
+    - "${region}"
+    - --prefix
+    - "${parameter_prefix}"
+    - --tag-pattern
+    - "${tag_pattern}"
+    - --client-repository
+    - "${client_repository}"
+    - --client-key-parameter
+    - "${client_key_parameter}"
+    - --interval
+    - "${deploy_interval}"

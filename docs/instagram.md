@@ -100,7 +100,7 @@ The Graph API version needs no choice here: Chatwoot calls Meta with v22.0 unles
 
 ## 2. Give Chatwoot the settings
 
-Chatwoot v4.20.3 reads Instagram's settings from its installation config, like Messenger's, so the seed (`deploy/chatwoot/seed.rb`) writes them there, on every run, from these variables:
+Chatwoot v4.20.3 reads Instagram's settings from its installation config, like Messenger's, so the seed (`deploy/chatwoot/seed_installation.rb`) writes them there, on every run, from these variables:
 
 | Variable | Value |
 |---|---|

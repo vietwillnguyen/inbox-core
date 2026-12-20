@@ -1,0 +1,1164 @@
+#!/usr/bin/env bash
+# The multi-client host's agent: one shared Chatwoot, and one inbox-core service
+# per client, added, paused and removed while the server runs (docs/hosted.md).
+# A systemd timer runs `run` every few minutes; the other commands are for a
+# person on the server (Session Manager), as root.
+#
+#   inbox-core-host run                   install what is missing, read the client list,
+#                                         add the clients in it that have their model key,
+#                                         apply their changes, and roll out a new release
+#   inbox-core-host install               bring the shared Chatwoot, its proxy and the
+#                                         installation's seed up (run does this first)
+#   inbox-core-host add NAME              add a client that is in the list: its Chatwoot
+#                                         account and administrator, bot, tab, labels and
+#                                         rules, its service, its route
+#   inbox-core-host pause NAME            stop its service and take its route away; its
+#   inbox-core-host resume NAME           data stays (resume brings it back, gated)
+#   inbox-core-host remove NAME [--yes]   delete its service, volume, route and Chatwoot
+#                                         account (asks first; the shared backups keep
+#                                         its conversations for their retention)
+#   inbox-core-host set-mode NAME MODE [--channel KIND | --inbox ID]
+#                                         deliver off, draft or auto from now on for the
+#                                         client, a kind of channel or an inbox; `default`
+#                                         as MODE drops the setting (back to hosting.toml)
+#   inbox-core-host set-client NAME COMMIT
+#                                         run the client's files at another full commit id
+#                                         of its source; this stops following a branch
+#   inbox-core-host follow-client NAME BRANCH
+#                                         from now on run the newest commit on BRANCH of
+#                                         the client's source, checked on every run; `off`
+#                                         stays at the current commit, `default` returns to
+#                                         hosting.toml's source
+#   inbox-core-host set-list COMMIT       read the client list at another full commit id
+#   inbox-core-host follow-list BRANCH    read the newest commit of BRANCH (`default`: the
+#                                         HOSTED setting LIST_BRANCH, else main)
+#   inbox-core-host release TAG [--client NAME]
+#                                         roll TAG out now, client by client (a tag that
+#                                         failed for a client is tried again)
+#   inbox-core-host rollback NAME         put the client back on the release before
+#   inbox-core-host status [NAME]         the clients, their releases, files, modes, state
+#   inbox-core-host sign-in NAME          the client's Chatwoot administrator and password
+#
+# A change to one client (a release, a commit of its files, a mode) is gated on
+# that client alone: its service is recreated, its health and its public routes
+# are checked, and if they fail the change is put back and the client is brought
+# up as it was, with the outcome recorded and nothing done to any other client.
+# Everything is read from the checked-out release and from Parameter Store (or
+# whatever HOSTED_PARAMS_COMMAND reads); no cloud is known to this script.
+set -euo pipefail
+
+CONF=${INBOX_CORE_HOST_CONF:-/etc/inbox-core/host.conf}
+[ -f "$CONF" ] || { echo "inbox-core-host: no configuration at $CONF" >&2; exit 2; }
+# shellcheck source=/dev/null
+. "$CONF"
+: "${CHECKOUT_DIR:?set CHECKOUT_DIR in $CONF}"
+: "${STATE_DIR:?set STATE_DIR in $CONF}"
+: "${PARAM_PREFIX:?set PARAM_PREFIX in $CONF}"
+: "${PARAMS_COMMAND:?set PARAMS_COMMAND in $CONF}"
+REMOTE=${REMOTE:-origin}
+TAG_PATTERN=${TAG_PATTERN:-v*}
+LIST_REPOSITORY=${LIST_REPOSITORY:-}
+LIST_KEY_PARAMETER=${LIST_KEY_PARAMETER:-}
+SHARED_PROJECT=${SHARED_PROJECT:-inbox-core-shared}
+NETWORK=${NETWORK:-inbox-core-hosted}
+HTTP_BIND=${HTTP_BIND:-127.0.0.1:80}
+PROXY_ADDR=${PROXY_ADDR:-127.0.0.1:80}
+PUBLIC_SCHEME=${PUBLIC_SCHEME:-https}
+IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-inbox-core-host/inbox-core}
+IMAGE_EXTRAS=${IMAGE_EXTRAS:---extra chatwoot --extra litellm --extra notify}
+GATE_ATTEMPTS=${GATE_ATTEMPTS:-30}
+GATE_SECONDS=${GATE_SECONDS:-2}
+FETCH_TIMEOUT=${FETCH_TIMEOUT:-120}
+LOCK_WAIT=${LOCK_WAIT:-600}
+CHATWOOT_WAIT_ATTEMPTS=${CHATWOOT_WAIT_ATTEMPTS:-90}
+MAX_CLIENT_ATTEMPTS=3
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The scripts and files of the release checked out; the agent itself may be an
+# older copy, so nothing here assumes its own directory is the checkout.
+hosted_dir() { printf '%s/deploy/hosted' "$CHECKOUT_DIR"; }
+
+log() { printf '%s inbox-core-host: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+die() { log "error: $*"; exit 1; }
+usage() { echo "inbox-core-host: usage: inbox-core-host $*" >&2; exit 2; }
+
+client_name() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,30}$ ]]; }
+full_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+mode_word() { case "$1" in off|draft|auto) return 0 ;; *) return 1 ;; esac; }
+channel_kind() { case "$1" in web_widget|messenger|instagram|email) return 0 ;; *) return 1 ;; esac; }
+inbox_id() { [[ "$1" =~ ^[1-9][0-9]{0,17}$ ]]; }
+branch_word() {
+  local part='[A-Za-z0-9_][A-Za-z0-9._-]*'
+  [[ "$1" =~ ^${part}(/${part})*$ && "$1" != *..* && ! "$1" =~ (\.|\.lock)(/|$) ]]
+}
+rand() { python3 -I -c "import secrets,sys; print(secrets.token_urlsafe(int(sys.argv[1])))" "$1"; }
+hex() { python3 -I -c "import secrets,sys; print(secrets.token_hex(int(sys.argv[1])))" "$1"; }
+
+# Every client the host knows, added, removed or waiting.
+client_names() {
+  local entry
+  for entry in "$STATE_DIR"/clients/*/; do
+    [ -d "$entry" ] || continue
+    basename "$entry"
+  done
+}
+cdir() { printf '%s/clients/%s' "$STATE_DIR" "$1"; }
+project_of() { printf 'ic-%s' "$1"; }
+routes_dir() { printf '%s/routes' "$STATE_DIR"; }
+history() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$STATE_DIR/history.log"; }
+# note NAME OUTCOME DETAIL: the client's last outcome, for status.
+note() {
+  printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" > "$(cdir "$1")/outcome"
+  history "$1 $2 $3"
+  log "$1: $2: $3"
+}
+
+# --- Parameter Store (or what stands in for it) ----------------------------
+param_get() { $PARAMS_COMMAND get "$1"; }
+param_list() { $PARAMS_COMMAND list "$1"; }
+# host_setting NAME: the host's own setting, $PARAM_PREFIX/host/NAME; empty when unset.
+host_setting() { param_get "${PARAM_PREFIX}/host/$1" 2>/dev/null || true; }
+# param_env PATH: KEY=value lines for the parameters one level under PATH whose last
+# name is a variable name and whose value is one line. Anything else is refused,
+# so a stray parameter never becomes an environment variable half-read.
+param_env() {
+  local name key value
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    key=${name##*/}
+    [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || continue
+    value=$(param_get "$name") || { log "could not read ${name}"; return 1; }
+    case "$value" in *$'\n'*) log "${name} holds more than one line"; return 1 ;; esac
+    printf '%s=%s\n' "$key" "$value"
+  done < <(param_list "$1")
+}
+env_get() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1; }
+
+# --- git: the client list, and a client's source ---------------------------
+list_git() { printf '%s/git/list' "$STATE_DIR"; }
+source_git() { printf '%s/git/src-%s' "$STATE_DIR" "$(printf '%s' "$1" | sha1sum | cut -c1-16)"; }
+git_ssh_env() {
+  # The read-only deploy key, when the list needs one; a file:// or https remote needs none.
+  if [ -s "$STATE_DIR/list-key" ]; then
+    export GIT_SSH_COMMAND="ssh -i ${STATE_DIR}/list-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${STATE_DIR}/known_hosts"
+  fi
+}
+fetch_deploy_key() {
+  [ -n "$LIST_KEY_PARAMETER" ] || return 0
+  local tmp
+  tmp=$(mktemp "${STATE_DIR}/list-key.XXXXXX")
+  if ! param_get "$LIST_KEY_PARAMETER" > "$tmp" 2>/dev/null || [ ! -s "$tmp" ]; then
+    rm -f "$tmp"
+    log "could not read the deploy key at ${LIST_KEY_PARAMETER}"
+    return 1
+  fi
+  chmod 600 "$tmp"
+  mv "$tmp" "$STATE_DIR/list-key"
+}
+
+# repo_fetch GITDIR URL COMMIT: COMMIT fetched by its id, so git checks every
+# object against it; a commit already fetched needs no network.
+repo_fetch() {
+  local gitdir=$1 url=$2 commit=$3
+  [ -d "$gitdir" ] || git init --quiet --bare "$gitdir" || return 1
+  git -C "$gitdir" cat-file -e "${commit}^{commit}" 2>/dev/null && return 0
+  log "fetching ${commit} from ${url}"
+  (git_ssh_env; GIT_TERMINAL_PROMPT=0 timeout "$FETCH_TIMEOUT" \
+    git -C "$gitdir" fetch --quiet --depth 1 --no-tags "$url" "$commit") \
+    || { log "could not fetch ${commit} from ${url}"; return 1; }
+  git -C "$gitdir" cat-file -e "${commit}^{commit}" 2>/dev/null \
+    || { log "${url} did not send commit ${commit}"; return 1; }
+}
+# branch_head URL BRANCH: the newest commit of the branch; nothing, and failure, when it cannot be read.
+branch_head() {
+  local out head
+  out=$(git_ssh_env; GIT_TERMINAL_PROMPT=0 timeout "$FETCH_TIMEOUT" \
+    git ls-remote --heads "$1" "refs/heads/$2" 2>/dev/null) || return 1
+  head=$(printf '%s\n' "$out" | awk -v ref="refs/heads/$2" '$2 == ref {print $1; exit}')
+  full_commit "$head" || return 1
+  printf '%s\n' "$head"
+}
+# blob GITDIR COMMIT PATH DEST: the regular file at PATH, never a symlink, which
+# could point anywhere on the host once written out.
+blob() {
+  local entry mode type object
+  entry=$(git -C "$1" ls-tree "$2" -- "$3") || return 1
+  read -r mode type object _ <<< "$entry"
+  if [ "${type:-}" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
+    log "no file ${3} at ${2}"
+    return 1
+  fi
+  git -C "$1" cat-file blob "$object" > "$4"
+}
+
+# The client list's commit to read: the pinned one, else the followed branch's
+# newest. Failing to read it changes nothing; the commit last read stays.
+list_target() {
+  local pinned branch
+  pinned=$(cat "$STATE_DIR/list-pinned" 2>/dev/null || true)
+  [ -z "$pinned" ] && pinned=$(host_setting LIST_COMMIT)
+  if [ -n "$pinned" ]; then full_commit "$pinned" && printf '%s\n' "$pinned"; return; fi
+  branch=$(cat "$STATE_DIR/list-branch" 2>/dev/null || true)
+  [ -z "$branch" ] && branch=$(host_setting LIST_BRANCH)
+  branch_head "$LIST_REPOSITORY" "${branch:-main}"
+}
+list_refresh() {
+  [ -n "$LIST_REPOSITORY" ] || die "no client list repository (LIST_REPOSITORY in $CONF)"
+  fetch_deploy_key || return 1
+  local commit
+  commit=$(list_target) || { log "could not read the client list's newest commit"; return 1; }
+  repo_fetch "$(list_git)" "$LIST_REPOSITORY" "$commit" || return 1
+  printf '%s\n' "$commit" > "$STATE_DIR/list-commit"
+}
+list_commit() { cat "$STATE_DIR/list-commit" 2>/dev/null; }
+# The client folders in the list at a commit.
+list_clients() {
+  git -C "$(list_git)" ls-tree -d --name-only "${1}:clients" 2>/dev/null \
+    | while IFS= read -r name; do if client_name "$name"; then printf '%s\n' "$name"; fi; done || true
+}
+
+# --- the shared stack -------------------------------------------------------
+shared() {
+  HOSTED_STATE=$STATE_DIR HOSTED_PROJECT=$SHARED_PROJECT HOSTED_NETWORK=$NETWORK \
+    HOSTED_HTTP_BIND=$HTTP_BIND GOOGLE_OAUTH_CLIENT_ID="${GOOGLE_OAUTH_CLIENT_ID:-}" \
+    docker compose -p "$SHARED_PROJECT" -f "$(hosted_dir)/compose.shared.yaml" "$@"
+}
+client_compose() {
+  local name=$1; shift
+  CLIENT_NAME=$name CLIENT_PROJECT=$(project_of "$name") CLIENT_DIR=$(cdir "$name") \
+    CLIENT_IMAGE=$(cat "$(cdir "$name")/image") HOSTED_NETWORK=$NETWORK \
+    docker compose -p "$(project_of "$name")" -f "$(hosted_dir)/compose.client.yaml" "$@"
+}
+
+write_atomic() { # PATH, content on stdin; mode 600
+  local tmp
+  tmp=$(mktemp "$1.XXXXXX")
+  cat > "$tmp"
+  chmod "${2:-600}" "$tmp"
+  mv "$tmp" "$1"
+}
+
+write_shared_files() {
+  umask 077
+  mkdir -p "$STATE_DIR/shared" "$(routes_dir)"
+  local chat_host
+  chat_host=$(host_setting CHAT_HOST)
+  [ -n "$chat_host" ] || die "the host setting CHAT_HOST is not set (${PARAM_PREFIX}/host/CHAT_HOST)"
+  if [ ! -f "$STATE_DIR/shared/chatwoot.env" ]; then
+    local pg rd
+    pg=$(hex 16); rd=$(hex 16)
+    cat > "$STATE_DIR/shared/chatwoot.env" <<ENV
+SECRET_KEY_BASE=$(hex 64)
+FORCE_SSL=false
+ENABLE_ACCOUNT_SIGNUP=false
+POSTGRES_HOST=postgres
+POSTGRES_USERNAME=postgres
+POSTGRES_PASSWORD=${pg}
+REDIS_PASSWORD=${rd}
+REDIS_URL=redis://:${rd}@redis:6379
+RAILS_LOG_TO_STDOUT=true
+LOG_LEVEL=warn
+ACTIVE_STORAGE_SERVICE=local
+SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true
+DISABLE_TELEMETRY=true
+ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY=$(hex 32)
+ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY=$(hex 32)
+ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT=$(hex 32)
+ENV
+  fi
+  # The public address follows the setting, which may change.
+  { grep -v '^FRONTEND_URL=' "$STATE_DIR/shared/chatwoot.env" || true
+    printf 'FRONTEND_URL=%s://%s\n' "$PUBLIC_SCHEME" "$chat_host"; } | write_atomic "$STATE_DIR/shared/chatwoot.env"
+  # The installation's parameters: SMTP_* and the sender go to Chatwoot's
+  # containers, TUNNEL_TOKEN to the tunnel, the rest to the installation seed.
+  param_env "${PARAM_PREFIX}/installation" > "$STATE_DIR/shared/installation.params" \
+    || die "could not read the installation's parameters"
+  chmod 600 "$STATE_DIR/shared/installation.params"
+  grep -E '^(SMTP_|MAILER_SENDER_EMAIL=)' "$STATE_DIR/shared/installation.params" | write_atomic "$STATE_DIR/shared/mail.env" || true
+  [ -s "$STATE_DIR/shared/mail.env" ] || : > "$STATE_DIR/shared/mail.env"
+  grep -E '^TUNNEL_TOKEN=' "$STATE_DIR/shared/installation.params" | write_atomic "$STATE_DIR/shared/tunnel.env" || true
+  [ -s "$STATE_DIR/shared/tunnel.env" ] || : > "$STATE_DIR/shared/tunnel.env"
+  sed -e "s|@CHAT_HOST@|${chat_host}|g" \
+    -e "s|@RATE_MESSAGES_PER_MINUTE@|$(host_setting RATE_MESSAGES_PER_MINUTE | grep -E '^[0-9]+$' || echo 20)|" \
+    -e "s|@RATE_MESSAGES_BURST@|$(host_setting RATE_MESSAGES_BURST | grep -E '^[0-9]+$' || echo 10)|" \
+    -e "s|@RATE_CONTACTS_PER_HOUR@|$(host_setting RATE_CONTACTS_PER_HOUR | grep -E '^[0-9]+$' || echo 60)|" \
+    -e "s|@RATE_CONTACTS_BURST@|$(host_setting RATE_CONTACTS_BURST | grep -E '^[0-9]+$' || echo 20)|" \
+    "$(hosted_dir)/chatwoot.routes.yaml.tmpl" | write_atomic "$(routes_dir)/00-chatwoot.yaml" 644
+}
+
+wait_for_chatwoot() {
+  local attempt
+  for attempt in $(seq "$CHATWOOT_WAIT_ATTEMPTS"); do
+    [ "$(probe_public "$(host_setting CHAT_HOST)" /api)" = 200 ] && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# chatwoot_runner ENV...: a Ruby script from stdin, run in the rails container
+# with the named variables (exported by the caller, never on a command line).
+chatwoot_runner() {
+  local args=() name
+  for name in "$@"; do args+=(-e "$name"); done
+  shared exec -T "${args[@]}" rails bundle exec rails runner -
+}
+
+installed() { [ -f "$STATE_DIR/installation.done" ]; }
+
+install_stack() {
+  mkdir -p "$STATE_DIR" "$STATE_DIR/git" "$STATE_DIR/clients"
+  chmod 700 "$STATE_DIR"
+  write_shared_files
+  docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
+  local profile=()
+  [ "$(host_setting TUNNEL)" = off ] || profile=(--profile tunnel)
+  log "bringing the shared Chatwoot up"
+  shared up -d postgres redis
+  local attempt
+  for attempt in $(seq 60); do
+    shared exec -T postgres pg_isready -q -h postgres -U postgres >/dev/null 2>&1 && break
+    sleep 2
+  done
+  shared run --rm rails bundle exec rails db:chatwoot_prepare
+  shared "${profile[@]}" up -d rails sidekiq proxy page ${profile:+tunnel}
+  wait_for_chatwoot || die "Chatwoot did not come up"
+  seed_installation
+  : > "$STATE_DIR/installation.done"
+  history "installed"
+}
+
+seed_installation() {
+  local people=$STATE_DIR/shared/people.env
+  if [ ! -f "$people" ]; then
+    (umask 077; printf 'SUPER_ADMIN_PASSWORD=Host-%s-Aa1!\n' "$(hex 8)" > "$people")
+  fi
+  # The installation's parameters (Meta, Instagram, Google and the sender) come
+  # in by name; the super admin and the brand come from the host settings.
+  set -a
+  # shellcheck source=/dev/null
+  . "$people"
+  while IFS='=' read -r key value; do
+    case "$key" in SMTP_*|TUNNEL_TOKEN) continue ;; esac
+    export "$key=$value"
+  done < "$STATE_DIR/shared/installation.params"
+  SUPER_ADMIN_EMAIL=$(host_setting SUPER_ADMIN_EMAIL)
+  PRODUCT_NAME=$(host_setting PRODUCT_NAME)
+  PRODUCT_LOGO_URL=$(host_setting PRODUCT_LOGO_URL)
+  BRAND_URL=$(host_setting BRAND_URL)
+  SUPER_ADMIN_NAME="Installation Admin"
+  set +a
+  [ -n "$SUPER_ADMIN_EMAIL" ] || die "the host setting SUPER_ADMIN_EMAIL is not set"
+  local names=(SUPER_ADMIN_EMAIL SUPER_ADMIN_PASSWORD SUPER_ADMIN_NAME)
+  [ -z "$PRODUCT_NAME" ] || names+=(PRODUCT_NAME PRODUCT_LOGO_URL BRAND_URL)
+  local key
+  while IFS='=' read -r key _; do
+    case "$key" in SMTP_*|TUNNEL_TOKEN|'') ;; *) names+=("$key") ;; esac
+  done < "$STATE_DIR/shared/installation.params"
+  log "seeding the installation"
+  (cd "$(hosted_dir)/../chatwoot" && cat seed_common.rb seed_installation.rb) | chatwoot_runner "${names[@]}" > /dev/null \
+    || die "the installation seed failed"
+}
+
+# --- releases ---------------------------------------------------------------
+git_c() { git -C "$CHECKOUT_DIR" "$@"; }
+release_tags() { git_c tag --list "$TAG_PATTERN" --sort=-version:refname; }
+newer_than() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+image_of() { printf '%s:%s' "$IMAGE_REPOSITORY" "$1"; }
+
+# One image per release, built once from the tag's own files and shared by every
+# client. A tag whose image cannot be built changes nothing.
+ensure_image() {
+  local tag=$1 image
+  image=$(image_of "$tag")
+  docker image inspect "$image" >/dev/null 2>&1 && return 0
+  log "building ${image}"
+  local build=$STATE_DIR/build
+  rm -rf "$build"; mkdir -p "$build"
+  git_c archive "refs/tags/${tag}" | tar -x -C "$build" || return 1
+  # shellcheck disable=SC2086 # the extras are separate words on purpose
+  docker build -q -f "$build/deploy/chatwoot/Dockerfile" --build-arg "EXTRAS=${IMAGE_EXTRAS}" -t "$image" "$build" >/dev/null \
+    || { rm -rf "$build"; return 1; }
+  rm -rf "$build"
+}
+checkout_tag() { git_c -c advice.detachedHead=false checkout --quiet --force --detach "refs/tags/$1"; }
+current_release() { cat "$STATE_DIR/release" 2>/dev/null || true; }
+
+# --- a client's files, env and service --------------------------------------
+enrolled() { [ -f "$(cdir "$1")/enrolled" ]; }
+paused() { [ -f "$(cdir "$1")/paused" ]; }
+removed() { [ -f "$(cdir "$1")/removed" ]; }
+client_state() {
+  if removed "$1"; then echo removed
+  elif ! enrolled "$1"; then echo "not added"
+  elif paused "$1"; then echo "paused ($(cat "$(cdir "$1")/paused"))"
+  else echo running; fi
+}
+# load_hosting NAME: hosting.env's variables, namespaced H_*.
+load_hosting() {
+  local line key value
+  while IFS= read -r line; do
+    key=${line%%=*}; value=${line#*=}
+    eval "H_${key}=${value}"
+  done < "$(cdir "$1")/hosting.env"
+}
+unload_hosting() { unset H_ACCOUNT_NAME H_ADMIN_EMAIL H_HANDOFF_EMAIL H_SITE_ORIGIN H_SITE_RESTRICTED H_TAB_HOST H_SRC_REPOSITORY H_SRC_DIRECTORY H_SRC_COMMIT H_SRC_BRANCH H_KNOWLEDGE H_MODE H_MODE_CHANNELS H_MODE_INBOXES H_RETENTION_DAYS H_DAILY_CAP_USD H_ROUTES; }
+
+# source_repo NAME: the URL its files are read from; the list itself unless hosting.toml names another.
+source_repo() { if [ -n "${H_SRC_REPOSITORY:-}" ]; then printf '%s' "$H_SRC_REPOSITORY"; else printf '%s' "$LIST_REPOSITORY"; fi; }
+source_dir_of() {
+  if [ -n "${H_SRC_DIRECTORY:-}" ]; then printf '%s' "$H_SRC_DIRECTORY"
+  elif [ -z "${H_SRC_REPOSITORY:-}" ]; then printf 'clients/%s' "$1"
+  fi
+}
+# source_commit NAME: the commit of the client's source to run: the commit set by
+# hand, else the followed branch's newest, else hosting.toml's commit or branch,
+# else (a list-sourced client) the list's own. Empty and failure when it cannot be had.
+source_commit() {
+  local name=$1 d commit branch repo
+  d=$(cdir "$name")
+  repo=$(source_repo)
+  commit=$(cat "$d/commit" 2>/dev/null || true)
+  branch=$(cat "$d/branch" 2>/dev/null || true)
+  if [ -n "$commit" ] && [ "$branch" != "" ] && [ "$branch" != off ]; then commit=""; fi
+  if [ -z "$commit" ] && [ "$branch" != off ]; then
+    [ -n "$branch" ] || branch=${H_SRC_BRANCH:-}
+    if [ -n "$branch" ]; then branch_head "$repo" "$branch"; return; fi
+  fi
+  [ -n "$commit" ] || commit=${H_SRC_COMMIT:-}
+  if [ -z "$commit" ] && [ -z "${H_SRC_REPOSITORY:-}" ]; then commit=$(list_commit); fi
+  [ -n "$commit" ] || { log "${name}: hosting.toml names neither a commit nor a branch of its source"; return 1; }
+  printf '%s\n' "$commit"
+}
+
+# stage_client NAME COMMIT STAGING: hosting.toml (from the list's current commit) and
+# client.toml with its knowledge file (from COMMIT of the source), all checked, or nothing.
+stage_client() {
+  local name=$1 commit=$2 staging=$3 list repo dir prefix gitdir
+  list=$(list_commit)
+  repo_fetch "$(list_git)" "$LIST_REPOSITORY" "$list" || return 1
+  blob "$(list_git)" "$list" "clients/${name}/hosting.toml" "$staging/hosting.toml" || return 1
+  python3 -I "$(hosted_dir)/hosting.py" env "$staging/hosting.toml" "$name" \
+    --domain "$(host_setting DOMAIN)" > "$staging/hosting.env" || return 1
+  load_hosting_file "$staging/hosting.env"
+  repo=$(source_repo)
+  if [ -z "${H_SRC_REPOSITORY:-}" ]; then
+    # The list's own commit, which the files at COMMIT are read from.
+    repo_fetch "$(list_git)" "$LIST_REPOSITORY" "$commit" || return 1
+    gitdir=$(list_git)
+  else
+    gitdir=$(source_git "$repo")
+    repo_fetch "$gitdir" "$repo" "$commit" || return 1
+  fi
+  dir=$(source_dir_of "$name")
+  prefix=${dir:+${dir}/}
+  blob "$gitdir" "$commit" "${prefix}client.toml" "$staging/client.toml" || return 1
+  blob "$gitdir" "$commit" "${prefix}${H_KNOWLEDGE}" "$staging/knowledge.md" || return 1
+  python3 -I "$(hosted_dir)/../demo/client_info.py" check "$staging/client.toml" "$staging/knowledge.md" \
+    || { log "${name}: the files at ${commit} are not a usable client"; return 1; }
+  printf '%s\n' "$commit" > "$staging/commit"
+  printf '%s\n' "$list" > "$staging/list-commit"
+}
+load_hosting_file() {
+  local line key value
+  unload_hosting
+  while IFS= read -r line; do
+    key=${line%%=*}; value=${line#*=}
+    eval "H_${key}=${value}"
+  done < "$1"
+}
+
+# merged_modes BASE FILE: BASE's KEY=MODE entries with FILE's (one per line) put over them.
+merged_modes() {
+  python3 -I - "$1" "$2" <<'PYTHON'
+import sys
+entries = {}
+for part in sys.argv[1].split(","):
+    if "=" in part:
+        key, value = part.split("=", 1)
+        entries[key] = value
+try:
+    with open(sys.argv[2], encoding="utf-8") as handle:
+        for line in handle:
+            if "=" in line:
+                key, value = line.strip().split("=", 1)
+                entries[key] = value
+except OSError:
+    pass
+print(",".join(f"{key}={value}" for key, value in entries.items()))
+PYTHON
+}
+
+# write_client_env NAME: service.env and retention.env from the client's secrets,
+# tokens, modes and its model parameters. Fails, changing nothing, when a
+# parameter cannot be read.
+write_client_env() {
+  local name=$1 d params mode
+  d=$(cdir "$name")
+  load_hosting "$name"
+  params=$(param_env "${PARAM_PREFIX}/clients/${name}") || return 1
+  grep -q '^INBOX_CORE_MODEL_API_KEY=' <<<"$params" \
+    || { log "${name}: the model key ${PARAM_PREFIX}/clients/${name}/INBOX_CORE_MODEL_API_KEY is not set"; return 1; }
+  mode=$(cat "$d/mode" 2>/dev/null || true)
+  [ -n "$mode" ] || mode=$H_MODE
+  local channels inboxes
+  channels=$(merged_modes "$H_MODE_CHANNELS" "$d/mode-channels")
+  inboxes=$(merged_modes "$H_MODE_INBOXES" "$d/mode-inboxes")
+  {
+    cat <<ENV
+CHATWOOT_URL=http://rails:3000
+CHATWOOT_ORIGIN=${PUBLIC_SCHEME}://$(host_setting CHAT_HOST)
+INBOX_CORE_PUBLIC_ORIGIN=${PUBLIC_SCHEME}://${H_TAB_HOST}
+CHATWOOT_ACCOUNT_ID=$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID)
+CHATWOOT_BOT_TOKEN=$(env_get "$d/tokens.env" CHATWOOT_BOT_TOKEN)
+CHATWOOT_BOT_SECRET=$(env_get "$d/tokens.env" CHATWOOT_BOT_SECRET)
+INBOX_CORE_WEBHOOK_PATH_TOKEN=$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)
+INBOX_CORE_TAB_SECRET=$(env_get "$d/secrets.env" INBOX_CORE_TAB_SECRET)
+INBOX_CORE_ENCRYPTION_KEYS=$(env_get "$d/secrets.env" INBOX_CORE_ENCRYPTION_KEYS)
+INBOX_CORE_DATABASE_URL=sqlite:////data/inbox-core.db
+INBOX_CORE_AUDIT_PATH=/data/audit/audit.jsonl
+INBOX_CORE_CLASSIFIER=litellm
+INBOX_CORE_MODEL=litellm_proxy/assistant
+INBOX_CORE_MODEL_API_BASE=http://litellm:4000
+INBOX_CORE_MODEL_TIMEOUT=25
+INBOX_CORE_CONFIG=/config/client.toml
+INBOX_CORE_KNOWLEDGE=/config/knowledge.md
+INBOX_CORE_MODE=${mode}
+INBOX_CORE_MODE_CHANNELS=${channels}
+INBOX_CORE_MODE_INBOXES=${inboxes}
+LITELLM_LOCAL_MODEL_COST_MAP=True
+ENV
+    [ -z "$H_DAILY_CAP_USD" ] || printf 'CLIENT_DAILY_CAP_USD=%s\n' "$H_DAILY_CAP_USD"
+    [ -z "$H_ROUTES" ] || printf 'CLIENT_MODEL_ROUTES=%s\n' "$H_ROUTES"
+    # The client's own INBOX_CORE_* parameters win over the defaults above, so
+    # its gateway address, model and key come from Parameter Store alone.
+    grep '^INBOX_CORE_' <<<"$params" || true
+  } | write_atomic "$d/service.env.new"
+  # With a repeated name the last line wins in an env file; keep one of each.
+  python3 -I - "$d/service.env.new" "$d/service.env" <<'PYTHON'
+import sys
+seen = {}
+with open(sys.argv[1], encoding="utf-8") as handle:
+    for line in handle:
+        if "=" in line:
+            key, value = line.rstrip("\n").split("=", 1)
+            seen[key] = value
+with open(sys.argv[2], "w", encoding="utf-8") as out:
+    for key, value in seen.items():
+        out.write(f"{key}={value}\n")
+PYTHON
+  chmod 600 "$d/service.env"
+  rm -f "$d/service.env.new"
+  # The retention job holds the administrator's token; the service never does.
+  {
+    printf 'CHATWOOT_ADMIN_TOKEN=%s\n' "$(env_get "$d/tokens.env" CHATWOOT_ADMIN_TOKEN)"
+    printf 'RETENTION_DAYS=%s\n' "$H_RETENTION_DAYS"
+  } | write_atomic "$d/retention.env"
+}
+
+write_route() {
+  local name=$1
+  load_hosting "$name"
+  sed -e "s|@NAME@|${name}|g" -e "s|@TAB_HOST@|${H_TAB_HOST}|g" -e "s|@CONTAINER@|$(project_of "$name")|g" \
+    "$(hosted_dir)/client.routes.yaml.tmpl" | write_atomic "$(routes_dir)/client-${name}.yaml" 644
+}
+drop_route() { rm -f "$(routes_dir)/client-$1.yaml"; }
+
+# The gate: the service answers on the internal network, and through the proxy
+# its draft tab is served while its health and webhook are not public.
+probe_internal() {
+  docker exec "$(project_of "$1")" /app/.venv/bin/python -c \
+    'import sys, urllib.request; sys.exit(0 if urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=5).status == 200 else 1)' \
+    >/dev/null 2>&1
+}
+probe_public() { # HOST PATH -> HTTP status
+  curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Host: $1" "http://${PROXY_ADDR}$2" 2>/dev/null || true
+}
+client_gate() {
+  local name=$1 attempt tab status
+  load_hosting "$name"
+  tab=$H_TAB_HOST
+  for attempt in $(seq "$GATE_ATTEMPTS"); do
+    if probe_internal "$name"; then
+      status=$(probe_public "$tab" /tab)
+      if [ "$status" = 200 ]; then
+        [ "$(probe_public "$tab" /healthz)" = 404 ] && [ "$(probe_public "$tab" /chatwoot/webhook/anything)" = 404 ] \
+          && return 0
+        log "${name}: /healthz or the webhook is public through the proxy"
+        return 1
+      fi
+    fi
+    [ "$attempt" -lt "$GATE_ATTEMPTS" ] && sleep "$GATE_SECONDS"
+  done
+  log "${name}: the gate failed (the service did not answer, or its routes are wrong)"
+  # The service's own last lines say why; they hold no message text.
+  docker logs --tail 15 "$(project_of "$name")" 2>&1 | sed 's/^/  | /' >&2 || true
+  return 1
+}
+
+client_up() { # NAME: recreate the service with the files, env and image now in place, then the gate
+  local name=$1
+  client_compose "$name" up -d --force-recreate
+  write_route "$name"
+  client_gate "$name"
+}
+
+# swap_files STAGING NAME: the staged files become the client's, the ones before kept as files.prev.
+swap_files() {
+  local staging=$1 d
+  d=$(cdir "$2")
+  rm -rf "$d/files.prev"
+  [ -d "$d/files" ] && mv "$d/files" "$d/files.prev"
+  mkdir -p "$d/files"
+  # The service runs as its own user and reads these (not secrets).
+  install -m 644 "$staging/client.toml" "$d/files/client.toml"
+  install -m 644 "$staging/knowledge.md" "$d/files/knowledge.md"
+  install -m 644 "$staging/hosting.toml" "$d/files/hosting.toml"
+  install -m 600 "$staging/hosting.env" "$d/hosting.env"
+  cp "$staging/commit" "$d/applied-commit"
+  cp "$staging/list-commit" "$d/applied-list-commit"
+  chmod 755 "$d/files"
+}
+restore_files() {
+  local d
+  d=$(cdir "$1")
+  [ -d "$d/files.prev" ] || return 0
+  rm -rf "$d/files"
+  mv "$d/files.prev" "$d/files"
+}
+
+# converge NAME [COMMIT]: run the client at COMMIT of its source (resolved when
+# not given) with its current modes and release. 0: it runs, and passed the gate.
+# 1: the gate failed, and the files and service are as they were. 2: nothing
+# could be read, nothing changed.
+converge() {
+  local name=$1 commit=${2:-} d staging hosting_before env_before
+  d=$(cdir "$name")
+  staging=$(mktemp -d "${d}/staging.XXXXXX")
+  # hosting.toml is read first: the source's address and its commit may come from it.
+  if [ -f "$d/hosting.env" ]; then load_hosting "$name"; else unload_hosting; fi
+  if [ -z "$commit" ]; then
+    commit=$(source_commit "$name") || { rm -rf "$staging"; return 2; }
+  fi
+  if ! stage_client "$name" "$commit" "$staging"; then rm -rf "$staging"; return 2; fi
+  # The source's own address may have changed in the new hosting.toml: resolve the commit again with it.
+  hosting_before=$d/hosting.env.prev
+  cp "$d/hosting.env" "$hosting_before" 2>/dev/null || : > "$hosting_before"
+  env_before=$d/service.env.prev
+  cp "$d/service.env" "$env_before" 2>/dev/null || : > "$env_before"
+  swap_files "$staging" "$name"
+  rm -rf "$staging"
+  if write_client_env "$name" && client_up "$name"; then
+    rm -f "$hosting_before" "$env_before"
+    return 0
+  fi
+  # Put the client back as it was: its files, its settings, its service.
+  log "${name}: putting the client back as it was"
+  restore_files "$name"
+  [ ! -s "$hosting_before" ] || install -m 600 "$hosting_before" "$d/hosting.env"
+  [ ! -s "$env_before" ] || install -m 600 "$env_before" "$d/service.env"
+  rm -f "$hosting_before" "$env_before"
+  if [ -f "$d/files/client.toml" ]; then
+    client_compose "$name" up -d --force-recreate || true
+    client_gate "$name" || log "${name}: the client did not pass the gate even as it was"
+  else
+    client_compose "$name" down || true
+    drop_route "$name"
+  fi
+  return 1
+}
+
+# --- adding, pausing, removing ----------------------------------------------
+seed_account() {
+  local name=$1 d chat_host
+  d=$(cdir "$name")
+  load_hosting "$name"
+  local seed_env
+  seed_env=$(python3 -I "$(hosted_dir)/../demo/client_info.py" seed-env "$d/files/client.toml" \
+    "Conversations are deleted after ${H_RETENTION_DAYS} days") || return 1
+  chat_host=$(host_setting CHAT_HOST)
+  (
+    set -a
+    eval "$seed_env"
+    # shellcheck source=/dev/null
+    . "$d/people.env"
+    # shellcheck disable=SC2153 # H_* are set by load_hosting
+    ACCOUNT_NAME=$H_ACCOUNT_NAME
+    ACCOUNT_ADMIN_EMAIL=$H_ADMIN_EMAIL
+    TEST_FIXTURES=false
+    BOT_OUTGOING_URL="http://$(project_of "$name"):8000/chatwoot/webhook/$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)"
+    DASHBOARD_APP_URL="${PUBLIC_SCHEME}://${H_TAB_HOST}/tab"
+    WIDGET_ORIGIN=$H_SITE_ORIGIN
+    WIDGET_TAGLINE="Conversations are deleted after ${H_RETENTION_DAYS} days."
+    WIDGET_ATTACHMENTS=false
+    WIDGET_ALLOWED_DOMAINS=""
+    [ "$H_SITE_RESTRICTED" != true ] || WIDGET_ALLOWED_DOMAINS=${H_SITE_ORIGIN#https://}
+    HANDOFF_ASSIGNEE_EMAIL=${H_HANDOFF_EMAIL:-$H_ADMIN_EMAIL}
+    HIDE_POWERED_BY=$([ -n "$(host_setting PRODUCT_LOGO_URL)" ] && echo true || echo false)
+    set +a
+    (cd "$(hosted_dir)/../chatwoot" && cat seed_common.rb seed_account.rb) | chatwoot_runner \
+      ACCOUNT_NAME ACCOUNT_ADMIN_EMAIL ACCOUNT_ADMIN_PASSWORD TEST_FIXTURES BOT_OUTGOING_URL DASHBOARD_APP_URL \
+      WIDGET_ORIGIN WIDGET_TAGLINE WIDGET_ATTACHMENTS WIDGET_ALLOWED_DOMAINS HANDOFF_ASSIGNEE_EMAIL HIDE_POWERED_BY \
+      ORG_NAME BOT_NAME WIDGET_COLOR CATEGORY_LABELS FALLBACK_TEXT BUSINESS_TIMEZONE
+  ) | grep -E '^(CHATWOOT_[A-Z_]+=|SEED_ADMIN_PASSWORD=)' | write_atomic "$d/tokens.env.new"
+  if ! grep -q '^CHATWOOT_ADMIN_TOKEN=' "$d/tokens.env.new"; then rm -f "$d/tokens.env.new"; return 1; fi
+  mv "$d/tokens.env.new" "$d/tokens.env"
+}
+
+client_add() {
+  local name=$1 d release image
+  client_name "$name" || die "a client name is 2-31 lowercase letters, digits or hyphens"
+  enrolled "$name" && die "${name} is already added (see status)"
+  installed || die "the shared stack is not installed yet: run inbox-core-host install"
+  list_refresh || die "could not read the client list"
+  d=$(cdir "$name")
+  mkdir -p "$d"
+  chmod 700 "$d"
+  rm -f "$d/removed"
+  git -C "$(list_git)" cat-file -e "$(list_commit):clients/${name}/hosting.toml" 2>/dev/null \
+    || { note "$name" failed "no clients/${name}/hosting.toml in the list at $(list_commit)"; return 1; }
+  param_get "${PARAM_PREFIX}/clients/${name}/INBOX_CORE_MODEL_API_KEY" >/dev/null 2>&1 \
+    || { note "$name" waiting "its model key ${PARAM_PREFIX}/clients/${name}/INBOX_CORE_MODEL_API_KEY is not in Parameter Store yet"; return 1; }
+  release=$(current_release)
+  [ -n "$release" ] || die "no release is installed yet"
+  printf '%s\n' "$(image_of "$release")" > "$d/image"
+  printf '%s\n' "$release" > "$d/release"
+  # Generated once and kept: a client's own keys, never replaced after Chatwoot or the service used them.
+  if [ ! -f "$d/secrets.env" ]; then
+    cat > "$d/secrets.env" <<ENV
+INBOX_CORE_WEBHOOK_PATH_TOKEN=$(rand 32)
+INBOX_CORE_TAB_SECRET=$(rand 48)
+INBOX_CORE_ENCRYPTION_KEYS=k1:$(python3 -I -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())")
+ENV
+    chmod 600 "$d/secrets.env"
+  fi
+  [ -f "$d/people.env" ] || { printf 'ACCOUNT_ADMIN_PASSWORD=Client-%s-Aa1!\n' "$(hex 8)" > "$d/people.env"; chmod 600 "$d/people.env"; }
+  # The client's files first, so nothing is made in Chatwoot for a client that cannot run.
+  if ! first_read "$name"; then
+    note "$name" failed "its files could not be read or are not usable; nothing was made"
+    return 1
+  fi
+  image=$(cat "$d/image")
+  docker image inspect "$image" >/dev/null 2>&1 || { note "$name" failed "the image ${image} is missing"; return 1; }
+  seed_account "$name" || { note "$name" failed "the Chatwoot account could not be seeded"; return 1; }
+  if write_client_env "$name" && client_up "$name"; then
+    : > "$d/enrolled"
+    note "$name" added "release ${release}, files at $(cat "$d/applied-commit")"
+    return 0
+  fi
+  client_compose "$name" down || true
+  drop_route "$name"
+  note "$name" failed "the service did not pass the gate; it is down, and run will try again"
+  return 1
+}
+
+# first_read NAME: read hosting.toml, resolve the source (which hosting.toml names), stage and swap in its files.
+first_read() {
+  local name=$1 d staging list commit
+  d=$(cdir "$name")
+  staging=$(mktemp -d "${d}/staging.XXXXXX")
+  list=$(list_commit)
+  repo_fetch "$(list_git)" "$LIST_REPOSITORY" "$list" || { rm -rf "$staging"; return 1; }
+  blob "$(list_git)" "$list" "clients/${name}/hosting.toml" "$staging/hosting.toml" || { rm -rf "$staging"; return 1; }
+  python3 -I "$(hosted_dir)/hosting.py" env "$staging/hosting.toml" "$name" --domain "$(host_setting DOMAIN)" \
+    > "$staging/hosting.env" || { rm -rf "$staging"; return 1; }
+  install -m 600 "$staging/hosting.env" "$d/hosting.env"
+  load_hosting "$name"
+  commit=$(source_commit "$name") || { rm -rf "$staging"; return 1; }
+  stage_client "$name" "$commit" "$staging" || { rm -rf "$staging"; return 1; }
+  swap_files "$staging" "$name"
+  rm -rf "$staging" "$d/files.prev"
+}
+
+client_pause() {
+  local name=$1 reason=${2:-by hand} d
+  enrolled "$name" || die "${name} is not added"
+  d=$(cdir "$name")
+  drop_route "$name"
+  client_compose "$name" stop || true
+  printf '%s\n' "$reason" > "$d/paused"
+  note "$name" paused "$reason"
+}
+client_resume() {
+  local name=$1 d
+  enrolled "$name" || die "${name} is not added"
+  paused "$name" || die "${name} is not paused"
+  d=$(cdir "$name")
+  mv "$d/paused" "$d/paused.was"
+  if write_client_env "$name" && client_up "$name"; then
+    rm -f "$d/paused.was"
+    note "$name" resumed "passed the gate"
+  else
+    client_compose "$name" stop || true
+    drop_route "$name"
+    mv "$d/paused.was" "$d/paused"
+    note "$name" failed "did not pass the gate on resume; still paused"
+    return 1
+  fi
+}
+
+client_remove() {
+  local name=$1 yes=${2:-} d answer account
+  client_name "$name" || die "bad client name"
+  d=$(cdir "$name")
+  [ -d "$d" ] || die "${name} is not known"
+  if [ "$yes" != --yes ]; then
+    [ -t 0 ] || die "removing ${name} deletes its Chatwoot account and its service's data: add --yes"
+    read -r -p "Delete ${name}'s Chatwoot account, conversations, service and data? Type the name to confirm: " answer || true
+    [ "$answer" = "$name" ] || die "nothing was deleted"
+  fi
+  drop_route "$name"
+  if [ -f "$d/image" ]; then
+    client_compose "$name" down -v --remove-orphans || true
+  fi
+  account=$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID)
+  if [ -n "$account" ]; then
+    local admin_email=
+    [ ! -f "$d/hosting.env" ] || { load_hosting "$name"; admin_email=$H_ADMIN_EMAIL; }
+    ACCOUNT_ID=$account ACCOUNT_ADMIN_EMAIL=$admin_email chatwoot_runner ACCOUNT_ID ACCOUNT_ADMIN_EMAIL \
+      < "$(hosted_dir)/../chatwoot/account_destroy.rb" > /dev/null \
+      || die "${name}'s Chatwoot account could not be deleted; its service is down, and nothing else was removed"
+  fi
+  rm -rf "$d"
+  mkdir -p "$d"
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$d/removed"
+  history "${name} removed"
+  log "${name}: removed"
+}
+
+# --- changes to one client --------------------------------------------------
+client_set_mode() {
+  local name=$1 mode=$2 kind=${3:-} target=${4:-} d backup=
+  enrolled "$name" || die "${name} is not added"
+  d=$(cdir "$name")
+  backup=$(mktemp -d "$d/modes.XXXXXX")
+  cp "$d"/mode "$d"/mode-channels "$d"/mode-inboxes "$backup/" 2>/dev/null || true
+  case "$kind" in
+    '')
+      if [ "$mode" = default ]; then rm -f "$d/mode"; else printf '%s\n' "$mode" > "$d/mode"; fi ;;
+    --channel)
+      channel_kind "$target" || die "the kind of channel is web_widget, messenger, instagram or email"
+      set_entry "$d/mode-channels" "$target" "$mode" ;;
+    --inbox)
+      inbox_id "$target" || die "the inbox is its number in Chatwoot"
+      set_entry "$d/mode-inboxes" "$target" "$mode" ;;
+    *) usage "set-mode NAME off|draft|auto|default [--channel KIND | --inbox ID]" ;;
+  esac
+  if paused "$name"; then
+    note "$name" mode-set "${mode} ${kind} ${target} (paused: applied when it is resumed)"
+    rm -rf "$backup"
+    return 0
+  fi
+  if write_client_env "$name" && client_up "$name"; then
+    note "$name" mode-set "${mode} ${kind} ${target}"
+    rm -rf "$backup"
+    return 0
+  fi
+  rm -f "$d/mode" "$d/mode-channels" "$d/mode-inboxes"
+  cp "$backup"/* "$d/" 2>/dev/null || true
+  rm -rf "$backup"
+  write_client_env "$name" && client_compose "$name" up -d --force-recreate && client_gate "$name" || true
+  note "$name" reverted "the mode ${mode} did not pass the gate; the client is as it was"
+  return 1
+}
+# set_entry FILE KEY MODE: FILE's KEY=MODE line; MODE default drops it.
+set_entry() {
+  local file=$1 key=$2 mode=$3
+  { grep -v "^${key}=" "$file" 2>/dev/null || true; } > "${file}.new"
+  [ "$mode" = default ] || printf '%s=%s\n' "$key" "$mode" >> "${file}.new"
+  mv "${file}.new" "$file"
+}
+
+client_set_client() {
+  local name=$1 commit=$2 d rc=0 before_commit before_branch
+  full_commit "$commit" || die "COMMIT must be a full commit id, not a branch or tag"
+  enrolled "$name" || die "${name} is not added"
+  d=$(cdir "$name")
+  before_commit=$(cat "$d/commit" 2>/dev/null || true)
+  before_branch=$(cat "$d/branch" 2>/dev/null || true)
+  printf '%s\n' "$commit" > "$d/commit"
+  printf 'off\n' > "$d/branch"
+  converge "$name" "$commit" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    note "$name" client-set "files at ${commit}, no longer following a branch"
+    return 0
+  fi
+  if [ -n "$before_commit" ]; then printf '%s\n' "$before_commit" > "$d/commit"; else rm -f "$d/commit"; fi
+  if [ -n "$before_branch" ]; then printf '%s\n' "$before_branch" > "$d/branch"; else rm -f "$d/branch"; fi
+  note "$name" reverted "the files at ${commit} could not be used (code ${rc}); the client is as it was"
+  return 1
+}
+client_follow() {
+  local name=$1 branch=$2 d
+  enrolled "$name" || die "${name} is not added"
+  d=$(cdir "$name")
+  case "$branch" in
+    default) rm -f "$d/branch" "$d/commit" "$d/client-attempts" ;;
+    off) printf 'off\n' > "$d/branch" ;;
+    *) branch_word "$branch" || die "BRANCH must be a plain branch name, such as main"
+       printf '%s\n' "$branch" > "$d/branch" ;;
+  esac
+  note "$name" follow-set "${branch}"
+  reconcile_client_files "$name" || true
+}
+
+# reconcile_client_files NAME: a followed branch's newest commit (or the list's), applied
+# through the gate; three reverts of the same commit and it is not tried again.
+reconcile_client_files() {
+  local name=$1 d commit applied rc=0 attempts
+  d=$(cdir "$name")
+  paused "$name" && return 0
+  load_hosting "$name"
+  commit=$(source_commit "$name") || { log "${name}: its source could not be read; nothing changed"; return 1; }
+  applied=$(cat "$d/applied-commit" 2>/dev/null || true)
+  # A list-sourced client's hosting.toml may have changed in a new list commit even at the same files.
+  if [ "$commit" = "$applied" ] && [ "$(list_commit)" = "$(cat "$d/applied-list-commit" 2>/dev/null)" ]; then return 0; fi
+  grep -qxF -- "$commit" "$d/client-failed" 2>/dev/null && return 0
+  converge "$name" "$commit" || rc=$?
+  case "$rc" in
+    0) rm -f "$d/client-attempts"; note "$name" updated "files at ${commit}" ;;
+    2) log "${name}: the files at ${commit} could not be read; tried again next run" ;;
+    *)
+      attempts=$(cat "$d/client-attempts" 2>/dev/null || echo 0)
+      attempts=$((attempts + 1))
+      if [ "$attempts" -ge "$MAX_CLIENT_ATTEMPTS" ]; then
+        printf '%s\n' "$commit" >> "$d/client-failed"; rm -f "$d/client-attempts"
+        note "$name" reverted "files at ${commit} failed ${attempts} times; not tried again until a newer commit"
+      else
+        printf '%s\n' "$attempts" > "$d/client-attempts"
+        note "$name" reverted "files at ${commit} failed the gate (attempt ${attempts} of ${MAX_CLIENT_ATTEMPTS})"
+      fi ;;
+  esac
+  return "$rc"
+}
+
+# client_release NAME TAG: this client alone onto TAG's image, gated; on a failed gate it is
+# back on the image it had, and TAG is recorded as failed for it.
+client_release() {
+  local name=$1 tag=$2 d previous
+  d=$(cdir "$name")
+  previous=$(cat "$d/release" 2>/dev/null || true)
+  [ "$previous" != "$tag" ] || return 0
+  printf '%s\n' "$(image_of "$tag")" > "$d/image.new"
+  mv "$d/image" "$d/image.prev" 2>/dev/null || true
+  mv "$d/image.new" "$d/image"
+  if write_client_env "$name" && client_up "$name"; then
+    [ -z "$previous" ] || printf '%s\n' "$previous" >> "$d/previous-releases"
+    printf '%s\n' "$tag" > "$d/release"
+    rm -f "$d/image.prev"
+    grep -vxF -- "$tag" "$d/release-failed" > "$d/release-failed.new" 2>/dev/null || true
+    mv "$d/release-failed.new" "$d/release-failed" 2>/dev/null || true
+    note "$name" released "${tag}$([ -n "$previous" ] && echo ", was ${previous}")"
+    return 0
+  fi
+  log "${name}: ${tag} failed; putting ${previous:-the previous image} back"
+  [ ! -f "$d/image.prev" ] || mv "$d/image.prev" "$d/image"
+  printf '%s\n' "$tag" >> "$d/release-failed"
+  write_client_env "$name" || true
+  client_compose "$name" up -d --force-recreate || true
+  if client_gate "$name"; then
+    note "$name" rolled-back "${tag} failed; ${previous} is back and passed the gate"
+  else
+    note "$name" rollback-failed "${tag} failed, and ${previous} did not pass the gate either"
+  fi
+  return 1
+}
+
+client_rollback() {
+  local name=$1 d previous
+  enrolled "$name" || die "${name} is not added"
+  d=$(cdir "$name")
+  previous=$(tail -n 1 "$d/previous-releases" 2>/dev/null || true)
+  [ -n "$previous" ] || die "${name} has no release before $(cat "$d/release")"
+  docker image inspect "$(image_of "$previous")" >/dev/null 2>&1 || die "the image of ${previous} is gone from this host"
+  local current
+  current=$(cat "$d/release")
+  sed -i '$ d' "$d/previous-releases"
+  printf '%s\n' "$current" >> "$d/release-failed"
+  printf '%s\n' "$(image_of "$previous")" > "$d/image"
+  printf '%s\n' "$previous" > "$d/release"
+  if paused "$name"; then note "$name" rolled-back "to ${previous} (paused: applied when it is resumed)"; return 0; fi
+  if ! { write_client_env "$name" && client_up "$name"; }; then
+    note "$name" rollback-failed "${previous} did not pass the gate"
+    return 1
+  fi
+  note "$name" rolled-back "to ${previous}; ${current} is not tried again for this client until release ${current} --client ${name}"
+}
+
+# --- run, release, status ---------------------------------------------------
+rollout() { # TAG [NAME]: client by client; a failing client is rolled back and the rest go on
+  local tag=$1 only=${2:-} name status=0 d
+  for name in $(client_names); do
+    [ -z "$only" ] || [ "$only" = "$name" ] || continue
+    enrolled "$name" || continue
+    paused "$name" && continue
+    d=$(cdir "$name")
+    if [ -z "$only" ]; then
+      grep -qxF -- "$tag" "$d/release-failed" 2>/dev/null && continue
+      local current
+      current=$(cat "$d/release" 2>/dev/null || true)
+      [ -z "$current" ] || newer_than "$tag" "$current" || continue
+    fi
+    client_release "$name" "$tag" || status=1
+  done
+  return "$status"
+}
+
+newest_tag() { release_tags | head -n 1; }
+
+do_run() {
+  install_if_needed
+  if ! list_refresh; then log "the client list could not be read; nothing was changed"; return 1; fi
+  local name listed
+  listed=$(list_clients "$(list_commit)")
+  # A client the list no longer has is paused, never deleted: remove it by hand.
+  for name in $(client_names); do
+    enrolled "$name" || continue
+    if ! grep -qxF -- "$name" <<<"$listed" && ! paused "$name"; then
+      client_pause "$name" "it is not in the client list" || true
+    fi
+  done
+  # A new release goes first, so a client added now starts on the newest.
+  local tag current
+  git_c fetch --quiet --force --prune --prune-tags --tags "$REMOTE" || log "could not fetch the release tags"
+  tag=$(newest_tag)
+  current=$(current_release)
+  if [ -n "$tag" ] && { [ -z "$current" ] || newer_than "$tag" "$current"; }; then
+    if ensure_image "$tag"; then
+      checkout_tag "$tag"
+      printf '%s\n' "$tag" > "$STATE_DIR/release"
+      history "release ${tag} built"
+      rollout "$tag" || true
+    else
+      log "the image of ${tag} could not be built; nothing was changed"
+    fi
+  fi
+  for name in $listed; do
+    removed "$name" && continue
+    if ! enrolled "$name"; then
+      client_add "$name" || true
+      continue
+    fi
+    if paused "$name"; then
+      # Paused by the list's own folder disappearing, and back in the list: resumed.
+      [ "$(cat "$(cdir "$name")/paused")" = "it is not in the client list" ] && client_resume "$name" || true
+      continue
+    fi
+    reconcile_client_files "$name" || true
+  done
+}
+
+install_if_needed() {
+  if ! installed; then
+    install_stack
+    # The newest release the first install runs: built and checked out before any client.
+    local tag
+    git_c fetch --quiet --force --prune --prune-tags --tags "$REMOTE" || true
+    tag=$(newest_tag)
+    [ -n "$tag" ] || die "no release tag matches ${TAG_PATTERN}"
+    ensure_image "$tag" || die "the image of ${tag} could not be built"
+    checkout_tag "$tag"
+    printf '%s\n' "$tag" > "$STATE_DIR/release"
+  fi
+}
+
+client_status() {
+  local name=$1 d
+  d=$(cdir "$name")
+  load_hosting "$name" 2>/dev/null || true
+  local mode channels inboxes
+  mode=$(cat "$d/mode" 2>/dev/null || true); mode=${mode:-${H_MODE:-}}
+  channels=$(merged_modes "${H_MODE_CHANNELS:-}" "$d/mode-channels")
+  inboxes=$(merged_modes "${H_MODE_INBOXES:-}" "$d/mode-inboxes")
+  printf '%s\n' "${name}"
+  printf '  state:    %s\n' "$(client_state "$name")"
+  if [ -f "$d/hosting.env" ]; then
+    printf '  tab:      %s://%s/tab\n' "$PUBLIC_SCHEME" "$H_TAB_HOST"
+    printf '  account:  %s (Chatwoot %s)\n' "$H_ACCOUNT_NAME" "$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID)"
+    printf '  release:  %s (failed here: %s)\n' "$(cat "$d/release" 2>/dev/null || echo -)" "$(paste -sd ' ' "$d/release-failed" 2>/dev/null || true)"
+    printf '  files:    %s' "$(cat "$d/applied-commit" 2>/dev/null || echo -)"
+    local branch
+    branch=$(cat "$d/branch" 2>/dev/null || true)
+    [ -z "$branch" ] || printf ' (branch: %s)' "$branch"
+    printf '\n'
+    printf '  modes:    default=%s channels=[%s] inboxes=[%s]\n' "$mode" "$channels" "$inboxes"
+    printf '  retention: %s days\n' "$H_RETENTION_DAYS"
+  fi
+  [ ! -f "$d/outcome" ] || printf '  last:     %s\n' "$(cat "$d/outcome")"
+}
+do_status() {
+  local name
+  if [ -n "${1:-}" ]; then
+    [ -d "$(cdir "$1")" ] || die "${1} is not known"
+    client_status "$1"
+    return
+  fi
+  printf 'release: %s\nlist:    %s (%s)\ninstalled: %s\n' "$(current_release || true)" "$(list_commit || echo -)" \
+    "$(cat "$STATE_DIR/list-branch" 2>/dev/null || cat "$STATE_DIR/list-pinned" 2>/dev/null || echo "followed")" \
+    "$(installed && echo yes || echo no)"
+  for name in $(client_names); do client_status "$name"; done
+  return 0
+}
+
+# --- main -------------------------------------------------------------------
+cmd=${1:-help}
+case "$cmd" in
+  help|-h|--help) sed -n '2,46p' "$0"; exit 0 ;;
+  status|sign-in) ;;
+  *) mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
+     exec 9>"$STATE_DIR/lock"
+     if [ "$cmd" = run ]; then flock -n 9 || { log "another run is in progress"; exit 0; }
+     else flock -w "$LOCK_WAIT" 9 || die "another command has held the lock for ${LOCK_WAIT} seconds"; fi ;;
+esac
+mkdir -p "$STATE_DIR/clients" "$STATE_DIR/git"
+
+case "$cmd" in
+  run) do_run ;;
+  install) install_stack ;;
+  add) [ $# -eq 2 ] || usage "add NAME"; install_if_needed; client_add "$2" ;;
+  pause) [ $# -eq 2 ] || usage "pause NAME"; client_pause "$2" ;;
+  resume) [ $# -eq 2 ] || usage "resume NAME"; client_resume "$2" ;;
+  remove) { [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --yes ]; }; } || usage "remove NAME [--yes]"; client_remove "$2" "${3:-}" ;;
+  set-mode)
+    [ $# -ge 3 ] || usage "set-mode NAME off|draft|auto|default [--channel KIND | --inbox ID]"
+    mode_word "$3" || [ "$3" = default ] || usage "set-mode NAME off|draft|auto|default [--channel KIND | --inbox ID]"
+    client_set_mode "$2" "$3" "${4:-}" "${5:-}" ;;
+  set-client) [ $# -eq 3 ] || usage "set-client NAME COMMIT"; client_set_client "$2" "$3" ;;
+  follow-client) [ $# -eq 3 ] || usage "follow-client NAME BRANCH|off|default"; client_follow "$2" "$3" ;;
+  set-list)
+    { [ $# -eq 2 ] && full_commit "$2"; } || usage "set-list COMMIT (a full commit id)"
+    printf '%s\n' "$2" > "$STATE_DIR/list-pinned"; rm -f "$STATE_DIR/list-branch"; log "the client list is read at ${2}" ;;
+  follow-list)
+    [ $# -eq 2 ] || usage "follow-list BRANCH|default"
+    rm -f "$STATE_DIR/list-pinned" "$STATE_DIR/list-branch"
+    if [ "$2" != default ]; then branch_word "$2" || die "BRANCH must be a plain branch name"; printf '%s\n' "$2" > "$STATE_DIR/list-branch"; fi
+    log "the client list follows ${2}" ;;
+  release)
+    [ $# -ge 2 ] || usage "release TAG [--client NAME]"
+    tag=$2
+    git_c rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null || { git_c fetch --quiet --force --tags "$REMOTE" || true; }
+    git_c rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null || die "no tag ${tag}"
+    ensure_image "$tag" || die "the image of ${tag} could not be built"
+    checkout_tag "$tag"
+    only=""
+    [ "${3:-}" != --client ] || { only=${4:?usage: release TAG --client NAME}; enrolled "$only" || die "${only} is not added"; }
+    printf '%s\n' "$tag" > "$STATE_DIR/release"
+    if [ -n "$only" ]; then
+      grep -vxF -- "$tag" "$(cdir "$only")/release-failed" > "$(cdir "$only")/release-failed.new" 2>/dev/null || true
+      mv "$(cdir "$only")/release-failed.new" "$(cdir "$only")/release-failed" 2>/dev/null || true
+    fi
+    failed=0
+    for name in $(client_names); do
+      [ -z "$only" ] || [ "$only" = "$name" ] || continue
+      if ! enrolled "$name" || paused "$name"; then continue; fi
+      client_release "$name" "$tag" || failed=1
+    done
+    exit "$failed" ;;
+  rollback) [ $# -eq 2 ] || usage "rollback NAME"; client_rollback "$2" ;;
+  status) do_status "${2:-}" ;;
+  sign-in)
+    [ $# -eq 2 ] || usage "sign-in NAME"
+    d=$(cdir "$2"); [ -f "$d/hosting.env" ] || die "${2} is not known"
+    load_hosting "$2"
+    printf 'Chatwoot %s://%s: %s, password in %s/people.env\n' "$PUBLIC_SCHEME" "$(host_setting CHAT_HOST)" "$H_ADMIN_EMAIL" "$d" ;;
+  *) usage "run | install | add | pause | resume | remove | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | status | sign-in" ;;
+esac

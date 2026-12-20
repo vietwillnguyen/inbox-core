@@ -1,0 +1,59 @@
+# One client's inbox-core service and its retention job, a compose project of
+# its own (inbox-core-client-<name>) on the shared network. One image per
+# release, shared by every client; a client's data, keys and settings are its
+# own. Written for and run by deploy/hosted/inbox-core-host.
+name: ${CLIENT_PROJECT}
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  inbox-core:
+    image: ${CLIENT_IMAGE}
+    pull_policy: never
+    container_name: ${CLIENT_PROJECT}
+    env_file: ${CLIENT_DIR}/service.env
+    volumes:
+      - service_data:/data
+      - ${CLIENT_DIR}/files/client.toml:/config/client.toml:ro
+      - ${CLIENT_DIR}/files/knowledge.md:/config/knowledge.md:ro
+    restart: unless-stopped
+    mem_limit: 384m
+    logging: *logging
+    networks:
+      hosted:
+        aliases:
+          - client-${CLIENT_NAME}
+
+  # Deletes this client's conversations older than its retention days, once an
+  # hour. It holds the account administrator's token; the service never does.
+  retention:
+    image: ${CLIENT_IMAGE}
+    pull_policy: never
+    container_name: ${CLIENT_PROJECT}-retention
+    env_file:
+      - ${CLIENT_DIR}/service.env
+      - ${CLIENT_DIR}/retention.env
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$${RETENTION_DAYS}" || echo "retention failed; retrying next hour"
+          sleep "$${RETENTION_EVERY_SECONDS:-3600}"
+        done
+    volumes:
+      - service_data:/data
+    depends_on: [inbox-core]
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+    networks: [hosted]
+
+volumes:
+  service_data:
+
+networks:
+  hosted:
+    name: ${HOSTED_NETWORK:-inbox-core-hosted}
+    external: true

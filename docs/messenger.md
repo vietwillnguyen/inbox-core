@@ -86,7 +86,7 @@ The file is your copy, for putting the values where they go; on AWS the server r
 ## 2. Give Chatwoot the app's settings
 
 Chatwoot v4.20.3 ignores the `FB_*` environment variables once its database exists: it reads its own installation config, which `db:chatwoot_prepare` fills with empty values.
-So the seed (`deploy/chatwoot/seed.rb`) writes them there, on every run, from four variables:
+So the seed (`deploy/chatwoot/seed_installation.rb`) writes them there, on every run, from four variables:
 
 | Variable | Value |
 |---|---|

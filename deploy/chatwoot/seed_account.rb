@@ -1,27 +1,34 @@
-# Idempotent setup of one client's Chatwoot, run with `rails runner` inside the
-# rails container by deploy/chatwoot/stack.sh and deploy/demo/demo.sh.
-# Made-up organisation and people only.
+# The account seed: one client's Chatwoot account, idempotent, run with
+# `rails runner -` in the rails container with seed_common.rb in front, after
+# seed_installation.rb has run. Made-up organisation and people only.
+#
+# The hosted stack (deploy/hosted) runs it once per client against the shared
+# Chatwoot. The demo (stack.sh, demo.sh) runs it right after the installation
+# seed, in one script. It never changes an installation setting, another
+# account or the super admin.
+#
 # Prints KEY=VALUE lines on stdout: the CHATWOOT_ ones, which the scripts write
-# to their gitignored .local/tokens.env, and SEED_ADMIN_PASSWORD=kept when the
-# administrator already had another password than CHATWOOT_ADMIN_PASSWORD.
-# Nothing here is a real account.
+# to their gitignored tokens file, and SEED_ADMIN_PASSWORD=kept when the
+# account's administrator already had another password than the one given.
+#
+# The account's administrator, ACCOUNT_ADMIN_EMAIL and ACCOUNT_ADMIN_PASSWORD
+# (CHATWOOT_ADMIN_EMAIL and CHATWOOT_ADMIN_PASSWORD when those are not set), is
+# a person of this account alone, and CHATWOOT_ADMIN_TOKEN, the token this
+# client's jobs use, is theirs. With ACCOUNT_ADMIN_EMAIL given the seed refuses
+# a super admin there, so one client's jobs never hold a token that reaches
+# the other accounts. Without it (the demo) the one administrator is both.
 #
 # The organisation's names default to the worked example's. The public demo
-# sets them, turns off the test fixtures (a volunteer agent and a second inbox
-# for the draft tab's access checks) and widget attachments, and limits the
-# pages that may embed the widget.
-#
-# The product's name and logo on the owner's dashboard, while the widget keeps
-# the client's (docs/demo.md, "The dashboard's brand"); left as it is unless
-# PRODUCT_LOGO_URL is set, as demo.sh always sets it:
-#   PRODUCT_NAME, PRODUCT_LOGO_URL, BRAND_URL
-#                           the product's name, its logo's address and the
-#                           client's website, each required. The dashboard
-#                           and its sign-in page then show the product's name
-#                           and logo, the widget hides Chatwoot's "Powered by"
-#                           line, and Chatwoot's emails keep the organisation's
-#                           name and BRAND_URL. An empty PRODUCT_LOGO_URL puts
-#                           Chatwoot's own back, "Powered by" line included.
+# and every hosted client set them, turn off the test fixtures (a volunteer
+# agent and a second inbox for the draft tab's access checks; TEST_FIXTURES=false)
+# and widget attachments, and limit the pages that may embed the widget. With
+# the fixtures off, the bot is attached to every inbox the account has.
+#   ACCOUNT_NAME            the account's name, which the widget shows (ORG_NAME
+#                           when not set).
+#   HIDE_POWERED_BY         true or false: the widget's "Powered by" line, which
+#                           hides while the dashboard carries the product's
+#                           brand (derived from PRODUCT_LOGO_URL when that is set
+#                           and this is not).
 #
 # The assistant's name and icon, which staff see on the bot in Chatwoot and a
 # visitor sees on every answer (the client's [agent] name and icon); the icon is
@@ -67,61 +74,9 @@
 #                           CHATWOOT_HISTORY_TOKEN. Anything else removes a
 #                           reader made before, its token first.
 #
-# Facebook Messenger (docs/messenger.md); off unless FB_APP_ID is set:
-#   FB_APP_ID, FB_APP_SECRET, FB_VERIFY_TOKEN, FACEBOOK_API_VERSION
-#                           the Meta app's ID and secret, the webhook verify
-#                           token you chose, and the Graph API version (such as
-#                           v24.0). Chatwoot v4.20.3 reads these from its
-#                           installation config, not the environment, once the
-#                           database is prepared (lib/global_config_service.rb),
-#                           so the seed writes them there on every run. It also
-#                           attaches the bot to every Messenger inbox, which the
-#                           owner connects in the dashboard first.
-#
-# Instagram direct messages (docs/instagram.md), through Meta's Unified Login
-# when INSTAGRAM_CONFIGURATION_ID is set, else through Instagram Login when
-# INSTAGRAM_APP_ID is set, else off:
-#   INSTAGRAM_CONFIGURATION_ID
-#                           the configuration ID the Meta app's "API setup with
-#                           Unified login" shows. Unified Login also uses the
-#                           Meta app's ID and secret, FB_APP_ID and FB_APP_SECRET
-#                           unless INSTAGRAM_UNIFIED_APP_ID and
-#                           INSTAGRAM_UNIFIED_APP_SECRET name another app's, and
-#                           the webhook verify token INSTAGRAM_VERIFY_TOKEN, or
-#                           FB_VERIFY_TOKEN when that is not set. It needs
-#                           Chatwoot's Active Record encryption keys, which
-#                           stack.sh and demo.sh make. Any INSTAGRAM_APP_ID is
-#                           then left unused.
-#   INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET, INSTAGRAM_VERIFY_TOKEN
-#                           Instagram Login, for a Meta app that still offers
-#                           it: the Instagram app ID and secret its Instagram
-#                           use case shows (not the Meta App ID), and the
-#                           webhook verify token you chose.
-#                           Both are written to the installation config the
-#                           same way.
-#   INSTAGRAM_API_VERSION   optional; Chatwoot uses v22.0 unless it is set.
-#                           The bot is attached to every Instagram inbox too.
-#
-# Email, through a Gmail mailbox (docs/chatwoot.md, "Email"); off unless
-# GOOGLE_OAUTH_CLIENT_ID is set:
-#   GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET
-#                           the Google Cloud OAuth client the owner made for
-#                           the mailbox. Chatwoot v4.20.3 reads them from its
-#                           installation config once the database is prepared
-#                           (GlobalConfigService.load, as for Messenger), so the
-#                           seed writes them there on every run. It also turns
-#                           ENABLE_GOOGLE_OAUTH_LOGIN off: the same client would
-#                           otherwise offer "Sign in with Google" on the
-#                           dashboard's sign-in page, and people here sign in
-#                           with a password. The dashboard shows the Gmail
-#                           option only when the Rails container has
-#                           GOOGLE_OAUTH_CLIENT_ID in its environment, which
-#                           compose.yaml passes. The owner adds the inbox in the
-#                           dashboard, signing in to Google as the mailbox; the
-#                           bot is attached to every email inbox on the next
-#                           seed run.
-admin_email = ENV.fetch('CHATWOOT_ADMIN_EMAIL')
-admin_password = ENV.fetch('CHATWOOT_ADMIN_PASSWORD')
+explicit_admin = ENV['ACCOUNT_ADMIN_EMAIL'].present?
+admin_email = ENV['ACCOUNT_ADMIN_EMAIL'].presence || ENV.fetch('CHATWOOT_ADMIN_EMAIL')
+admin_password = ENV['ACCOUNT_ADMIN_PASSWORD'].presence || ENV.fetch('CHATWOOT_ADMIN_PASSWORD')
 test_fixtures = ENV.fetch('TEST_FIXTURES', 'true') == 'true'
 agent_email = ENV.fetch('CHATWOOT_AGENT_EMAIL') if test_fixtures
 agent_password = ENV.fetch('CHATWOOT_AGENT_PASSWORD') if test_fixtures
@@ -129,7 +84,7 @@ bot_url = ENV.fetch('BOT_OUTGOING_URL')
 tab_url = ENV.fetch('DASHBOARD_APP_URL')
 widget_origin = ENV.fetch('WIDGET_ORIGIN')
 fallback_text = ENV.fetch('FALLBACK_TEXT')
-org_name = ENV.fetch('ORG_NAME', 'Brambleford Tool Library')
+org_name = ENV['ACCOUNT_NAME'].presence || ENV.fetch('ORG_NAME', 'Brambleford Tool Library')
 tagline = ENV.fetch('WIDGET_TAGLINE', 'Ask about opening hours, borrowing and workshops.')
 bot_name = ENV.fetch('BOT_NAME', 'Library assistant')
 bot_avatar = ENV.fetch('BOT_AVATAR_PATH', nil)
@@ -146,123 +101,35 @@ business_timezone = ENV.fetch('BUSINESS_TIMEZONE', 'UTC')
 out_of_office_text = ENV.fetch('OUT_OF_OFFICE_TEXT', '')
 # The chat bubble's colour, as #rrggbb; empty leaves whatever the inbox has.
 widget_color = ENV.fetch('WIDGET_COLOR', '')
-fb_app_id = ENV.fetch('FB_APP_ID', '')
-instagram_app_id = ENV.fetch('INSTAGRAM_APP_ID', '')
-instagram_configuration_id = ENV.fetch('INSTAGRAM_CONFIGURATION_ID', '')
-google_client_id = ENV.fetch('GOOGLE_OAUTH_CLIENT_ID', '')
-
-# Instagram's settings, checked before anything is changed. Chatwoot reads
-# them from its installation config, like Messenger's (below). Its own Human
-# Agent window stays off for Messenger's reason. INSTAGRAM_LOGIN_METHOD picks
-# how Super Admin's "Add Inbox > Instagram" signs in; inboxes made before keep
-# theirs. INSTAGRAM_API_VERSION is locked in Super Admin and defaults to v22.0;
-# it is written only when given.
-instagram = nil
-if instagram_configuration_id.present?
-  # Meta's Unified Login (Facebook Login for Business), the only way a Meta app
-  # made since Instagram Login closed to new apps can connect an Instagram
-  # account (app/controllers/instagram/callbacks_controller.rb).
-  instagram = {
-    'INSTAGRAM_LOGIN_METHOD' => 'unified_login',
-    'INSTAGRAM_UNIFIED_APP_ID' => ENV.fetch('INSTAGRAM_UNIFIED_APP_ID', '').presence || fb_app_id,
-    'INSTAGRAM_UNIFIED_APP_SECRET' => ENV.fetch('INSTAGRAM_UNIFIED_APP_SECRET', '').presence ||
-                                      ENV.fetch('FB_APP_SECRET', ''),
-    'INSTAGRAM_CONFIGURATION_ID' => instagram_configuration_id,
-    'INSTAGRAM_VERIFY_TOKEN' => ENV.fetch('INSTAGRAM_VERIFY_TOKEN', '').presence || ENV.fetch('FB_VERIFY_TOKEN', ''),
-    'ENABLE_INSTAGRAM_CHANNEL_HUMAN_AGENT' => false
-  }
-  unless instagram_configuration_id.match?(/\A\d+\z/)
-    raise 'INSTAGRAM_CONFIGURATION_ID must be the Unified Login configuration ID, digits only'
-  end
-  unless instagram['INSTAGRAM_UNIFIED_APP_ID'].match?(/\A\d+\z/)
-    raise "Instagram's Unified Login needs the Meta app ID, digits only: set FB_APP_ID (or INSTAGRAM_UNIFIED_APP_ID)"
-  end
-  if instagram['INSTAGRAM_UNIFIED_APP_SECRET'].empty?
-    raise "Instagram's Unified Login needs the Meta app secret: set FB_APP_SECRET (or INSTAGRAM_UNIFIED_APP_SECRET)"
-  end
-  if instagram['INSTAGRAM_VERIFY_TOKEN'].empty?
-    raise "Instagram's Unified Login needs a webhook verify token: set INSTAGRAM_VERIFY_TOKEN (or FB_VERIFY_TOKEN)"
-  end
-  # Chatwoot keeps the sign-in it is finishing encrypted and refuses to start
-  # one without these (app/services/instagram/unified_login_service.rb).
-  unless Chatwoot.encryption_configured?
-    raise "Instagram's Unified Login needs Chatwoot's Active Record encryption keys " \
-          '(ACTIVE_RECORD_ENCRYPTION_*), which stack.sh up and demo.sh up add to their secrets'
-  end
-elsif instagram_app_id.present?
-  # Instagram Login (Instagram Business Login), for a Meta app that still has it.
-  instagram = {
-    'INSTAGRAM_LOGIN_METHOD' => 'instagram_login',
-    'INSTAGRAM_APP_ID' => instagram_app_id,
-    'INSTAGRAM_APP_SECRET' => ENV.fetch('INSTAGRAM_APP_SECRET', ''),
-    'INSTAGRAM_VERIFY_TOKEN' => ENV.fetch('INSTAGRAM_VERIFY_TOKEN', ''),
-    'ENABLE_INSTAGRAM_CHANNEL_HUMAN_AGENT' => false
-  }
-  raise 'INSTAGRAM_APP_ID must be the Instagram app ID, digits only' unless instagram_app_id.match?(/\A\d+\z/)
-  if instagram.values_at('INSTAGRAM_APP_SECRET', 'INSTAGRAM_VERIFY_TOKEN').any?(&:empty?)
-    raise 'INSTAGRAM_APP_SECRET and INSTAGRAM_VERIFY_TOKEN must be set'
-  end
-end
-if instagram
-  instagram_version = ENV.fetch('INSTAGRAM_API_VERSION', '')
-  unless instagram_version.empty?
-    raise 'INSTAGRAM_API_VERSION must look like v24.0' unless instagram_version.match?(/\Av\d+\.\d+\z/)
-
-    instagram['INSTAGRAM_API_VERSION'] = instagram_version
-  end
-end
-
-# Gmail's settings, checked before anything is changed. A Google client ID ends
-# in .apps.googleusercontent.com; a value without it is most likely the secret
-# or the project's ID in the wrong place.
-google = nil
-unless google_client_id.empty?
-  google = {
-    'GOOGLE_OAUTH_CLIENT_ID' => google_client_id,
-    'GOOGLE_OAUTH_CLIENT_SECRET' => ENV.fetch('GOOGLE_OAUTH_CLIENT_SECRET', ''),
-    'ENABLE_GOOGLE_OAUTH_LOGIN' => false
-  }
-  unless google_client_id.match?(/\A[\w.-]+\.apps\.googleusercontent\.com\z/)
-    raise 'GOOGLE_OAUTH_CLIENT_ID must be the OAuth client ID, ending in .apps.googleusercontent.com'
-  end
-  raise 'GOOGLE_OAUTH_CLIENT_SECRET must be set with GOOGLE_OAUTH_CLIENT_ID' if google['GOOGLE_OAUTH_CLIENT_SECRET'].empty?
-end
-
-Redis::Alfred.delete(Redis::Alfred::CHATWOOT_INSTALLATION_ONBOARDING)
 
 account = Account.find_or_create_by!(name: org_name)
 # No visitor IP addresses on contacts (configs_controller.rb, contact.rb). Off by default; kept off on purpose.
 account.disable_features!('ip_lookup')
 
-def person(email, password, name, type = nil)
-  user = User.find_by(email: email)
-  return user if user
-
-  user = User.new(name: name, email: email, password: password)
-  user.type = type if type
-  user.skip_confirmation!
-  user.save!
-  user
-end
-
-# Writes installation settings where GlobalConfigService.load reads them, as
-# Super Admin > Settings would. Whether Super Admin may edit one (locked) is
-# left as Chatwoot made it.
-def install_settings(values)
-  values.each do |name, value|
-    config = InstallationConfig.find_or_initialize_by(name: name)
-    config.value = value
-    config.locked = false if config.new_record?
-    config.save!
+# The widget's "Powered by" line, hidden while the dashboard carries the
+# product's brand. A premium feature on Chatwoot's cloud; the community
+# edition honours it like any other account feature.
+if ENV.key?('HIDE_POWERED_BY') || ENV.key?('PRODUCT_LOGO_URL')
+  hide_powered_by = if ENV.key?('HIDE_POWERED_BY')
+                      ENV.fetch('HIDE_POWERED_BY') == 'true'
+                    else
+                      !ENV.fetch('PRODUCT_LOGO_URL').empty?
+                    end
+  if account.feature_enabled?('disable_branding') != hide_powered_by
+    hide_powered_by ? account.enable_features('disable_branding') : account.disable_features('disable_branding')
+    account.save!
   end
-  GlobalConfig.clear_cache
 end
 
-# The owner is named after the organisation. An owner the seed made before
-# that still has its old placeholder name and is renamed; a name the owner
-# chose in Profile settings is theirs and is kept.
+# The account's administrator is named after the organisation. One the seed made
+# before that still has its old placeholder name and is renamed; a name the
+# person chose in Profile settings is theirs and is kept.
 admin_name = "#{org_name} Admin"
-admin = person(admin_email, admin_password, admin_name, 'SuperAdmin')
+admin = person(admin_email, admin_password, admin_name)
+if explicit_admin && admin.type == 'SuperAdmin'
+  raise "ACCOUNT_ADMIN_EMAIL #{admin_email} is a super admin: an account's administrator must not be one"
+end
+
 admin.update!(name: admin_name) if admin.name == 'Example Admin'
 # Made once: a password changed since (in Profile settings) or given anew is
 # not set here, so the scripts can say the one given does not sign in.
@@ -332,102 +199,6 @@ end
 abi = AgentBotInbox.find_or_initialize_by(inbox: inbox)
 abi.update!(account: account, agent_bot: bot, status: :active)
 
-# Facebook Messenger. GlobalConfigService.load returns a prepared database's
-# empty row before it ever looks at the environment, so the settings go into
-# InstallationConfig, as Super Admin > Settings > Facebook would write them.
-# The Human Agent window stays off: it needs Meta's approval, and inbox-core
-# sends approved drafts with the bot's token, which Chatwoot never tags for it,
-# so the draft tab's 24-hour check relies on Chatwoot's window being 24 hours.
-unless fb_app_id.empty?
-  messenger = {
-    'FB_APP_ID' => fb_app_id,
-    'FB_APP_SECRET' => ENV.fetch('FB_APP_SECRET', ''),
-    'FB_VERIFY_TOKEN' => ENV.fetch('FB_VERIFY_TOKEN', ''),
-    'FACEBOOK_API_VERSION' => ENV.fetch('FACEBOOK_API_VERSION', ''),
-    'ENABLE_MESSENGER_CHANNEL_HUMAN_AGENT' => false
-  }
-  raise 'FB_APP_ID must be the Meta app ID, digits only' unless fb_app_id.match?(/\A\d+\z/)
-  raise 'FB_APP_SECRET and FB_VERIFY_TOKEN must be set' if messenger.values_at('FB_APP_SECRET', 'FB_VERIFY_TOKEN').any?(&:empty?)
-  raise 'FACEBOOK_API_VERSION must look like v24.0' unless messenger['FACEBOOK_API_VERSION'].match?(/\Av\d+\.\d+\z/)
-
-  install_settings(messenger)
-end
-
-# Instagram direct messages, through Chatwoot's Instagram inbox; checked at
-# the top.
-install_settings(instagram) if instagram
-
-# Email through Gmail, through Chatwoot's Google sign-in; checked at the top.
-install_settings(google) if google
-
-# The product's name and logo on the owner's dashboard and its sign-in page, as
-# Super Admin > Settings writes branding on editions that offer it. The
-# community edition has no page for it, and nothing in it puts Chatwoot's back
-# (the enterprise edition resets these for its free plan): the dashboard reads
-# them from the installation config like any other setting.
-# The widget reads the same LOGO_THUMBNAIL and INSTALLATION_NAME for its
-# "Powered by" line (Chatwoot v4.20.3's app/javascript/shared/components/
-# Branding.vue), so they cannot name the client there and the product on the
-# dashboard: the account's disable_branding feature hides that line instead, and
-# the widget's header shows the client's name and, below, its logo.
-if ENV.key?('PRODUCT_LOGO_URL')
-  product_logo = ENV.fetch('PRODUCT_LOGO_URL')
-  hide_powered_by = !product_logo.empty?
-  branding = if product_logo.empty?
-               # Chatwoot's own, as config/installation_config.yml ships them.
-               names = %w[INSTALLATION_NAME BRAND_NAME LOGO LOGO_DARK LOGO_THUMBNAIL BRAND_URL
-                          WIDGET_BRAND_URL DISPLAY_MANIFEST]
-               ConfigLoader.new.general_configs.select { |c| names.include?(c['name']) }
-                           .to_h { |c| [c['name'], c['value']] }
-             else
-               product_name = ENV.fetch('PRODUCT_NAME', '').strip
-               brand_url = ENV.fetch('BRAND_URL', '')
-               raise 'PRODUCT_NAME must be set' if product_name.empty?
-               raise 'PRODUCT_LOGO_URL must be an http(s) address' unless product_logo.match?(%r{\Ahttps?://\S+\z})
-               raise 'BRAND_URL must be an http(s) address' unless brand_url.match?(%r{\Ahttps?://\S+\z})
-
-               {
-                 # The tab's title and the sign-in page's heading.
-                 'INSTALLATION_NAME' => product_name,
-                 # The name in Chatwoot's emails, which contacts get too.
-                 'BRAND_NAME' => org_name,
-                 # The sign-in page, light and dark: one logo for both.
-                 'LOGO' => product_logo,
-                 'LOGO_DARK' => product_logo,
-                 # The sidebar and the tab's icon.
-                 'LOGO_THUMBNAIL' => product_logo,
-                 # Where the emails' "Powered by" leads, and the widget's
-                 # should the line show again.
-                 'BRAND_URL' => brand_url,
-                 'WIDGET_BRAND_URL' => brand_url,
-                 # Off: Chatwoot's own icons, which the tab would show instead
-                 # of the logo, and its upgrade notices.
-                 'DISPLAY_MANIFEST' => false
-               }
-             end
-  install_settings(branding)
-  # The widget's "Powered by" line, hidden while the dashboard carries the
-  # product's brand. A premium feature on Chatwoot's cloud; the community
-  # edition honours it like any other account feature.
-  if account.feature_enabled?('disable_branding') != hide_powered_by
-    hide_powered_by ? account.enable_features('disable_branding') : account.disable_features('disable_branding')
-    account.save!
-  end
-end
-
-# The client's logo beside its name in the widget's header: the website inbox's
-# avatar, as Settings > Inboxes sets it. Attached only when the file differs
-# from the one stored, so a seed run again uploads nothing.
-if ENV.key?('CLIENT_LOGO_PATH')
-  client_logo = ENV.fetch('CLIENT_LOGO_PATH')
-  if client_logo.empty?
-    inbox.avatar.purge if inbox.avatar.attached?
-  elsif !inbox.avatar.attached? || inbox.avatar.blob.checksum != Digest::MD5.file(client_logo).base64digest
-    File.open(client_logo, 'rb') do |file|
-      inbox.update!(avatar: { io: file, filename: File.basename(client_logo) })
-    end
-  end
-end
 
 # Every Messenger, Instagram and email inbox the owner has connected is
 # answered by the bot too. Chatwoot creates one through Facebook Login, Unified
@@ -438,6 +209,14 @@ instagram_inboxes = account.inboxes.where(channel_type: 'Channel::Instagram').to
 email_inboxes = account.inboxes.where(channel_type: 'Channel::Email').to_a
 (page_inboxes + instagram_inboxes + email_inboxes).each do |channel_inbox|
   AgentBotInbox.find_or_initialize_by(inbox: channel_inbox).update!(account: account, agent_bot: bot, status: :active)
+end
+# Without the test fixtures, whose second inbox is meant to have no bot, the bot
+# answers in every inbox the account has, of whatever kind (a WhatsApp or API
+# inbox added later too): a client's whole dashboard is one assistant.
+unless test_fixtures
+  account.inboxes.each do |any_inbox|
+    AgentBotInbox.find_or_initialize_by(inbox: any_inbox).update!(account: account, agent_bot: bot, status: :active)
+  end
 end
 # The bot resolves machine mail (an out-of-office reply, a notification from a
 # no-reply address, a newsletter) in an email inbox, and Chatwoot sends a

@@ -14,6 +14,8 @@ Everything below about Chatwoot's behaviour was read from that release's source 
 ```
 
 That one command writes throwaway secrets to `deploy/chatwoot/.local/` (gitignored), starts Postgres, Redis, Chatwoot's rails and sidekiq processes, seeds a made-up organisation (an account, an administrator, a volunteer agent, a website inbox, the agent bot, labels, the draft tab and the service-down rule), builds and starts the inbox-core service and a page with the widget on it, and waits until each answers.
+The seed is three files run as one for a single client: `seed_common.rb` (helpers), `seed_installation.rb` (the installation: super admin, Meta, Instagram, Google, mail, brand, sign-up off) and `seed_account.rb` (one client: account, its own administrator, bot, tab, labels, rules).
+[The multi-client host](hosted.md) runs the installation seed once and the account seed once per client.
 On a machine that already has the images it takes under two minutes.
 
 | What | Where |
@@ -254,7 +256,7 @@ After connecting or reauthorizing the mailbox, check it by hand as in step 6.
 ## Telling a person
 
 Chatwoot has its own ways of telling agents that a conversation needs them, so a Chatwoot client uses those for hand-offs, and the core adds nothing there but labels and the opening.
-They are configuration, set up by `deploy/chatwoot/seed.rb` from environment variables (each off unless set), so a client changes them in the seed or in Chatwoot's settings, not in code.
+They are configuration, set up by `deploy/chatwoot/seed_account.rb` from environment variables (each off unless set), so a client changes them in the seed or in Chatwoot's settings, not in code.
 The demo bundle sets all of them.
 
 **Hand-off alerts: assignment notifications.**

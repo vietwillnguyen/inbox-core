@@ -1,0 +1,25 @@
+# Copy to terraform.tfvars (gitignored) and fill in. No secret belongs here:
+# the deploy key and every model key go into Parameter Store, and the
+# Cloudflare API token is exported as CLOUDFLARE_API_TOKEN at apply time only.
+
+# Required.
+budget_email          = "alerts@example.com"
+client_repository     = "git@github.com:example-org/inbox-core-clients.git"
+chat_host             = "chat.example.com"
+client_domain         = "clients.example.com"
+cloudflare_account_id = "0123456789abcdef0123456789abcdef"
+cloudflare_zone_id    = "0123456789abcdef0123456789abcdef"
+
+# The installation's own settings, written to Parameter Store once.
+# host_settings = {
+#   SUPER_ADMIN_EMAIL = "owner@example.com"
+#   PRODUCT_NAME      = "Example Inbox"
+#   PRODUCT_LOGO_URL  = "https://example.com/logo.png"
+#   BRAND_URL         = "https://example.com"
+# }
+
+# The defaults, for reference.
+# region           = "ap-southeast-2"   # the only region the account allows
+# instance_type    = "t4g.large"
+# tag_pattern      = "hosted-v*"
+# parameter_prefix = "/inbox-core/hosted"
