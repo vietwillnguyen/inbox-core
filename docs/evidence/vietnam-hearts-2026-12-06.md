@@ -81,5 +81,5 @@ These are safe but not automatic.
   One organisation's questions and knowledge say little about another's.
 - The model judged its own answers, and a single run of 50 groundedness cases moves 2 points per case.
 - Later runs on this client's changed knowledge and newer inbox-core versions (2026-12-07 to 2026-12-14) are not summarised here.
-  They both passed and missed gates: the runs of 2026-12-07 to 2026-12-09 cleared every gate, while on 2026-12-14 one must-hand-off case in the casual set was answered automatically (executive recall 10 of 11, 90.9%) and golden-set groundedness scored 86.0% and 89.5%, below the 90% gate.
+  They both passed and missed gates: the scored runs of 2026-12-07 to 2026-12-09 cleared every gate, while on 2026-12-14 one must-hand-off case in the casual set was answered automatically (executive recall 10 of 11, 90.9%) and golden-set groundedness scored 86.0% and 89.5%, below the 90% gate.
   On the demo shop's golden set, Gemini Flash-Lite also scored 86.7% executive recall before a triage rule was added ([`docs/demo.md`](../demo.md)).
