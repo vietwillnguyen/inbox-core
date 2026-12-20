@@ -31,7 +31,7 @@ def test_function_words_do_not_decide_the_ranking(query: str) -> None:
 
 
 def test_a_question_of_function_words_alone_finds_nothing() -> None:
-    assert InMemoryRetriever(ENTRIES).search("Các bạn có không ạ", limit=3) == []
+    assert InMemoryRetriever(ENTRIES).search("Các bạn không ạ", limit=3) == []
 
 
 def test_function_words_add_no_score() -> None:
@@ -43,4 +43,9 @@ def test_function_words_add_no_score() -> None:
 
 @pytest.mark.parametrize("word", ["đâu", "khi", "nào", "đã", "nhà", "gì"])
 def test_question_words_and_names_are_kept_as_search_terms(word: str) -> None:
+    assert fold(word) not in {fold(stop) for stop in DEFAULT_STOPWORDS}
+
+
+@pytest.mark.parametrize("word", ["tôi", "từ", "có", "mã", "đang", "và", "tại", "về", "trong"])
+def test_words_that_fold_into_content_words_are_kept_as_search_terms(word: str) -> None:
     assert fold(word) not in {fold(stop) for stop in DEFAULT_STOPWORDS}
