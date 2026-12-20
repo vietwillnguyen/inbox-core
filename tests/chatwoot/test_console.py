@@ -222,9 +222,16 @@ class TestWhyThisReply:
         [
             (
                 {"history_turns": 3, "history_answers": 1},
-                "Read 3 earlier messages, 1 of them replies.",
+                "Read 3 earlier messages, including 1 answer from the assistant.",
             ),
-            ({"history_turns": 1}, "Read 1 earlier message, 0 of them replies."),
+            (
+                {"history_turns": 1},
+                "Read 1 earlier message, none of them an answer from the assistant.",
+            ),
+            (
+                {"history_turns": 5, "history_answers": 2},
+                "Read 5 earlier messages, including 2 answers from the assistant.",
+            ),
             ({}, "No earlier messages were read for this message."),
             (
                 {"tags": (HISTORY_UNAVAILABLE,)},

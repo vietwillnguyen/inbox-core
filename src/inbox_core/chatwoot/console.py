@@ -174,7 +174,10 @@ def _history_text(record: Mapping[str, Any]) -> str:
     turns, answers = record["history_turns"], record["history_answers"]
     if not turns:
         return "No earlier messages were read for this message."
-    return f"Read {turns} earlier message{'s' if turns != 1 else ''}, {answers} of them replies."
+    read = f"Read {turns} earlier message{'s' if turns != 1 else ''}"
+    if not answers:
+        return f"{read}, none of them an answer from the assistant."
+    return f"{read}, including {answers} answer{'s' if answers != 1 else ''} from the assistant."
 
 
 def _mode_origin(mode_from: str) -> str:
