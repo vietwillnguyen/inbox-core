@@ -180,6 +180,37 @@ def test_check_refuses_a_configuration_the_seed_cannot_use(
         client_info.check(tmp_path / "client.toml", tmp_path / "knowledge.md")
 
 
+@pytest.mark.parametrize(
+    ("history", "reads"),
+    [
+        ("", "false"),
+        ("[history]\nturns = 6\n", "true"),
+        ("[history]\nturns = 1\nmax_chars = 400\n", "true"),
+        ("[history]\nturns = 0\n", "false"),
+        ("[history]\nmax_chars = 400\n", "false"),
+        ("[history]\nturns = true\n", "false"),
+        ('[history]\nturns = "6"\n', "false"),
+        ("history = 6\n", "false"),
+    ],
+)
+def test_the_seed_makes_a_history_reader_only_when_the_client_reads_earlier_messages(
+    client: Path, history: str, reads: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = client / "client.toml"
+    config.write_text(history + CONFIG, encoding="utf-8")
+
+    assert client_info.main(["history", str(config)]) == 0
+
+    assert capsys.readouterr().out == f"{reads}\n"
+
+
+def test_the_bundled_shop_reads_no_history(capsys: pytest.CaptureFixture[str]) -> None:
+    assert client_info.main(["history", str(DEMO / "client" / "client.toml")]) == 0
+    assert capsys.readouterr().out == "false\n"
+    assert client_info.main(["history"]) == 2
+    assert client_info.main(["history", "/nope/client.toml"]) == 1
+
+
 def test_check_refuses_a_missing_or_empty_knowledge_file(client: Path) -> None:
     with pytest.raises(client_info.ClientError, match="no knowledge file"):
         client_info.check(client / "client.toml", client / "nope.md")

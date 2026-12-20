@@ -2,13 +2,17 @@
 
     python3 client_info.py check CLIENT_TOML KNOWLEDGE_MD
     python3 client_info.py seed-env CLIENT_TOML RETENTION
+    python3 client_info.py history CLIENT_TOML
     python3 client_info.py page CLIENT_TOML TEMPLATE CHAT_ORIGIN WEBSITE_TOKEN RETENTION
     python3 client_info.py logo OUT_DIR [LOGO]
     python3 client_info.py product-logo OUT_DIR [LOGO]
 
 ``check`` exits 1 with a reason when the configuration cannot run in the bundle.
 ``seed-env`` prints shell assignments (quoted for ``eval``) of the names Chatwoot
-is seeded with. ``page`` prints the visitor's page for that client. RETENTION is
+is seeded with. ``history`` prints ``true`` when the client reads the
+conversation so far (``[history]`` with ``turns`` above 0), which needs the
+dedicated agent the seed makes for it, and ``false`` otherwise.
+``page`` prints the visitor's page for that client. RETENTION is
 the sentence, without its full stop, that the widget's tagline and the page's
 banner say about keeping conversations (demo.sh's, from DEMO_RESET_DAYS).
 ``logo`` puts the client's logo in OUT_DIR, the visitor page's directory, and
@@ -270,6 +274,20 @@ def seed_values(
     }
 
 
+def reads_history(data: dict[str, Any]) -> bool:
+    """Whether the client reads the conversation so far, which needs a history reader.
+
+    Only a whole number of ``turns`` above 0 reads it. Any other ``[history]``
+    gets no reader: the service refuses one it cannot use as it starts, and a
+    reader it would not use is a token it should not hold.
+    """
+    history = data.get("history")
+    if not isinstance(history, dict):
+        return False
+    turns = history.get("turns", 0)
+    return isinstance(turns, int) and not isinstance(turns, bool) and turns > 0
+
+
 def image_suffix(content: bytes) -> str | None:
     """The file suffix of a PNG, JPEG or WebP image; None for anything else."""
     for magic, suffix in _IMAGES:
@@ -461,6 +479,8 @@ def main(argv: list[str]) -> int:
                 values = seed_values(load(Path(config)), retention, load_look(Path(config)))
                 for key, value in values.items():
                     print(f"{key}={shlex.quote(value)}")
+            case ["history", config]:
+                print("true" if reads_history(load(Path(config))) else "false")
             case ["logo", out, *logo] if len(logo) <= 1:
                 name, reason = write_logo(Path(logo[0]) if logo and logo[0] else None, Path(out))
                 if reason:

@@ -326,6 +326,7 @@ A client that sets `[history]` in its config has the assistant read the conversa
 
 A bot's token may not list a conversation's messages (see "Webhook authenticity"), so the service reads them with a second token, `CHATWOOT_HISTORY_TOKEN`: a dedicated agent's, who belongs only to the client's inboxes and can see their conversations.
 It is never an administrator's token: the long-running service holds this token, and "Retention" keeps an administrator's out of it.
+The demo bundle, and so the AWS demo, makes this agent and gives the service its token itself ([demo.md](demo.md#reading-the-conversation-so-far)); elsewhere, invite an agent, add them to the client's inboxes only, and copy their access token from their profile settings.
 The service lists the messages before the one it is handling (`before=<message id>`), and Chatwoot sends the latest 20 of them.
 A conversation with many notes or activity messages may therefore show fewer turns than `history.turns`.
 

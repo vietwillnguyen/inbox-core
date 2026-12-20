@@ -50,6 +50,15 @@
 #                           In hours, the widget shows the reply time; out of
 #                           them with nobody online, when a person will be back.
 #
+# Reading the conversation so far (docs/chatwoot.md); off unless set:
+#   HISTORY_READER          true when the client's [history] reads the
+#                           conversation so far, which a bot's token may not:
+#                           the seed makes one dedicated agent for this
+#                           account, the history reader, a member of exactly
+#                           the inboxes the bot answers, and prints its token as
+#                           CHATWOOT_HISTORY_TOKEN. Anything else removes a
+#                           reader made before, its token first.
+#
 # Facebook Messenger (docs/messenger.md); off unless FB_APP_ID is set:
 #   FB_APP_ID, FB_APP_SECRET, FB_VERIFY_TOKEN, FACEBOOK_API_VERSION
 #                           the Meta app's ID and secret, the webhook verify
@@ -120,6 +129,7 @@ category_labels = ENV.fetch('CATEGORY_LABELS',
 attachments = ENV.fetch('WIDGET_ATTACHMENTS', 'true') == 'true'
 allowed_domains = ENV.fetch('WIDGET_ALLOWED_DOMAINS', '')
 handoff_assignee_email = ENV.fetch('HANDOFF_ASSIGNEE_EMAIL', '')
+history_reader = ENV.fetch('HISTORY_READER', 'false') == 'true'
 business_hours = ENV.fetch('BUSINESS_HOURS', '')
 business_timezone = ENV.fetch('BUSINESS_TIMEZONE', 'UTC')
 out_of_office_text = ENV.fetch('OUT_OF_OFFICE_TEXT', '')
@@ -415,6 +425,38 @@ email_inboxes.each do |email_inbox|
   email_inbox.update!(csat_survey_enabled: false) if email_inbox.csat_survey_enabled?
 end
 
+# The history reader, after the bot's inboxes are known. It is never a person:
+# its address is under .invalid (RFC 2606), so no email, password reset
+# included, ever reaches it, and its password is never kept. It is always
+# offline with auto_offline on, so inbox auto-assignment never picks it:
+# OnlineStatusTracker counts a member with auto_offline off as present, and
+# assigns only to one whose status is online. It asks for no notification
+# (an account member starts with the assignment ones). Its membership is set
+# again on every run, so an inbox connected later is read too, and one the bot
+# no longer answers is not.
+reader_email = "history-reader-#{account.id}@inbox-core.invalid"
+reader = User.find_by(email: reader_email)
+if history_reader
+  reader ||= person(reader_email, "#{SecureRandom.alphanumeric(40)}aA1!", 'History reader (inbox-core, not a person)')
+  reader_member = AccountUser.find_or_create_by!(account: account, user: reader) { |au| au.role = :agent }
+  reader_member.update!(role: :agent, availability: :offline, auto_offline: true)
+  reader_setting = NotificationSetting.find_or_create_by!(account: account, user: reader)
+  reader_setting.selected_email_flags = []
+  reader_setting.selected_push_flags = []
+  reader_setting.save!
+  bot_inbox_ids = AgentBotInbox.where(agent_bot: bot, status: :active).pluck(:inbox_id)
+  reader.inbox_members.where.not(inbox_id: bot_inbox_ids).destroy_all
+  bot_inbox_ids.each { |inbox_id| InboxMember.find_or_create_by!(user: reader, inbox_id: inbox_id) }
+  reader_token = reader.access_token || AccessToken.create!(owner: reader)
+elsif reader
+  # The token first, so it stops reading at once; Chatwoot removes the rest in
+  # the background, as for an agent deleted in the dashboard.
+  reader.access_token&.destroy!
+  AccountUser.where(user: reader).destroy_all
+  reader.inbox_members.destroy_all
+  reader.destroy!
+end
+
 (%w[inbox-core handoff draft-pending classifier-unavailable inbox-core-unavailable inbox-core-assigns automated] +
   category_labels).each do |title|
   account.labels.find_or_create_by!(title: title)
@@ -564,6 +606,7 @@ puts "CHATWOOT_BOT_TOKEN=#{bot.access_token.token}"
 puts "CHATWOOT_BOT_SECRET=#{bot.secret}"
 puts "CHATWOOT_ADMIN_TOKEN=#{admin.access_token.token}"
 puts "CHATWOOT_ADMIN_USER_ID=#{admin.id}"
+puts "CHATWOOT_HISTORY_TOKEN=#{reader_token.token}" if history_reader
 puts 'SEED_ADMIN_PASSWORD=kept' if admin_password_kept
 if test_fixtures
   puts "CHATWOOT_AGENT_TOKEN=#{agent.access_token.token}"
