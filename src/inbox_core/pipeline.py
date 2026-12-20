@@ -858,12 +858,13 @@ class Pipeline:
                 type(exc).__name__,
             )
             raise _HistoryUnavailable from None
+        # endswith, not equality: delivery puts the disclosure line before a
+        # fixed text, and not "contains", so a short fixed text never hides an answer.
         fixed = tuple(" ".join(text.split()) for text in self._config.fixed_reply_texts())
         answers = [
             turn
             for turn in found
-            if turn.role != "assistant"
-            or not any(text in " ".join(turn.text.split()) for text in fixed)
+            if turn.role != "assistant" or not " ".join(turn.text.split()).endswith(fixed)
         ]
         turns = bound_turns(answers, limit=policy.turns, max_chars=policy.max_chars)
         draft.history_turns = len(turns)

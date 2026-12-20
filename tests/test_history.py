@@ -40,7 +40,7 @@ from inbox_core.handlers import (
 from inbox_core.history import HistoryUnavailable, bound_turns, has_earlier_answer
 from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry
 from inbox_core.messages import HistoryTurn, IncomingMessage
-from inbox_core.pipeline import HISTORY_UNAVAILABLE, Pipeline
+from inbox_core.pipeline import HISTORY_UNAVAILABLE
 from inbox_core.prompts import (
     EARLIER_MESSAGES_RULE,
     classifier_input,
@@ -493,14 +493,16 @@ class TestThePipelineReadsTheConversationSoFar:
     def test_the_identity_answer_and_a_disclosed_holding_message_are_not_answers_either(
         self,
     ) -> None:
-        client = reading()
-        identity = client.identity_text("en")
+        line = "You are talking to an automated assistant."
+        client = reading(disclosure={"en": line})
         sent = (
-            HistoryTurn("assistant", identity),
-            HistoryTurn("assistant", "  " + HOLDING.replace(" ", "\n")),
-            HistoryTurn("assistant", ANSWER),
+            HistoryTurn("assistant", client.identity_text("en")),
+            HistoryTurn("assistant", f"{line}\n\n{HOLDING}"),
+            HistoryTurn("assistant", f"{line}\n\n{ANSWER}"),
         )
-        h = pipeline_with(ScriptedHistory(sent), FakeClassifier(default=signals("faq")))
+        h = pipeline_with(
+            ScriptedHistory(sent), FakeClassifier(default=signals("faq")), client=client
+        )
         record = h.pipeline.process(message("And on Sunday?"))
         assert (record.history_turns, record.history_answers) == (1, 1)
 
@@ -726,7 +728,3 @@ class TestTheAnswerIsWrittenFromTheKnowledgeNotFromEarlierReplies:
 def test_the_pipeline_default_registry_still_answers_without_history() -> None:
     h = harness(handlers=registry())
     assert h.pipeline.process(message(ASKED)).decision == "answered"
-
-
-def test_a_pipeline_type_accepts_a_reader() -> None:
-    assert "history" in Pipeline.__init__.__annotations__

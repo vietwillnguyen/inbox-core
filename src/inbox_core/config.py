@@ -1497,10 +1497,11 @@ class ClientConfig:
     def fixed_reply_texts(self) -> frozenset[str]:
         """Every fixed text the service sends in any language: not answers to a question.
 
-        The holding message, the still-waiting note and the identity answer,
-        and the disclosure line that may open any reply. History skips a
-        message that holds one, so a hand-off is never read as an answer that
-        missed.
+        The holding message, the still-waiting note and the identity answer.
+        History skips a message that ends with one, also when the disclosure
+        line opens it (the disclosure line itself is not in this set, or every
+        disclosed answer would be skipped), so a hand-off is never read as an
+        answer that missed.
         """
         languages = {
             *self.triage.languages,
