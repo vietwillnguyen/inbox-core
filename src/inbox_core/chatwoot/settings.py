@@ -50,6 +50,7 @@ class ChatwootSettings:
     encryption_keys: str = field(repr=False)
     assignee_id: int | None = None
     session_seconds: int = 1800
+    history_token: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ChatwootSettings:
@@ -95,4 +96,5 @@ class ChatwootSettings:
             encryption_keys=need("INBOX_CORE_ENCRYPTION_KEYS"),
             assignee_id=int(assignee) if assignee else None,
             session_seconds=session,
+            history_token=source.get("CHATWOOT_HISTORY_TOKEN", "").strip(),
         )

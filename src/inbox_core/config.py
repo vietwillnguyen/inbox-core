@@ -34,6 +34,7 @@ from inbox_core.prices import check_prices
 
 __all__ = [
     "DEFAULT_DISCLOSURE_AFTER_HOURS",
+    "DEFAULT_HISTORY_CHARS",
     "DEFAULT_LINKS_LABEL",
     "DEFAULT_NOTIFY_EVENTS",
     "DEFAULT_REENGAGE_AFTER_HOURS",
@@ -41,8 +42,11 @@ __all__ = [
     "ESCALATION_TIERS",
     "KNOWLEDGE_ANSWERING",
     "KNOWLEDGE_SOURCE_TYPES",
+    "MAX_BACKSTOP_REPLIES",
     "MAX_DISCLOSURE",
     "MAX_DISCLOSURE_AFTER_HOURS",
+    "MAX_HISTORY_CHARS",
+    "MAX_HISTORY_TURNS",
     "MAX_INSTAGRAM_POSTS",
     "MAX_LINKS_LABEL",
     "MAX_PUBLISHED_MONEY_TOPICS",
@@ -61,6 +65,7 @@ __all__ = [
     "ConfigError",
     "DeliveryPolicy",
     "EscalationTier",
+    "HistoryPolicy",
     "KnowledgeAnswering",
     "KnowledgePolicy",
     "KnowledgeSource",
@@ -94,6 +99,22 @@ PRICE_POLICIES: tuple[PricePolicy, ...] = (
     "published_prices_only",
     "draft_for_approval",
 )
+
+MAX_HISTORY_TURNS = 20
+"""The most earlier messages ``history.turns`` may ask for."""
+
+MAX_HISTORY_CHARS = 2000
+"""The longest an earlier message may be shown, in ``history.max_chars``."""
+
+DEFAULT_HISTORY_CHARS = 500
+"""How much of each earlier message is shown unless ``history.max_chars`` says."""
+
+MAX_BACKSTOP_REPLIES = 10
+"""The most automatic replies per conversation a client reading history may allow.
+
+With history the hand-off after an answer that did not land is the real stop;
+the reply cap only ends loops, so a larger number would stop nothing.
+"""
 
 MAX_PUBLISHED_MONEY_TOPICS = 12
 """The most ``triage.published_money_topics`` a client may name."""
@@ -616,6 +637,38 @@ def _minutes_of(clock: str) -> int:
     if found is None:
         raise ValueError(clock)
     return int(found.group(1)) * 60 + int(found.group(2))
+
+
+@dataclass(frozen=True)
+class HistoryPolicy:
+    """How much of the conversation so far the assistant reads.
+
+    ``turns`` is how many earlier messages, at most, are read for each message
+    (``0``, the default, reads none and changes nothing). ``max_chars`` is how
+    much of each is shown. Both bound what is sent to the model: they are the
+    client's limit on how much of a conversation leaves for the model
+    provider. See :mod:`inbox_core.history`.
+    """
+
+    turns: int = 0
+    max_chars: int = DEFAULT_HISTORY_CHARS
+
+    def __post_init__(self) -> None:
+        problems = []
+        for name, value, low, high in (
+            ("turns", self.turns, 0, MAX_HISTORY_TURNS),
+            ("max_chars", self.max_chars, 50, MAX_HISTORY_CHARS),
+        ):
+            found: object = value
+            if isinstance(found, bool) or not isinstance(found, int) or not low <= found <= high:
+                problems.append(f"history.{name} must be a whole number from {low} to {high}")
+        if problems:
+            raise ConfigError(problems)
+
+    @property
+    def enabled(self) -> bool:
+        """Whether any earlier message is read."""
+        return self.turns > 0
 
 
 @dataclass(frozen=True)
@@ -1339,6 +1392,10 @@ class ClientConfig:
     handler. ``notifications`` is off by default. ``knowledge`` names the
     sources a knowledge file is synced from; it is empty by default.
     ``voice`` is how replies read (:class:`VoicePolicy`); it is unset by default.
+    ``history`` is how much of the conversation so far is read
+    (:class:`HistoryPolicy`); none by default. With it on,
+    ``delivery.max_bot_replies_per_conversation`` is a loop backstop and may
+    be at most :data:`MAX_BACKSTOP_REPLIES`.
     ``smoke_checks`` are the known questions the demo bundle's smoke test asks
     on every channel (:class:`SmokeCheck`), in order; empty when the client
     names none. ``smoke`` is the first of them, or None, as before a client
@@ -1352,6 +1409,7 @@ class ClientConfig:
     notifications: NotificationPolicy = field(default_factory=NotificationPolicy)
     knowledge: KnowledgePolicy = field(default_factory=KnowledgePolicy)
     voice: VoicePolicy = field(default_factory=VoicePolicy)
+    history: HistoryPolicy = field(default_factory=HistoryPolicy)
     smoke: SmokeCheck | None = None
     smoke_checks: tuple[SmokeCheck, ...] = ()
 
@@ -1399,6 +1457,14 @@ class ClientConfig:
             problems.append(f"delivery.links_label has a label for unconfigured language {code!r}")
         for code in sorted(set(self.voice.languages) - set(languages)):
             problems.append(f"voice.languages has a style for unconfigured language {code!r}")
+        if (
+            self.history.enabled
+            and self.delivery.max_bot_replies_per_conversation > MAX_BACKSTOP_REPLIES
+        ):
+            problems.append(
+                "delivery.max_bot_replies_per_conversation is only a loop backstop when "
+                f"history is read: at most {MAX_BACKSTOP_REPLIES}"
+            )
         problems.extend(_smoke_problems(self.smoke, self.smoke_checks))
         if problems:
             raise ConfigError(problems)
@@ -1562,6 +1628,7 @@ class _Reader:
             "notifications",
             "knowledge",
             "voice",
+            "history",
             "smoke",
         )
         root = self.table(data, "the configuration", sections)
@@ -1573,6 +1640,7 @@ class _Reader:
         notifications = self.notifications(root.get("notifications", {}))
         knowledge = self.knowledge(root.get("knowledge", {}))
         voice = self.voice(root.get("voice", {}))
+        history = self.history(root.get("history", {}))
         smoke = self.smoke(root["smoke"]) if "smoke" in root else None
         templates = root.get("templates", {})
         if not isinstance(templates, Mapping):
@@ -1585,6 +1653,7 @@ class _Reader:
             or notifications is None
             or knowledge is None
             or voice is None
+            or history is None
             or ("smoke" in root and smoke is None)
         ):
             return None
@@ -1597,6 +1666,7 @@ class _Reader:
                 notifications=notifications,
                 knowledge=knowledge,
                 voice=voice,
+                history=history,
                 smoke_checks=smoke or (),
             )
         )
@@ -1825,6 +1895,12 @@ class _Reader:
                 self.problems.append(f"delivery.{name} must be a table of language = text")
                 return None
         return self._build(lambda: DeliveryPolicy(**values))
+
+    def history(self, data: object) -> HistoryPolicy | None:
+        table = self.table(data, "history", ("turns", "max_chars"))
+        if table is None:
+            return None
+        return self._build(lambda: HistoryPolicy(**dict(table)))
 
     def mode_table(self, data: object, where: str) -> dict[str, DeliveryMode] | None:
         """A table of key = mode; whether each key names a channel or inbox is checked later."""

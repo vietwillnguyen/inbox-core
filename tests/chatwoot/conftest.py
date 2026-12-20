@@ -17,10 +17,11 @@ from inbox_core.chatwoot.app import ServiceParts, build_service, default_handler
 from inbox_core.chatwoot.service import create_app
 from inbox_core.chatwoot.settings import ChatwootSettings
 from inbox_core.chatwoot.webhook import signature_for
-from inbox_core.config import load_config
+from inbox_core.config import ClientConfig, load_config
 from inbox_core.crypto import generate_key_entry
 from inbox_core.handlers import Generator
 from inbox_core.pipeline import InMemoryAuditSink
+from inbox_core.triage import TriageClassifier
 from tests.chatwoot.fake import ACCOUNT, BOT_TOKEN, FakeChatwoot
 from tests.helpers import track
 
@@ -199,6 +200,8 @@ def build_stack(
     mode: str = "auto",
     env: dict[str, str] | None = None,
     generator: Generator | None = None,
+    config: ClientConfig | None = None,
+    classifier: TriageClassifier | None = None,
     **changes: Any,
 ) -> Stack:
     """The service over a fake Chatwoot, with the example's keyword classifier.
@@ -216,7 +219,17 @@ def build_stack(
         work()
 
     wiring: dict[str, Any] = {}
-    if generator is not None:
+    if classifier is not None:
+        wiring["classifier"] = classifier
+    if config is not None:
+        from inbox_core.examples.demo import example_retriever
+        from inbox_core.handlers import ExtractiveGenerator
+
+        wiring["config"] = config
+        wiring["handlers"] = default_handlers(
+            config, example_retriever(), generator or ExtractiveGenerator()
+        )
+    elif generator is not None:
         from inbox_core.examples.demo import EXAMPLE_DIR, example_retriever
 
         path = (env or {}).get("INBOX_CORE_CONFIG") or EXAMPLE_DIR / "client.toml"

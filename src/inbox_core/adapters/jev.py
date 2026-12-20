@@ -17,7 +17,7 @@ from typing import Any
 
 from inbox_core.config import ClientConfig
 from inbox_core.messages import IncomingMessage
-from inbox_core.prompts import classifier_input, render_triage_prompts
+from inbox_core.prompts import classifier_input, follow_up_asked, render_triage_prompts
 from inbox_core.triage import TriageSignals, TriageUnavailable, signals_from_payload
 
 __all__ = ["DEFAULT_MODEL", "NOUL_TRUE_AT", "JevClassifier", "build_questions"]
@@ -34,13 +34,18 @@ Q_ASKS_FOR_HUMAN = "asks_for_human"
 Q_MONEY = "mentions_money_or_commitment"
 Q_LISTED_PRICE = "asks_listed_price"
 Q_PUBLISHED_MONEY = "asks_published_money"
+Q_UNHELPFUL = "says_unhelpful"
+Q_REPEATS = "repeats_question"
 
 
-def build_questions(config: ClientConfig) -> dict[str, Any]:
+def build_questions(config: ClientConfig, *, follow_up: bool = False) -> dict[str, Any]:
     """The questions as plain dictionaries, rendered from the client config.
 
     Four, a fifth (``asks_listed_price``) for a client that answers prices, and
     ``asks_published_money`` for a client that names published money topics.
+    With ``follow_up``, two more (``says_unhelpful`` and ``repeats_question``),
+    which the client's ``[history]`` makes possible: they are asked of a message
+    whose conversation so far holds an answer of the assistant's.
     """
     prompts = render_triage_prompts(config)
     policy = config.triage
@@ -62,6 +67,9 @@ def build_questions(config: ClientConfig) -> dict[str, Any]:
         questions[Q_LISTED_PRICE] = {"type": "noul", "instructions": prompts.listed_price}
     if policy.answers_published_money:
         questions[Q_PUBLISHED_MONEY] = {"type": "noul", "instructions": prompts.published_money}
+    if follow_up and prompts.says_unhelpful:
+        questions[Q_UNHELPFUL] = {"type": "noul", "instructions": prompts.says_unhelpful}
+        questions[Q_REPEATS] = {"type": "noul", "instructions": prompts.repeats_question}
     return questions
 
 
@@ -71,6 +79,7 @@ class JevClassifier:
     def __init__(self, config: ClientConfig, client: Any, *, model: str = DEFAULT_MODEL) -> None:
         self._policy = config.triage
         self._questions = build_questions(config)
+        self._follow_up_questions = build_questions(config, follow_up=True)
         self._client = client
         self._model = model
 
@@ -93,9 +102,10 @@ class JevClassifier:
     def classify(self, message: IncomingMessage) -> TriageSignals:
         """One ``system_one`` call, validated against the client's table."""
         message_id = message.provider_message_id
+        questions = self._follow_up_questions if follow_up_asked(message) else self._questions
         try:
             response = self._client.system_one(
-                state=classifier_input(message), questions=self._questions, model=self._model
+                state=classifier_input(message), questions=questions, model=self._model
             )
         except Exception as exc:
             raise TriageUnavailable(
@@ -112,16 +122,19 @@ class JevClassifier:
                 "asks_for_human": float(nouls[Q_ASKS_FOR_HUMAN].noul) >= NOUL_TRUE_AT,
                 "mentions_money_or_commitment": float(nouls[Q_MONEY].noul) >= NOUL_TRUE_AT,
             }
-            if Q_LISTED_PRICE in self._questions:
-                payload[Q_LISTED_PRICE] = float(nouls[Q_LISTED_PRICE].noul) >= NOUL_TRUE_AT
-            if Q_PUBLISHED_MONEY in self._questions:
-                payload[Q_PUBLISHED_MONEY] = float(nouls[Q_PUBLISHED_MONEY].noul) >= NOUL_TRUE_AT
+            for name in (Q_LISTED_PRICE, Q_PUBLISHED_MONEY, Q_UNHELPFUL, Q_REPEATS):
+                if name in questions:
+                    payload[name] = float(nouls[name].noul) >= NOUL_TRUE_AT
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise TriageUnavailable(
                 f"Jev returned an unreadable answer set for {message_id}: {type(exc).__name__}"
             ) from None
         return signals_from_payload(
-            payload, self._policy, classifier=self.name, message_id=message_id
+            payload,
+            self._policy,
+            classifier=self.name,
+            message_id=message_id,
+            follow_up=Q_UNHELPFUL in questions,
         )
 
     def close(self) -> None:

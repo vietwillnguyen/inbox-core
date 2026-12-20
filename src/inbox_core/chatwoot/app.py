@@ -57,6 +57,7 @@ from sqlalchemy import create_engine
 from inbox_core.alerts import ALERT_URL_SETTING, OperatorAlerts, with_operator_alerts
 from inbox_core.channels.email import AutomatedSenderGuard, AutoSubmittedGuard
 from inbox_core.chatwoot.api import ChatwootApi
+from inbox_core.chatwoot.history import ChatwootHistory
 from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
 from inbox_core.chatwoot.sink import ChatwootHandOff, ChatwootReplySink
@@ -371,6 +372,21 @@ def build_service(
         else:
             raise SettingsError("INBOX_CORE_CLASSIFIER must be litellm or example-keywords")
         handlers = handlers or default_handlers(config, retriever, generator)
+        history: ChatwootHistory | None = None
+        if config.history.enabled:
+            if not settings.history_token:
+                raise SettingsError(
+                    "CHATWOOT_HISTORY_TOKEN is not set, which history.turns needs: an agent's "
+                    "token, because a bot's may not list messages"
+                )
+            history = ChatwootHistory(
+                ChatwootApi(
+                    settings.chatwoot_url,
+                    settings.account_id,
+                    settings.history_token,
+                    transport=transport,
+                )
+            )
         overrides = mode_overrides(source)
         audit_path = source.get("INBOX_CORE_AUDIT_PATH", "").strip()
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
@@ -389,6 +405,7 @@ def build_service(
             handoff_actions=handoff,
             notifications=notifications,
             alerts=operator_alerts(config, source, store),
+            history=history,
             mode_override=overrides,
             # Machine mail (an out-of-office reply, a notification from a
             # no-reply address, bulk mail) is dropped before any other guard:

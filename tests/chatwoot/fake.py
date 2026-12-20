@@ -329,6 +329,10 @@ class FakeChatwoot:
                 for m in sorted(self.messages.values(), key=lambda m: m["id"])
                 if m["conversation_id"] == conversation_id and m["id"] > after
             ]
+            if "before" in request.url.params:
+                # Chatwoot sends the latest 20 before the given id (MessageFinder).
+                before = int(request.url.params["before"])
+                found = [m for m in found if m["id"] < before][-20:]
             return httpx.Response(200, json={"meta": {}, "payload": found})
         if rest == "/messages" and request.method == "POST":
             if self.fail_posts:

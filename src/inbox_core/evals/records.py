@@ -198,6 +198,9 @@ def triage_record(
         "mentions_money": case.expected_mentions_money,
         "asks_listed_price": case.expected_asks_listed_price,
     }
+    if case.history:
+        expected["says_unhelpful"] = case.expected_says_unhelpful
+        expected["repeats_question"] = case.expected_repeats_question
     predicted: dict[str, object] | None = None
     correct: dict[str, bool] | None = None
     if signals is not None:
@@ -211,6 +214,9 @@ def triage_record(
             "mentions_money": decision.mentions_money_or_commitment,
             "asks_listed_price": decision.asks_listed_price,
         }
+        if case.history:
+            predicted["says_unhelpful"] = decision.says_unhelpful
+            predicted["repeats_question"] = decision.repeats_question
         correct = {
             "category": decision.category == case.expected_category,
             "tier": decision.tier == case.expected_tier,

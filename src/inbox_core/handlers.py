@@ -27,7 +27,7 @@ import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import MappingProxyType
 from typing import Literal, Protocol, runtime_checkable
 
@@ -41,7 +41,7 @@ from inbox_core.knowledge import (
     is_about_organisation,
 )
 from inbox_core.knowledge.gate import unlisted_contacts
-from inbox_core.messages import IncomingMessage
+from inbox_core.messages import HistoryTurn, IncomingMessage
 from inbox_core.prompts import REFUSAL_SENTINEL, render_answer_instructions
 from inbox_core.triage import TriageDecision
 
@@ -291,6 +291,8 @@ class GenerationRequest:
     ``channel_kind`` and ``inbox`` are the message's
     (:class:`inbox_core.messages.IncomingMessage`), so a generator behind a
     gateway can say which channel a call was for; empty when not known.
+    ``history`` is the conversation so far, oldest first, for a generator to
+    read as context only (:mod:`inbox_core.history`); empty when none was read.
     """
 
     question: str = field(repr=False)
@@ -301,6 +303,7 @@ class GenerationRequest:
     instructions: str = field(repr=False)
     channel_kind: str = ""
     inbox: str = ""
+    history: tuple[HistoryTurn, ...] = field(default=(), repr=False)
 
 
 @runtime_checkable
@@ -467,6 +470,16 @@ class GroundedAnswer:
             generator_picks_sources=True,
         )
 
+    def _passages(self, query: str, today: date) -> tuple[Sequence[Passage], tuple[Passage, ...]]:
+        """What retrieval found for ``query``, and the current passages used from it."""
+        found: Sequence[Passage] = self._retriever.search(query, limit=self._limit + _EXPIRED_SLACK)
+        used = tuple(
+            p
+            for p in found
+            if (p.score >= self._min_score or p.phrase_match) and p.entry.is_current(today)
+        )[: self._limit]
+        return found, used
+
     def handle(self, request: HandlerRequest) -> HandlerResult:
         """A grounded reply with its sources, or a hand-off saying why not."""
         message = request.message
@@ -477,22 +490,21 @@ class GroundedAnswer:
             # and matches none well, so search with what the client says the
             # organisation is. The generator still gets the visitor's question.
             query = f"{organisation.name}\n{organisation.summary}"
+        today = self._clock().astimezone(request.config.delivery.zone).date()
         try:
-            found: Sequence[Passage] = self._retriever.search(
-                query, limit=self._limit + _EXPIRED_SLACK
-            )
+            found, passages = self._passages(query, today)
+            context = _earlier_question(message)
+            if not passages and context:
+                # A follow-up ("and on Sunday?") may name nothing the knowledge
+                # is about: look again with the question it follows, so the
+                # generator is given the entry that question was about.
+                found, passages = self._passages(f"{context}\n{query}", today)
         except Exception as exc:
             logger.warning(
                 "retrieval failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
             return HandlerResult.hand_off(self.name, f"retrieval failed ({type(exc).__name__})")
 
-        today = self._clock().astimezone(request.config.delivery.zone).date()
-        passages = tuple(
-            p
-            for p in found
-            if (p.score >= self._min_score or p.phrase_match) and p.entry.is_current(today)
-        )[: self._limit]
         # Answering from the whole knowledge gives the generator every entry,
         # so there an entry is used only once the answer cites it (below).
         given = set() if self._picks else {id(p) for p in passages}
@@ -513,10 +525,14 @@ class GroundedAnswer:
             language=language,
             language_name=policy.languages.get(language, policy.languages[policy.default_language]),
             instructions=render_answer_instructions(
-                request.config, language, cite_sources=self._picks
+                request.config,
+                language,
+                cite_sources=self._picks,
+                earlier=bool(message.history),
             ),
             channel_kind=message.channel_kind,
             inbox=message.inbox,
+            history=message.history,
         )
         try:
             text = self._generator.generate(generation).strip()
@@ -568,6 +584,14 @@ class GroundedAnswer:
         return HandlerResult.reply(
             self.name, text, sources=sources, retrieved=retrieved, sign_off=sign_off
         )
+
+
+def _earlier_question(message: IncomingMessage) -> str:
+    """The sender's own latest earlier message in the conversation, or empty."""
+    for turn in reversed(message.history):
+        if turn.role == "customer":
+            return turn.text
+    return ""
 
 
 def _retrieved(found: Sequence[Passage], used: set[int]) -> tuple[Retrieved, ...]:
