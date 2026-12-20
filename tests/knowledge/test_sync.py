@@ -147,6 +147,61 @@ class TestDocumentEntries:
         ]
         assert {s.reason for s in skipped} == {"excluded section"}
 
+    def test_a_pattern_matching_only_the_page_title_excludes_no_section(self) -> None:
+        # A pattern such as "donat" in a page's title must not drop the whole page.
+        markdown = (
+            "# Get involved and donate\n\n## Volunteer\n\nSign up to teach a weekly class here.\n\n"
+            "## Donate money\n\nGifts go to the school fund each month.\n"
+        )
+        source = KnowledgeSource(
+            id="site",
+            type="website",
+            url="https://www.example.org",
+            exclude_sections=("(?i)donat",),
+        )
+        entries, skipped = document_entries(source, self.document(markdown))
+        assert [e.title for e in entries] == ["Volunteer"]
+        assert [s.what for s in skipped] == ["https://www.example.org/about/ section 2"]
+
+    def test_the_title_is_still_matched_for_the_text_directly_beneath_it(self) -> None:
+        markdown = (
+            "# Donate\n\nGifts go to the school fund each month.\n\n"
+            "## Volunteer\n\nSign up to teach a weekly class here."
+        )
+        source = KnowledgeSource(
+            id="site",
+            type="website",
+            url="https://www.example.org",
+            exclude_sections=("(?i)donat",),
+        )
+        entries, skipped = document_entries(source, self.document(markdown))
+        assert [e.title for e in entries] == ["Volunteer"]
+        assert len(skipped) == 1
+
+    def test_a_bold_heading_with_an_italic_note_is_a_heading(self) -> None:
+        markdown = (
+            "**Before class**\nArrive ten minutes early to set up.\n"
+            "**Tool Loan Deposit (Optional)** *Ask the librarian first.*\n"
+            "Deposits are repaid within two weeks of the return.\n"
+        )
+        sections = split_sections(markdown, bold_headings=True)
+        assert [s.path for s in sections] == [
+            ("Before class",),
+            ("Tool Loan Deposit (Optional)",),
+        ]
+        assert sections[1].text == (
+            "*Ask the librarian first.*\nDeposits are repaid within two weeks of the return."
+        )
+        source = KnowledgeSource(
+            id="docs",
+            type="google_drive",
+            folder="1FolderIdDDDDDDDDDDDDDDD",
+            exclude_sections=("(?i)deposit",),
+        )
+        entries, skipped = document_entries(source, Document("doc-1", "Guide", markdown))
+        assert [e.title for e in entries] == ["Before class"]
+        assert len(skipped) == 1
+
     def test_an_excluded_heading_is_never_reported(self) -> None:
         source = KnowledgeSource(
             id="docs",

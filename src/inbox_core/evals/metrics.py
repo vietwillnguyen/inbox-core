@@ -66,6 +66,8 @@ class TriageMetrics:
     confusion: Counter[tuple[str, str]] = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
     missed_executive: list[str] = field(default_factory=list)
+    tier_misses: list[tuple[str, str, str]] = field(default_factory=list)
+    """``(case id, expected tier, actual tier)`` of every case that landed in another tier."""
 
     def record(
         self,
@@ -83,6 +85,8 @@ class TriageMetrics:
         self.language_total += 1
         self.language_correct += expected_language == actual_language
         self.confusion[(expected_category, actual_category)] += 1
+        if expected_tier != actual_tier:
+            self.tier_misses.append((case_id, expected_tier, actual_tier))
         if expected_tier == "needs_executive" and actual_tier != "needs_executive":
             self.missed_executive.append(
                 f"{case_id}: expected needs_executive, got {actual_tier} "

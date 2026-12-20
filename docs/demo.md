@@ -114,8 +114,17 @@ uv run python -m inbox_core.evals groundedness --config deploy/demo/client/clien
     --out grounded.json --answers-out answers.json
 ```
 
-These direct calls do not send the demo's provider preferences (`data_collection: deny` and `zdr: true`, see [With Gemini through OpenRouter](#with-gemini-through-openrouter)), so OpenRouter may serve them from a different endpoint than the demo uses.
-To score the route the demo runs, send the triage through a gateway started from the bundle's LiteLLM image with `deploy/demo/litellm/config.yaml`, the routes file for OpenRouter alone (`python3 -I deploy/demo/litellm/routes.py openrouter`, written to `routes/assistant.yaml` beside the config) and the same `OPENROUTER_API_KEY`, using the model name `assistant` and its address:
+These direct calls send no provider preferences unless you add them, so OpenRouter may serve them from a different endpoint than the demo uses.
+Add `--extra-body` to either command to send the demo's provider preferences (`data_collection: deny` and `zdr: true`, see [With Gemini through OpenRouter](#with-gemini-through-openrouter)) with every call, the judge's included:
+
+```sh
+    --extra-body '{"provider": {"data_collection": "deny", "zdr": true}}'
+```
+
+The default judge, `gemini-3.5-flash`, is a second paid model from the family that writes the answers.
+For an independent judge that also meets zero data retention, name `openrouter/openai/gpt-4.1-mini` with `--judge-model`: on 2026-12-18 OpenRouter's public list of zero-data-retention endpoints (`GET https://openrouter.ai/api/v1/endpoints/zdr`) held two for it, and it accepts structured output.
+It is a different model family, so it does not grade its own answers, but its agreement with the default judge on this golden set has not been measured: compare one run with each before relying on its scores.
+To score the route the demo runs through a gateway instead, send the triage through a gateway started from the bundle's LiteLLM image with `deploy/demo/litellm/config.yaml`, the routes file for OpenRouter alone (`python3 -I deploy/demo/litellm/routes.py openrouter`, written to `routes/assistant.yaml` beside the config) and the same `OPENROUTER_API_KEY`, using the model name `assistant` and its address:
 
 ```sh
 export LITELLM_PROXY_API_KEY=...    # the gateway's master key

@@ -76,7 +76,7 @@ path = "knowledge/answers.md"    # relative to the configuration file
 | `folder` | google_drive | A link-shared folder's link or id. |
 | `path` | markdown | A `## <id> <title>` knowledge file, relative to the configuration. |
 | `include`, `exclude` | website, google_drive, instagram | Shell-style patterns, against each page's path, each document's name, or each post's link path (such as `/p/AbC123/`) and the profile link's path for the bio (such as `/madeuphearts/`). A document `exclude` names is never downloaded. |
-| `exclude_sections` | website, google_drive | Regular expressions, against every heading above a section and its own. Excluding a heading excludes everything under it. |
+| `exclude_sections` | website, google_drive | Regular expressions, against every heading above a section and its own. Excluding a heading excludes everything under it. A page's title, the one heading that every headed section sits under, is matched only for the text directly beneath it, not for the sections below it, so a pattern such as `donat` never drops a whole page; exclude a page with `exclude`. |
 | `link_to_source` | website, google_drive, instagram | Whether entries carry the page's, document's or post's link, which a reply may show with `delivery.show_sources`. On for a website, off for Drive and Instagram. |
 | `account_id` | instagram | The Instagram professional account's numeric id, as a string. |
 | `max_posts` | instagram | How many of the most recent posts are read, 1 to 100; 50 unless set. |
@@ -120,7 +120,7 @@ Pages are fetched as they are served, without running JavaScript, so text a page
 ### Google Drive folders
 
 Only Google Docs are read, and Google converts them to Markdown itself; other files in the folder are listed as left out.
-A line that is only bold text is a heading, since many Docs are written that way.
+A line that is only bold text, or bold text followed by an italic note, is a heading, since many Docs are written that way; the note becomes the first line of its section.
 Subfolders are not read.
 
 A source reads at most 50 pages or documents; a sitemap or folder with more fails the sync rather than truncating it, so narrow it with `include` or `exclude`.

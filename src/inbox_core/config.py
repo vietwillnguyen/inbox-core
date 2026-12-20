@@ -892,7 +892,9 @@ class KnowledgeSource:
 
     ``exclude_sections`` are regular expressions matched against every heading
     above a section as well as its own, so excluding a heading excludes the
-    sections under it. ``link_to_source`` gives each entry the public link of
+    sections under it. A heading that every headed section of a document sits
+    under, such as a page's title, is matched only for the text directly
+    beneath it, never for the sections below. ``link_to_source`` gives each entry the public link of
     its page, document or post (on by default for a website, off otherwise).
     """
 
