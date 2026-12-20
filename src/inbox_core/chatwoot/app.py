@@ -66,10 +66,10 @@ from inbox_core.chatwoot.console import (
 )
 from inbox_core.chatwoot.history import ChatwootHistory
 from inbox_core.chatwoot.model_console import (
+    BrokerParameterStore,
     CreditReader,
     ModelConsole,
     ParameterStore,
-    SsmParameterStore,
     openrouter_credit,
 )
 from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
@@ -327,17 +327,14 @@ def model_console_from_env(
 ) -> ModelConsole:
     """The Model and cost view's sources; changes need a secret store.
 
-    ``INBOX_CORE_MODEL_STORE_PREFIX`` (Parameter Store's path, such as
-    ``/inbox-core/demo``) turns the store on, signing in with the instance's
-    role in ``AWS_REGION``; ``INBOX_CORE_SPEND_SNAPSHOT`` is the file the spend
+    ``INBOX_CORE_MODEL_STORE_SOCKET`` is the Unix socket of the host's settings
+    broker (``deploy/aws/files/ssm-settings.py``), which holds the permission to
+    write the secret store; ``INBOX_CORE_SPEND_SNAPSHOT`` is the file the spend
     watch writes. With neither, the view shows what it has and changes nothing.
     """
-    prefix = env.get("INBOX_CORE_MODEL_STORE_PREFIX", "").strip()
-    if store is None and prefix:
-        region = env.get("AWS_REGION", "").strip()
-        if not region:
-            raise ConfigError("INBOX_CORE_MODEL_STORE_PREFIX needs AWS_REGION")
-        store = SsmParameterStore.from_env(prefix, region)
+    path = env.get("INBOX_CORE_MODEL_STORE_SOCKET", "").strip()
+    if store is None and path:
+        store = BrokerParameterStore(path)
     snapshot = env.get("INBOX_CORE_SPEND_SNAPSHOT", "").strip()
     return ModelConsole(store, Path(snapshot) if snapshot else None, credit=openrouter_credit)
 

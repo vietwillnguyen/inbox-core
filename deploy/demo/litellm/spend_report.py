@@ -11,7 +11,9 @@ inbox, purpose). This file reads them, and the daily cap's count in Redis
                                   DEMO_DAILY_BUDGET_USD, then calls, failures
                                   and cost by route, channel and purpose, today
                                   and over the last 7 days (UTC), and fallbacks
-  python spend_report.py watch    every minute: ensure; alert DEMO_ALERT_URL once
+  python spend_report.py watch    every minute: ensure; with SPEND_SNAPSHOT, write the
+                                  figures for the inbox-core console there (names,
+                                  counts and cost only); alert DEMO_ALERT_URL once
                                   a window at 50% and at 80% of the budget; and
                                   once a UTC day, a summary of the day before
 
@@ -279,6 +281,51 @@ def report(calls: Sequence[Call], window: Window, now: datetime) -> str:
     if not week:
         lines.append(f"No model calls in the last {DAYS} days.")
     return "\n".join(lines) + "\n"
+
+
+# --- the snapshot the console reads ---------------------------------------------
+
+
+def _tally_json(group: Tally) -> dict[str, float | int]:
+    return {
+        "calls": group.calls,
+        "failed": group.failed,
+        "fallbacks": group.fallbacks,
+        "cost": round(group.cost, 6),
+    }
+
+
+def snapshot(calls: Sequence[Call], window: Window, now: datetime) -> dict[str, Any]:
+    """The report as data for the inbox-core console: names, counts and cost, nothing else.
+
+    ``answering`` is the route of the newest call that did not fail: the one
+    that last answered a visitor, whichever route the order names first.
+    """
+    today = [call for call in calls if call.started >= day_start(now)]
+    answered = [call for call in calls if not call.failed]
+    newest = max(answered, key=lambda call: call.started).route if answered else ""
+    return {
+        "version": 1,
+        "at": now.astimezone(UTC).isoformat(),
+        "budget": window.budget,
+        "spent": window.spent,
+        "renews": window.renews.astimezone(UTC).isoformat() if window.renews else "",
+        "answering": newest,
+        "today": {"calls": len(today), "cost": round(tally(today).cost, 6)},
+        "fallbacks_week": tally(calls).fallbacks,
+        "week": {
+            label: {name: _tally_json(group) for name, group in grouped(calls, key).items()}
+            for label, key in GROUPS
+        },
+    }
+
+
+def write_snapshot(path: str, data: Mapping[str, Any]) -> None:
+    """Write ``data`` whole or not at all, so the console never reads half a file."""
+    temporary = f"{path}.new"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, sort_keys=True)
+    os.replace(temporary, path)
 
 
 # --- alerts and the summary -----------------------------------------------------
@@ -596,6 +643,7 @@ def watch(env: Mapping[str, str]) -> None:
         start = datetime(day.year, day.month, day.day, tzinfo=UTC)
         return calls_between(start, start + timedelta(days=1))
 
+    snapshot_path = env.get("SPEND_SNAPSHOT", "")
     watcher: Watch | None = None
     scrub = True
     while True:
@@ -616,6 +664,13 @@ def watch(env: Mapping[str, str]) -> None:
                 )
             if webhook is not None:
                 watcher.step(datetime.now(UTC), time.monotonic())
+            if snapshot_path:
+                now = datetime.now(UTC)
+                start = day_start(now) - timedelta(days=DAYS - 1)
+                calls = calls_between(start, now + timedelta(minutes=1))
+                write_snapshot(
+                    snapshot_path, snapshot(calls, RedisStore().window(_budget(env)), now)
+                )
         except LookupError as exc:
             _log(f"waiting: {exc}")
         except Exception as exc:

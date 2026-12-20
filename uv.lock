@@ -1123,9 +1123,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-aws = [
-    { name = "boto3" },
-]
 chatwoot = [
     { name = "attrs" },
     { name = "fastapi" },
@@ -1184,7 +1181,6 @@ requires-dist = [
     { name = "apprise", marker = "extra == 'notify'", specifier = ">=1.9,<3" },
     { name = "attrs", marker = "extra == 'chatwoot'", specifier = ">=23.2" },
     { name = "beautifulsoup4", marker = "extra == 'knowledge-sync'", specifier = ">=4.12,<5" },
-    { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.35,<2" },
     { name = "cryptography", specifier = ">=43" },
     { name = "fastapi", marker = "extra == 'chatwoot'", specifier = ">=0.115,<1" },
     { name = "httpx", marker = "extra == 'chatwoot'", specifier = ">=0.27,<1" },
@@ -1200,7 +1196,7 @@ requires-dist = [
     { name = "typesafe-sdk", marker = "extra == 'jev'", specifier = ">=0.7.2,<1" },
     { name = "uvicorn", marker = "extra == 'chatwoot'", specifier = ">=0.30" },
 ]
-provides-extras = ["litellm", "jev", "sqlalchemy", "yaml", "notify", "chatwoot", "aws", "knowledge-sync"]
+provides-extras = ["litellm", "jev", "sqlalchemy", "yaml", "notify", "chatwoot", "knowledge-sync"]
 
 [package.metadata.requires-dev]
 dev = [

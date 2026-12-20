@@ -12,18 +12,22 @@ from __future__ import annotations
 
 import json
 import logging
+import socket
+import tempfile
+import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from inbox_core.chatwoot.model_console import (
+    BrokerParameterStore,
     CreditInfo,
     ModelChangeError,
     ModelConsole,
-    SsmParameterStore,
+    SettingsBrokerError,
 )
 from tests.chatwoot.conftest import PUBLIC_ORIGIN, Stack, build_stack
 from tests.chatwoot.fake import ADMIN_TOKEN, OTHER_AGENT_TOKEN
@@ -92,6 +96,13 @@ def credit(route: str, key: str) -> CreditInfo | None:
         if route == "openrouter"
         else None
     )
+
+
+@pytest.fixture
+def short_tmp() -> Iterator[Path]:
+    """A short directory: a Unix socket's path is limited to about 100 bytes."""
+    with tempfile.TemporaryDirectory(prefix="ic") as directory:
+        yield Path(directory)
 
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -323,50 +334,59 @@ class TestKey:
         assert "q7r8" not in caplog.text
 
 
-class TestSsmStore:
-    class Client:
-        def __init__(self) -> None:
-            self.calls: list[tuple[str, dict[str, Any]]] = []
-            self.exceptions = SimpleNamespace(ParameterNotFound=KeyError)
+class TestBrokerStore:
+    """The socket protocol: one JSON line each way, against a real Unix socket."""
 
-        def get_parameter(self, **kwargs: Any) -> dict[str, Any]:
-            self.calls.append(("get", kwargs))
-            if kwargs["Name"].endswith("/missing"):
-                raise KeyError
-            return {"Parameter": {"Value": "v"}}
+    def serve(
+        self, path: Path, answers: list[dict[str, Any]]
+    ) -> tuple[list[Any], threading.Thread]:
+        seen: list[Any] = []
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        server.listen(4)
 
-        def put_parameter(self, **kwargs: Any) -> None:
-            self.calls.append(("put", kwargs))
+        def run() -> None:
+            for answer in answers:
+                connection, _ = server.accept()
+                with connection:
+                    raw = b""
+                    while not raw.endswith(b"\n"):
+                        raw += connection.recv(65536)
+                    seen.append(json.loads(raw))
+                    connection.sendall(json.dumps(answer).encode() + b"\n")
+            server.close()
 
-    def test_names_sit_under_the_prefix_and_keys_are_secure_strings(self) -> None:
-        client = self.Client()
-        store = SsmParameterStore(client, "/inbox-core/demo/")
-        assert store.get("models") == "v"
-        assert store.get("missing") is None
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return seen, thread
+
+    def test_a_read_and_a_write_are_one_json_line_each(self, short_tmp: Path) -> None:
+        path = short_tmp / "s.sock"
+        seen, thread = self.serve(
+            path, [{"ok": True, "value": "gemini"}, {"ok": True}, {"ok": True, "value": None}]
+        )
+        store = BrokerParameterStore(str(path))
+        assert store.get("models") == "gemini"
         store.put("gemini-api-key", "k", secret=True)
-        store.put("models", "gemini", secret=False)
-        assert client.calls == [
-            ("get", {"Name": "/inbox-core/demo/models", "WithDecryption": True}),
-            ("get", {"Name": "/inbox-core/demo/missing", "WithDecryption": True}),
-            (
-                "put",
-                {
-                    "Name": "/inbox-core/demo/gemini-api-key",
-                    "Value": "k",
-                    "Type": "SecureString",
-                    "Overwrite": True,
-                },
-            ),
-            (
-                "put",
-                {
-                    "Name": "/inbox-core/demo/models",
-                    "Value": "gemini",
-                    "Type": "String",
-                    "Overwrite": True,
-                },
-            ),
+        assert store.get("model-change") is None
+        thread.join(5)
+        assert seen == [
+            {"op": "get", "name": "models"},
+            {"op": "put", "name": "gemini-api-key", "value": "k", "secret": True},
+            {"op": "get", "name": "model-change"},
         ]
+
+    def test_a_refusal_or_a_missing_broker_is_an_error_that_names_no_value(
+        self, short_tmp: Path
+    ) -> None:
+        path = short_tmp / "r.sock"
+        _, thread = self.serve(path, [{"ok": False, "error": "no"}])
+        with pytest.raises(SettingsBrokerError) as refused:
+            BrokerParameterStore(str(path)).put("models", "SECRET-VALUE", secret=False)
+        thread.join(5)
+        assert "SECRET-VALUE" not in str(refused.value)
+        with pytest.raises(SettingsBrokerError, match="not reachable"):
+            BrokerParameterStore(str(short_tmp / "none.sock")).get("models")
 
 
 def model_stack(tmp_path: Path, store: MemoryStore | None = None) -> tuple[Stack, MemoryStore]:

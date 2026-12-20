@@ -10,6 +10,7 @@ The view is built from three things, none of which holds message text:
 
 **Changes.** An administrator reorders the routes or replaces one route's key.
 This service writes the new value to the secret store (Parameter Store on AWS)
+(through the host's settings broker, so this service holds no cloud credentials)
 and then a *change request*. It cannot restart anything: a root timer on the
 host reads the request, runs ``inbox-core-deploy reload-models`` (the gateway
 alone restarts and every channel is checked), puts the old values back in the
@@ -26,6 +27,7 @@ import json
 import logging
 import re
 import secrets
+import socket
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -33,12 +35,13 @@ from pathlib import Path
 from typing import Any, Protocol
 
 __all__ = [
+    "BrokerParameterStore",
     "CreditInfo",
     "CreditReader",
     "ModelChangeError",
     "ModelConsole",
     "ParameterStore",
-    "SsmParameterStore",
+    "SettingsBrokerError",
     "openrouter_credit",
 ]
 
@@ -91,39 +94,53 @@ class ParameterStore(Protocol):
         """Write ``value``, replacing any earlier one; ``secret`` values are stored encrypted."""
 
 
-class SsmParameterStore:
-    """AWS Systems Manager Parameter Store under one prefix, through an injected boto3 client."""
+class SettingsBrokerError(RuntimeError):
+    """The host's settings broker could not be reached or refused the call."""
 
-    def __init__(self, client: Any, prefix: str) -> None:
-        self._client = client
-        self._prefix = prefix.rstrip("/")
 
-    @classmethod
-    def from_env(cls, prefix: str, region: str) -> SsmParameterStore:
-        """A store that signs in with the instance role."""
-        import boto3  # not a core dependency: the ``aws`` extra
+class BrokerParameterStore:
+    """The secret store, reached through the host's settings broker on a Unix socket.
 
-        return cls(boto3.client("ssm", region_name=region), prefix)
+    The host holds the permission to write Parameter Store; this service does
+    not hold AWS credentials. The broker answers only for the few parameters
+    the console changes (``deploy/aws/files/ssm-settings.py``), one JSON line
+    each way.
+    """
+
+    def __init__(self, path: str, *, timeout: float = 20.0) -> None:
+        self._path = path
+        self._timeout = timeout
+
+    def _call(self, request: Mapping[str, Any]) -> Any:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.settimeout(self._timeout)
+                connection.connect(self._path)
+                connection.sendall(json.dumps(request).encode() + b"\n")
+                connection.shutdown(socket.SHUT_WR)
+                raw = b""
+                while chunk := connection.recv(65536):
+                    raw += chunk
+        except OSError as exc:
+            raise SettingsBrokerError(
+                f"the settings broker is not reachable ({type(exc).__name__})"
+            ) from None
+        try:
+            answer = json.loads(raw)
+        except ValueError:
+            raise SettingsBrokerError("the settings broker answered with something else") from None
+        if not isinstance(answer, dict) or answer.get("ok") is not True:
+            raise SettingsBrokerError("the settings broker refused the call")
+        return answer.get("value")
 
     def get(self, name: str) -> str | None:
-        """The parameter's decrypted value, or None when it does not exist."""
-        try:
-            response = self._client.get_parameter(
-                Name=f"{self._prefix}/{name}", WithDecryption=True
-            )
-        except self._client.exceptions.ParameterNotFound:
-            return None
-        value = response["Parameter"]["Value"]
+        """The parameter's value, or None when there is none."""
+        value = self._call({"op": "get", "name": name})
         return value if isinstance(value, str) else None
 
     def put(self, name: str, value: str, *, secret: bool) -> None:
-        """Overwrite the parameter; keys are SecureString, the rest plain String."""
-        self._client.put_parameter(
-            Name=f"{self._prefix}/{name}",
-            Value=value,
-            Type="SecureString" if secret else "String",
-            Overwrite=True,
-        )
+        """Overwrite the parameter; keys and requests are stored encrypted."""
+        self._call({"op": "put", "name": name, "value": value, "secret": secret})
 
 
 @dataclass(frozen=True)

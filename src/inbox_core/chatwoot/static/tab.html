@@ -45,6 +45,7 @@
     <button type="button" class="tab-button" data-view="knowledge" data-admin hidden>Knowledge</button>
     <button type="button" class="tab-button" data-view="responses" data-admin hidden>Responses</button>
     <button type="button" class="tab-button" data-view="identity" data-admin hidden>Identity</button>
+    <button type="button" class="tab-button" data-view="models" data-admin hidden>Model and cost</button>
   </nav>
 
   <div id="view-conversation" class="stack" hidden>
@@ -162,6 +163,52 @@
       </form>
       <h3 class="after-form">Waiting for review</h3>
       <ul class="rows" id="identity-requests"></ul>
+  <div id="view-models" class="stack" hidden>
+    <p class="muted" id="models-note"></p>
+    <section class="card">
+      <h2>Routes, first tried first</h2>
+      <p class="muted">A call goes to the first route and, if it fails, to the next, so the visitor does not notice. A changed order is applied by restarting the model gateway alone; every channel is checked and the old order comes back if a check fails.</p>
+      <ol class="rows" id="models-routes"></ol>
+      <div class="row">
+        <button type="button" class="primary" id="models-save" disabled>Apply this order</button>
+        <button type="button" id="models-reset" disabled>Undo moves</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Spend</h2>
+      <p id="models-spend"></p>
+      <progress id="models-bar" max="100" value="0" hidden></progress>
+      <p class="muted" id="models-fallbacks"></p>
+    </section>
+    <section class="card">
+      <h2>Last 7 days</h2>
+      <div id="models-tables" class="stack"></div>
+    </section>
+    <section class="card" id="models-key-card">
+      <h2>Replace a key</h2>
+      <p class="muted">The key is written to the secret store once and is never shown again. Only its last four characters appear here.</p>
+      <form id="key-form" class="form" autocomplete="off">
+        <div class="field">
+          <label for="key-route">Route</label>
+          <select id="key-route" name="route"></select>
+        </div>
+        <div class="field">
+          <label for="key-value">New key</label>
+          <input id="key-value" name="key" type="password" spellcheck="false" autocomplete="new-password" required minlength="8" maxlength="512">
+        </div>
+        <div class="field">
+          <label for="key-tier">This key is</label>
+          <select id="key-tier" name="tier">
+            <option value="billed">Billed</option>
+            <option value="free">Free tier (the provider may read messages)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="key-expires">Free allowance or trial credit ends (optional)</label>
+          <input id="key-expires" name="expires" type="date">
+        </div>
+        <div class="row"><button type="submit" class="primary" id="key-button">Replace key</button></div>
+      </form>
     </section>
   </div>
 
