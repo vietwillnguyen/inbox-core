@@ -76,6 +76,8 @@ class SessionClaims:
     inbox_ids: frozenset[int]
     expires_at: int
     session_id: str
+    administrator: bool = False
+    """Whether Chatwoot said, at sign-in, that this agent administers the account."""
 
     @property
     def reviewer(self) -> str:
@@ -138,7 +140,13 @@ class TabSigner:
         return claims
 
     def mint_session(
-        self, *, agent_id: int, account_id: int, inbox_ids: frozenset[int], ttl: int
+        self,
+        *,
+        agent_id: int,
+        account_id: int,
+        inbox_ids: frozenset[int],
+        ttl: int,
+        administrator: bool = False,
     ) -> tuple[str, SessionClaims]:
         """A session token for a Chatwoot-verified agent."""
         if not 60 <= ttl <= MAX_SESSION_SECONDS:
@@ -149,6 +157,7 @@ class TabSigner:
             inbox_ids=frozenset(inbox_ids),
             expires_at=int(self._clock()) + ttl,
             session_id=secrets.token_urlsafe(16),
+            administrator=administrator,
         )
         token = self._sign(
             "session",
@@ -158,6 +167,7 @@ class TabSigner:
                 "inb": sorted(claims.inbox_ids),
                 "exp": claims.expires_at,
                 "sid": claims.session_id,
+                "adm": administrator,
             },
         )
         return token, claims
@@ -173,7 +183,9 @@ class TabSigner:
             raise TabAuthError("malformed token") from None
         if account != account_id:
             raise TabAuthError("token for another account")
-        return SessionClaims(agent, account, inboxes, int(claims["exp"]), session_id)
+        # A token minted before the console existed has no "adm" and is no administrator's.
+        administrator = claims.get("adm") is True
+        return SessionClaims(agent, account, inboxes, int(claims["exp"]), session_id, administrator)
 
     def mint_action(self, session: SessionClaims, *, conversation_id: int, draft_id: int) -> str:
         """An action token for one draft, valid for this session only."""

@@ -48,6 +48,10 @@ class Session(BaseModel):
     session_token: str
     agent_id: int
     agent_name: Optional[str] = None
+    administrator: Optional[bool] = Field(
+        None,
+        description="Whether Chatwoot says this agent administers the account, which opens the Assistant views",
+    )
     expires_at: AwareDatetime
 
 
@@ -85,6 +89,82 @@ class DraftList(BaseModel):
         description='Where that mode was set, as a phrase such as "the client\'s setting for email"',
     )
     drafts: List[Draft]
+
+
+class WhyItem(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+    )
+
+
+class WhyStep(BaseModel):
+    key: str
+    title: str
+    result: str
+    decided_by: Literal["code", "model", "record"]
+    tone: str
+    items: List[WhyItem]
+
+
+class WhyMessage(BaseModel):
+    at: str
+    decision: str
+    reason: str
+    steps: List[WhyStep]
+
+
+class WhyView(BaseModel):
+    kept: bool = Field(..., description="False when this service keeps no audit record to read")
+    messages: List[WhyMessage]
+
+
+class OverviewChannel(BaseModel):
+    kind: str
+    name: str
+    mode: Literal["off", "draft", "auto"]
+    state: str
+    origin: str
+
+
+class Overview(BaseModel):
+    channels: List[OverviewChannel]
+    audit_kept: bool
+    since: str
+    week: Dict[str, int]
+
+
+class KnowledgeSourceRow(BaseModel):
+    id: str
+    type: str
+    provides: str
+    last_sync: str
+    result: str
+    entries: Optional[int] = None
+    left_out: Optional[int] = None
+    refused: Optional[int] = None
+    token_expires: str
+    token_state: str
+
+
+class SourceRequestRecord(BaseModel):
+    id: str
+    link: str
+    type: str
+    at: str
+
+
+class KnowledgeView(BaseModel):
+    status_kept: bool
+    result: str
+    at: str
+    detail: str
+    sources: List[KnowledgeSourceRow]
+    requests: List[SourceRequestRecord]
+    can_request: bool
+
+
+class SourceRequest(BaseModel):
+    link: constr(min_length=1, max_length=2048)
 
 
 class SendRequest(BaseModel):

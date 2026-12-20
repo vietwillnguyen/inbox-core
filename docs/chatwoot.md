@@ -53,6 +53,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 | `INBOX_CORE_MODE` | Optional runtime override of the delivery mode for every channel; anything unknown reads as `off` |
 | `INBOX_CORE_MODE_CHANNELS`, `INBOX_CORE_MODE_INBOXES` | Optional runtime overrides for a kind of channel and for an inbox, as `web_widget=auto,email=draft` and `12=off` (see [Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)); an entry that is not a channel kind or inbox id with `off`, `draft` or `auto` stops the service at start-up |
 | `INBOX_CORE_CLASSIFIER`, `INBOX_CORE_CONFIG`, `INBOX_CORE_KNOWLEDGE`, `INBOX_CORE_AUDIT_PATH` | See above |
+| `INBOX_CORE_KNOWLEDGE_STATUS`, `INBOX_CORE_SOURCE_REQUESTS` | Optional files for the tab's console (see [The console](#the-console)): the JSON that `python -m inbox_core.knowledge sync --status` writes, and the lines of JSON where links an administrator adds are kept until a person acts on them |
 | `INBOX_CORE_MODEL` | With `litellm`, the model both the classifier and the grounded answer call; default Gemini Flash-Lite (`gemini/gemini-3.5-flash-lite`) |
 | Whatever `[notifications]` names | With a `[notifications]` section in the client config, the service announces hand-offs and held drafts through Apprise; each `${VARIABLE}` in its URLs is read from the environment (see [Telling a person](#telling-a-person)) |
 | `INBOX_CORE_ALERT_URL` | Optional: the operator's Apprise URL, such as a Discord webhook. Hand-offs and held drafts are announced there too (beside the client's own URLs, or with `hand_off` and `draft_held` when the client has none), and so is a classifier that cannot be reached, once a UTC day: the model gateway's spent-budget refusal as `model_budget`, anything else as `model_unavailable` (`inbox_core.alerts`). A URL Apprise refuses is logged as a warning and operator alerts are off; the service still starts |
@@ -374,6 +375,26 @@ The website widget has no window, so nothing changes there.
 See [messenger.md](messenger.md#the-24-hour-rule) for why this relies on Chatwoot's Human Agent setting staying off.
 
 What remains: anyone holding an agent's Chatwoot access token can sign in as that agent (as they can to Chatwoot's API); a session is valid until it expires even if the agent is removed from the inbox meanwhile (the inbox list is fixed at sign-in, so keep the session short); and the reply is posted with the bot's token, so it shows in the widget as from the bot, with the note recording the agent.
+
+## The console
+
+The same tab grows into the client's console.
+It is inbox-core's own page, shown by Chatwoot's Dashboard Apps feature, so Chatwoot is unmodified and staff keep one sign-in and one dashboard.
+Chatwoot shows a Dashboard App only inside a conversation, so every view opens from any conversation's inbox-core tab.
+Everything below is read when the page asks, from files the service keeps: nothing rebuilds an image or replaces a server, and no view shows message text a person did not open.
+
+- **This conversation** (every agent who may see it): the held draft, then *Why this reply* for the conversation's newest messages, from the audit record: the guard, the model's triage, the tier decided in code, the history read, the knowledge entries looked at and which were used, the checks run in code, the delivery mode and result, and the cost.
+  History and cost are not in the audit record yet and say so.
+  Without `INBOX_CORE_AUDIT_PATH` the view says no audit record is kept.
+- **Overview** (administrators only): each kind of channel with its delivery mode, where it was set and its state; for the last seven days, the messages handled, answered, held, handed off, how many hand-offs reached a person (no hand-off step failed), and drafts sent as written or edited (from the review queue).
+- **Knowledge** (administrators only): each source in the client's configuration with what it provides, the last sync's time and result, entries kept, sections the secret gate refused, and the Instagram token's expiry.
+  The sync writes these with `--status`; `INSTAGRAM_TOKEN_EXPIRES` (`YYYY-MM-DD`) in its environment records the expiry.
+  *Add a source* takes a link to a website, a shared Drive folder or a Google Sheet and only records it as a request.
+  A person on the crew side turns the request into a change to the client's configuration, which the client approves as a pull request.
+  That step is not built yet.
+
+Chatwoot says whether an agent is an administrator when they sign in (`role` in their profile), and the session carries it, signed.
+The service refuses the two administrator views, and the request to add a source, to everyone else, whatever the page shows.
 
 ## When the service is down
 

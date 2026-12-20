@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import shutil
 from pathlib import Path
 
@@ -268,3 +269,48 @@ def test_knowledge_within_the_limit_is_written_as_before(run: Run) -> None:
     )
     assert run() == 0
     assert load_markdown_knowledge(run.out)
+
+
+def status_of(run: Run) -> dict[str, object]:
+    found: dict[str, object] = json.loads((run.dir / "status.json").read_text(encoding="utf-8"))
+    return found
+
+
+def test_a_sync_writes_the_result_the_console_shows(run: Run) -> None:
+    # The console's Knowledge view reads this file: per source, ids and counts only.
+    assert run("--status", str(run.dir / "status.json")) == 0
+    status = status_of(run)
+    assert (status["version"], status["result"], status["detail"]) == (1, "ok", "")
+    assert isinstance(status["at"], str)
+    sources = {s["id"]: s for s in status["sources"]}  # type: ignore[attr-defined]
+    assert sources["site"]["type"] == "website"
+    assert (sources["site"]["read"], sources["site"]["left_out"]) == (2, 4)
+    # The same figures the pull request's summary reports.
+    assert "| site | website | 2 pages |" in run.summary.read_text(encoding="utf-8")
+    assert run.summary.read_text(encoding="utf-8").count("(excluded)") >= 1
+    assert sources["answers"]["entries"] == 2
+    assert all(s["refused"] == 0 for s in sources.values())
+    assert status["token_expires"] == {}
+
+
+def test_a_refused_sync_counts_what_the_gate_refused_per_source(run: Run) -> None:
+    run.recorded.routes.update(drive_public_routes("drive/guide-with-secrets.md"))
+    assert run("--status", str(run.dir / "status.json")) == 1
+    status = status_of(run)
+    assert status["result"] == "gate_refused"
+    sources = {s["id"]: s for s in status["sources"]}  # type: ignore[attr-defined]
+    assert sources["public-docs"]["refused"] == 2
+    assert sources["site"]["refused"] == 0
+    assert "4-1-7-2" not in json.dumps(status)
+
+
+def test_a_failed_sync_keeps_the_last_good_counts_and_says_why(run: Run) -> None:
+    status_file = str(run.dir / "status.json")
+    assert run("--status", status_file) == 0
+    good = {s["id"]: s for s in status_of(run)["sources"]}  # type: ignore[attr-defined]
+    del run.recorded.routes[f"{SITE}/sitemap.xml"]
+    assert run("--status", status_file) == 2
+    status = status_of(run)
+    assert status["result"] == "failed"
+    assert status["detail"] == "source 'site': the sitemap answered HTTP 404"
+    assert {s["id"]: s for s in status["sources"]} == good  # type: ignore[attr-defined]

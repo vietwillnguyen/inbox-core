@@ -11,6 +11,9 @@ added, changed and removed against the file that was there) for a pull
 request body. A Drive API key, if any, is read from ``GOOGLE_DRIVE_API_KEY``,
 and an ``instagram`` source's Graph API token from ``INSTAGRAM_ACCESS_TOKEN``.
 Neither is ever printed.
+``--status`` writes the sync's result as JSON (ids and counts only) for the
+console's Knowledge view; ``INSTAGRAM_TOKEN_EXPIRES`` (``YYYY-MM-DD``), if
+set, is recorded there as the day that token stops working.
 
 Nothing is written to ``--out`` unless every source was read and the gate
 passed, so a failed run leaves the last good knowledge in place. Output names
@@ -23,6 +26,7 @@ gate refused the knowledge, 2 when the configuration or a source failed.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import tempfile
@@ -50,10 +54,15 @@ from inbox_core.knowledge.sync import (
     render,
 )
 
-__all__ = ["SyncOutcome", "main", "run_sync", "summary_markdown"]
+__all__ = ["STATUS_VERSION", "SyncOutcome", "main", "run_sync", "status_json", "summary_markdown"]
 
 GATE_FAILED = 1
 FAILED = 2
+STATUS_VERSION = 1
+"""The version of the sync status file the console reads (:mod:`inbox_core.chatwoot.console`)."""
+TOKEN_EXPIRES_VARIABLE = "INSTAGRAM_TOKEN_EXPIRES"  # noqa: S105 - a variable name
+"""The day the Instagram token stops working, ``YYYY-MM-DD``, for the console to warn about."""
+_DETAIL_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -208,6 +217,70 @@ def summary_markdown(outcome: SyncOutcome) -> str:
     return "\n".join(lines) + "\n"
 
 
+def status_json(
+    outcome: SyncOutcome | None,
+    *,
+    at: datetime,
+    previous: dict[str, Any] | None,
+    failure: str = "",
+    token_expires: str = "",
+) -> dict[str, Any]:
+    """What the console shows of the last sync: per source counts and the result.
+
+    Ids and numbers only, never fetched text or a matched value. A sync that
+    failed before it read anything keeps the last good per-source counts and
+    records the failure beside them.
+    """
+    stamp = at.astimezone(UTC).replace(microsecond=0).isoformat()
+    if outcome is None:
+        old = previous or {}
+        return {
+            "version": STATUS_VERSION,
+            "at": stamp,
+            "result": "failed",
+            "detail": failure[:_DETAIL_LIMIT],
+            "sources": old.get("sources", []),
+            "token_expires": old.get("token_expires", {}),
+        }
+    refused: dict[str, int] = {}
+    for finding in outcome.findings:
+        refused[finding.source_id] = refused.get(finding.source_id, 0) + 1
+    sources = [
+        {
+            "id": source.id,
+            "type": source.type,
+            "read": read.read,
+            "entries": sum(1 for origin in outcome.built.origin.values() if origin == source.id),
+            "left_out": len(read.skipped),
+            "refused": refused.get(source.id, 0),
+        }
+        for source, read in outcome.reads
+    ]
+    expires = {
+        source.id: token_expires for source, _ in outcome.reads if source.type == "instagram"
+    }
+    return {
+        "version": STATUS_VERSION,
+        "at": stamp,
+        "result": "ok" if outcome.passed else "gate_refused",
+        "detail": "",
+        "sources": sources,
+        "token_expires": expires if token_expires else {},
+    }
+
+
+def _write_status(path: Path, status: dict[str, Any]) -> None:
+    _write_atomically(path, json.dumps(status, sort_keys=True, indent=2) + "\n")
+
+
+def _previous_status(path: Path) -> dict[str, Any] | None:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m inbox_core.knowledge",
@@ -219,6 +292,12 @@ def _parser() -> argparse.ArgumentParser:
     sync.add_argument("--config", required=True, type=Path, help="the client configuration")
     sync.add_argument("--out", required=True, type=Path, help="the knowledge file to write")
     sync.add_argument("--summary", type=Path, default=None, help="write a Markdown report here")
+    sync.add_argument(
+        "--status",
+        type=Path,
+        default=None,
+        help="write the sync's result here as JSON, for the console's Knowledge view",
+    )
     return parser
 
 
@@ -254,12 +333,32 @@ def main(
             sleep=sleep,
         )
     except (ConfigError, SourceError, GateError, ValueError) as exc:
+        if args.status is not None:
+            _write_status(
+                args.status,
+                status_json(
+                    None,
+                    at=now or datetime.now(UTC),
+                    previous=_previous_status(args.status),
+                    failure=str(exc),
+                ),
+            )
         print(f"knowledge sync failed: {exc}", file=err_stream)
         print("nothing was written", file=err_stream)
         return FAILED
     finally:
         if owned:
             http.close()
+    if args.status is not None:
+        _write_status(
+            args.status,
+            status_json(
+                outcome,
+                at=now or datetime.now(UTC),
+                previous=None,
+                token_expires=environment.get(TOKEN_EXPIRES_VARIABLE, "").strip(),
+            ),
+        )
     report = summary_markdown(outcome)
     if args.summary is not None:
         _write_atomically(args.summary, report)

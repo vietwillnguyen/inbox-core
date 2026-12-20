@@ -1,4 +1,9 @@
-// The inbox-core draft tab. Plain script, no dependencies, no innerHTML.
+// The inbox-core tab: the console. Plain script, no dependencies, no innerHTML.
+//
+// "This conversation" shows the held draft and why the conversation's messages
+// were answered as they were. "Overview" and "Knowledge" are for Chatwoot
+// administrators: the server refuses them to anyone else, so hiding their
+// buttons is only a courtesy. No view shows message text a person did not open.
 //
 // Chatwoot posts this frame the conversation and the "current agent", unsigned
 // and to any origin. The conversation id is used only to choose what to ask
@@ -41,10 +46,27 @@
     el.className = "status" + (kind ? " " + kind : "");
   }
 
+  const VIEWS = ["conversation", "overview", "knowledge"];
+  let view = "conversation";
+  let screen = "outside";
+
   function show(id) {
-    for (const name of ["outside", "sign-in", "drafts", "empty"]) $(name).hidden = name !== id;
+    screen = id;
+    $("outside").hidden = id !== "outside";
+    $("sign-in").hidden = id !== "sign-in";
+    const inApp = id === "drafts" || id === "empty";
+    $("tabs").hidden = !inApp;
+    for (const name of VIEWS) $("view-" + name).hidden = !inApp || name !== view;
+    $("drafts").hidden = id !== "drafts";
+    $("empty").hidden = id !== "empty";
     // The conversation's delivery mode belongs with its drafts, or with having none.
-    $("mode").hidden = !(id === "drafts" || id === "empty") || !$("mode").textContent;
+    $("mode").hidden = !inApp || !$("mode").textContent;
+    const admin = Boolean(session() && session().administrator);
+    for (const button of document.querySelectorAll(".tab-button")) {
+      button.hidden = button.hasAttribute("data-admin") && !admin;
+      if (button.dataset.view === view) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
   }
 
   function showWho() {
@@ -56,6 +78,7 @@
   function signOut(message) {
     storage.clear();
     memorySession = null;
+    view = "conversation";
     showWho();
     show("sign-in");
     status(message || "", message ? "error" : "");
@@ -172,6 +195,196 @@
     render(result.data);
   }
 
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function when(iso) {
+    const at = new Date(iso);
+    if (!iso || Number.isNaN(at.getTime())) return "";
+    return at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  }
+
+  async function loadView(path, onData, noteId) {
+    const result = await call("GET", path);
+    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (!result.ok) {
+      status((result.data && result.data.error) || `Could not load this view (HTTP ${result.status}).`, "error");
+      return;
+    }
+    status("");
+    onData(result.data);
+  }
+
+  function renderWhy(data) {
+    const list = $("why-list");
+    list.replaceChildren();
+    $("why-note").textContent = !data.kept
+      ? "This service keeps no audit record, so there is nothing to explain here."
+      : data.messages.length ? "" : "inbox-core has not handled a message in this conversation yet.";
+    data.messages.forEach((message, index) => {
+      const card = el("details", "card why");
+      card.open = index === 0;
+      const summary = el("summary", "why__head");
+      summary.appendChild(el("span", "pill pill--kind", message.decision || "handled"));
+      summary.appendChild(el("span", "muted", when(message.at ? message.at + "Z" : "")));
+      card.appendChild(summary);
+      if (message.reason) card.appendChild(el("p", "muted why__reason", message.reason));
+      const steps = el("ol", "steps");
+      for (const step of message.steps) {
+        const item = el("li", "step step--" + (step.tone || "plain"));
+        const head = el("div", "step__head");
+        head.appendChild(el("b", "", step.title));
+        head.appendChild(el("span", "pill pill--" + step.decided_by, step.decided_by === "record" ? "record" : step.decided_by));
+        item.appendChild(head);
+        item.appendChild(el("p", "step__result", step.result));
+        if (step.items.length) {
+          const sub = el("ul", "step__items");
+          for (const entry of step.items) sub.appendChild(el("li", "", describeItem(step.key, entry)));
+          item.appendChild(sub);
+        }
+        steps.appendChild(item);
+      }
+      card.appendChild(steps);
+      list.appendChild(card);
+    });
+  }
+
+  function describeItem(key, entry) {
+    if (key === "knowledge") {
+      const name = entry.title ? `${entry.id} ${entry.title}` : entry.id;
+      const score = typeof entry.score === "number" ? `, score ${entry.score}` : "";
+      return `${name} (${entry.used ? "used" : "not used"}${score})`;
+    }
+    return `${entry.label}: ${entry.value}`;
+  }
+
+  async function loadWhy() {
+    if (!conversationId) return;
+    await loadView(`/tab/conversations/${conversationId}/why`, renderWhy);
+  }
+
+  function renderOverview(data) {
+    const channels = $("overview-channels");
+    channels.replaceChildren();
+    for (const channel of data.channels) {
+      const row = el("li", "rows__item");
+      const name = el("div", "rows__main");
+      name.appendChild(el("b", "", channel.name));
+      name.appendChild(el("span", "muted", channel.origin));
+      row.appendChild(name);
+      row.appendChild(el("span", "pill pill--mode-" + channel.mode, `${channel.mode}: ${channel.state}`));
+      channels.appendChild(row);
+    }
+    $("overview-note").textContent = data.audit_kept
+      ? "Counts of messages inbox-core handled since " + when(data.since) + "."
+      : "This service keeps no audit record, so message counts are not available. Reviewed drafts are counted from the review queue.";
+    const week = $("overview-week");
+    week.replaceChildren();
+    const figures = [
+      ["Messages", data.week.messages],
+      ["Answered", data.week.answered],
+      ["Held for review", data.week.held],
+      ["Handed off", data.week.handed_off],
+      ["Hand-offs that reached a person", data.week.handed_off_reached],
+      ["Drafts sent as written", data.week.drafts_sent_as_written],
+      ["Drafts sent edited", data.week.drafts_sent_edited],
+    ];
+    for (const [name, value] of figures) {
+      const cell = el("div");
+      cell.appendChild(el("dt", "", name));
+      cell.appendChild(el("dd", "", typeof value === "number" ? String(value) : "-"));
+      week.appendChild(cell);
+    }
+  }
+
+  const RESULT_TEXT = {
+    ok: "Synced",
+    gate_refused: "Secret gate refused the sync",
+    failed: "Last sync failed",
+    held_back: "Read, but not written: another source was refused",
+    never_synced: "Not synced yet",
+  };
+
+  function renderKnowledge(data) {
+    $("knowledge-note").textContent = data.status_kept
+      ? (data.detail ? "The last sync failed: " + data.detail : "")
+      : "No sync result is kept here yet, so last sync times are not available.";
+    const list = $("knowledge-sources");
+    list.replaceChildren();
+    for (const source of data.sources) {
+      const card = el("article", "card source");
+      const head = el("div", "draft__head");
+      head.appendChild(el("b", "", source.id));
+      head.appendChild(el("span", "pill pill--result-" + source.result, RESULT_TEXT[source.result] || source.result));
+      card.appendChild(head);
+      card.appendChild(el("p", "muted", source.provides));
+      const facts = el("dl", "facts");
+      const add = (name, value) => {
+        const cell = el("div");
+        cell.appendChild(el("dt", "", name));
+        cell.appendChild(el("dd", "", value));
+        facts.appendChild(cell);
+      };
+      add("Last sync", when(source.last_sync) || "-");
+      add("Entries", source.entries === null ? "-" : String(source.entries));
+      add("Refused by the gate", source.refused === null ? "-" : String(source.refused));
+      add("Token expires", source.token_expires ? source.token_expires + (source.token_state === "expired" ? " (expired)" : source.token_state === "soon" ? " (soon)" : "") : "-");
+      card.appendChild(facts);
+      list.appendChild(card);
+    }
+    if (!data.sources.length) list.appendChild(el("p", "muted", "No knowledge sources are set up."));
+    $("knowledge-add").hidden = !data.can_request;
+    renderRequests(data.requests);
+  }
+
+  function renderRequests(requests) {
+    const list = $("knowledge-requests");
+    list.replaceChildren();
+    if (!requests.length) list.appendChild(el("li", "muted", "Nothing is waiting."));
+    for (const request of requests) {
+      const row = el("li", "rows__item");
+      row.appendChild(el("span", "rows__main link", request.link));
+      row.appendChild(el("span", "pill", request.type.replace(/_/g, " ")));
+      list.appendChild(row);
+    }
+  }
+
+  async function loadActive() {
+    if (!session()) { showWho(); show("sign-in"); return; }
+    if (view === "overview") await loadView("/tab/assistant/overview", renderOverview);
+    else if (view === "knowledge") await loadView("/tab/assistant/knowledge", renderKnowledge);
+    else { await load(); await loadWhy(); }
+  }
+
+  for (const button of document.querySelectorAll(".tab-button")) {
+    button.addEventListener("click", () => {
+      view = button.dataset.view;
+      show(screen === "empty" || screen === "drafts" ? screen : "empty");
+      loadActive();
+    });
+  }
+
+  $("source-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = $("source-link");
+    const button = $("source-button");
+    button.disabled = true;
+    const result = await call("POST", "/tab/assistant/knowledge/requests", { link: input.value.trim() });
+    button.disabled = false;
+    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (!result.ok) {
+      status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
+      return;
+    }
+    input.value = "";
+    await loadView("/tab/assistant/knowledge", renderKnowledge);
+    status("Requested. It is waiting for your review.", "ok");
+  });
+
   $("sign-in-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const input = $("token");
@@ -189,12 +402,13 @@
       token: result.data.session_token,
       agent_id: result.data.agent_id,
       agent_name: result.data.agent_name,
+      administrator: result.data.administrator === true,
       expires_at: result.data.expires_at,
     };
     memorySession = current;
     storage.set(current);
     status("");
-    await load();
+    await loadActive();
   });
 
   $("sign-out").addEventListener("click", () => signOut(""));
@@ -211,7 +425,7 @@
     if (id !== conversationId) {
       conversationId = id;
       status("");
-      load();
+      loadActive();
     }
   });
 

@@ -57,6 +57,12 @@ from sqlalchemy import create_engine
 from inbox_core.alerts import ALERT_URL_SETTING, OperatorAlerts, with_operator_alerts
 from inbox_core.channels.email import AutomatedSenderGuard, AutoSubmittedGuard
 from inbox_core.chatwoot.api import ChatwootApi
+from inbox_core.chatwoot.console import (
+    AuditReader,
+    SourceRequests,
+    jsonl_audit_reader,
+    memory_audit_reader,
+)
 from inbox_core.chatwoot.history import ChatwootHistory
 from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
@@ -83,7 +89,14 @@ from inbox_core.handlers import (
 )
 from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry, load_markdown_knowledge
 from inbox_core.notify import LinkBuilder, Notifications, build_notifications
-from inbox_core.pipeline import AuditSink, Escalation, JsonlAuditSink, LoggingAuditSink, Pipeline
+from inbox_core.pipeline import (
+    AuditSink,
+    Escalation,
+    InMemoryAuditSink,
+    JsonlAuditSink,
+    LoggingAuditSink,
+    Pipeline,
+)
 from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
 from inbox_core.triage import TriageClassifier
 
@@ -210,6 +223,16 @@ def operator_alerts(
         claim=store.claim_reminder,
         release=store.release_reminder,
     )
+
+
+def console_audit_reader(audit: AuditSink) -> AuditReader | None:
+    """How the console reads back ``audit``, or None for a sink that cannot be read."""
+    if isinstance(audit, JsonlAuditSink):
+        return jsonl_audit_reader(audit.path)
+    if isinstance(audit, InMemoryAuditSink):
+        records = audit.records
+        return memory_audit_reader(lambda: records)
+    return None
 
 
 @dataclass(frozen=True)
@@ -389,6 +412,8 @@ def build_service(
             )
         overrides = mode_overrides(source)
         audit_path = source.get("INBOX_CORE_AUDIT_PATH", "").strip()
+        status_path = source.get("INBOX_CORE_KNOWLEDGE_STATUS", "").strip()
+        requests_path = source.get("INBOX_CORE_SOURCE_REQUESTS", "").strip()
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
 
         sink = ChatwootReplySink(api, sleep=sleep or time.sleep)
@@ -433,6 +458,13 @@ def build_service(
             handoff=handoff,
             fallback_delivery=fallback,
             source_titles={entry.id: entry.title for entry in entries},
+            audit_reader=console_audit_reader(audit),
+            knowledge_status=Path(status_path) if status_path else None,
+            source_requests=(
+                SourceRequests(Path(requests_path), configured=config.knowledge.sources)
+                if requests_path
+                else None
+            ),
             submit=submit or thread_submit,
             sleep=sleep or time.sleep,
             clock=seconds,

@@ -23,14 +23,19 @@ from .models import (
     DiscardRequest,
     DraftList,
     Health,
+    KnowledgeView,
     Metrics,
+    Overview,
     Problem,
     ReviewOutcome,
     SendRequest,
     Session,
     SessionRequest,
+    SourceRequest,
+    SourceRequestRecord,
     WebhookAck,
     WebhookEvent,
+    WhyView,
 )
 
 __all__ = ["ServiceApi", "build_router"]
@@ -80,6 +85,28 @@ class ServiceApi(Protocol):
         """The tab's script or stylesheet"""
         ...
 
+    async def assistant_knowledge(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """Each knowledge source, its last sync, and the sources waiting for review"""
+        ...
+
+    async def request_knowledge_source(
+        self,
+        request: Request,
+        body: SourceRequest,
+    ) -> Response | Any:
+        """Ask for a source to be added, by link"""
+        ...
+
+    async def assistant_overview(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """Each channel's delivery mode and state, and the last seven days' figures"""
+        ...
+
     async def list_drafts(
         self,
         request: Request,
@@ -106,6 +133,14 @@ class ServiceApi(Protocol):
         body: SendRequest,
     ) -> Response | Any:
         """Send a held draft, as written or edited, as the signed-in agent's decision"""
+        ...
+
+    async def why_this_reply(
+        self,
+        request: Request,
+        conversation_id: conint(ge=1),
+    ) -> Response | Any:
+        """Why this conversation's recent messages were answered, held or handed off"""
         ...
 
     async def create_tab_session(
@@ -213,6 +248,62 @@ def build_router(api: ServiceApi) -> APIRouter:
         )
 
     @router.get(
+        "/tab/assistant/knowledge",
+        operation_id="assistant_knowledge",
+        summary="Each knowledge source, its last sync, and the sources waiting for review",
+        response_model=KnowledgeView,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def assistant_knowledge(
+        request: Request,
+    ) -> Any:
+        return await api.assistant_knowledge(
+            request,
+        )
+
+    @router.post(
+        "/tab/assistant/knowledge/requests",
+        operation_id="request_knowledge_source",
+        summary="Ask for a source to be added, by link",
+        response_model=SourceRequestRecord,
+        responses={
+            400: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+            409: {"model": Problem},
+            503: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def request_knowledge_source(request: Request, body: SourceRequest) -> Any:
+        return await api.request_knowledge_source(
+            request,
+            body=body,
+        )
+
+    @router.get(
+        "/tab/assistant/overview",
+        operation_id="assistant_overview",
+        summary="Each channel's delivery mode and state, and the last seven days' figures",
+        response_model=Overview,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def assistant_overview(
+        request: Request,
+    ) -> Any:
+        return await api.assistant_overview(
+            request,
+        )
+
+    @router.get(
         "/tab/conversations/{conversation_id}/drafts",
         operation_id="list_drafts",
         summary="The conversation's held drafts, with the decision behind each",
@@ -281,6 +372,23 @@ def build_router(api: ServiceApi) -> APIRouter:
             conversation_id=conversation_id,
             draft_id=draft_id,
             body=body,
+        )
+
+    @router.get(
+        "/tab/conversations/{conversation_id}/why",
+        operation_id="why_this_reply",
+        summary="Why this conversation's recent messages were answered, held or handed off",
+        response_model=WhyView,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def why_this_reply(request: Request, conversation_id: conint(ge=1)) -> Any:
+        return await api.why_this_reply(
+            request,
+            conversation_id=conversation_id,
         )
 
     @router.post(
