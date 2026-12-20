@@ -33,6 +33,7 @@ from inbox_core.payments import check_payment_details
 from inbox_core.prices import check_prices
 
 __all__ = [
+    "AGENT_ICONS",
     "DEFAULT_DISCLOSURE_AFTER_HOURS",
     "DEFAULT_HISTORY_CHARS",
     "DEFAULT_LINKS_LABEL",
@@ -42,6 +43,7 @@ __all__ = [
     "ESCALATION_TIERS",
     "KNOWLEDGE_ANSWERING",
     "KNOWLEDGE_SOURCE_TYPES",
+    "MAX_AGENT_NAME",
     "MAX_BACKSTOP_REPLIES",
     "MAX_DISCLOSURE",
     "MAX_DISCLOSURE_AFTER_HOURS",
@@ -60,6 +62,7 @@ __all__ = [
     "VOICE_EMOJI",
     "VOICE_FORMALITY",
     "VOICE_WARMTH",
+    "AgentIdentity",
     "CategoryRule",
     "ClientConfig",
     "ConfigError",
@@ -139,6 +142,9 @@ still in the same sitting and is not told twice.
 MAX_DISCLOSURE_AFTER_HOURS = 720.0
 """The longest ``delivery.disclosure_after_hours`` a client may set: 30 days."""
 
+AGENT_PLACEHOLDER = "{agent}"
+"""What a disclosure line writes where the assistant's name goes."""
+
 MAX_DISCLOSURE = 200
 """The longest ``delivery.disclosure`` text a client may write, in characters."""
 
@@ -185,6 +191,44 @@ class Organisation:
         ]
         if problems:
             raise ConfigError(problems)
+
+
+AGENT_ICONS: tuple[str, ...] = ("heart", "star", "leaf", "sun")
+"""The icons a client may pick; each has an image the seed puts on the assistant's Chatwoot bot."""
+
+MAX_AGENT_NAME = 40
+"""The longest ``agent.name``, in characters: Chatwoot shows it beside every answer."""
+
+
+@dataclass(frozen=True)
+class AgentIdentity:
+    """The assistant's name and icon, as staff and visitors see them: ``[agent]``.
+
+    Both are optional. The seed sets them on Chatwoot's agent bot (its name and
+    avatar), so a visitor and a person on the team see the same one, and
+    ``{agent}`` in a disclosure line becomes the name.
+    """
+
+    name: str | None = None
+    icon: str | None = None
+
+    def __post_init__(self) -> None:
+        problems = list(agent_problems(self.name, self.icon))
+        if problems:
+            raise ConfigError(problems)
+
+
+def agent_problems(name: object, icon: object, where: str = "agent") -> Iterable[str]:
+    """What is wrong with an assistant name and icon; the console checks a request with this too."""
+    if name is not None:
+        if not isinstance(name, str) or not name.strip():
+            yield f"{where}.name must be a non-empty string"
+        elif len(name) > MAX_AGENT_NAME:
+            yield f"{where}.name must be at most {MAX_AGENT_NAME} characters"
+        elif name != name.strip() or any(ord(c) < 32 or c in "{}" for c in name):
+            yield f"{where}.name must be one line of plain text without braces"
+    if icon is not None and (not isinstance(icon, str) or icon not in AGENT_ICONS):
+        yield f"{where}.icon must be one of {', '.join(AGENT_ICONS)}"
 
 
 @dataclass(frozen=True)
@@ -1398,6 +1442,7 @@ class ClientConfig:
     (:class:`HistoryPolicy`); none by default. With it on,
     ``delivery.max_bot_replies_per_conversation`` is a loop backstop and may
     be at most :data:`MAX_BACKSTOP_REPLIES`.
+    ``agent`` is the assistant's name and icon (:class:`AgentIdentity`); neither by default.
     ``smoke_checks`` are the known questions the demo bundle's smoke test asks
     on every channel (:class:`SmokeCheck`), in order; empty when the client
     names none. ``smoke`` is the first of them, or None, as before a client
@@ -1412,6 +1457,7 @@ class ClientConfig:
     knowledge: KnowledgePolicy = field(default_factory=KnowledgePolicy)
     voice: VoicePolicy = field(default_factory=VoicePolicy)
     history: HistoryPolicy = field(default_factory=HistoryPolicy)
+    agent: AgentIdentity = field(default_factory=AgentIdentity)
     smoke: SmokeCheck | None = None
     smoke_checks: tuple[SmokeCheck, ...] = ()
 
@@ -1438,6 +1484,12 @@ class ClientConfig:
         disclosure = self.delivery.disclosure
         for code in sorted(set(disclosure) - set(languages)):
             problems.append(f"delivery.disclosure has text for unconfigured language {code!r}")
+        for code, text in sorted(disclosure.items()):
+            if AGENT_PLACEHOLDER in text and self.agent.name is None:
+                problems.append(
+                    f"delivery.disclosure for {code!r} uses {AGENT_PLACEHOLDER} but "
+                    "agent.name is not set"
+                )
         default = self.triage.default_language
         if disclosure and default not in disclosure:
             problems.append(
@@ -1494,7 +1546,12 @@ class ClientConfig:
         The language's own text, else the default language's.
         """
         disclosure = self.delivery.disclosure
-        return disclosure.get(language) or disclosure.get(self.triage.default_language)
+        text = disclosure.get(language) or disclosure.get(self.triage.default_language)
+        return self.with_agent_name(text) if text else text
+
+    def with_agent_name(self, text: str) -> str:
+        """``text`` with :data:`AGENT_PLACEHOLDER` replaced by the assistant's name."""
+        return text.replace(AGENT_PLACEHOLDER, self.agent.name or "")
 
     def fixed_reply_texts(self) -> frozenset[str]:
         """Every fixed text the service sends in any language: not answers to a question.
@@ -1660,6 +1717,7 @@ class _Reader:
             "knowledge",
             "voice",
             "history",
+            "agent",
             "smoke",
         )
         root = self.table(data, "the configuration", sections)
@@ -1672,6 +1730,7 @@ class _Reader:
         knowledge = self.knowledge(root.get("knowledge", {}))
         voice = self.voice(root.get("voice", {}))
         history = self.history(root.get("history", {}))
+        agent = self.agent(root.get("agent", {}))
         smoke = self.smoke(root["smoke"]) if "smoke" in root else None
         templates = root.get("templates", {})
         if not isinstance(templates, Mapping):
@@ -1685,6 +1744,7 @@ class _Reader:
             or knowledge is None
             or voice is None
             or history is None
+            or agent is None
             or ("smoke" in root and smoke is None)
         ):
             return None
@@ -1698,6 +1758,7 @@ class _Reader:
                 knowledge=knowledge,
                 voice=voice,
                 history=history,
+                agent=agent,
                 smoke_checks=smoke or (),
             )
         )
@@ -1926,6 +1987,12 @@ class _Reader:
                 self.problems.append(f"delivery.{name} must be a table of language = text")
                 return None
         return self._build(lambda: DeliveryPolicy(**values))
+
+    def agent(self, data: object) -> AgentIdentity | None:
+        table = self.table(data, "agent", ("name", "icon"))
+        if table is None:
+            return None
+        return self._build(lambda: AgentIdentity(name=table.get("name"), icon=table.get("icon")))
 
     def history(self, data: object) -> HistoryPolicy | None:
         table = self.table(data, "history", ("turns", "max_chars"))

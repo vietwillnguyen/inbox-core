@@ -62,6 +62,14 @@ description = "not written by a person for this inbox: newsletters, receipts, de
 en = "Thank you for your interest in joining the Brambleford Tool Library. Membership is open to anyone aged 18 or over who lives or works in Brambleford. Please bring a photo ID and something showing your address to the front desk during opening hours; you can borrow on the same day."
 es = "Gracias por su interés en hacerse socio de la Brambleford Tool Library. Pueden hacerse socias todas las personas mayores de 18 años que vivan o trabajen en Brambleford. Traiga un documento de identidad con foto y algo que muestre su dirección al mostrador durante el horario de apertura; puede llevarse herramientas el mismo día."
 
+# Optional. The assistant's name and icon (heart, star, leaf or sun), which the
+# seed sets on Chatwoot's agent bot so staff and visitors see the same one. A
+# disclosure line (see [delivery.disclosure] below) may say {agent} for the name.
+#
+#   [agent]
+#   name = "Bram"
+#   icon = "leaf"
+
 [delivery]
 mode = "draft"
 auto_languages = ["en"]

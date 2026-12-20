@@ -50,6 +50,8 @@ from typing import Any
 PAGE_FILE = "page.toml"
 # Chatwoot's own widget colour (channel_web_widgets.widget_color's default).
 DEFAULT_WIDGET_COLOR = "#1f93ff"
+AGENT_ICONS = ("heart", "star", "leaf", "sun")
+"""The icons deploy/chatwoot/agent_icons has an image for, as inbox_core.config.AGENT_ICONS."""
 
 # The colours a page.toml must give, and what each one paints.
 COLORS = {
@@ -253,6 +255,9 @@ def seed_values(
     beside the visitor's page, and Chatwoot's emails link to the website.
     """
     name = str(data["organisation"]["name"]).strip()
+    agent = data.get("agent") or {}
+    agent_name = str(agent.get("name") or "").strip()
+    icon = str(agent.get("icon") or "")
     delivery = data.get("delivery") or {}
     holding = str((delivery.get("holding") or {}).get("en", "")).strip()
     fallback = holding or (
@@ -261,7 +266,8 @@ def seed_values(
     )
     return {
         "ORG_NAME": name,
-        "BOT_NAME": f"{name} assistant",
+        "BOT_NAME": agent_name or f"{name} assistant",
+        "BOT_ICON": icon if icon in AGENT_ICONS else "",
         "WIDGET_TAGLINE": tagline(retention),
         "CATEGORY_LABELS": " ".join(
             str(category["name"]).strip() for category in data["triage"]["categories"]

@@ -103,7 +103,7 @@ import json
 import logging
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from importlib import resources
@@ -122,10 +122,14 @@ from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, ConversationFact
 from inbox_core.chatwoot.console import (
     ADMIN_ROLE,
     AuditReader,
+    IdentityRequests,
     SourceRequestError,
     SourceRequests,
+    identity_view,
     knowledge_view,
     overview_view,
+    responses_view,
+    trial_view,
     why_view,
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
@@ -172,6 +176,8 @@ __all__ = [
 logger = logging.getLogger("inbox_core.chatwoot")
 
 CHANNEL = "chatwoot"
+MAX_TRIALS_PER_MINUTE = 10
+"""How many times a minute Try a message may run: each one calls the model and costs."""
 SEEN_LABEL = "inbox-core"
 """Put on every conversation the service processes; see ``deploy/chatwoot/seed.rb``."""
 AUTOMATED_LABEL = "automated"
@@ -261,6 +267,7 @@ class ChatwootService:
         operator_alerts: OperatorAlerts | None = None,
         knowledge_status: Path | None = None,
         source_requests: SourceRequests | None = None,
+        identity_requests: IdentityRequests | None = None,
         submit: Submit = thread_submit,
         sleep: Callable[[float], object] = time.sleep,
         clock: Callable[[], float] = time.time,
@@ -277,6 +284,8 @@ class ChatwootService:
         self._operator_alerts = operator_alerts
         self._knowledge_status = knowledge_status
         self._source_requests = source_requests
+        self._identity_requests = identity_requests
+        self._trials: deque[float] = deque()
         self._submit = submit
         self._sleep = sleep
         self._clock = clock
@@ -862,6 +871,90 @@ class ChatwootService:
             except SourceRequestError as exc:
                 raise _Refused(exc.status, exc.error, "source request refused") from None
             await run_in_threadpool(self._tell_operator, recorded)
+            return recorded
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def assistant_responses(self, request: Request) -> Any:
+        """Who answers what, the money rules, tone, fixed replies and disclosure: read-only."""
+        try:
+            self._administrator(request)
+            return await run_in_threadpool(responses_view, self._config)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    def _trial_allowed(self) -> bool:
+        """At most :data:`MAX_TRIALS_PER_MINUTE` trials a minute: each one calls the model."""
+        now = self._clock()
+        with self._lock:
+            while self._trials and self._trials[0] <= now - 60:
+                self._trials.popleft()
+            if len(self._trials) >= MAX_TRIALS_PER_MINUTE:
+                return False
+            self._trials.append(now)
+            return True
+
+    async def try_message(self, request: Request, body: Any) -> Any:
+        """Run a typed message through the pipeline as a dry run, sending and keeping nothing."""
+        try:
+            self._origin(request)
+            session = self._administrator(request)
+            text = str(body.text)
+            if not text.strip():
+                raise _Refused(400, "Type a message to try", "empty trial")
+            kind, inbox = "", ""
+            if body.inbox_id is not None:
+                listed = {i: channel_type for i, channel_type, _ in session.inbox_info}
+                if int(body.inbox_id) not in listed:
+                    raise _Refused(400, "That is not one of your inboxes", "trial inbox")
+                kind, inbox = channel_kind(listed[int(body.inbox_id)]), str(int(body.inbox_id))
+            if not self._trial_allowed():
+                raise _Refused(429, "Too many trials this minute; wait a little", "trial rate")
+            trial = await run_in_threadpool(
+                self._pipeline.try_message, text, channel_kind=kind, inbox=inbox
+            )
+            return trial_view(
+                trial,
+                titles=self._titles,
+                mode_origin_text=self._pipeline.mode_for(kind, inbox).origin(),
+            )
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def assistant_identity(self, request: Request) -> Any:
+        """The assistant's name and icon, and the changes waiting for review."""
+        try:
+            self._administrator(request)
+            return await run_in_threadpool(identity_view, self._config, self._identity_requests)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    def _tell_operator_of_identity(self, recorded: Mapping[str, Any]) -> None:
+        if self._operator_alerts is None:
+            return
+        try:
+            self._operator_alerts.identity_change_requested(str(recorded["id"]))
+        except Exception as exc:
+            logger.warning("identity request alert failed: %s", type(exc).__name__)
+
+    async def request_identity_change(self, request: Request, body: Any) -> Any:
+        """Record a new name or icon for the operator to apply as a reviewed change."""
+        try:
+            self._origin(request)
+            session = self._administrator(request)
+            if self._identity_requests is None:
+                raise _Refused(503, "this service keeps no list of requested changes", "no queue")
+            try:
+                recorded = await run_in_threadpool(
+                    self._identity_requests.add,
+                    body.name,
+                    body.icon,
+                    by=session.reviewer,
+                    now=self._now(),
+                )
+            except SourceRequestError as exc:
+                raise _Refused(exc.status, exc.error, "identity request refused") from None
+            await run_in_threadpool(self._tell_operator_of_identity, recorded)
             return recorded
         except _Refused as refused:
             return self._refuse(refused)

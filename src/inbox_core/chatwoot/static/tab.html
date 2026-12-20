@@ -43,6 +43,8 @@
     <button type="button" class="tab-button" data-view="conversation" aria-current="page">This conversation</button>
     <button type="button" class="tab-button" data-view="overview" data-admin hidden>Overview</button>
     <button type="button" class="tab-button" data-view="knowledge" data-admin hidden>Knowledge</button>
+    <button type="button" class="tab-button" data-view="responses" data-admin hidden>Responses</button>
+    <button type="button" class="tab-button" data-view="identity" data-admin hidden>Identity</button>
   </nav>
 
   <div id="view-conversation" class="stack" hidden>
@@ -86,6 +88,80 @@
       </form>
       <h3 class="after-form">Requested, not added yet</h3>
       <ul class="rows" id="knowledge-requests"></ul>
+    </section>
+  </div>
+
+  <div id="view-responses" class="stack" hidden>
+    <p class="muted">What the assistant does with each kind of message, read from this client's configuration. To change any of it, ask the team that runs inbox-core: it lands as a reviewed change.</p>
+    <div id="responses-groups" class="stack"></div>
+    <section class="card">
+      <h2>Money</h2>
+      <p id="responses-prices"></p>
+      <p class="muted" id="responses-senior"></p>
+      <h3>Published money topics</h3>
+      <ul class="rows" id="responses-topics"></ul>
+    </section>
+    <section class="card">
+      <h2>Tone</h2>
+      <p class="muted" id="responses-voice-note"></p>
+      <dl class="facts" id="responses-voice"></dl>
+    </section>
+    <section class="card">
+      <h2>Fixed replies</h2>
+      <p class="muted">Sent as written, with no model. They live here, not in Chatwoot's automation rules, so inbox-core's checks still apply.</p>
+      <ul class="rows rows--text" id="responses-fixed"></ul>
+    </section>
+    <section class="card">
+      <h2>AI disclosure line</h2>
+      <p class="muted" id="responses-disclosure-note"></p>
+      <ul class="rows rows--text" id="responses-disclosure"></ul>
+    </section>
+    <section class="card" id="try">
+      <h2>Try a message</h2>
+      <p class="muted">Runs the whole pipeline on a message you type, as a dry run: nothing is sent, nothing is stored and no audit record is written. It does call the model, so it costs what one message costs.</p>
+      <form id="try-form" class="form" autocomplete="off">
+        <div class="field">
+          <label for="try-text">Message</label>
+          <textarea id="try-text" name="text" rows="3" maxlength="2000" required></textarea>
+        </div>
+        <div class="field">
+          <label for="try-inbox">Delivery mode of</label>
+          <select id="try-inbox" name="inbox"><option value="">The client's global setting</option></select>
+        </div>
+        <div class="row"><button type="submit" class="primary" id="try-button">Try it</button></div>
+      </form>
+      <div id="try-result" class="stack" hidden>
+        <p class="try__outcome" id="try-outcome"></p>
+        <ol class="steps" id="try-steps"></ol>
+        <div id="try-reply-wrap" hidden>
+          <h3>Reply it would give</h3>
+          <p class="muted" id="try-disclosure" hidden></p>
+          <pre class="try__reply" id="try-reply"></pre>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="view-identity" class="stack" hidden>
+    <section class="card">
+      <h2>Name and icon</h2>
+      <p class="muted">As staff see it in Chatwoot and as visitors see it on every answer. Chatwoot's bot is set to this name and icon when the team runs the seed.</p>
+      <dl class="facts" id="identity-facts"></dl>
+      <p class="muted" id="identity-disclosure" hidden></p>
+    </section>
+    <section class="card" id="identity-change">
+      <h2>Ask for a change</h2>
+      <p class="muted">Recorded for the team that runs inbox-core<span id="identity-alerted-note"></span>. It changes nothing until they apply it as a reviewed change to the configuration.</p>
+      <form id="identity-form" class="form" autocomplete="off">
+        <div class="field">
+          <label for="identity-name">Name</label>
+          <input id="identity-name" name="name" type="text" maxlength="40" spellcheck="false">
+        </div>
+        <fieldset class="field" id="identity-icons"><legend>Icon</legend></fieldset>
+        <div class="row"><button type="submit" class="primary" id="identity-button">Request this change</button></div>
+      </form>
+      <h3 class="after-form">Waiting for review</h3>
+      <ul class="rows" id="identity-requests"></ul>
     </section>
   </div>
 

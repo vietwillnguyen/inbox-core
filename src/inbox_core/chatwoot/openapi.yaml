@@ -168,6 +168,147 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/responses:
+    get:
+      operationId: assistant_responses
+      tags: [console]
+      summary: Who answers what, the money rules, tone, the fixed replies and the disclosure line
+      description: >-
+        For Chatwoot administrators only. Read from the client's configuration;
+        nothing here can be changed from the tab.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The responses
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ResponsesView"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: The agent is not an administrator
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/try:
+    post:
+      operationId: try_message
+      tags: [console]
+      summary: Run a typed message through every step as a dry run
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Sends
+        nothing, stores nothing, writes no audit record and tells nobody. The
+        model calls it makes are real and cost what one message costs. The
+        typed text and the drafted reply go back to the caller and nowhere else.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TryRequest"}
+      responses:
+        "200":
+          description: What the pipeline would do, step by step
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TrialView"}
+        "400":
+          description: Not a message that can be tried
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "429":
+          description: Too many trials this minute
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/identity:
+    get:
+      operationId: assistant_identity
+      tags: [console]
+      summary: The assistant's name and icon, and any change waiting for review
+      description: For Chatwoot administrators only.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The identity
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/IdentityView"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: The agent is not an administrator
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/identity/requests:
+    post:
+      operationId: request_identity_change
+      tags: [console]
+      summary: Ask for a new name or icon
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Only
+        records the request: nothing is changed here. The operator, who is
+        alerted, applies it to the client's configuration as a reviewed change
+        and runs the seed, which sets the name and avatar on Chatwoot's bot.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/IdentityRequest"}
+      responses:
+        "200":
+          description: Recorded, not applied yet
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/IdentityRequestRecord"}
+        "400":
+          description: Not a name or icon that can be used
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: The same change is already waiting, or too many are
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no list of requested changes
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/conversations/{conversation_id}/drafts:
     get:
       operationId: list_drafts
@@ -648,6 +789,129 @@ components:
           type: string
           minLength: 1
           maxLength: 2048
+    ResponseCategory:
+      type: object
+      required: [name, description, escalates_to]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        escalates_to:
+          type: string
+          description: Who gets it when the assistant does not answer
+    ResponseGroup:
+      type: object
+      required: [who, label, categories]
+      properties:
+        who:
+          type: string
+          enum: [assistant, coordinators, senior_person, nobody]
+        label: {type: string}
+        note: {type: string}
+        categories:
+          type: array
+          items: {$ref: "#/components/schemas/ResponseCategory"}
+    FixedReply:
+      type: object
+      required: [kind, label, language, text, built_in]
+      properties:
+        kind:
+          type: string
+          enum: [holding, identity, still_waiting, template]
+        label: {type: string}
+        language: {type: string}
+        text: {type: string}
+        built_in: {type: boolean}
+    ResponsesView:
+      type: object
+      required: [groups, money, voice, fixed_replies, disclosure, confidence_threshold, languages]
+      properties:
+        groups:
+          type: array
+          items: {$ref: "#/components/schemas/ResponseGroup"}
+        money:
+          type: object
+          additionalProperties: true
+        voice:
+          type: object
+          additionalProperties: true
+        fixed_replies:
+          type: array
+          items: {$ref: "#/components/schemas/FixedReply"}
+        disclosure:
+          type: object
+          additionalProperties: true
+        confidence_threshold:
+          type: number
+          nullable: true
+        languages:
+          type: object
+          additionalProperties: {type: string}
+    TryRequest:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        inbox_id:
+          type: integer
+          nullable: true
+          description: One of the administrator's inboxes, whose delivery mode the trial runs under
+    TrialView:
+      type: object
+      required: [outcome, outcome_text, mode, origin, steps, reply, disclosure]
+      properties:
+        outcome:
+          type: string
+          enum: [would_send, would_hold, would_hand_off, would_skip, would_drop, delivery_off]
+        outcome_text: {type: string}
+        mode:
+          type: string
+          enum: ["off", draft, auto]
+        origin: {type: string}
+        steps:
+          type: array
+          items: {$ref: "#/components/schemas/WhyStep"}
+        reply: {type: string}
+        disclosure: {type: string}
+    IdentityRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          nullable: true
+          maxLength: 80
+        icon:
+          type: string
+          nullable: true
+          maxLength: 20
+    IdentityRequestRecord:
+      type: object
+      required: [id, at]
+      properties:
+        id: {type: string}
+        name: {type: string, nullable: true}
+        icon: {type: string, nullable: true}
+        at: {type: string}
+    IdentityView:
+      type: object
+      required: [icons, name_max, in_chatwoot_as, requests, can_request]
+      properties:
+        name: {type: string, nullable: true}
+        icon: {type: string, nullable: true}
+        icons:
+          type: array
+          items: {type: string}
+        name_max: {type: integer}
+        in_chatwoot_as:
+          type: string
+          description: The name Chatwoot's bot is seeded with, which staff and visitors both see
+        disclosure_example: {type: string}
+        requests:
+          type: array
+          items: {$ref: "#/components/schemas/IdentityRequestRecord"}
+        can_request: {type: boolean}
     SendRequest:
       type: object
       required: [text, action_token]

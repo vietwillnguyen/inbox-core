@@ -1,8 +1,8 @@
 // The inbox-core tab: the console. Plain script, no dependencies, no innerHTML.
 //
 // "This conversation" shows the held draft and why the conversation's messages
-// were answered as they were. "Overview" and "Knowledge" are for Chatwoot
-// administrators: the server refuses them to anyone else, so hiding their
+// were answered as they were. "Overview", "Knowledge", "Responses" and
+// "Identity" are for Chatwoot administrators: the server refuses them to anyone else, so hiding their
 // buttons is only a courtesy. No view shows message text a person did not open.
 //
 // Chatwoot posts this frame the conversation and the "current agent", unsigned
@@ -46,7 +46,7 @@
     el.className = "status" + (kind ? " " + kind : "");
   }
 
-  const VIEWS = ["conversation", "overview", "knowledge"];
+  const VIEWS = ["conversation", "overview", "knowledge", "responses", "identity"];
   let view = "conversation";
   let screen = "outside";
 
@@ -234,23 +234,28 @@
       card.appendChild(summary);
       if (message.reason) card.appendChild(el("p", "muted why__reason", message.reason));
       const steps = el("ol", "steps");
-      for (const step of message.steps) {
-        const item = el("li", "step step--" + (step.tone || "plain"));
-        const head = el("div", "step__head");
-        head.appendChild(el("b", "", step.title));
-        head.appendChild(el("span", "pill pill--" + step.decided_by, step.decided_by === "record" ? "record" : step.decided_by));
-        item.appendChild(head);
-        item.appendChild(el("p", "step__result", step.result));
-        if (step.items.length) {
-          const sub = el("ul", "step__items");
-          for (const entry of step.items) sub.appendChild(el("li", "", describeItem(step.key, entry)));
-          item.appendChild(sub);
-        }
-        steps.appendChild(item);
-      }
+      renderSteps(steps, message.steps);
       card.appendChild(steps);
       list.appendChild(card);
     });
+  }
+
+  function renderSteps(list, steps) {
+    list.replaceChildren();
+    for (const step of steps) {
+      const item = el("li", "step step--" + (step.tone || "plain"));
+      const head = el("div", "step__head");
+      head.appendChild(el("b", "", step.title));
+      head.appendChild(el("span", "pill pill--" + step.decided_by, step.decided_by === "record" ? "record" : step.decided_by));
+      item.appendChild(head);
+      item.appendChild(el("p", "step__result", step.result));
+      if (step.items.length) {
+        const sub = el("ul", "step__items");
+        for (const entry of step.items) sub.appendChild(el("li", "", describeItem(step.key, entry)));
+        item.appendChild(sub);
+      }
+      list.appendChild(item);
+    }
   }
 
   function describeItem(key, entry) {
@@ -355,10 +360,161 @@
     }
   }
 
+  const ICON_GLYPHS = { heart: "\u2665", star: "\u2605", leaf: "\u2766", sun: "\u2600" };
+
+  function languageName(languages, code) {
+    return languages[code] ? `${languages[code]} (${code})` : code;
+  }
+
+  function renderResponses(data) {
+    const groups = $("responses-groups");
+    groups.replaceChildren();
+    for (const group of data.groups) {
+      const card = el("section", "card");
+      const head = el("div", "draft__head");
+      head.appendChild(el("h2", "", group.label));
+      head.appendChild(el("span", "pill", String(group.categories.length)));
+      card.appendChild(head);
+      card.appendChild(el("p", "muted", group.note));
+      const list = el("ul", "rows");
+      for (const category of group.categories) {
+        const row = el("li", "rows__item");
+        const main = el("div", "rows__main");
+        main.appendChild(el("b", "", label(category.name)));
+        main.appendChild(el("span", "muted", category.description));
+        row.appendChild(main);
+        list.appendChild(row);
+      }
+      if (!group.categories.length) list.appendChild(el("li", "muted", "No category."));
+      card.appendChild(list);
+      groups.appendChild(card);
+    }
+    const threshold = data.confidence_threshold;
+    if (typeof threshold === "number") {
+      groups.appendChild(el("p", "muted", `The assistant answers only when the model is at least ${Math.round(threshold * 100)}% sure of the category, and only in a language this client lists.`));
+    }
+    $("responses-prices").textContent = data.money.prices_text;
+    $("responses-senior").textContent = data.money.always_senior;
+    const topics = $("responses-topics");
+    topics.replaceChildren();
+    for (const topic of data.money.topics) topics.appendChild(el("li", "rows__item", topic));
+    if (!data.money.topics.length) topics.appendChild(el("li", "muted", "None. Every mention of money goes to a person."));
+    const voice = $("responses-voice");
+    voice.replaceChildren();
+    $("responses-voice-note").textContent = data.voice.enabled
+      ? "How replies should sound. It shapes the wording only; every check in code still runs."
+      : "No tone is set, so replies use the assistant's plain default.";
+    for (const style of data.voice.styles) {
+      const where = style.language ? ` in ${languageName(data.languages, style.language)}` : "";
+      for (const [name, value] of [["Tone", style.tone], ["Formality", style.formality], ["Warmth", style.warmth], ["Emoji", style.emoji], ["Sign-off", style.sign_off]]) {
+        if (!value) continue;
+        const cell = el("div");
+        cell.appendChild(el("dt", "", name + where));
+        cell.appendChild(el("dd", "", value));
+        voice.appendChild(cell);
+      }
+    }
+    const fixed = $("responses-fixed");
+    fixed.replaceChildren();
+    for (const reply of data.fixed_replies) {
+      const row = el("li", "rows__item");
+      const main = el("div", "rows__main");
+      main.appendChild(el("b", "", reply.label));
+      main.appendChild(el("span", "muted", languageName(data.languages, reply.language) + (reply.built_in ? ", built in" : "")));
+      main.appendChild(el("span", "", reply.text));
+      row.appendChild(main);
+      fixed.appendChild(row);
+    }
+    if (!data.fixed_replies.length) fixed.appendChild(el("li", "muted", "None."));
+    const disclosure = $("responses-disclosure");
+    disclosure.replaceChildren();
+    $("responses-disclosure-note").textContent = data.disclosure.on
+      ? "Said at the start of a stretch of automatic replies" + (data.disclosure.after_hours ? `, and again after ${data.disclosure.after_hours} hours of quiet.` : ".")
+      : "Off. Replies do not say they are automated unless a visitor asks.";
+    for (const line of data.disclosure.lines) {
+      const row = el("li", "rows__item");
+      const main = el("div", "rows__main");
+      main.appendChild(el("span", "muted", languageName(data.languages, line.language)));
+      main.appendChild(el("span", "", line.text));
+      row.appendChild(main);
+      disclosure.appendChild(row);
+    }
+  }
+
+  async function fillTryInboxes() {
+    const select = $("try-inbox");
+    if (select.dataset.filled) return;
+    const result = await call("GET", "/tab/assistant/overview");
+    if (!result.ok) return;
+    select.dataset.filled = "yes";
+    for (const inbox of result.data.inboxes) {
+      const option = el("option", "", `${inbox.name} (${inbox.mode})`);
+      option.value = String(inbox.inbox_id);
+      select.appendChild(option);
+    }
+  }
+
+  function renderTrial(data) {
+    $("try-result").hidden = false;
+    $("try-outcome").textContent = data.outcome_text;
+    renderSteps($("try-steps"), data.steps);
+    $("try-reply-wrap").hidden = !data.reply;
+    $("try-reply").textContent = data.reply;
+    $("try-disclosure").hidden = !data.disclosure;
+    $("try-disclosure").textContent = data.disclosure ? "It would open with: " + data.disclosure : "";
+  }
+
+  function renderIdentity(data) {
+    const facts = $("identity-facts");
+    facts.replaceChildren();
+    const add = (name, value) => {
+      const cell = el("div");
+      cell.appendChild(el("dt", "", name));
+      cell.appendChild(el("dd", "", value));
+      facts.appendChild(cell);
+    };
+    add("Name", data.name || "Not set");
+    add("Icon", data.icon ? `${ICON_GLYPHS[data.icon] || ""} ${data.icon}` : "Not set");
+    add("Chatwoot's bot is called", data.in_chatwoot_as);
+    const line = $("identity-disclosure");
+    line.hidden = !data.disclosure_example;
+    line.textContent = data.disclosure_example ? "Disclosure line: " + data.disclosure_example : "";
+    $("identity-change").hidden = !data.can_request;
+    $("identity-name").maxLength = data.name_max;
+    $("identity-name").value = data.name || "";
+    const icons = $("identity-icons");
+    icons.replaceChildren(el("legend", "", "Icon"));
+    for (const icon of data.icons) {
+      const wrap = el("label", "choice");
+      const input = el("input");
+      input.type = "radio";
+      input.name = "icon";
+      input.value = icon;
+      input.checked = icon === data.icon;
+      wrap.appendChild(input);
+      wrap.appendChild(el("span", "", ` ${ICON_GLYPHS[icon] || ""} ${icon}`));
+      icons.appendChild(wrap);
+    }
+    const list = $("identity-requests");
+    list.replaceChildren();
+    if (!data.requests.length) list.appendChild(el("li", "muted", "Nothing is waiting."));
+    for (const request of data.requests) {
+      const row = el("li", "rows__item");
+      const parts = [];
+      if (request.name) parts.push(`name ${request.name}`);
+      if (request.icon) parts.push(`icon ${request.icon}`);
+      row.appendChild(el("span", "rows__main", parts.join(", ")));
+      row.appendChild(el("span", "muted", when(request.at)));
+      list.appendChild(row);
+    }
+  }
+
   async function loadActive() {
     if (!session()) { showWho(); show("sign-in"); return; }
     if (view === "overview") await loadView("/tab/assistant/overview", renderOverview);
     else if (view === "knowledge") await loadView("/tab/assistant/knowledge", renderKnowledge);
+    else if (view === "responses") { await loadView("/tab/assistant/responses", renderResponses); await fillTryInboxes(); }
+    else if (view === "identity") await loadView("/tab/assistant/identity", renderIdentity);
     else { await load(); await loadWhy(); }
   }
 
@@ -385,6 +541,45 @@
     input.value = "";
     await loadView("/tab/assistant/knowledge", renderKnowledge);
     status("Recorded for the team that runs inbox-core. It is not in your knowledge yet.", "ok");
+  });
+
+  $("try-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("try-button");
+    button.disabled = true;
+    status("Trying the message...");
+    const inbox = $("try-inbox").value;
+    const body = { text: $("try-text").value };
+    if (inbox) body.inbox_id = Number(inbox);
+    const result = await call("POST", "/tab/assistant/try", body);
+    button.disabled = false;
+    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (!result.ok) {
+      status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
+      return;
+    }
+    status("Nothing was sent or stored.", "ok");
+    renderTrial(result.data);
+  });
+
+  $("identity-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("identity-button");
+    button.disabled = true;
+    const chosen = document.querySelector('#identity-icons input[name="icon"]:checked');
+    const name = $("identity-name").value.trim();
+    const result = await call("POST", "/tab/assistant/identity/requests", {
+      name: name || null,
+      icon: chosen ? chosen.value : null,
+    });
+    button.disabled = false;
+    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (!result.ok) {
+      status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
+      return;
+    }
+    await loadView("/tab/assistant/identity", renderIdentity);
+    status("Recorded for the team that runs inbox-core. Nothing has changed yet.", "ok");
   });
 
   $("sign-in-form").addEventListener("submit", async (event) => {

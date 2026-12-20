@@ -59,6 +59,7 @@ from inbox_core.channels.email import AutomatedSenderGuard, AutoSubmittedGuard
 from inbox_core.chatwoot.api import ChatwootApi
 from inbox_core.chatwoot.console import (
     AuditReader,
+    IdentityRequests,
     SourceRequests,
     jsonl_audit_reader,
     memory_audit_reader,
@@ -414,6 +415,7 @@ def build_service(
         audit_path = source.get("INBOX_CORE_AUDIT_PATH", "").strip()
         status_path = source.get("INBOX_CORE_KNOWLEDGE_STATUS", "").strip()
         requests_path = source.get("INBOX_CORE_SOURCE_REQUESTS", "").strip()
+        identity_path = source.get("INBOX_CORE_IDENTITY_REQUESTS", "").strip()
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
 
         sink = ChatwootReplySink(api, sleep=sleep or time.sleep)
@@ -466,6 +468,9 @@ def build_service(
                 SourceRequests(Path(requests_path), configured=config.knowledge.sources)
                 if requests_path
                 else None
+            ),
+            identity_requests=(
+                IdentityRequests(Path(identity_path), config=config) if identity_path else None
             ),
             submit=submit or thread_submit,
             sleep=sleep or time.sleep,

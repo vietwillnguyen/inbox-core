@@ -128,9 +128,10 @@ from inbox_core.delivery import (
     ReplySink,
     Route,
     SendCaps,
+    choose_route,
 )
 from inbox_core.fixed_replies import identity_question
-from inbox_core.guards import Guard, default_guards, run_guards
+from inbox_core.guards import Guard, SenderFloodGuard, default_guards, run_guards
 from inbox_core.handlers import HandlerRegistry, HandlerRequest, Retrieved, Source
 from inbox_core.handoff import (
     HandOffActions,
@@ -161,6 +162,7 @@ from inbox_core.triage import (
     decide,
     escalation_reason,
 )
+from inbox_core.trial import Trial, TrialEntry, TrialOutcome
 
 __all__ = [
     "AuditRecord",
@@ -172,6 +174,7 @@ __all__ = [
     "LoggingAuditSink",
     "Notifier",
     "Pipeline",
+    "Trial",
     "with_public_links",
 ]
 
@@ -619,6 +622,167 @@ class Pipeline:
         """The mode a message from ``inbox`` of ``channel_kind`` is delivered under, and why."""
         return self._modes.resolve(channel_kind, inbox)
 
+    def try_message(self, text: str, *, channel_kind: str = "", inbox: str = "") -> Trial:
+        """Run ``text`` through every step as a dry run, and say what would happen.
+
+        Nothing is sent, stored or audited and nobody is told, so a trial never
+        reads or writes a conversation, takes a lease, counts toward a send cap
+        or touches the sender-flood guard (the one guard that remembers
+        senders). It reads no earlier messages either: a typed message has
+        none. The triage and answer calls to the model are real.
+
+        A hand-off in the trial is the answer to "what would a person get":
+        nobody is brought in. ``channel_kind`` and ``inbox`` choose the
+        delivery mode the trial runs under, as they do for a real message.
+        """
+        choice = self.mode_for(channel_kind, inbox)
+        message = IncomingMessage(
+            channel="trial",
+            thread_key="trial",
+            provider_message_id="trial",
+            sender_key="trial",
+            sender_address="trial",
+            text=text,
+            channel_kind=channel_kind,
+            inbox=inbox,
+        )
+        stateless = tuple(g for g in self._guards if not isinstance(g, SenderFloodGuard))
+        guarded = run_guards(stateless, message)
+        if guarded is not None:
+            outcome: TrialOutcome = "would_drop" if guarded.action == "drop" else "would_hand_off"
+            return Trial(
+                outcome=outcome,
+                mode=choice.mode.value,
+                mode_from=choice.source,
+                guard=guarded.guard,
+                reason=guarded.reason,
+            )
+
+        asked = identity_question(message.text)
+        if asked is not None:
+            route, why = choose_route(
+                choice.mode,
+                asked,
+                self._config.delivery.auto_languages,
+                fixed_text=True,
+            )
+            return Trial(
+                outcome="would_send" if route is Route.SEND else "delivery_off",
+                mode=choice.mode.value,
+                mode_from=choice.source,
+                identity_answer=True,
+                category=IDENTITY,
+                language=asked,
+                classifier=IDENTITY,
+                tier="auto_answer",
+                handler=IDENTITY,
+                reply=self._config.identity_text(asked),
+                reason=why,
+            )
+
+        try:
+            found = self._retrying.classify(message)
+            decision = decide(found, self._config.triage)
+            model_asked = True
+        except TriageUnavailable:
+            decision = self._fallback(classifier=UNAVAILABLE)
+            model_asked = False
+        triaged = Trial(
+            outcome="would_hand_off",
+            mode=choice.mode.value,
+            mode_from=choice.source,
+            category=decision.category,
+            language=decision.language,
+            confidence=round(float(decision.confidence), 4) if model_asked else None,
+            classifier=decision.classifier,
+            tier=decision.tier,
+            model_asked=model_asked,
+            follow_up=tuple(
+                name
+                for name, on in (
+                    ("says_unhelpful", decision.says_unhelpful),
+                    ("repeats_question", decision.repeats_question),
+                )
+                if on
+            ),
+        )
+        if decision.tier == "skip":
+            return replace(triaged, outcome="would_skip")
+        if decision.tier != "auto_answer":
+            reason = (
+                escalation_reason(decision.signals(), self._config.triage)
+                if model_asked
+                else "classifier unavailable"
+            )
+            return replace(triaged, reason=reason)
+        return self._try_answer(message, decision, choice, triaged)
+
+    def _try_answer(
+        self,
+        message: IncomingMessage,
+        decision: TriageDecision,
+        choice: ModeChoice,
+        triaged: Trial,
+    ) -> Trial:
+        """The answer step of a trial: the handler, the reply checks and where it would go."""
+        config = self._config
+        if choice.mode is DeliveryMode.OFF:
+            return replace(triaged, outcome="delivery_off", reason="delivery is off")
+        handler = self._handlers.for_category(decision.category)
+        try:
+            result = handler.handle(HandlerRequest(message, decision, config))
+        except Exception as exc:
+            logger.warning("trial: handler %s failed: %s", handler.name, type(exc).__name__)
+            return replace(
+                triaged,
+                handler=handler.name,
+                reason=f"handler {handler.name} failed ({type(exc).__name__})",
+            )
+        knowledge = tuple(
+            TrialEntry(entry.id, entry.score, entry.used) for entry in result.retrieved
+        ) or tuple(TrialEntry(source.id, None, True) for source in result.sources)
+        answered = replace(triaged, handler=handler.name, knowledge=knowledge, tags=result.tags)
+        if result.outcome == "hand_off":
+            return replace(answered, reason=result.reason)
+        checks = check_reply(result.signed_text, result.sources, decision, config)
+        answered = replace(answered, checks=checks.outcomes)
+        if checks.payments.unstated:
+            return replace(answered, reason=UNSTATED_PAYMENT)
+        if checks.prices.unstated:
+            return replace(answered, reason=UNSTATED_PRICE)
+        requires_approval = result.requires_approval
+        approval_reason = HANDLER_APPROVAL
+        if not requires_approval and decision.category in config.delivery.approval_categories:
+            requires_approval = True
+            approval_reason = f"category {decision.category} needs approval"
+        if (
+            config.triage.prices == "draft_for_approval"
+            and (checks.price_question or checks.prices.states_prices)
+            and not requires_approval
+        ):
+            requires_approval = True
+            approval_reason = PRICE_APPROVAL
+        text = result.signed_text
+        if config.delivery.show_sources:
+            text = with_public_links(text, result.sources, config.links_label(decision.language))
+        route, why = choose_route(
+            choice.mode,
+            decision.language,
+            config.delivery.auto_languages,
+            requires_approval=requires_approval,
+            approval_reason=approval_reason,
+        )
+        # Whether the disclosure line would open this reply depends on the
+        # conversation, which a trial does not have; it is shown as the line a
+        # first automatic reply carries.
+        return replace(
+            answered,
+            outcome="would_send" if route is Route.SEND else "would_hold",
+            reply=text,
+            disclosure=config.disclosure_text(decision.language) or "",
+            held_because=why if route is Route.HOLD else "",
+        )
+
     def process(self, message: IncomingMessage) -> AuditRecord:
         """Take one message through every step. Always returns its audit record."""
         draft = _Draft(message, self.mode_for(message.channel_kind, message.inbox))
@@ -862,7 +1026,10 @@ class Pipeline:
         # as "Thank you." must not hide a real answer that ends with it.
         # Delivery puts the disclosure line, a blank line, then the text.
         fixed = {" ".join(text.split()) for text in self._config.fixed_reply_texts()}
-        lines = [" ".join(line.split()) for line in self._config.delivery.disclosure.values()]
+        lines = [
+            " ".join(self._config.with_agent_name(line).split())
+            for line in self._config.delivery.disclosure.values()
+        ]
         fixed |= {f"{line} {text}" for line in lines if line for text in set(fixed)}
         answers = [
             turn

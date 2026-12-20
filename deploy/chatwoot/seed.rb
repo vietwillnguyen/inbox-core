@@ -23,6 +23,14 @@
 #                           name and BRAND_URL. An empty PRODUCT_LOGO_URL puts
 #                           Chatwoot's own back, "Powered by" line included.
 #
+# The assistant's name and icon, which staff see on the bot in Chatwoot and a
+# visitor sees on every answer (the client's [agent] name and icon); the icon is
+# left as it is unless BOT_AVATAR_PATH is set, as demo.sh does for a client
+# that names one:
+#   BOT_NAME                the bot's name (default: "Library assistant")
+#   BOT_AVATAR_PATH         the icon's PNG file inside this container, which
+#                           becomes the bot's avatar; empty removes the avatar.
+#
 # The client's logo, which the widget's header shows beside the client's name;
 # left as it is unless CLIENT_LOGO_PATH is set, as demo.sh always sets it:
 #   CLIENT_LOGO_PATH        the logo's file inside this container, which becomes
@@ -305,6 +313,23 @@ bot = AgentBot.find_by(account: account, name: ['inbox-core', bot_name]) ||
       AgentBot.create!(account: account, name: bot_name)
 bot.update!(name: bot_name, outgoing_url: bot_url,
             description: 'inbox-core: guard, triage, handle, deliver, hand off')
+# The bot's icon, the avatar Chatwoot shows beside its name. Attached only when
+# the file differs from the stored one, so a seed run again uploads nothing. A
+# missing file stops the seed here, before the inbox is attached.
+if ENV.key?('BOT_AVATAR_PATH')
+  bot_avatar = ENV.fetch('BOT_AVATAR_PATH')
+  if bot_avatar.empty?
+    bot.avatar.purge if bot.avatar.attached?
+  else
+    raise "BOT_AVATAR_PATH #{bot_avatar} is not a file" unless File.file?(bot_avatar)
+
+    if !bot.avatar.attached? || bot.avatar.blob.checksum != Digest::MD5.file(bot_avatar).base64digest
+      File.open(bot_avatar, 'rb') do |file|
+        bot.update!(avatar: { io: file, filename: File.basename(bot_avatar), content_type: 'image/png' })
+      end
+    end
+  end
+end
 abi = AgentBotInbox.find_or_initialize_by(inbox: inbox)
 abi.update!(account: account, agent_bot: bot, status: :active)
 

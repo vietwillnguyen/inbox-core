@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, constr
 
@@ -172,6 +172,88 @@ class KnowledgeView(BaseModel):
 
 class SourceRequest(BaseModel):
     link: constr(min_length=1, max_length=2048)
+
+
+class ResponseCategory(BaseModel):
+    name: str
+    description: str
+    escalates_to: str = Field(..., description="Who gets it when the assistant does not answer")
+
+
+class ResponseGroup(BaseModel):
+    who: Literal["assistant", "coordinators", "senior_person", "nobody"]
+    label: str
+    note: Optional[str] = None
+    categories: List[ResponseCategory]
+
+
+class FixedReply(BaseModel):
+    kind: Literal["holding", "identity", "still_waiting", "template"]
+    label: str
+    language: str
+    text: str
+    built_in: bool
+
+
+class ResponsesView(BaseModel):
+    groups: List[ResponseGroup]
+    money: Dict[str, Any]
+    voice: Dict[str, Any]
+    fixed_replies: List[FixedReply]
+    disclosure: Dict[str, Any]
+    confidence_threshold: float
+    languages: Dict[str, str]
+
+
+class TryRequest(BaseModel):
+    text: constr(min_length=1, max_length=2000)
+    inbox_id: Optional[int] = Field(
+        None,
+        description="One of the administrator's inboxes, whose delivery mode the trial runs under",
+    )
+
+
+class TrialView(BaseModel):
+    outcome: Literal[
+        "would_send",
+        "would_hold",
+        "would_hand_off",
+        "would_skip",
+        "would_drop",
+        "delivery_off",
+    ]
+    outcome_text: str
+    mode: Literal["off", "draft", "auto"]
+    origin: str
+    steps: List[WhyStep]
+    reply: str
+    disclosure: str
+
+
+class IdentityRequest(BaseModel):
+    name: Optional[constr(max_length=80)] = None
+    icon: Optional[constr(max_length=20)] = None
+
+
+class IdentityRequestRecord(BaseModel):
+    id: str
+    name: Optional[str] = None
+    icon: Optional[str] = None
+    at: str
+
+
+class IdentityView(BaseModel):
+    name: Optional[str] = None
+    icon: Optional[str] = None
+    icons: List[str]
+    name_max: int
+    in_chatwoot_as: str = Field(
+        ...,
+        description="The name Chatwoot's bot is seeded with, which staff and visitors both see",
+    )
+    disclosure_example: Optional[str] = None
+    requests: List[IdentityRequestRecord]
+    can_request: bool
 
 
 class SendRequest(BaseModel):
