@@ -391,6 +391,7 @@ Chatwoot Community Edition keeps every transcript; its scheduled jobs resolve co
 `stack.sh retention DAYS` (or `python -m inbox_core.chatwoot retention --days N` with `CHATWOOT_ADMIN_TOKEN` set for that run only) deletes every conversation whose last activity is older than N days, waits for Chatwoot's background deletion to land, deletes the contacts left with no conversation, and then erases the core store's content older than N days, keeping its skeleton.
 Deleting is for administrators only, so the run uses an administrator's token; the service never holds one.
 Schedule it with cron or your platform's scheduler, and read its JSON report of counts.
+To erase one person on request, not by age, follow [erase-one-person.md](erase-one-person.md).
 
 ## The end-to-end suite
 

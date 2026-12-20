@@ -199,8 +199,11 @@ Terraform makes the same three hostnames, for the same reason.
 The assistant always asks the gateway for one model name, and the gateway tries the routes in the `models` parameter in order, each next one taking over on the same message when the one before fails ([demo.md](demo.md#switching-the-model)).
 By default that is Gemini 3.5 Flash-Lite straight from Google first, then the same model through OpenRouter (`gemini,openrouter`), so the demo needs two keys:
 
-- `gemini`: a paid-tier key from [Google AI Studio](https://aistudio.google.com/), on a project with billing turned on and a budget alert on its billing account.
-  Google's free tier is not enough for a public demo: it allows `gemini-3.5-flash-lite` 15 requests a minute and `gemini-3.5-flash` (the evaluation judge) 20 a day, and Google may use free-tier prompts to improve its products.
+- `gemini`: a key from [Google AI Studio](https://aistudio.google.com/).
+  A billed key (a project with billing turned on and a budget alert on its billing account) is the one for real clients: Google then logs prompts for a limited time only, to catch misuse.
+  The free tier works for a demo or trial with made-up data: it allows `gemini-3.5-flash-lite` 15 requests a minute and `gemini-3.5-flash` (the evaluation judge) 20 a day, Google uses its prompts and responses to improve its products, human reviewers may read them, and its terms ask for no sensitive, confidential or personal information.
+  Only paid services may serve users in the EEA, Switzerland or the UK.
+  Whichever you use, the published privacy wording must match it ([privacy-policy-draft.md](privacy-policy-draft.md#which-wording-fits-your-model-key)).
 - `openrouter`: an API key from [OpenRouter](https://openrouter.ai/) on an account with credit, with a credit limit on the key as a second line behind `DEMO_DAILY_BUDGET_USD`.
   Visitors' messages go to OpenRouter when it answers, so in its [privacy settings](https://openrouter.ai/settings/privacy) turn off logging of prompts and the endpoints that may train on them; the gateway also sends, on every call, OpenRouter's provider preferences `data_collection: deny`, which skips providers that store user data non-transiently and may train on it, and `zdr: true`, which keeps to endpoints with a zero data retention policy.
   OpenRouter's free models are not used, are for fake data only, and may find no endpoint under those preferences: they allow about 50 requests a day without credit, and the free model tried missed a must-go-to-a-person case ([demo.md](demo.md#with-a-free-openrouter-model)).

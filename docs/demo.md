@@ -8,7 +8,7 @@ Going live needs only:
 
 1. a server with Ubuntu 24.04, amd64 or arm64, and 4 GB of memory plus a 2 GB swap file (or 6 GB without swap, see [Sizing](#sizing));
 2. a domain name you can add DNS records to;
-3. a paid-tier Gemini API key from Google and an OpenRouter API key on an account with credit, for Gemini Flash-Lite from either, the second taking over when the first fails (either one alone works too; see [aws.md](aws.md#5-the-model-keys)), with a daily spend you are comfortable with.
+3. a Gemini API key from Google (billed for real clients; the free tier only with made-up data, see [aws.md](aws.md#5-the-model-keys)) and an OpenRouter API key on an account with credit, for Gemini Flash-Lite from either, the second taking over when the first fails (either one alone works too; see [aws.md](aws.md#5-the-model-keys)), with a daily spend you are comfortable with.
 
 Everything else, including every secret, is generated on the server by the bring-up command.
 
