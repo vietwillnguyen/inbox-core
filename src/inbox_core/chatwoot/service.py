@@ -134,6 +134,7 @@ from inbox_core.chatwoot.console import (
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
 from inbox_core.chatwoot.meta import read_message
+from inbox_core.chatwoot.model_console import ModelChangeError, ModelConsole
 from inbox_core.chatwoot.settings import ChatwootSettings
 from inbox_core.chatwoot.tab_auth import (
     AttemptLimiter,
@@ -268,6 +269,7 @@ class ChatwootService:
         knowledge_status: Path | None = None,
         source_requests: SourceRequests | None = None,
         identity_requests: IdentityRequests | None = None,
+        model_console: ModelConsole | None = None,
         submit: Submit = thread_submit,
         sleep: Callable[[float], object] = time.sleep,
         clock: Callable[[], float] = time.time,
@@ -286,6 +288,7 @@ class ChatwootService:
         self._source_requests = source_requests
         self._identity_requests = identity_requests
         self._trials: deque[float] = deque()
+        self._models = model_console or ModelConsole(None, None)
         self._submit = submit
         self._sleep = sleep
         self._clock = clock
@@ -844,6 +847,54 @@ class ChatwootService:
             )
         except _Refused as refused:
             return self._refuse(refused)
+
+    async def assistant_models(self, request: Request) -> Any:
+        """The model routes in order, spend against the cap and each key's tier."""
+        try:
+            self._administrator(request)
+            return await run_in_threadpool(self._models.view, self._now())
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def reorder_model_routes(self, request: Request, body: Any) -> Any:
+        """Write a new route order to the secret store; the host applies it."""
+        try:
+            self._origin(request)
+            session = self._administrator(request)
+            return await run_in_threadpool(
+                self._model_change,
+                self._models.reorder,
+                [route.root for route in body.routes],
+                by=session.reviewer,
+                now=self._now(),
+            )
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def replace_model_key(self, request: Request, body: Any) -> Any:
+        """Write one route's key to the secret store once; only its last four are returned."""
+        try:
+            self._origin(request)
+            session = self._administrator(request)
+            return await run_in_threadpool(
+                self._model_change,
+                self._models.replace_key,
+                body.route,
+                body.key,
+                tier=body.tier,
+                expires=body.expires or "",
+                by=session.reviewer,
+                now=self._now(),
+            )
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    @staticmethod
+    def _model_change(change: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        try:
+            return change(*args, **kwargs)
+        except ModelChangeError as exc:
+            return _problem(exc.status, exc.error)
 
     def _tell_operator(self, recorded: Mapping[str, Any]) -> None:
         """Best effort: the request is kept whether or not the alert goes out."""

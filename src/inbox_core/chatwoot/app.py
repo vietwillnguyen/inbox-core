@@ -65,6 +65,13 @@ from inbox_core.chatwoot.console import (
     memory_audit_reader,
 )
 from inbox_core.chatwoot.history import ChatwootHistory
+from inbox_core.chatwoot.model_console import (
+    CreditReader,
+    ModelConsole,
+    ParameterStore,
+    SsmParameterStore,
+    openrouter_credit,
+)
 from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
 from inbox_core.chatwoot.sink import ChatwootHandOff, ChatwootReplySink
@@ -313,6 +320,28 @@ def default_handlers(
     return HandlerRegistry(handlers)
 
 
+def model_console_from_env(
+    env: Mapping[str, str],
+    store: ParameterStore | None = None,
+    credit: CreditReader | None = None,
+) -> ModelConsole:
+    """The Model and cost view's sources; changes need a secret store.
+
+    ``INBOX_CORE_MODEL_STORE_PREFIX`` (Parameter Store's path, such as
+    ``/inbox-core/demo``) turns the store on, signing in with the instance's
+    role in ``AWS_REGION``; ``INBOX_CORE_SPEND_SNAPSHOT`` is the file the spend
+    watch writes. With neither, the view shows what it has and changes nothing.
+    """
+    prefix = env.get("INBOX_CORE_MODEL_STORE_PREFIX", "").strip()
+    if store is None and prefix:
+        region = env.get("AWS_REGION", "").strip()
+        if not region:
+            raise ConfigError("INBOX_CORE_MODEL_STORE_PREFIX needs AWS_REGION")
+        store = SsmParameterStore.from_env(prefix, region)
+    snapshot = env.get("INBOX_CORE_SPEND_SNAPSHOT", "").strip()
+    return ModelConsole(store, Path(snapshot) if snapshot else None, credit=openrouter_credit)
+
+
 def build_service(
     settings: ChatwootSettings,
     *,
@@ -325,6 +354,8 @@ def build_service(
     submit: Submit | None = None,
     sleep: Callable[[float], object] | None = None,
     clock: Callable[[], float] | None = None,
+    parameter_store: ParameterStore | None = None,
+    credit_reader: CreditReader | None = None,
 ) -> ServiceParts:
     """Every part of the service, from settings and the ``INBOX_CORE_*`` environment."""
     source = operator_alert_env(os.environ if env is None else env)
@@ -416,6 +447,7 @@ def build_service(
         status_path = source.get("INBOX_CORE_KNOWLEDGE_STATUS", "").strip()
         requests_path = source.get("INBOX_CORE_SOURCE_REQUESTS", "").strip()
         identity_path = source.get("INBOX_CORE_IDENTITY_REQUESTS", "").strip()
+        model_console = model_console_from_env(source, parameter_store, credit_reader)
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
 
         sink = ChatwootReplySink(api, sleep=sleep or time.sleep)
@@ -472,6 +504,7 @@ def build_service(
             identity_requests=(
                 IdentityRequests(Path(identity_path), config=config) if identity_path else None
             ),
+            model_console=model_console,
             submit=submit or thread_submit,
             sleep=sleep or time.sleep,
             clock=seconds,

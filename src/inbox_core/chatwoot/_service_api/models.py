@@ -7,7 +7,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, constr
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel, constr
 
 
 class Problem(BaseModel):
@@ -247,6 +247,84 @@ class IdentityView(BaseModel):
     disclosure_example: Optional[str] = None
     requests: List[IdentityRequestRecord]
     can_request: bool
+class Tally(BaseModel):
+    name: str
+    calls: int
+    failed: int
+    fallbacks: int
+    cost: float
+
+
+class Today(BaseModel):
+    calls: int
+    cost: float
+
+
+class By(BaseModel):
+    route: List[Tally]
+    channel: List[Tally]
+    purpose: List[Tally]
+
+
+class ModelSpend(BaseModel):
+    kept: bool
+    fresh: bool
+    at: str
+    budget: Optional[float] = None
+    spent: Optional[float] = None
+    renews: Optional[str] = None
+    answering: Optional[str] = None
+    today: Optional[Today] = None
+    by: Optional[By] = None
+    fallbacks: Optional[int] = None
+
+
+class ModelRoute(BaseModel):
+    route: str
+    order: int
+    answered: bool
+    needs_key: bool
+    present: bool
+    last_four: str
+    tier: str
+    credit: str
+    expires: str
+
+
+class ModelChangeState(BaseModel):
+    state: str
+    what: str
+    at: str
+    id: str
+
+
+class ModelView(BaseModel):
+    can_change: bool
+    store_error: bool
+    spend: ModelSpend
+    routes: List[ModelRoute]
+    change: ModelChangeState
+
+
+class Route(RootModel[constr(max_length=16)]):
+    root: constr(max_length=16)
+
+
+class RouteOrder(BaseModel):
+    routes: List[Route] = Field(..., max_length=3, min_length=1)
+
+
+class KeyReplacement(BaseModel):
+    route: constr(max_length=16)
+    key: constr(max_length=1024)
+    tier: constr(max_length=16)
+    expires: Optional[constr(max_length=10)] = None
+
+
+class ModelChange(BaseModel):
+    id: str
+    state: str
+    last_four: Optional[str] = None
 
 
 class SendRequest(BaseModel):

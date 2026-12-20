@@ -40,6 +40,8 @@ chatwoot = [
     "python-dateutil>=2.8",
     "sqlalchemy>=2.0,<3",
 ]
+# The console writes model keys and the route order to AWS Parameter Store.
+aws = ["boto3>=1.35,<2"]
 # Building a knowledge file from a website or a Drive folder
 # (python -m inbox_core.knowledge sync). Runs in CI, never in the service.
 knowledge-sync = [
@@ -114,6 +116,11 @@ warn_unreachable = true
 # Generated code: checked by its generator, not by hand edits.
 module = ["inbox_core.chatwoot._chatwoot_api.*", "inbox_core.chatwoot._service_api.*"]
 ignore_errors = true
+
+[[tool.mypy.overrides]]
+# Imported only by the ``aws`` extra, which the test run does not install.
+module = ["boto3"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

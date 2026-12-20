@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from inbox_core.chatwoot.app import ServiceParts, build_service, default_handlers
+from inbox_core.chatwoot.model_console import ParameterStore
 from inbox_core.chatwoot.service import create_app
 from inbox_core.chatwoot.settings import ChatwootSettings
 from inbox_core.chatwoot.webhook import signature_for
@@ -202,6 +203,7 @@ def build_stack(
     generator: Generator | None = None,
     config: ClientConfig | None = None,
     classifier: TriageClassifier | None = None,
+    parameter_store: ParameterStore | None = None,
     **changes: Any,
 ) -> Stack:
     """The service over a fake Chatwoot, with the example's keyword classifier.
@@ -246,6 +248,9 @@ def build_stack(
         submit=submit,
         sleep=slept.append,
         clock=clock,
+        parameter_store=parameter_store,
+        # The suite has no network: no provider is asked about a key's credit.
+        credit_reader=lambda route, key: None,
         **wiring,
     )
     track(parts.store)
