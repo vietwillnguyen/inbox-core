@@ -39,6 +39,22 @@ class User:
     inboxes: set[int]
 
 
+_LISTED_SENDERS = {"Contact": "contact", "User": "user", "AgentBot": "agent_bot"}
+
+
+def _listed(message: dict[str, Any]) -> dict[str, Any]:
+    """A message as Chatwoot's list sends it: ``sender_type`` null, the sender nested.
+
+    Seen on a running Chatwoot v4.20.3: ``GET .../messages`` has
+    ``"sender_type": null`` and ``"sender": {"type": "agent_bot", ...}``.
+    """
+    kind = _LISTED_SENDERS.get(str(message.get("sender_type")))
+    listed = {**message, "sender_type": None}
+    if kind:
+        listed["sender"] = {"id": message.get("sender_id"), "type": kind}
+    return listed
+
+
 @dataclass
 class FakeChatwoot:
     """Conversations, messages, users and a record of every write."""
@@ -333,7 +349,7 @@ class FakeChatwoot:
                 # Chatwoot sends the latest 20 before the given id (MessageFinder).
                 before = int(request.url.params["before"])
                 found = [m for m in found if m["id"] < before][-20:]
-            return httpx.Response(200, json={"meta": {}, "payload": found})
+            return httpx.Response(200, json={"meta": {}, "payload": [_listed(m) for m in found]})
         if rest == "/messages" and request.method == "POST":
             if self.fail_posts:
                 return httpx.Response(422, json={"error": "could not create"})

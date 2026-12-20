@@ -188,6 +188,26 @@ def _str(value: object) -> str:
     return "" if isinstance(value, Unset) or value is None else str(value)
 
 
+_SENDER_KINDS = {"contact": "Contact", "user": "User", "agent_bot": "AgentBot"}
+"""``sender.type`` as the message list sends it, in the spelling ``sender_type`` uses."""
+
+
+def _sender_type(message: Message) -> str:
+    """Who sent ``message``: its ``sender_type``, else the list's nested ``sender.type``.
+
+    Chatwoot's message list leaves ``sender_type`` null and names the sender in
+    a ``sender`` object, such as ``{"type": "agent_bot"}``; the conversation's
+    own messages carry ``sender_type``.
+    """
+    own = _str(message.sender_type)
+    if own:
+        return own
+    sender = message.sender
+    if isinstance(sender, Unset):
+        return ""
+    return _SENDER_KINDS.get(str(sender.additional_properties.get("type", "")), "")
+
+
 def _message_facts(message: Message) -> MessageFacts | None:
     found = _int(message.id)
     if found is None:
@@ -210,7 +230,7 @@ def _message_facts(message: Message) -> MessageFacts | None:
         id=found,
         message_type=MESSAGE_TYPES.get(kind, "") if isinstance(kind, int) else "",
         private=message.private is True,
-        sender_type=_str(message.sender_type),
+        sender_type=_sender_type(message),
         content=content,
         attachments=attachments,
         external_echo=attributes.get("external_echo") is True,
