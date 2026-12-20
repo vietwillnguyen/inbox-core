@@ -601,7 +601,8 @@ They are never stored, logged, put in an exception or written to the audit recor
 - **Fail closed.**
   If history is on and the reader fails, the message is handed to a person with the tag `history:unavailable` and the classifier is not called.
 
-The audit record carries `history_turns`, `history_answers`, `follow_up` (the signals that fired), `bot_replies` and `reply_cap`, which the console's "why this reply" step reads.
+The audit record carries `history_turns`, `history_answers`, `follow_up` (the signals that fired), `bot_replies` and `reply_cap`.
+The console's "why this reply" step shows only the two history counts (`history_answers` counts the assistant's own answers, not a team member's replies) and the `history:unavailable` tag; `follow_up`, `bot_replies` and `reply_cap` are not shown there.
 
 ### Concurrency: one worker per conversation
 

@@ -6,6 +6,7 @@ Every caption here is made up.
 from __future__ import annotations
 
 import io
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -174,3 +175,22 @@ def test_the_secret_gate_still_checks_the_captions(run: Run) -> None:
     assert run(BEFORE) == 1
     assert "lock or access code" in run.stderr.getvalue()
     assert not run.out.exists()
+
+
+def test_the_tokens_expiry_is_recorded_for_the_console(tmp_path: Path) -> None:
+    # The Knowledge view warns before the Instagram token stops working.
+    run = Run(tmp_path)
+    status = tmp_path / "status.json"
+    code = main(
+        ["sync", "--config", str(run.config), "--out", str(run.out), "--status", str(status)],
+        client=run.graph.client(),
+        environ={"INSTAGRAM_ACCESS_TOKEN": TOKEN, "INSTAGRAM_TOKEN_EXPIRES": "2027-03-15"},
+        stdout=io.StringIO(),
+        stderr=io.StringIO(),
+        sleep=lambda _: None,
+        now=datetime(2026, 12, 15, tzinfo=UTC),
+    )
+    assert code in (0, 1)
+    written = json.loads(status.read_text(encoding="utf-8"))
+    assert written["token_expires"] == {"posts": "2027-03-15"}
+    assert TOKEN not in json.dumps(written)

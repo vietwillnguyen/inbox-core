@@ -218,7 +218,12 @@ class FakeChatwoot:
             assert user is not None
             return httpx.Response(
                 200,
-                json={"payload": [{"id": i, "name": f"Inbox {i}"} for i in sorted(user.inboxes)]},
+                json={
+                    "payload": [
+                        {"id": i, "name": f"Inbox {i}", "channel_type": self._channel_of(i)}
+                        for i in sorted(user.inboxes)
+                    ]
+                },
             )
         if rest == "/conversations" and request.method == "GET":
             return self._list(request)
@@ -240,6 +245,13 @@ class FakeChatwoot:
                 self.writes.append(("delete contact", contact, None))
                 return httpx.Response(200, json={})
         return httpx.Response(404, json={"error": "not found"})
+
+    def _channel_of(self, inbox: int) -> str:
+        """The channel type of an inbox: that of a conversation in it, else the website chat."""
+        for conversation in self.conversations.values():
+            if conversation["inbox_id"] == inbox:
+                return str(conversation["channel"])
+        return "Channel::WebWidget"
 
     def _record_send(self, conversation: dict[str, Any], message_id: int, content: str) -> None:
         self.sends += 1

@@ -215,6 +215,17 @@ class ModeSettings:
         return (*found, *self.channels.values(), *self.inboxes.values())
 
 
+def mode_origin(layer: str, level: str) -> str:
+    """Where a mode was set, in words, from a :class:`ModeChoice`'s layer and level."""
+    whose = "the runtime setting" if layer == "override" else "the client's setting"
+    if level.startswith("channel "):
+        kind = level.removeprefix("channel ")
+        return f"{whose} for {CHANNEL_NAMES.get(kind, kind)}"
+    if level.startswith("inbox "):
+        return f"{whose} for inbox {level.removeprefix('inbox ')}"
+    return f"{whose} for every channel"
+
+
 @dataclass(frozen=True)
 class ModeChoice:
     """The mode a message is delivered under, and where it was set.
@@ -237,13 +248,7 @@ class ModeChoice:
 
     def origin(self) -> str:
         """Where the mode was set, for staff: ``the client's setting for email``."""
-        whose = "the runtime setting" if self.layer == "override" else "the client's setting"
-        if self.level.startswith("channel "):
-            kind = self.level.removeprefix("channel ")
-            return f"{whose} for {CHANNEL_NAMES.get(kind, kind)}"
-        if self.level.startswith("inbox "):
-            return f"{whose} for inbox {self.level.removeprefix('inbox ')}"
-        return f"{whose} for every channel"
+        return mode_origin(self.layer, self.level)
 
     def describe(self) -> str:
         """The mode and where it was set, for a note: ``draft, the client's setting for email``."""

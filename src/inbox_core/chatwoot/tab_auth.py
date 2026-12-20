@@ -40,7 +40,7 @@ import json
 import secrets
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -76,6 +76,10 @@ class SessionClaims:
     inbox_ids: frozenset[int]
     expires_at: int
     session_id: str
+    administrator: bool = False
+    """Whether Chatwoot said, at sign-in, that this agent administers the account."""
+    inbox_info: tuple[tuple[int, str, str], ...] = ()
+    """An administrator's inboxes as (id, channel type, name); empty for others."""
 
     @property
     def reviewer(self) -> str:
@@ -138,7 +142,14 @@ class TabSigner:
         return claims
 
     def mint_session(
-        self, *, agent_id: int, account_id: int, inbox_ids: frozenset[int], ttl: int
+        self,
+        *,
+        agent_id: int,
+        account_id: int,
+        inbox_ids: frozenset[int],
+        ttl: int,
+        administrator: bool = False,
+        inbox_info: Sequence[tuple[int, str, str]] = (),
     ) -> tuple[str, SessionClaims]:
         """A session token for a Chatwoot-verified agent."""
         if not 60 <= ttl <= MAX_SESSION_SECONDS:
@@ -149,6 +160,10 @@ class TabSigner:
             inbox_ids=frozenset(inbox_ids),
             expires_at=int(self._clock()) + ttl,
             session_id=secrets.token_urlsafe(16),
+            administrator=administrator,
+            inbox_info=tuple((i, kind[:64], name[:40]) for i, kind, name in inbox_info)
+            if administrator
+            else (),
         )
         token = self._sign(
             "session",
@@ -158,6 +173,8 @@ class TabSigner:
                 "inb": sorted(claims.inbox_ids),
                 "exp": claims.expires_at,
                 "sid": claims.session_id,
+                "adm": administrator,
+                "ibx": [list(info) for info in claims.inbox_info],
             },
         )
         return token, claims
@@ -173,7 +190,17 @@ class TabSigner:
             raise TabAuthError("malformed token") from None
         if account != account_id:
             raise TabAuthError("token for another account")
-        return SessionClaims(agent, account, inboxes, int(claims["exp"]), session_id)
+        # A token minted before the console existed has no "adm" and is no administrator's.
+        administrator = claims.get("adm") is True
+        info: tuple[tuple[int, str, str], ...] = ()
+        if administrator:
+            try:
+                info = tuple((int(i), str(kind), str(name)) for i, kind, name in claims["ibx"])
+            except (KeyError, TypeError, ValueError):
+                info = ()
+        return SessionClaims(
+            agent, account, inboxes, int(claims["exp"]), session_id, administrator, info
+        )
 
     def mint_action(self, session: SessionClaims, *, conversation_id: int, draft_id: int) -> str:
         """An action token for one draft, valid for this session only."""

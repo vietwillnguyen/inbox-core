@@ -14,6 +14,7 @@ servers:
 tags:
   - name: webhook
   - name: draft-tab
+  - name: console
   - name: operations
 paths:
   /healthz:
@@ -284,6 +285,130 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/conversations/{conversation_id}/why:
+    get:
+      operationId: why_this_reply
+      tags: [console]
+      summary: Why this conversation's recent messages were answered, held or handed off
+      description: >-
+        Built from the audit record, which holds ids, categories and counts and
+        no message text. The agent must be able to see the conversation.
+      security:
+        - tabSession: []
+      parameters:
+        - $ref: "#/components/parameters/ConversationId"
+      responses:
+        "200":
+          description: The newest messages, each with its steps
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WhyView"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: The agent may not see this conversation
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/overview:
+    get:
+      operationId: assistant_overview
+      tags: [console]
+      summary: Each inbox's delivery mode, and the last seven days' figures
+      description: For Chatwoot administrators only. Counts and settings, never message text.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The overview
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Overview"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: The agent is not an administrator
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/knowledge:
+    get:
+      operationId: assistant_knowledge
+      tags: [console]
+      summary: Each knowledge source, its last sync, and the sources requested but not added yet
+      description: For Chatwoot administrators only. Ids, counts and dates, never fetched text.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The sources
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/KnowledgeView"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: The agent is not an administrator
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/knowledge/requests:
+    post:
+      operationId: request_knowledge_source
+      tags: [console]
+      summary: Ask for a source to be added, by link
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Only
+        records the request: nothing is fetched or configured here. The
+        request is kept for the operator, who is alerted, to add to the client's
+        configuration.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SourceRequest"}
+      responses:
+        "200":
+          description: Recorded, not added yet
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SourceRequestRecord"}
+        "400":
+          description: Not a link a source can be added from
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: Already added, already waiting, or too many waiting
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no request list
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
 components:
   securitySchemes:
     tabSession:
@@ -364,6 +489,9 @@ components:
         session_token: {type: string}
         agent_id: {type: integer}
         agent_name: {type: string}
+        administrator:
+          type: boolean
+          description: Whether Chatwoot says this agent administers the account, which opens the Assistant views
         expires_at:
           type: string
           format: date-time
@@ -410,6 +538,116 @@ components:
         drafts:
           type: array
           items: {$ref: "#/components/schemas/Draft"}
+    WhyItem:
+      type: object
+      description: One entry or one check under a step. Ids, titles, scores and outcomes only.
+      additionalProperties: true
+    WhyStep:
+      type: object
+      required: [key, title, result, decided_by, tone, items]
+      properties:
+        key: {type: string}
+        title: {type: string}
+        result: {type: string}
+        decided_by:
+          type: string
+          enum: [code, model, record]
+        tone: {type: string}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/WhyItem"}
+    WhyMessage:
+      type: object
+      required: [at, decision, reason, steps]
+      properties:
+        at: {type: string}
+        decision: {type: string}
+        reason: {type: string}
+        steps:
+          type: array
+          items: {$ref: "#/components/schemas/WhyStep"}
+    WhyView:
+      type: object
+      required: [kept, messages]
+      properties:
+        kept:
+          type: boolean
+          description: False when this service keeps no audit record to read
+        messages:
+          type: array
+          items: {$ref: "#/components/schemas/WhyMessage"}
+    OverviewInbox:
+      type: object
+      required: [inbox_id, name, channel, mode, origin]
+      properties:
+        inbox_id: {type: integer}
+        name: {type: string}
+        channel: {type: string}
+        mode:
+          type: string
+          enum: ["off", draft, auto]
+        origin:
+          type: string
+          description: Where that mode was set, as a phrase such as "the client's setting for email"
+    Overview:
+      type: object
+      required: [inboxes, audit_kept, since, week]
+      properties:
+        inboxes:
+          type: array
+          description: The administrator's inboxes as Chatwoot listed them at sign-in
+          items: {$ref: "#/components/schemas/OverviewInbox"}
+        audit_kept: {type: boolean}
+        since: {type: string}
+        week:
+          type: object
+          additionalProperties: {type: integer}
+    KnowledgeSourceRow:
+      type: object
+      required: [id, type, provides, last_sync, result, token_expires, token_state]
+      properties:
+        id: {type: string}
+        type: {type: string}
+        provides: {type: string}
+        last_sync: {type: string}
+        result: {type: string}
+        entries: {type: integer, nullable: true}
+        left_out: {type: integer, nullable: true}
+        refused: {type: integer, nullable: true}
+        token_expires: {type: string}
+        token_state: {type: string}
+    SourceRequestRecord:
+      type: object
+      required: [id, link, type, at]
+      properties:
+        id: {type: string}
+        link: {type: string}
+        type: {type: string}
+        at: {type: string}
+    KnowledgeView:
+      type: object
+      required: [status_kept, result, at, detail, sources, requests, can_request, operator_alerted]
+      properties:
+        status_kept: {type: boolean}
+        result: {type: string}
+        at: {type: string}
+        detail: {type: string}
+        sources:
+          type: array
+          items: {$ref: "#/components/schemas/KnowledgeSourceRow"}
+        requests:
+          type: array
+          items: {$ref: "#/components/schemas/SourceRequestRecord"}
+        can_request: {type: boolean}
+        operator_alerted: {type: boolean}
+    SourceRequest:
+      type: object
+      required: [link]
+      properties:
+        link:
+          type: string
+          minLength: 1
+          maxLength: 2048
     SendRequest:
       type: object
       required: [text, action_token]

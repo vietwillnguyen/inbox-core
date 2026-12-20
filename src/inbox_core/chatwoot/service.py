@@ -107,6 +107,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
@@ -114,9 +115,19 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from inbox_core.alerts import OperatorAlerts
 from inbox_core.channels.email import MACHINE_MAIL_GUARDS
 from inbox_core.chatwoot._service_api.routes import build_router
 from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, ConversationFacts, MessageFacts
+from inbox_core.chatwoot.console import (
+    ADMIN_ROLE,
+    AuditReader,
+    SourceRequestError,
+    SourceRequests,
+    knowledge_view,
+    overview_view,
+    why_view,
+)
 from inbox_core.chatwoot.email import EmailMessage, read_email
 from inbox_core.chatwoot.meta import read_message
 from inbox_core.chatwoot.settings import ChatwootSettings
@@ -246,6 +257,10 @@ class ChatwootService:
         handoff: HandOffActions,
         fallback_delivery: Delivery,
         source_titles: Mapping[str, str] | None = None,
+        audit_reader: AuditReader | None = None,
+        operator_alerts: OperatorAlerts | None = None,
+        knowledge_status: Path | None = None,
+        source_requests: SourceRequests | None = None,
         submit: Submit = thread_submit,
         sleep: Callable[[float], object] = time.sleep,
         clock: Callable[[], float] = time.time,
@@ -258,6 +273,10 @@ class ChatwootService:
         self._handoff = handoff
         self._fallback = fallback_delivery
         self._titles = dict(source_titles or {})
+        self._audit_reader = audit_reader
+        self._operator_alerts = operator_alerts
+        self._knowledge_status = knowledge_status
+        self._source_requests = source_requests
         self._submit = submit
         self._sleep = sleep
         self._clock = clock
@@ -757,6 +776,96 @@ class ChatwootService:
             raise _Refused(404, "no such draft", "draft in another conversation")
         return draft
 
+    # ---- the console ------------------------------------------------------
+
+    def _administrator(self, request: Request) -> SessionClaims:
+        """The session, if Chatwoot said at sign-in that this agent administers the account."""
+        session = self._session(request)
+        if not session.administrator:
+            raise _Refused(403, "only administrators may open this", "not an administrator")
+        return session
+
+    def _now(self) -> datetime:
+        return datetime.fromtimestamp(self._clock(), tz=UTC)
+
+    async def why_this_reply(self, request: Request, conversation_id: int) -> Any:
+        """How this conversation's recent messages were handled, from the audit record."""
+        try:
+            session = self._session(request)
+            return await run_in_threadpool(self._why, session, int(conversation_id))
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    def _why(self, session: SessionClaims, conversation_id: int) -> Any:
+        self._may_see(session, conversation_id)
+        return why_view(
+            self._audit_reader,
+            channel=CHANNEL,
+            thread_key=str(conversation_id),
+            titles=self._titles,
+        )
+
+    async def assistant_overview(self, request: Request) -> Any:
+        """Channels with their delivery mode, and the last seven days' figures."""
+        try:
+            session = self._administrator(request)
+            return await run_in_threadpool(
+                overview_view,
+                self._audit_reader,
+                inboxes=session.inbox_info,
+                mode_for=lambda kind, inbox: self._pipeline.drafts.mode_for(kind, inbox),
+                kind_of=channel_kind,
+                outcomes=self._store.review_outcomes_between,
+                now=self._now(),
+            )
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def assistant_knowledge(self, request: Request) -> Any:
+        """Each knowledge source with its last sync, and the sources requested but not added yet."""
+        try:
+            self._administrator(request)
+            return await run_in_threadpool(
+                knowledge_view,
+                self._config.knowledge.sources,
+                self._knowledge_status,
+                self._source_requests,
+                now=self._now(),
+                operator_alerted=self._operator_alerts is not None,
+            )
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    def _tell_operator(self, recorded: Mapping[str, Any]) -> None:
+        """Best effort: the request is kept whether or not the alert goes out."""
+        if self._operator_alerts is None:
+            return
+        try:
+            self._operator_alerts.source_requested(str(recorded["type"]), str(recorded["id"]))
+        except Exception as exc:
+            logger.warning("source request alert failed: %s", type(exc).__name__)
+
+    async def request_knowledge_source(self, request: Request, body: Any) -> Any:
+        """Record a link an administrator wants added as a source; nothing is fetched."""
+        try:
+            self._origin(request)
+            session = self._administrator(request)
+            if self._source_requests is None:
+                raise _Refused(503, "this service keeps no list of requested sources", "no queue")
+            try:
+                recorded = await run_in_threadpool(
+                    self._source_requests.add,
+                    str(body.link),
+                    by=session.reviewer,
+                    now=self._now(),
+                )
+            except SourceRequestError as exc:
+                raise _Refused(exc.status, exc.error, "source request refused") from None
+            await run_in_threadpool(self._tell_operator, recorded)
+            return recorded
+        except _Refused as refused:
+            return self._refuse(refused)
+
     async def create_tab_session(self, request: Request, body: Any) -> Any:
         """Exchange the agent's Chatwoot token, checked with Chatwoot, for a session."""
         try:
@@ -775,7 +884,8 @@ class ChatwootService:
             profile = self._api.profile(token)
             if account not in profile.roles:
                 raise _Refused(403, "not a member of this account", "not in account")
-            inboxes = self._api.inbox_ids(token)
+            facts = self._api.inboxes(token)
+            inboxes = frozenset(inbox.id for inbox in facts)
         except ChatwootError as exc:
             if exc.status in (401, 403):
                 raise _Refused(401, "Chatwoot did not accept that token", "token refused") from None
@@ -785,12 +895,15 @@ class ChatwootService:
             account_id=account,
             inbox_ids=inboxes,
             ttl=self._settings.session_seconds,
+            administrator=profile.roles.get(account) == ADMIN_ROLE,
+            inbox_info=[(i.id, i.channel_type, i.name) for i in facts],
         )
         logger.info("draft tab sign-in: agent %s", profile.id)
         return {
             "session_token": session_token,
             "agent_id": profile.id,
             "agent_name": profile.name,
+            "administrator": claims.administrator,
             "expires_at": datetime.fromtimestamp(claims.expires_at, tz=UTC).isoformat(),
         }
 

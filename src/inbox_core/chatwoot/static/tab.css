@@ -79,6 +79,33 @@ button.link { border: 0; background: none; padding: 0; min-height: 0; color: var
 .status.ok { color: var(--ok); }
 .status.error { color: var(--danger); }
 .edited { font-size: 12px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.tab-button {
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+  padding: 6px 10px; min-height: 0; color: var(--muted);
+}
+.tab-button[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
+.section-title { margin: 4px 0 0; }
+.why { padding: 0; }
+.why__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; cursor: pointer; }
+.why__reason { padding: 0 14px 4px; font-size: 13px; }
+.steps { list-style: none; margin: 0; padding: 4px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.step { background: var(--soft); border-radius: 8px; padding: 8px 10px; }
+.step__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.step__result { overflow-wrap: anywhere; }
+.step--stop { border-left: 3px solid var(--danger); }
+.step__items { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+.step__items li { overflow-wrap: anywhere; }
+.pill--code { color: var(--ok); }
+.pill--model { color: var(--muted); }
+.rows { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rows__item { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--soft); border-radius: 8px; padding: 6px 10px; }
+.rows__main { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.rows__main.link { font-size: 13px; }
+.facts--figures { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin-top: 8px; }
+.after-form { margin-top: 14px; }
+.pill--result-ok, .pill--mode-auto { color: var(--ok); }
+.pill--result-failed, .pill--result-gate_refused { color: var(--danger); }
 @media (max-width: 520px) {
   .tab { padding: 12px; }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
