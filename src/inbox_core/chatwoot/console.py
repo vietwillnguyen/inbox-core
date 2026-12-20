@@ -35,7 +35,7 @@ from urllib.parse import urlsplit
 from inbox_core.config import KnowledgeSource
 from inbox_core.delivery import ModeChoice, mode_origin
 from inbox_core.knowledge import is_public_url
-from inbox_core.pipeline import HISTORY_UNAVAILABLE
+from inbox_core.pipeline import HISTORY_UNAVAILABLE, IDENTITY, UNAVAILABLE
 
 __all__ = [
     "ADMIN_ROLE",
@@ -76,6 +76,7 @@ _FIELDS_TEXT = (
     "delivery",
     "held_because",
     "guard",
+    "classifier",
 )
 
 
@@ -210,9 +211,16 @@ def _why_message(record: Mapping[str, Any], titles: Mapping[str, str]) -> dict[s
     guard = record["guard"]
     category = record["category"]
     confidence = record["confidence"]
-    if category and HISTORY_UNAVAILABLE not in record["tags"]:
-        # The pipeline hands the message off before calling the model, so the
-        # category and 0% on the record are the fallback, not the model's answer.
+    classifier = record["classifier"]
+    # The pipeline records the same fallback decision when it never asked a
+    # model (a guard hand-off, unreadable history, an identity question), so
+    # only the classifier field says whether a model's answer is on the record.
+    model_asked = (
+        classifier not in ("", IDENTITY, UNAVAILABLE) and HISTORY_UNAVAILABLE not in record["tags"]
+    )
+    if classifier == UNAVAILABLE:
+        triage = "The model could not be reached."
+    elif model_asked and category:
         said = f"The model reported {_words(category)}"
         if confidence is not None:
             said += f" at {round(confidence * 100)}%"
@@ -274,7 +282,11 @@ def _why_message(record: Mapping[str, Any], titles: Mapping[str, str]) -> dict[s
             _step(
                 "tier",
                 "Tier, in code",
-                f"{_words(tier)}, from the client's table. The model cannot choose it."
+                (
+                    f"{_words(tier)}, from the client's table. The model cannot choose it."
+                    if model_asked
+                    else f"{_words(tier)}, fixed in code. No model decided it."
+                )
                 if tier
                 else "Not reached.",
                 code=True,

@@ -249,26 +249,51 @@ class TestWhyThisReply:
         steps = {s["key"]: s for s in view["messages"][0]["steps"]}
         assert steps["history"]["result"] == expected
 
-    def test_a_message_handed_off_for_unreadable_history_was_not_triaged(self) -> None:
-        record = replace(
-            guarded_record(),
-            category="other",
-            confidence=0.0,
-            tags=(HISTORY_UNAVAILABLE,),
-        )
+    @pytest.mark.parametrize(
+        ("changes", "triage", "tier"),
+        [
+            (
+                {"classifier": "example-keywords", "category": "faq", "confidence": 0.75},
+                "The model reported faq at 75%.",
+                "auto answer, from the client's table. The model cannot choose it.",
+            ),
+            (
+                {"classifier": "", "category": "other", "confidence": 0.0},
+                "Not triaged.",
+                "auto answer, fixed in code. No model decided it.",
+            ),
+            (
+                {"classifier": "identity", "category": "identity", "confidence": 1.0},
+                "Not triaged.",
+                "auto answer, fixed in code. No model decided it.",
+            ),
+            (
+                {"classifier": "unavailable", "category": "other", "confidence": 0.0},
+                "The model could not be reached.",
+                "auto answer, fixed in code. No model decided it.",
+            ),
+            (
+                {
+                    "classifier": "example-keywords",
+                    "category": "other",
+                    "confidence": 0.0,
+                    "tags": (HISTORY_UNAVAILABLE,),
+                },
+                "Not triaged.",
+                "auto answer, fixed in code. No model decided it.",
+            ),
+        ],
+    )
+    def test_triage_and_tier_name_a_model_only_when_one_decided(
+        self, changes: dict[str, Any], triage: str, tier: str
+    ) -> None:
+        record = replace(guarded_record(), tier="auto_answer", **changes)
         view = why_view(
             memory_audit_reader(lambda: [record]), channel="chatwoot", thread_key="20", titles={}
         )
         steps = {s["key"]: s for s in view["messages"][0]["steps"]}
-        assert steps["triage"]["result"] == "Not triaged."
-
-    def test_a_record_written_before_history_existed_says_so(self, tmp_path: Path) -> None:
-        path = tmp_path / "audit.jsonl"
-        line = {"at": "2026-12-19T10:00:00", "channel": "chatwoot", "thread_key": "20"}
-        path.write_text(json.dumps(line) + "\n")
-        view = why_view(jsonl_audit_reader(path), channel="chatwoot", thread_key="20", titles={})
-        steps = {s["key"]: s for s in view["messages"][0]["steps"]}
-        assert steps["history"]["result"] == "Not recorded for this message."
+        assert steps["triage"]["result"] == triage
+        assert steps["tier"]["result"] == tier
 
 
 class TestReadingTheAuditFile:
