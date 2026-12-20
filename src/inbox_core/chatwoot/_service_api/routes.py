@@ -89,7 +89,7 @@ class ServiceApi(Protocol):
         self,
         request: Request,
     ) -> Response | Any:
-        """Each knowledge source, its last sync, and the sources waiting for review"""
+        """Each knowledge source, its last sync, and the sources requested but not added yet"""
         ...
 
     async def request_knowledge_source(
@@ -250,7 +250,7 @@ def build_router(api: ServiceApi) -> APIRouter:
     @router.get(
         "/tab/assistant/knowledge",
         operation_id="assistant_knowledge",
-        summary="Each knowledge source, its last sync, and the sources waiting for review",
+        summary="Each knowledge source, its last sync, and the sources requested but not added yet",
         response_model=KnowledgeView,
         responses={
             401: {"model": Problem},

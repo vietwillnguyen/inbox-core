@@ -15,8 +15,8 @@ missing file is a view that says so, never an error.
 
 **Sources by link.** A link an administrator adds is only *recorded* as a
 request (:class:`SourceRequests`). Nothing is fetched and no configuration is
-written: the operator turns the request into a change to the
-client's configuration, which the client approves as a pull request.
+written: the operator adds the source to the client's configuration by
+hand. Turning a request into a reviewed change is not built yet.
 """
 
 from __future__ import annotations
@@ -427,7 +427,7 @@ def knowledge_view(
     now: datetime,
     operator_alerted: bool = False,
 ) -> dict[str, Any]:
-    """Every configured source with its last sync, and the sources waiting for review."""
+    """Every configured source with its last sync, and the sources requested but not added yet."""
     status = _status(status_path)
     kept: dict[str, Mapping[str, Any]] = {}
     overall = ""
@@ -578,9 +578,9 @@ class SourceRequests:
                 else _normal(r["link"])
                 for r in waiting
             }:
-                raise SourceRequestError(409, "That source is already added or waiting for review")
+                raise SourceRequestError(409, "That source is already added or requested")
             if len(waiting) >= MAX_PENDING_REQUESTS:
-                raise SourceRequestError(409, "Too many requests are waiting for review")
+                raise SourceRequestError(409, "Too many requests are waiting to be added")
             request = {
                 "id": f"source-request-{len(self._read()) + 1}",
                 "link": link,

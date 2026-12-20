@@ -341,7 +341,7 @@ paths:
     get:
       operationId: assistant_knowledge
       tags: [console]
-      summary: Each knowledge source, its last sync, and the sources waiting for review
+      summary: Each knowledge source, its last sync, and the sources requested but not added yet
       description: For Chatwoot administrators only. Ids, counts and dates, never fetched text.
       security:
         - tabSession: []
@@ -380,7 +380,7 @@ paths:
             schema: {$ref: "#/components/schemas/SourceRequest"}
       responses:
         "200":
-          description: Recorded, waiting for review
+          description: Recorded, not added yet
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SourceRequestRecord"}

@@ -822,7 +822,7 @@ class ChatwootService:
             return self._refuse(refused)
 
     async def assistant_knowledge(self, request: Request) -> Any:
-        """Each knowledge source with its last sync, and the sources waiting for review."""
+        """Each knowledge source with its last sync, and the sources requested but not added yet."""
         try:
             self._administrator(request)
             return await run_in_threadpool(
