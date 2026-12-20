@@ -919,9 +919,11 @@ The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this 
 ### Models
 
 - The demo uses Gemini Flash-Lite through the LiteLLM gateway, with a daily spend cap that fails closed.
-- The public demo asks its gateway for one model name, `assistant`, which the gateway maps to Gemini straight from Google with a paid-tier AI Studio key first and Gemini through OpenRouter, paid from the account's credit, when that fails (`DEMO_MODELS=gemini,openrouter`); the order is a setting, changed with a restart of the gateway alone ([demo.md](demo.md#switching-the-model)).
-  Google's free tier is not used: its limits (15 requests a minute for Flash-Lite, 20 a day for Flash) are too low for visitors and the evaluation judge, and on it prompts may be used to improve Google's products.
-  Any deployment handling real messages uses a billed account: Google's paid terms exclude that.
+- The public demo asks its gateway for one model name, `assistant`, which the gateway maps to Gemini straight from Google with an AI Studio key first and Gemini through OpenRouter, paid from the account's credit, when that fails (`DEMO_MODELS=gemini,openrouter`); the order is a setting, changed with a restart of the gateway alone ([demo.md](demo.md#switching-the-model)).
+  Google's free tier is acceptable for now, for the demo and for trials, where visitors are told before they write not to send personal information: its limits (15 requests a minute for Flash-Lite, 20 a day for Flash) are low for visitors and the evaluation judge, and on it Google uses prompts and responses to improve its products, human reviewers may read them, and its terms ask for no sensitive, confidential or personal information.
+  Only Google's paid services may serve users in the EEA, Switzerland or the UK.
+  A paying client's deployment uses a billed key: a Cloud project with billing turned on, where Google logs prompts for a limited time only, to catch misuse.
+  The published privacy wording must match the key's tier ([privacy-policy-draft.md](privacy-policy-draft.md#which-wording-fits-your-model-key)).
   On OpenRouter, credit alone does not decide it: the account's privacy settings (prompt logging and training turned off) and the provider preferences the gateway sends on every call do: `data_collection: deny` skips providers that store user data non-transiently and may train on it, and `zdr: true` keeps to endpoints with a zero data retention policy.
 - The OpenRouter route accepts any free model, but of the paid ones only those `demo.sh` lists (Gemini 3.5 Flash-Lite), so a mistyped slug cannot run up a bill; a paid model is added on purpose, after it is scored and its price checked against the gateway's.
 - Free models are a way to try the real-model path at no cost, with fake data only, not the default, and they may find no endpoint under those preferences; the free model tried (Nemotron) answered a custom-quote question itself, where it must go to a person.
