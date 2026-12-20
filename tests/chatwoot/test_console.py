@@ -249,6 +249,14 @@ class TestWhyThisReply:
         steps = {s["key"]: s for s in view["messages"][0]["steps"]}
         assert steps["history"]["result"] == expected
 
+    def test_a_record_written_before_history_existed_says_so(self, tmp_path: Path) -> None:
+        path = tmp_path / "audit.jsonl"
+        line = {"at": "2026-12-19T10:00:00", "channel": "chatwoot", "thread_key": "20"}
+        path.write_text(json.dumps(line) + "\n")
+        view = why_view(jsonl_audit_reader(path), channel="chatwoot", thread_key="20", titles={})
+        steps = {s["key"]: s for s in view["messages"][0]["steps"]}
+        assert steps["history"]["result"] == "Not recorded for this message."
+
     @pytest.mark.parametrize(
         ("changes", "triage", "tier"),
         [
