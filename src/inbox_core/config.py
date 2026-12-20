@@ -1498,8 +1498,8 @@ class ClientConfig:
         """Every fixed text the service sends in any language: not answers to a question.
 
         The holding message, the still-waiting note and the identity answer.
-        History skips a message that ends with one, also when the disclosure
-        line opens it (the disclosure line itself is not in this set, or every
+        History skips a message that is one of these texts, or a disclosure
+        line followed by one (the disclosure line itself is not in this set, or every
         disclosed answer would be skipped), so a hand-off is never read as an
         answer that missed.
         """

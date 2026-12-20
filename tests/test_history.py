@@ -506,6 +506,18 @@ class TestThePipelineReadsTheConversationSoFar:
         record = h.pipeline.process(message("And on Sunday?"))
         assert (record.history_turns, record.history_answers) == (1, 1)
 
+    def test_a_short_fixed_text_never_hides_a_real_answer_that_ends_with_it(self) -> None:
+        client = reading(holding={"en": "Thank you."})
+        sent = (
+            HistoryTurn("assistant", "Thank you."),
+            HistoryTurn("assistant", f"{ANSWER} Thank you."),
+        )
+        h = pipeline_with(
+            ScriptedHistory(sent), FakeClassifier(default=signals("faq")), client=client
+        )
+        record = h.pipeline.process(message("And on Sunday?"))
+        assert (record.history_turns, record.history_answers) == (1, 1)
+
     def test_a_client_that_reads_no_history_never_calls_the_reader(self) -> None:
         reader = ScriptedHistory(TURNS)
         h = pipeline_with(reader, FakeClassifier(default=signals("faq")), client=config("auto"))
