@@ -32,7 +32,8 @@ Run this in the service's container, with `ACCOUNT` and `CONTACT` set to the ids
 It prints how many messages lost their content; 0 means there was nothing left or the ids are wrong, so check them before trusting it.
 
 ```sh
-docker compose exec -T -e ACCOUNT=1 -e CONTACT=42 inbox-core python -c '
+# in deploy/chatwoot for the local stack, in deploy/demo for the demo bundle:
+docker compose -p inboxcore -f compose.yaml exec -T -e ACCOUNT=1 -e CONTACT=42 inbox-core /app/.venv/bin/python -c '
 import os
 from sqlalchemy import create_engine
 from inbox_core.messages import make_sender_key
@@ -45,7 +46,9 @@ engine.dispose()
 '
 ```
 
-The service name and the Compose project differ per deployment: use the one in your deploy's own commands ([demo.md](demo.md), [aws.md](aws.md)).
+The service is `inbox-core` in both stacks; only the Compose invocation differs.
+For the demo bundle, replace `docker compose -p inboxcore -f compose.yaml` with `docker compose -p inboxcore-demo -f compose.yaml --env-file .local/bundle.env`, in `deploy/demo`.
+On the AWS instance, run it there as root.
 Repeat for each contact.
 The decision record stays; it holds only a conversation number and a one-way code, never a message or a name.
 
@@ -53,4 +56,5 @@ The decision record stays; it holds only a conversation number and a one-way cod
 
 Reply by the channel they asked on, or by email, within the period the published policy promises.
 Say that backups expire within about 38 days and that Meta's copy is theirs to delete.
-Keep a note of the date and that you did it, with no message content and no name beyond what you need to reach them.
+Keep a note of the date, the account id and the contact ids, with no message content and no name beyond what you need to reach them, until the last backup from before the erasure has expired (about 38 days).
+After any restore in that window ([aws.md](aws.md#replace-the-instance-keeping-its-data)), a restore brings the person back: repeat steps 2 and 3 for every noted id.

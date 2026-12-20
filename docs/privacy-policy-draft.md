@@ -11,8 +11,9 @@ Before publishing it:
 - Check each statement against how Vietnam Hearts actually runs it, especially the retention period: it is only true if the retention job runs on that schedule (`python -m inbox_core.chatwoot retention --days N`, which the demo bundle runs every hour; see [chatwoot.md](chatwoot.md#retention)).
   Without it, Chatwoot keeps conversations until someone deletes them.
 - Check the backup period against how backups are actually kept: on the AWS deployment a backup is kept 30 days and then 7 more as an old version, and S3 removes expired backups asynchronously, so about 38 days ([aws.md](aws.md#backups)).
-- Name the AI provider the deployment really uses, check its own terms, and keep only the variant of the provider paragraph that matches its tier.
+- Name every AI provider the deployment really sends text to (with the default `gemini,openrouter` route, both), check each one's own terms, and keep only the paragraphs that match the key's tier.
   A policy that says the provider does not keep or train on messages is false for Google's free tier.
+- Delete every bracketed editor note, such as the variant labels, once you have chosen.
 - Have someone who knows the law where Vietnam Hearts operates read it.
 - Publish it at a public HTTPS address that will stay up (any host; it does not need to be on Vietnam Hearts' own domain), and give Meta that address and the address of the deletion section.
   Remove this note and the heading above.
@@ -28,8 +29,9 @@ Google's Gemini API Additional Terms (effective 2026-03-23) differ by quota:
 | What the terms ask of you | No sensitive, confidential or personal information | Nothing of the kind |
 | Users in the EEA, Switzerland or the UK | Not allowed to be served | Allowed |
 
-Use variant A when real clients' messages go to the model, and variant B only for a demo or trial whose visitors are told not to send personal information.
-Re-read the terms at the link before publishing; they change.
+Use variant A for a paying client.
+Use variant B only for the demo or a trial, whose visitors are told before they write not to send personal information, and never where someone in the EEA, Switzerland or the UK can message you.
+Re-read [Google's Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) before publishing; they change.
 If the key's tier changes, change the wording in the same step.
 To erase one person's data when they ask, follow [erase-one-person.md](erase-one-person.md).
 
@@ -62,17 +64,16 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
   Our assistant (built with the open-source inbox-core software) reads your message, decides whether it is a common question it can answer from information we have written, and if so replies with that information.
   Anything it is not sure about, anything sensitive, and any photo or file without text goes to a person on our team instead, and you get a message saying a person will reply.
 - **To read your message, the assistant sends its text to an AI model provider**, [PROVIDER, e.g. "Google's Gemini model, reached through OpenRouter"].
-  Keep the one variant below that matches the key the deployment really uses, and delete the other (see [Which wording fits your model key](#which-wording-fits-your-model-key)).
+  [EDITOR NOTE: keep the Google variant that matches the key the deployment really uses and delete the other; if the deployment also uses OpenRouter, keep that paragraph too and name both recipients above. Delete this note. See "Which wording fits your model key" in the checklist section.]
   Photos and files are never sent to the AI provider.
-
-  **Variant A: a billed key** (Google's paid quota, on a Cloud project with billing turned on).
-  [PROVIDER] processes the text to produce the answer.
-  Under its paid terms it does not use your messages or the answers to improve its products, and it logs them for a limited time only, to detect misuse: [LINK TO PROVIDER'S PAID-SERVICES TERMS].
-
-  **Variant B: Google's free tier** (unpaid quota).
-  Google may use your message and the answer to improve its products, and its human reviewers may read them: [LINK TO PROVIDER'S ADDITIONAL TERMS].
+  [VARIANT A, A BILLED GOOGLE KEY (a Cloud project with billing turned on):]
+  Google processes the text to produce the answer.
+  Under its paid terms it does not use your messages or the answers to improve its products, and it logs them for a limited time only, to detect misuse: [LINK TO GOOGLE'S PAID-SERVICES TERMS].
+  [VARIANT B, GOOGLE'S FREE TIER, with the condition in the checklist section:]
+  Google may use your message and the answer to improve its products, and its human reviewers may read them: [LINK TO GOOGLE'S ADDITIONAL TERMS].
   Please do not put sensitive or personal information in a message to our assistant; ask for a person instead, and a person will answer.
-  Do not use this variant if anyone in the European Economic Area, Switzerland or the United Kingdom can message us: Google allows only its paid services to serve users there.
+  [OPENROUTER PARAGRAPH, if the deployment sends text through OpenRouter:]
+  OpenRouter processes the text to produce the answer and, under the settings we use, does not keep it or use it to train its models: [LINK TO OPENROUTER'S PRIVACY OR DATA RETENTION TERMS].
 - **People on our team** read conversations the assistant hands to them, and may check the assistant's answers.
 - We do not sell your information, use it for advertising, or share it with anyone other than the services named in this policy.
 

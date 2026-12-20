@@ -919,7 +919,7 @@ The commands are in [`docs/aws.md`](aws.md) and [`docs/demo.md`](demo.md); this 
 
 - The demo uses Gemini Flash-Lite through the LiteLLM gateway, with a daily spend cap that fails closed.
 - The public demo asks its gateway for one model name, `assistant`, which the gateway maps to Gemini straight from Google with an AI Studio key first and Gemini through OpenRouter, paid from the account's credit, when that fails (`DEMO_MODELS=gemini,openrouter`); the order is a setting, changed with a restart of the gateway alone ([demo.md](demo.md#switching-the-model)).
-  Google's free tier is acceptable for now, for the demo and for trials with made-up data: its limits (15 requests a minute for Flash-Lite, 20 a day for Flash) are low for visitors and the evaluation judge, and on it Google uses prompts and responses to improve its products, human reviewers may read them, and its terms ask for no sensitive, confidential or personal information.
+  Google's free tier is acceptable for now, for the demo and for trials, where visitors are told before they write not to send personal information: its limits (15 requests a minute for Flash-Lite, 20 a day for Flash) are low for visitors and the evaluation judge, and on it Google uses prompts and responses to improve its products, human reviewers may read them, and its terms ask for no sensitive, confidential or personal information.
   Only Google's paid services may serve users in the EEA, Switzerland or the UK.
   A paying client's deployment uses a billed key: a Cloud project with billing turned on, where Google logs prompts for a limited time only, to catch misuse.
   The published privacy wording must match the key's tier ([privacy-policy-draft.md](privacy-policy-draft.md#which-wording-fits-your-model-key)).
