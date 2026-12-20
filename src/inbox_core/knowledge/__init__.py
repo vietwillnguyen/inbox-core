@@ -138,9 +138,11 @@ _SPANISH_STOPWORDS = (
     "lo",
     "al",
 )
-# Matched with accents folded, so "bạn" also stops "bàn" and "bán": the price of
-# matching text typed without accents. Words that fold into a name or a content
-# word ("đã" and "Đà Nẵng", "nhà") are left out.
+# Matched with accents folded, so "bạn" also stops "bàn" and "bán". The five most
+# common words ("các", "bạn", "của", "cho", "mình") stay despite folding onto
+# "cửa", "chợ" and the name "Minh", because they decide rankings more often than
+# those words are searched for. Other words that fold into a common content word
+# or a name ("tôi" and "tối", "đã" and "Đà Nẵng", "nhà") are left out.
 _VIETNAMESE_STOPWORDS = (
     "các",
     "những",
