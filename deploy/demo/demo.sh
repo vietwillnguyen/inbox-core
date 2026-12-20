@@ -585,6 +585,10 @@ if not rows:
 
 write_service_env() {
   set -a; . .local/secrets.env; . .local/tokens.env; set +a
+  # From the file, never the environment: with history off the seed prints no
+  # token, and a CHATWOOT_HISTORY_TOKEN the caller set must not reach the service.
+  local history_token
+  history_token=$(sed -n 's/^CHATWOOT_HISTORY_TOKEN=//p' .local/tokens.env)
   umask 077
   cat > .local/service.env <<ENV
 CHATWOOT_URL=http://rails:3000
@@ -613,6 +617,7 @@ INBOX_CORE_ALERT_URL=${DEMO_ALERT_URL}
 INBOX_CORE_AUDIT_PATH=${AUDIT_PATH}
 LITELLM_LOCAL_MODEL_COST_MAP=True
 ENV
+  [ -z "$history_token" ] || echo "CHATWOOT_HISTORY_TOKEN=${history_token}" >> .local/service.env
   cat > .local/reset.env <<ENV
 CHATWOOT_ADMIN_TOKEN=${CHATWOOT_ADMIN_TOKEN}
 DEMO_RESET_DAYS=${DEMO_RESET_DAYS}
@@ -696,8 +701,14 @@ AUDIT_PATH=/data/audit/audit.jsonl
 # configuration, or the bundled shop's. LOGO_FILE is the client's logo, which
 # the widget's header shows (DEMO_LOGO, else the one page.toml names), BRAND_URL
 # where Chatwoot's emails lead (the client's website); either may be empty.
+# HISTORY_READER is true when the client's [history] reads the conversation so
+# far: the seed then makes the dedicated agent whose token the service reads it
+# with (docs/chatwoot.md, "Reading the conversation so far"), and removes it
+# when the client stops reading it.
 client_values() {
   BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT="" LOGO_FILE="" BRAND_URL=""
+  HISTORY_READER=$(python3 client_info.py history "${CLIENT_TOML:-client/client.toml}") \
+    || die "could not read ${CLIENT_TOML:-client/client.toml}"
   if [ -n "$CLIENT_TOML" ]; then
     # The other client's names, categories, holding message and timezone.
     local values
@@ -845,7 +856,7 @@ seed() {
     -e BOT_OUTGOING_URL="http://inbox-core:8000/chatwoot/webhook/${INBOX_CORE_WEBHOOK_PATH_TOKEN}" \
     -e DASHBOARD_APP_URL="${BOT_ORIGIN}/tab" \
     -e WIDGET_ORIGIN="${PAGE_ORIGIN}" -e FALLBACK_TEXT="${FALLBACK_TEXT}" \
-    -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" \
+    -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" -e HISTORY_READER="${HISTORY_READER}" \
     -e BUSINESS_HOURS="${BUSINESS_HOURS}" -e BUSINESS_TIMEZONE="${BUSINESS_TIMEZONE}" \
     -e OUT_OF_OFFICE_TEXT="${OUT_OF_OFFICE_TEXT}" \
     -e PRODUCT_NAME="${DEMO_PRODUCT_NAME}" -e PRODUCT_LOGO_URL="${product:+${PAGE_ORIGIN}/${product}}" \
@@ -1177,6 +1188,11 @@ case "${1:-help}" in
       echo "dashboard:       Chatwoot's own name and logo"
     fi
     echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
+    if [ "$HISTORY_READER" = true ]; then
+      echo "history:         read with a dedicated agent's token, which the seed makes"
+    else
+      echo "history:         off"
+    fi
     echo "retention:       ${RETENTION_NOTICE}"
     case "$DEMO_LITELLM_UI" in
       private) echo "litellm ui:      private: ${LLM_ORIGIN}/ui on this host's loopback only" ;;

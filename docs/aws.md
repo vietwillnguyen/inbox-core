@@ -950,6 +950,20 @@ The new instance boots at `initial_tag`, so that tag must have this option: its 
 An older tag's bootstrap stops on the unknown option and deploys nothing.
 Without `demo_client`, the user data is the same as before this option existed, so adding it to the code changes nothing on an instance that runs the shop.
 
+### A client that reads the conversation so far
+
+A client whose configuration sets `[history]` needs a token that may list a conversation's messages, which the deploy makes itself: the seed makes a dedicated agent, the history reader, and gives the service its token ([demo.md](demo.md#reading-the-conversation-so-far)), with nothing to put in Parameter Store.
+Only a tag whose bundle has the reader can run such a client.
+A tag from before history refuses the `[history]` table, and one from before the reader stops at start-up without `CHATWOOT_HISTORY_TOKEN`; either way the smoke test fails and the client's commit is reverted ([Follow the client's branch](#follow-the-clients-branch)).
+So turn it on in this order:
+
+1. Make the client's published privacy wording say that earlier messages of a conversation, the team's replies included, go to the model provider.
+2. Deploy a tag that has the reader: on the instance, `grep -q HISTORY_READER /opt/inbox-core/deploy/chatwoot/seed.rb` succeeds for the `current` tag in `sudo inbox-core-deploy status`.
+3. Merge the client's change that sets `[history]`, with `delivery.max_bot_replies_per_conversation` at most 10, or name its commit with `set-client`.
+
+The owner's dashboard then lists the reader under Settings > Agents, as "History reader (inbox-core, not a person)".
+Removing `[history]` from the client's configuration deletes the reader and its token at the next deploy.
+
 ### Which knowledge file the host reads
 
 `demo_client.knowledge` is only what a new instance starts with: the first boot writes it to `/etc/inbox-core/deploy.conf` as `CLIENT_KNOWLEDGE`, and the agent reads that file before every run.

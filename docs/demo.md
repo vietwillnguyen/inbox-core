@@ -723,6 +723,20 @@ Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed
 `up` refuses a project already brought up for another organisation, and says how to start afresh.
 The settings in `deploy/demo/.local/` belong to this copy of the repository, whatever the project, so run one bundle at a time from one copy: `down` or `destroy` the other first.
 
+#### Reading the conversation so far
+
+A client whose `client.toml` sets `[history]` with `turns` above 0 reads the conversation so far ([chatwoot.md](chatwoot.md#reading-the-conversation-so-far)), which needs a token that may list a conversation's messages; the bot's may not.
+The seed makes one: a dedicated agent for the client's account, "History reader (inbox-core, not a person)", and `up` gives the service its token as `CHATWOOT_HISTORY_TOKEN`.
+`demo.sh settings` says whether the client reads history.
+
+- It is an agent, never an administrator, and a member of exactly the inboxes the bot answers. Every `up` and `seed` sets that again, so a Messenger, Instagram or email inbox connected later is read too, and one the bot no longer answers is not.
+- Nobody signs in as it or gets its email: its address is under `.invalid`, a name reserved for addresses that never deliver, and its password is never kept.
+- It is always offline, so Chatwoot's auto-assignment never gives it a conversation, and it asks for no notification.
+- A client without `[history]` gets no reader, and the service no token. When a client stops reading history, the next `up` or `seed` deletes the reader, its token first.
+
+Leave the reader as it is in the dashboard's agents.
+Deleted there, it reads nothing, and every message is handed to a person (`history:unavailable`) until the next `up` makes a new one and gives the service its token; `seed` alone makes the new one but leaves the service the old token.
+
 #### The page's look
 
 A `page.toml` beside `client.toml` gives the visitor's page the client's own look: its colours and fonts, a line above the heading, a heading of its own in place of the name, and a link to its website.

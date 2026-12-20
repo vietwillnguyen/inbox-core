@@ -77,6 +77,14 @@ says "the shop keeps its hours" \
   'hours: tue-fri 08:00-18:00, sat 09:00-16:00 \(Europe/London\)'
 says "another client is open every day all day" 'hours: sun-sat all-day \(UTC\)' \
   DEMO_CLIENT_DIR=other
+# A dedicated agent for reading the conversation so far, only for a client
+# whose [history] reads it.
+mkdir -p "$work/history" && cp "$work/other/knowledge.md" "$work/history/"
+{ printf '[history]\nturns = 6\n\n'; cat "$work/other/client.toml"; } > "$work/history/client.toml"
+says "the shop reads no history" "history: off"
+says "a client without [history] reads none" "history: off" DEMO_CLIENT_DIR=other
+says "a client that reads history gets a dedicated reader" \
+  "history: read with a dedicated agent's token, which the seed makes" DEMO_CLIENT_DIR=history
 mkdir -p "$work/with space" && cp "$work/other/"* "$work/with space/"
 says "a path with a space in it" "client: $work/with space/client.toml" DEMO_CLIENT_DIR="with space"
 
