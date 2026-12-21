@@ -51,6 +51,8 @@ def test_draft_mode_would_hold_and_off_would_hand_off() -> None:
     off = harness(mode="off").pipeline.try_message(QUESTION)
     assert (off.outcome, off.reason) == ("would_hand_off", "delivery is off")
     assert off.reply == ""
+    asked = harness(mode="off").pipeline.try_message("are you a bot?")
+    assert (asked.outcome, asked.identity_answer, asked.reply) == ("would_hand_off", True, "")
 
 
 def test_a_held_reply_does_not_carry_the_disclosure_line_and_a_sent_one_does() -> None:

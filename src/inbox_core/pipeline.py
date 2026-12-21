@@ -676,7 +676,7 @@ class Pipeline:
                 classifier=IDENTITY,
                 tier="auto_answer",
                 handler=IDENTITY,
-                reply=self._config.identity_text(asked),
+                reply=self._config.identity_text(asked) if route is Route.SEND else "",
                 reason=why,
             )
 
