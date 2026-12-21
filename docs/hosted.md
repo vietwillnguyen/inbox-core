@@ -33,7 +33,10 @@ One wildcard DNS record and one tunnel rule (`*.<client_domain>`) give each clie
 `terraform test` proves the user data is the same whatever the host settings are, and that no resource is per client.
 
 The wildcard record is proxied by Cloudflare.
-A free certificate covers the apex and one label of subdomain, so a tab host must be one label under `client_domain` (`alpha.clients.example.com`), which `hosting.toml` enforces.
+Its free certificate covers one label under the zone, so set `client_domain` to the zone itself (`example.com`) and give each client a tab host such as `alpha.example.com`.
+A deeper parent (`clients.example.com`) works only with Cloudflare's Advanced Certificate Manager.
+`hosting.toml` requires the tab host to be exactly one label under `client_domain`.
+The wildcard also sends any other name under the zone to the stack, which answers 404 to every host no client or Chatwoot route names.
 
 ## Parameters
 
@@ -67,7 +70,7 @@ handoff_email = ""                          # who handoffs go to (default: the a
 site_origin = "https://club.example.org"    # restricts the widget to this site (default: the tab host)
 
 [tab]
-host = "alpine.clients.example.com"
+host = "alpine.example.com"
 
 [source]                                    # omit to read the files from the list itself
 repository = "git@example.com:org/alpine.git"
@@ -101,17 +104,26 @@ A branch is followed only when `source.branch` or `follow-client` says so.
 | --- | --- |
 | `run` | installs what is missing, reads the list, adds listed clients that have a model key, applies their changes, rolls out a newer release; a client missing from the list is paused, never deleted |
 | `add NAME`, `pause NAME`, `resume NAME` | one client |
+| `seed NAME` | runs the client's Chatwoot account seed again, so a Messenger, Instagram or email inbox connected since gets the bot; `run` also reseeds a client whenever its files or `hosting.toml` change |
 | `remove NAME [--yes]` | deletes its service, volume, route and Chatwoot account; asks first |
 | `set-mode NAME off\|draft\|auto\|default [--channel KIND \| --inbox ID]` | delivery mode from now on |
 | `set-client NAME COMMIT` | runs its files at another full commit; stops following a branch |
 | `follow-client NAME BRANCH\|off\|default` | runs the newest commit of a branch, checked on every run |
 | `set-list COMMIT`, `follow-list BRANCH\|default` | which commit of the list to read |
-| `release TAG [--client NAME]`, `rollback NAME` | releases client by client; rolls one client back alone |
+| `release TAG [--client NAME]`, `rollback NAME` | releases client by client, or one client alone as a canary (the host's own release is left as it was); rolls one client back alone |
 | `status [NAME]`, `sign-in NAME` | what runs and at which commit, mode and release |
 
 Every change to one client is gated on that client alone: its service is recreated, its health is checked inside, and its public routes are checked through the proxy.
 If the gate fails, the files, settings and image are put back, the client is brought up as it was, and nothing is done to any other client.
 A followed commit that fails three times is not tried again until a newer one.
+
+## What `run` does not change
+
+`run` reads the client list and the release tags; it does not touch the shared stack.
+A change under `installation/` or `host/CHAT_HOST`, or a release that changes `compose.shared.yaml` (a Chatwoot upgrade, which needs its database prepared), reaches the server only when you run `inbox-core-host install` on it.
+The agent itself is the copy `bootstrap.sh` installed: a fixed `inbox-core-host` reaches the server by running `deploy/hosted/bootstrap.sh` again from the checked-out release (it changes nothing else).
+The host's release, which a client added later starts on, moves to a tag only once a client runs it, so a tag that fails every client changes nothing for new ones.
+A client's account name, administrator and tab host must differ from every other client's: `add` and every change refuse a `hosting.toml` that repeats one.
 
 ## What removal leaves behind
 

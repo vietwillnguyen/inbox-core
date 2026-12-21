@@ -65,8 +65,8 @@ resource "aws_route_table_association" "host" {
 }
 
 locals {
-  # Outbound only, and only what the host uses: HTTPS (images, git, the model,
-  # Systems Manager), HTTP (Ubuntu's package mirrors), the tunnel's port 7844
+  # Outbound only, and only what the host uses: HTTPS (images, the model,
+  # Systems Manager), SSH (the client repository, read with a deploy key), HTTP (Ubuntu's package mirrors), the tunnel's port 7844
   # (QUIC on UDP, HTTP/2 on TCP), and IMAP over TLS (993) and mail submission
   # (587) for Chatwoot's email inbox, which reads and sends as the client's
   # mailbox (Gmail through Google sign-in; docs/chatwoot.md). DNS and time go to
@@ -74,6 +74,7 @@ locals {
   # not filter. Port 25 stays closed: EC2 blocks it, and submission is 587.
   egress = [
     { description = "HTTPS", protocol = "tcp", port = 443 },
+    { description = "SSH to the git host of the client repository", protocol = "tcp", port = 22 },
     { description = "HTTP for the Ubuntu package mirrors", protocol = "tcp", port = 80 },
     { description = "Cloudflare Tunnel over HTTP/2", protocol = "tcp", port = 7844 },
     { description = "Cloudflare Tunnel over QUIC", protocol = "udp", port = 7844 },

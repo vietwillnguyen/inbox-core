@@ -65,6 +65,9 @@
 #                           In hours, the widget shows the reply time; out of
 #                           them with nobody online, when a person will be back.
 #
+# BOT_ON_EVERY_INBOX=true attaches the bot to every inbox of the account, not
+# only the website, Messenger, Instagram and email ones; off unless set.
+#
 # Reading the conversation so far (docs/chatwoot.md); off unless set:
 #   HISTORY_READER          true when the client's [history] reads the
 #                           conversation so far, which a bot's token may not:
@@ -128,6 +131,10 @@ admin_name = "#{org_name} Admin"
 admin = person(admin_email, admin_password, admin_name)
 if explicit_admin && admin.type == 'SuperAdmin'
   raise "ACCOUNT_ADMIN_EMAIL #{admin_email} is a super admin: an account's administrator must not be one"
+end
+
+if explicit_admin && AccountUser.where(user: admin).where.not(account: account).exists?
+  raise "ACCOUNT_ADMIN_EMAIL #{admin_email} belongs to another account: one person administers one client's account"
 end
 
 admin.update!(name: admin_name) if admin.name == 'Example Admin'
@@ -199,6 +206,19 @@ end
 abi = AgentBotInbox.find_or_initialize_by(inbox: inbox)
 abi.update!(account: account, agent_bot: bot, status: :active)
 
+# The client's logo beside its name in the widget's header: the website inbox's
+# avatar, as Settings > Inboxes sets it. Attached only when the file differs
+# from the one stored, so a seed run again uploads nothing.
+if ENV.key?('CLIENT_LOGO_PATH')
+  client_logo = ENV.fetch('CLIENT_LOGO_PATH')
+  if client_logo.empty?
+    inbox.avatar.purge if inbox.avatar.attached?
+  elsif !inbox.avatar.attached? || inbox.avatar.blob.checksum != Digest::MD5.file(client_logo).base64digest
+    File.open(client_logo, 'rb') do |file|
+      inbox.update!(avatar: { io: file, filename: File.basename(client_logo) })
+    end
+  end
+end
 
 # Every Messenger, Instagram and email inbox the owner has connected is
 # answered by the bot too. Chatwoot creates one through Facebook Login, Unified
@@ -210,10 +230,10 @@ email_inboxes = account.inboxes.where(channel_type: 'Channel::Email').to_a
 (page_inboxes + instagram_inboxes + email_inboxes).each do |channel_inbox|
   AgentBotInbox.find_or_initialize_by(inbox: channel_inbox).update!(account: account, agent_bot: bot, status: :active)
 end
-# Without the test fixtures, whose second inbox is meant to have no bot, the bot
-# answers in every inbox the account has, of whatever kind (a WhatsApp or API
-# inbox added later too): a client's whole dashboard is one assistant.
-unless test_fixtures
+# On the multi-client host the bot answers in every inbox the account has, of
+# whatever kind (a WhatsApp or API inbox added later too): a client's whole
+# dashboard is one assistant. The demo leaves other inboxes alone.
+if ENV.fetch('BOT_ON_EVERY_INBOX', 'false') == 'true'
   account.inboxes.each do |any_inbox|
     AgentBotInbox.find_or_initialize_by(inbox: any_inbox).update!(account: account, agent_bot: bot, status: :active)
   end

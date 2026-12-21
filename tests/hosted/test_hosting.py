@@ -132,11 +132,3 @@ def test_the_command_line_prints_quoted_variables_and_exits_1_on_a_bad_file(tmp_
     run = _run([sys.executable, "-I", str(SCRIPT), "env", str(bad), "alpine"])
     assert run.returncode == 1
     assert "not valid TOML" in run.stderr
-
-
-def test_names_lists_client_folders_only(tmp_path: Path) -> None:
-    (tmp_path / "alpine").mkdir()
-    (tmp_path / "Bad_Name").mkdir()
-    (tmp_path / "file.txt").write_text("x", encoding="utf-8")
-    run = _run([sys.executable, "-I", str(SCRIPT), "names", str(tmp_path)])
-    assert run.stdout.split() == ["alpine"]

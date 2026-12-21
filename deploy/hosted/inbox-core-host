@@ -17,6 +17,9 @@
 #   inbox-core-host remove NAME [--yes]   delete its service, volume, route and Chatwoot
 #                                         account (asks first; the shared backups keep
 #                                         its conversations for their retention)
+#   inbox-core-host seed NAME             run the client's Chatwoot account seed again, so an
+#                                         inbox connected since (Messenger, Instagram, email)
+#                                         gets the bot, as hosting.toml's settings say
 #   inbox-core-host set-mode NAME MODE [--channel KIND | --inbox ID]
 #                                         deliver off, draft or auto from now on for the
 #                                         client, a kind of channel or an inbox; `default`
@@ -44,7 +47,7 @@
 # are checked, and if they fail the change is put back and the client is brought
 # up as it was, with the outcome recorded and nothing done to any other client.
 # Everything is read from the checked-out release and from Parameter Store (or
-# whatever HOSTED_PARAMS_COMMAND reads); no cloud is known to this script.
+# whatever PARAMS_COMMAND reads); no cloud is known to this script.
 set -euo pipefail
 
 CONF=${INBOX_CORE_HOST_CONF:-/etc/inbox-core/host.conf}
@@ -73,7 +76,6 @@ LOCK_WAIT=${LOCK_WAIT:-600}
 CHATWOOT_WAIT_ATTEMPTS=${CHATWOOT_WAIT_ATTEMPTS:-90}
 MAX_CLIENT_ATTEMPTS=3
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The scripts and files of the release checked out; the agent itself may be an
 # older copy, so nothing here assumes its own directory is the checkout.
 hosted_dir() { printf '%s/deploy/hosted' "$CHECKOUT_DIR"; }
@@ -122,7 +124,8 @@ host_setting() { param_get "${PARAM_PREFIX}/host/$1" 2>/dev/null || true; }
 # name is a variable name and whose value is one line. Anything else is refused,
 # so a stray parameter never becomes an environment variable half-read.
 param_env() {
-  local name key value
+  local name key value names
+  names=$(param_list "$1") || { log "could not list ${1}"; return 1; }
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     key=${name##*/}
@@ -130,7 +133,7 @@ param_env() {
     value=$(param_get "$name") || { log "could not read ${name}"; return 1; }
     case "$value" in *$'\n'*) log "${name} holds more than one line"; return 1 ;; esac
     printf '%s=%s\n' "$key" "$value"
-  done < <(param_list "$1")
+  done <<<"$names"
 }
 env_get() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1; }
 
@@ -220,7 +223,8 @@ list_clients() {
 # --- the shared stack -------------------------------------------------------
 shared() {
   HOSTED_STATE=$STATE_DIR HOSTED_PROJECT=$SHARED_PROJECT HOSTED_NETWORK=$NETWORK \
-    HOSTED_HTTP_BIND=$HTTP_BIND GOOGLE_OAUTH_CLIENT_ID="${GOOGLE_OAUTH_CLIENT_ID:-}" \
+    HOSTED_HTTP_BIND=$HTTP_BIND \
+    GOOGLE_OAUTH_CLIENT_ID="$(env_get "$STATE_DIR/shared/installation.params" GOOGLE_OAUTH_CLIENT_ID)" \
     docker compose -p "$SHARED_PROJECT" -f "$(hosted_dir)/compose.shared.yaml" "$@"
 }
 client_compose() {
@@ -430,6 +434,26 @@ source_commit() {
   printf '%s\n' "$commit"
 }
 
+# hosting_value FILE KEY: a value of a hosting.env, which hosting.py wrote shell-quoted.
+hosting_value() { bash -c '. "$1"; printf "%s" "${!2}"' _ "$1" "$2"; }
+# check_unique NAME HOSTING_ENV: no other client has this one's Chatwoot account name,
+# administrator or tab host. The seed finds an account by its name and an administrator
+# by email, so a copied hosting.toml would otherwise hand one client's account to another.
+check_unique() {
+  local name=$1 file=$2 other key mine theirs
+  for other in $(client_names); do
+    [ "$other" != "$name" ] && [ -f "$(cdir "$other")/hosting.env" ] || continue
+    for key in ACCOUNT_NAME ADMIN_EMAIL TAB_HOST; do
+      mine=$(hosting_value "$file" "$key" | tr '[:upper:]' '[:lower:]')
+      theirs=$(hosting_value "$(cdir "$other")/hosting.env" "$key" | tr '[:upper:]' '[:lower:]')
+      if [ "$mine" = "$theirs" ]; then
+        log "${name}: its ${key} is also ${other}'s; every client needs its own account name, administrator and tab host"
+        return 1
+      fi
+    done
+  done
+}
+
 # stage_client NAME COMMIT STAGING: hosting.toml (from the list's current commit) and
 # client.toml with its knowledge file (from COMMIT of the source), all checked, or nothing.
 stage_client() {
@@ -439,6 +463,7 @@ stage_client() {
   blob "$(list_git)" "$list" "clients/${name}/hosting.toml" "$staging/hosting.toml" || return 1
   python3 -I "$(hosted_dir)/hosting.py" env "$staging/hosting.toml" "$name" \
     --domain "$(host_setting DOMAIN)" > "$staging/hosting.env" || return 1
+  check_unique "$name" "$staging/hosting.env" || return 1
   load_hosting_file "$staging/hosting.env"
   repo=$(source_repo)
   if [ -z "${H_SRC_REPOSITORY:-}" ]; then
@@ -491,6 +516,13 @@ PYTHON
 # write_client_env NAME: service.env and retention.env from the client's secrets,
 # tokens, modes and its model parameters. Fails, changing nothing, when a
 # parameter cannot be read.
+# The reader's token, only for a client whose client.toml reads history; the line is empty otherwise.
+history_token_line() {
+  local token
+  token=$(env_get "$1/tokens.env" CHATWOOT_HISTORY_TOKEN)
+  [ -z "$token" ] || printf 'CHATWOOT_HISTORY_TOKEN=%s' "$token"
+}
+
 write_client_env() {
   local name=$1 d params mode
   d=$(cdir "$name")
@@ -511,6 +543,7 @@ INBOX_CORE_PUBLIC_ORIGIN=${PUBLIC_SCHEME}://${H_TAB_HOST}
 CHATWOOT_ACCOUNT_ID=$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID)
 CHATWOOT_BOT_TOKEN=$(env_get "$d/tokens.env" CHATWOOT_BOT_TOKEN)
 CHATWOOT_BOT_SECRET=$(env_get "$d/tokens.env" CHATWOOT_BOT_SECRET)
+$(history_token_line "$d")
 INBOX_CORE_WEBHOOK_PATH_TOKEN=$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)
 INBOX_CORE_TAB_SECRET=$(env_get "$d/secrets.env" INBOX_CORE_TAB_SECRET)
 INBOX_CORE_ENCRYPTION_KEYS=$(env_get "$d/secrets.env" INBOX_CORE_ENCRYPTION_KEYS)
@@ -631,7 +664,7 @@ restore_files() {
 # 1: the gate failed, and the files and service are as they were. 2: nothing
 # could be read, nothing changed.
 converge() {
-  local name=$1 commit=${2:-} d staging hosting_before env_before
+  local name=$1 commit=${2:-} d staging hosting_before env_before applied_before list_before
   d=$(cdir "$name")
   staging=$(mktemp -d "${d}/staging.XXXXXX")
   # hosting.toml is read first: the source's address and its commit may come from it.
@@ -645,9 +678,13 @@ converge() {
   cp "$d/hosting.env" "$hosting_before" 2>/dev/null || : > "$hosting_before"
   env_before=$d/service.env.prev
   cp "$d/service.env" "$env_before" 2>/dev/null || : > "$env_before"
+  applied_before=$(cat "$d/applied-commit" 2>/dev/null || true)
+  list_before=$(cat "$d/applied-list-commit" 2>/dev/null || true)
   swap_files "$staging" "$name"
   rm -rf "$staging"
-  if write_client_env "$name" && client_up "$name"; then
+  # The account seed reads the new files, so a changed name, hand-off address, site
+  # or history setting reaches Chatwoot with the service's own settings.
+  if seed_account "$name" && write_client_env "$name" && client_up "$name"; then
     rm -f "$hosting_before" "$env_before"
     return 0
   fi
@@ -657,9 +694,12 @@ converge() {
   [ ! -s "$hosting_before" ] || install -m 600 "$hosting_before" "$d/hosting.env"
   [ ! -s "$env_before" ] || install -m 600 "$env_before" "$d/service.env"
   rm -f "$hosting_before" "$env_before"
+  # The commit the client runs, not the one that failed: a followed branch's failing head is tried again.
+  if [ -n "$applied_before" ]; then printf '%s\n' "$applied_before" > "$d/applied-commit"; else rm -f "$d/applied-commit"; fi
+  if [ -n "$list_before" ]; then printf '%s\n' "$list_before" > "$d/applied-list-commit"; else rm -f "$d/applied-list-commit"; fi
   if [ -f "$d/files/client.toml" ]; then
-    client_compose "$name" up -d --force-recreate || true
-    client_gate "$name" || log "${name}: the client did not pass the gate even as it was"
+    seed_account "$name" || log "${name}: its Chatwoot account could not be put back as it was"
+    client_up "$name" || log "${name}: the client did not pass the gate even as it was"
   else
     client_compose "$name" down || true
     drop_route "$name"
@@ -685,6 +725,7 @@ seed_account() {
     ACCOUNT_NAME=$H_ACCOUNT_NAME
     ACCOUNT_ADMIN_EMAIL=$H_ADMIN_EMAIL
     TEST_FIXTURES=false
+    BOT_ON_EVERY_INBOX=true
     BOT_OUTGOING_URL="http://$(project_of "$name"):8000/chatwoot/webhook/$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)"
     DASHBOARD_APP_URL="${PUBLIC_SCHEME}://${H_TAB_HOST}/tab"
     WIDGET_ORIGIN=$H_SITE_ORIGIN
@@ -694,10 +735,11 @@ seed_account() {
     [ "$H_SITE_RESTRICTED" != true ] || WIDGET_ALLOWED_DOMAINS=${H_SITE_ORIGIN#https://}
     HANDOFF_ASSIGNEE_EMAIL=${H_HANDOFF_EMAIL:-$H_ADMIN_EMAIL}
     HIDE_POWERED_BY=$([ -n "$(host_setting PRODUCT_LOGO_URL)" ] && echo true || echo false)
+    HISTORY_READER=$(python3 -I "$(hosted_dir)/../demo/client_info.py" history "$d/files/client.toml")
     set +a
     (cd "$(hosted_dir)/../chatwoot" && cat seed_common.rb seed_account.rb) | chatwoot_runner \
       ACCOUNT_NAME ACCOUNT_ADMIN_EMAIL ACCOUNT_ADMIN_PASSWORD TEST_FIXTURES BOT_OUTGOING_URL DASHBOARD_APP_URL \
-      WIDGET_ORIGIN WIDGET_TAGLINE WIDGET_ATTACHMENTS WIDGET_ALLOWED_DOMAINS HANDOFF_ASSIGNEE_EMAIL HIDE_POWERED_BY \
+      WIDGET_ORIGIN WIDGET_TAGLINE WIDGET_ATTACHMENTS WIDGET_ALLOWED_DOMAINS HANDOFF_ASSIGNEE_EMAIL HIDE_POWERED_BY HISTORY_READER BOT_ON_EVERY_INBOX \
       ORG_NAME BOT_NAME WIDGET_COLOR CATEGORY_LABELS FALLBACK_TEXT BUSINESS_TIMEZONE
   ) | grep -E '^(CHATWOOT_[A-Z_]+=|SEED_ADMIN_PASSWORD=)' | write_atomic "$d/tokens.env.new"
   if ! grep -q '^CHATWOOT_ADMIN_TOKEN=' "$d/tokens.env.new"; then rm -f "$d/tokens.env.new"; return 1; fi
@@ -761,12 +803,27 @@ first_read() {
   blob "$(list_git)" "$list" "clients/${name}/hosting.toml" "$staging/hosting.toml" || { rm -rf "$staging"; return 1; }
   python3 -I "$(hosted_dir)/hosting.py" env "$staging/hosting.toml" "$name" --domain "$(host_setting DOMAIN)" \
     > "$staging/hosting.env" || { rm -rf "$staging"; return 1; }
+  check_unique "$name" "$staging/hosting.env" || { rm -rf "$staging"; return 1; }
   install -m 600 "$staging/hosting.env" "$d/hosting.env"
   load_hosting "$name"
   commit=$(source_commit "$name") || { rm -rf "$staging"; return 1; }
   stage_client "$name" "$commit" "$staging" || { rm -rf "$staging"; return 1; }
   swap_files "$staging" "$name"
   rm -rf "$staging" "$d/files.prev"
+}
+
+# client_reseed NAME: the account seed again (an inbox connected since gets the bot);
+# the service is recreated only when the seed changed what it is given.
+client_reseed() {
+  local name=$1 d before
+  enrolled "$name" || die "${name} is not added"
+  d=$(cdir "$name")
+  before=$(cat "$d/tokens.env" 2>/dev/null || true)
+  seed_account "$name" || die "${name}'s Chatwoot account could not be seeded"
+  if ! paused "$name" && [ "$(cat "$d/tokens.env")" != "$before" ]; then
+    if ! { write_client_env "$name" && client_up "$name"; }; then die "${name} did not pass the gate with its new tokens"; fi
+  fi
+  note "$name" seeded "the Chatwoot account seed ran again"
 }
 
 client_pause() {
@@ -807,17 +864,17 @@ client_remove() {
     [ "$answer" = "$name" ] || die "nothing was deleted"
   fi
   drop_route "$name"
-  if [ -f "$d/image" ]; then
-    client_compose "$name" down -v --remove-orphans || true
-  fi
+  # The service stops first, then the Chatwoot account goes, and the service's volume last:
+  # a failure in between loses nothing the client cannot be run again from.
+  [ ! -f "$d/image" ] || client_compose "$name" stop || true
   account=$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID)
   if [ -n "$account" ]; then
-    local admin_email=
-    [ ! -f "$d/hosting.env" ] || { load_hosting "$name"; admin_email=$H_ADMIN_EMAIL; }
-    ACCOUNT_ID=$account ACCOUNT_ADMIN_EMAIL=$admin_email chatwoot_runner ACCOUNT_ID ACCOUNT_ADMIN_EMAIL \
-      < "$(hosted_dir)/../chatwoot/account_destroy.rb" > /dev/null \
-      || die "${name}'s Chatwoot account could not be deleted; its service is down, and nothing else was removed"
+    if ! ACCOUNT_ID=$account chatwoot_runner ACCOUNT_ID < "$(hosted_dir)/../chatwoot/account_destroy.rb" > /dev/null; then
+      printf 'a removal that failed: run remove again\n' > "$d/paused"
+      die "${name}'s Chatwoot account could not be deleted; its service is stopped and its route is gone, and its data and account are still there"
+    fi
   fi
+  [ ! -f "$d/image" ] || client_compose "$name" down -v --remove-orphans || true
   rm -rf "$d"
   mkdir -p "$d"
   date -u +%Y-%m-%dT%H:%M:%SZ > "$d/removed"
@@ -941,7 +998,13 @@ client_release() {
   printf '%s\n' "$(image_of "$tag")" > "$d/image.new"
   mv "$d/image" "$d/image.prev" 2>/dev/null || true
   mv "$d/image.new" "$d/image"
-  if write_client_env "$name" && client_up "$name"; then
+  if ! write_client_env "$name"; then
+    # Only reading its settings failed: the release was not tried, so it is not recorded as failed.
+    [ ! -f "$d/image.prev" ] || mv "$d/image.prev" "$d/image"
+    log "${name}: ${tag} was not tried; its settings could not be read"
+    return 1
+  fi
+  if client_up "$name"; then
     [ -z "$previous" ] || printf '%s\n' "$previous" >> "$d/previous-releases"
     printf '%s\n' "$tag" > "$d/release"
     rm -f "$d/image.prev"
@@ -985,22 +1048,49 @@ client_rollback() {
 }
 
 # --- run, release, status ---------------------------------------------------
-rollout() { # TAG [NAME]: client by client; a failing client is rolled back and the rest go on
-  local tag=$1 only=${2:-} name status=0 d
+# rollout TAG [NAME [force]]: client by client; a failing client is rolled back and the
+# rest go on. Without force only a client on an older release, and not one this tag
+# already failed for, is tried. It counts the clients on TAG afterwards.
+ROLLOUT_ON_TAG=0 ROLLOUT_TRIED=0
+rollout() {
+  local tag=$1 only=${2:-} force=${3:-} name status=0 d current
+  ROLLOUT_ON_TAG=0 ROLLOUT_TRIED=0
   for name in $(client_names); do
     [ -z "$only" ] || [ "$only" = "$name" ] || continue
     enrolled "$name" || continue
     paused "$name" && continue
     d=$(cdir "$name")
-    if [ -z "$only" ]; then
-      grep -qxF -- "$tag" "$d/release-failed" 2>/dev/null && continue
-      local current
-      current=$(cat "$d/release" 2>/dev/null || true)
+    current=$(cat "$d/release" 2>/dev/null || true)
+    if [ "$current" = "$tag" ]; then ROLLOUT_ON_TAG=$((ROLLOUT_ON_TAG + 1)); continue; fi
+    if [ -z "$force" ]; then
+      if grep -qxF -- "$tag" "$d/release-failed" 2>/dev/null; then ROLLOUT_TRIED=$((ROLLOUT_TRIED + 1)); continue; fi
       [ -z "$current" ] || newer_than "$tag" "$current" || continue
     fi
-    client_release "$name" "$tag" || status=1
+    ROLLOUT_TRIED=$((ROLLOUT_TRIED + 1))
+    if client_release "$name" "$tag"; then ROLLOUT_ON_TAG=$((ROLLOUT_ON_TAG + 1)); else status=1; fi
   done
   return "$status"
+}
+
+# apply_release TAG [NAME [force]]: the tag's files are checked out for the rollout. The
+# host's release, which a client added later starts on, becomes TAG only once a client
+# runs it (or none is added yet); a failed tag, or a canary on one client (NAME), leaves it.
+apply_release() {
+  local tag=$1 only=${2:-} previous
+  previous=$(current_release)
+  checkout_tag "$tag"
+  rollout "$@" || true
+  if [ -n "$only" ]; then
+    [ -z "$previous" ] || checkout_tag "$previous"
+    return 0
+  fi
+  if [ "$ROLLOUT_TRIED" -gt 0 ] && [ "$ROLLOUT_ON_TAG" -eq 0 ]; then
+    log "no client runs ${tag}; the host stays on ${previous:-no release}"
+    [ -z "$previous" ] || checkout_tag "$previous"
+    return 1
+  fi
+  printf '%s\n' "$tag" > "$STATE_DIR/release"
+  history "release ${tag} rolled out"
 }
 
 newest_tag() { release_tags | head -n 1; }
@@ -1024,10 +1114,7 @@ do_run() {
   current=$(current_release)
   if [ -n "$tag" ] && { [ -z "$current" ] || newer_than "$tag" "$current"; }; then
     if ensure_image "$tag"; then
-      checkout_tag "$tag"
-      printf '%s\n' "$tag" > "$STATE_DIR/release"
-      history "release ${tag} built"
-      rollout "$tag" || true
+      apply_release "$tag" || true
     else
       log "the image of ${tag} could not be built; nothing was changed"
     fi
@@ -1102,7 +1189,7 @@ do_status() {
 # --- main -------------------------------------------------------------------
 cmd=${1:-help}
 case "$cmd" in
-  help|-h|--help) sed -n '2,46p' "$0"; exit 0 ;;
+  help|-h|--help) sed -n '2,48p' "$0"; exit 0 ;;
   status|sign-in) ;;
   *) mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
      exec 9>"$STATE_DIR/lock"
@@ -1115,6 +1202,7 @@ case "$cmd" in
   run) do_run ;;
   install) install_stack ;;
   add) [ $# -eq 2 ] || usage "add NAME"; install_if_needed; client_add "$2" ;;
+  seed) [ $# -eq 2 ] || usage "seed NAME"; client_reseed "$2" ;;
   pause) [ $# -eq 2 ] || usage "pause NAME"; client_pause "$2" ;;
   resume) [ $# -eq 2 ] || usage "resume NAME"; client_resume "$2" ;;
   remove) { [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --yes ]; }; } || usage "remove NAME [--yes]"; client_remove "$2" "${3:-}" ;;
@@ -1138,21 +1226,13 @@ case "$cmd" in
     git_c rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null || { git_c fetch --quiet --force --tags "$REMOTE" || true; }
     git_c rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null || die "no tag ${tag}"
     ensure_image "$tag" || die "the image of ${tag} could not be built"
-    checkout_tag "$tag"
     only=""
     [ "${3:-}" != --client ] || { only=${4:?usage: release TAG --client NAME}; enrolled "$only" || die "${only} is not added"; }
-    printf '%s\n' "$tag" > "$STATE_DIR/release"
-    if [ -n "$only" ]; then
-      grep -vxF -- "$tag" "$(cdir "$only")/release-failed" > "$(cdir "$only")/release-failed.new" 2>/dev/null || true
-      mv "$(cdir "$only")/release-failed.new" "$(cdir "$only")/release-failed" 2>/dev/null || true
-    fi
-    failed=0
-    for name in $(client_names); do
-      [ -z "$only" ] || [ "$only" = "$name" ] || continue
-      if ! enrolled "$name" || paused "$name"; then continue; fi
-      client_release "$name" "$tag" || failed=1
-    done
-    exit "$failed" ;;
+    apply_release "$tag" "$only" force || exit 1
+    [ "$ROLLOUT_TRIED" -eq 0 ] || [ "$ROLLOUT_ON_TAG" -gt 0 ] || exit 1
+    # A canary is judged by its own client alone.
+    [ -z "$only" ] || [ "$(cat "$(cdir "$only")/release")" = "$tag" ] || exit 1
+    exit 0 ;;
   rollback) [ $# -eq 2 ] || usage "rollback NAME"; client_rollback "$2" ;;
   status) do_status "${2:-}" ;;
   sign-in)
@@ -1160,5 +1240,5 @@ case "$cmd" in
     d=$(cdir "$2"); [ -f "$d/hosting.env" ] || die "${2} is not known"
     load_hosting "$2"
     printf 'Chatwoot %s://%s: %s, password in %s/people.env\n' "$PUBLIC_SCHEME" "$(host_setting CHAT_HOST)" "$H_ADMIN_EMAIL" "$d" ;;
-  *) usage "run | install | add | pause | resume | remove | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | status | sign-in" ;;
+  *) usage "run | install | add | seed | pause | resume | remove | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | status | sign-in" ;;
 esac

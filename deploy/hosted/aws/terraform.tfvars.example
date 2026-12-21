@@ -6,7 +6,9 @@
 budget_email          = "alerts@example.com"
 client_repository     = "git@github.com:example-org/inbox-core-clients.git"
 chat_host             = "chat.example.com"
-client_domain         = "clients.example.com"
+# The zone itself, so each tab (alpha.example.com) is one label under the zone
+# and the free certificate covers it; a deeper parent needs Advanced Certificate Manager.
+client_domain         = "example.com"
 cloudflare_account_id = "0123456789abcdef0123456789abcdef"
 cloudflare_zone_id    = "0123456789abcdef0123456789abcdef"
 

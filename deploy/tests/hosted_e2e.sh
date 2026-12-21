@@ -45,7 +45,6 @@ cleanup() {
     for container in ic-e2ealpha ic-e2ebravo ic-e2echarlie "${project}-proxy-1"; do
       docker logs --tail 30 "$container" 2>&1 | sed "s/^/[$container] /" >&2 || true
     done
-    cat "$work"/state/clients/*/service.env 2>/dev/null | sed -n '1,0p'
   fi
   for entry in "$work"/state/clients/*/; do
     [ -d "$entry" ] || continue
@@ -195,17 +194,36 @@ ok "a client whose model key is not set yet waits, and nothing is made for it"
 token() { sed -n "s/^$2=//p" "$state/clients/$1/tokens.env"; }
 account() { token "$1" CHATWOOT_ACCOUNT_ID; }
 api() { curl -s -m 20 -H "Host: $chat" -H "api_access_token: $2" "http://127.0.0.1:$port$3"; }
+rails() { docker compose -p "$project" exec -T rails bundle exec rails runner "$1" 2>/dev/null | tail -n 1; }
 a_account=$(account e2ealpha); b_account=$(account e2ebravo)
 [ -n "$a_account" ] && [ -n "$b_account" ] && [ "$a_account" != "$b_account" ] || fail "the clients do not have accounts of their own"
 a_profile=$(api e2ealpha "$(token e2ealpha CHATWOOT_ADMIN_TOKEN)" /api/v1/profile)
 grep -q '"email":"admin@e2ealpha.example.com"' <<<"$a_profile" || fail "alpha's admin token is not its administrator's: $a_profile"
 ! grep -q 'SuperAdmin' <<<"$a_profile" || fail "alpha's administrator is a super admin"
 ok "each client has its own account, and its token belongs to its own administrator"
+[ "$(rails "puts InstallationConfig.find_by(name: 'ENABLE_ACCOUNT_SIGNUP')&.value.to_s")" = false ] || fail "sign-up is not off"
+[ "$(rails "puts AccountUser.where(user_id: SuperAdmin.find_by(email: 'owner@example.com').id).count")" = 0 ] || fail "the super admin is in an account"
+[ "$(rails "puts Account.count")" = 2 ] || fail "the installation does not have exactly the two clients' accounts"
+for pair in "e2ealpha:$a_account" "e2ebravo:$b_account"; do
+  [[ "$(rails "puts AgentBot.where(account_id: ${pair#*:}).map(&:outgoing_url).join(',')")" == http://ic-${pair%%:*}:8000/chatwoot/webhook/* ]] \
+    || fail "${pair%%:*}'s bot does not point at its own service"
+done
+ok "sign-up is off, the super admin is in no account, and each bot points at its own service"
 # One administrator never reaches another client's account.
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $chat" -H "api_access_token: $(token e2ealpha CHATWOOT_ADMIN_TOKEN)" \
   "http://127.0.0.1:$port/api/v1/accounts/$b_account/inboxes")
 [ "$code" = 401 ] || [ "$code" = 403 ] || fail "alpha's administrator reached bravo's account ($code)"
 ok "one client's administrator is refused on another client's account"
+
+cp "$state/clients/e2ebravo/tokens.env" "$work/bravo-tokens.before"
+hostcmd seed e2ebravo || fail "seed failed"
+cmp -s "$work/bravo-tokens.before" "$state/clients/e2ebravo/tokens.env" || fail "a second seed changed the client's tokens"
+ok "the account seed run again keeps the client's tokens"
+rails "Inbox.create!(account: Account.find($b_account), name: 'Later channel', channel: Channel::Api.create!(account: Account.find($b_account)))" >/dev/null
+[ "$(rails "puts AgentBotInbox.joins(:inbox).where(inboxes: {name: 'Later channel'}).count")" = 0 ] || fail "the bot was in the new inbox before the seed"
+hostcmd seed e2ebravo || fail "seed failed"
+[ "$(rails "puts AgentBotInbox.joins(:inbox).where(inboxes: {name: 'Later channel'}).count")" = 1 ] || fail "an inbox connected after the add did not get the bot"
+ok "an inbox connected after the client was added gets the bot when its seed is run again"
 
 # --- a client added on the running stack, another removed, the rest keep answering
 echo "--- bravo answers while charlie is added and alpha is removed"
@@ -223,7 +241,6 @@ kill "$prober"; trap cleanup EXIT
 [ "$(status "e2ealpha.$domain" /tab)" != 200 ] || fail "alpha still answers after its removal"
 [ -z "$(docker ps -aq --filter name=ic-e2ealpha)" ] || fail "alpha's containers are still there"
 [ -z "$(docker volume ls -q --filter name=ic-e2ealpha)" ] || fail "alpha's volume is still there"
-rails() { docker compose -p "$project" exec -T rails bundle exec rails runner "$1" 2>/dev/null | tail -n 1; }
 # Chatwoot deletes an account's records in background jobs: allow them a minute.
 for _ in $(seq 30); do [ "$(rails "puts Account.exists?($a_account)")" = false ] && break; sleep 2; done
 [ "$(rails "puts Account.exists?($a_account)")" = false ] || fail "alpha's Chatwoot account is still in the database"
@@ -279,6 +296,8 @@ hostcmd release hosted-v0.0.3 --client e2ebravo && fail "a release that never se
 grep -qx hosted-v0.0.3 "$state/clients/e2ebravo/release-failed" || fail "the failed release is not recorded for bravo"
 [[ "$(docker inspect -f '{{.Config.Image}}' ic-e2ebravo)" == *hosted-v0.0.2 ]] || fail "bravo's service is not on the old image"
 [ "$(cat "$state/clients/e2echarlie/release")" = hosted-v0.0.2 ] && [ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "charlie was touched by bravo's failed release"
+[ "$(cat "$state/release")" = hosted-v0.0.2 ] || fail "a failed canary became the host's release"
+[ "$(git -C "$checkout" describe --tags --exact-match)" = hosted-v0.0.2 ] || fail "the failed tag is still checked out"
 ok "a release that fails its gate puts that client back on its image; the others are not touched"
 
 hostcmd rollback e2ebravo || fail "rollback failed"
@@ -298,8 +317,8 @@ printf '[organisation\n' > clients/e2echarlie/client.toml
 git commit --quiet -am "a client.toml that is not TOML"
 broken=$(git rev-parse HEAD)
 git checkout --quiet -b unusable main
-# Valid TOML the service refuses to start with: the gate, not the file check, catches it.
-printf '[organisation]\nname = "Charlie Choir"\n[triage]\nfallback_category = "nowhere"\n' > clients/e2echarlie/client.toml
+# Passes the file check (a name and a category) but not the service's own: only the gate catches it.
+printf '[organisation]\nname = "Charlie Choir"\n[[triage.categories]]\nname = "faq"\nauto_answer = true\n' > clients/e2echarlie/client.toml
 git commit --quiet -am "a config the service cannot start with"
 unusable=$(git rev-parse HEAD)
 git push --quiet "$work/list.git" next broken unusable
@@ -313,7 +332,8 @@ ok "a client that follows a branch runs that branch's newest files; another clie
 
 hostcmd set-client e2echarlie "$broken" && fail "a client.toml that is not TOML was applied"
 [ "$(cat "$state/clients/e2echarlie/applied-commit")" = "$next" ] || fail "a refused commit changed the applied files"
-hostcmd set-client e2echarlie "$unusable" && fail "a config the service cannot start with was kept"
+hostcmd set-client e2echarlie "$unusable" > "$work/unusable.out" 2>&1 && fail "a config the service cannot start with was kept"
+grep -q "putting the client back as it was" "$work/unusable.out" || fail "the commit was refused before the gate, not by it"
 [ "$(cat "$state/clients/e2echarlie/applied-commit")" = "$next" ] || fail "the failed commit changed the applied files"
 grep -q CHARLIE-NEW "$state/clients/e2echarlie/files/knowledge.md" || fail "the files were not put back"
 [ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "charlie does not answer after its refused commits"
@@ -344,5 +364,21 @@ cd "$src"
 hostcmd run || fail "a run after bravo came back failed"
 [ "$(status "e2ebravo.$domain" /tab)" = 200 ] || fail "a client back in the list does not answer again"
 ok "a client back in the list is resumed through the gate"
+
+# --- a copied hosting.toml never takes another client's account ---------------------
+cd "$list"
+mkdir clients/e2edelta
+cp clients/e2echarlie/client.toml clients/e2echarlie/knowledge.md clients/e2edelta/
+sed -e 's/admin@e2echarlie/admin@e2edelta/' -e "s/e2echarlie\\./e2edelta./" clients/e2echarlie/hosting.toml > clients/e2edelta/hosting.toml
+git add clients/e2edelta
+git commit --quiet -m "delta, copied from charlie"
+git push --quiet "$work/list.git" main
+cd "$src"
+put inbox-core/hosted/clients/e2edelta/INBOX_CORE_MODEL_API_KEY made-up-key-d
+hostcmd run || fail "a run with a copied client failed"
+[ ! -e "$state/clients/e2edelta/enrolled" ] || fail "a client with another's account name was added"
+[ "$(rails "puts Account.where(name: 'Charlie Choir').count")" = 1 ] || fail "the copy made or took an account"
+[ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "charlie stopped answering"
+ok "a client whose hosting.toml repeats another's account name is refused; the other client is untouched"
 
 echo "$passed checks passed"

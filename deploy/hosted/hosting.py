@@ -2,7 +2,6 @@
 """A hosted client's hosting.toml: checked, and printed as shell variables.
 
     hosting.py env FILE NAME [--domain DOMAIN]   KEY='value' lines for the host agent
-    hosting.py names DIR                          the client folders in DIR (a clients/ directory)
 
 The file is the list's record of how one client is hosted (docs/hosted.md): the
 Chatwoot account, the tab's host name, where its configuration comes from, the
@@ -83,7 +82,7 @@ def _text(table: dict[str, object], key: str, where: str, default: str = "") -> 
 def parse(text: str, name: str, domain: str = "") -> dict[str, str]:
     """The checked settings of client ``name`` from hosting.toml's ``text``, as text values.
 
-    ``domain`` is the wildcard's parent (hosting's HOSTED_DOMAIN): when given, the
+    ``domain`` is the wildcard's parent (the host setting DOMAIN): when given, the
     tab's host name must be one label under it, which the wildcard record and
     tunnel rule already cover (no DNS change).
     """
@@ -211,11 +210,6 @@ def main(argv: list[str]) -> int:
             return 1
         for key, value in values.items():
             print(f"{key}={shlex.quote(value)}")
-        return 0
-    if len(argv) == 2 and argv[0] == "names":
-        for entry in sorted(Path(argv[1]).iterdir()) if Path(argv[1]).is_dir() else []:
-            if entry.is_dir() and NAME.fullmatch(entry.name):
-                print(entry.name)
         return 0
     print(__doc__, file=sys.stderr)
     return 2

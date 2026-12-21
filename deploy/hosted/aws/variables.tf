@@ -156,7 +156,7 @@ variable "chat_host" {
 }
 
 variable "client_domain" {
-  description = "The wildcard's parent: every client's tab is one name under it (<name>.<client_domain>), served by one wildcard DNS record and one wildcard tunnel rule, so a client's host name needs no DNS change. A name two labels below the zone needs a certificate that covers it (Cloudflare's Advanced Certificate Manager); one label below the zone is covered by the free one."
+  description = "The wildcard's parent: every client's tab is one name under it (<name>.<client_domain>), served by one wildcard DNS record and one wildcard tunnel rule, so a client's host name needs no DNS change. A name two labels below the zone needs a certificate that covers it (Cloudflare's Advanced Certificate Manager); one label below the zone is covered by the free one, so set this to the zone itself (example.com) unless you have that certificate."
   type        = string
 
   validation {

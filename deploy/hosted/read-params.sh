@@ -9,7 +9,7 @@
 #                               one per line; nothing, and exit 0, when there are none
 #
 # AWS_REGION names the region. Values travel on a pipe, never on a command line
-# other processes can read. inbox-core-host reads it through HOSTED_PARAMS_COMMAND,
+# other processes can read. inbox-core-host reads it through PARAMS_COMMAND,
 # so a host that is not on AWS (and the tests) put another command there.
 set -euo pipefail
 

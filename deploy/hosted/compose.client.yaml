@@ -1,5 +1,5 @@
 # One client's inbox-core service and its retention job, a compose project of
-# its own (inbox-core-client-<name>) on the shared network. One image per
+# its own (ic-<name>) on the shared network. One image per
 # release, shared by every client; a client's data, keys and settings are its
 # own. Written for and run by deploy/hosted/inbox-core-host.
 name: ${CLIENT_PROJECT}

@@ -48,6 +48,10 @@ run "defaults" {
     error_message = "the VPC's default security group allows nothing"
   }
   assert {
+    condition     = contains([for rule in aws_security_group.instance.egress : rule.from_port if rule.protocol == "tcp"], 22)
+    error_message = "the client repository is read over SSH, so outbound port 22 is open"
+  }
+  assert {
     condition     = aws_instance.host.metadata_options[0].http_tokens == "required"
     error_message = "IMDSv2 is required"
   }
