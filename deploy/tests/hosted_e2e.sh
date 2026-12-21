@@ -166,6 +166,7 @@ export INBOX_CORE_HOST_CONF=$work/host.conf
 host=$src/deploy/hosted/inbox-core-host
 hostcmd() { "$host" "$@"; }
 
+started() { docker inspect -f '{{.State.StartedAt}}' "ic-$1"; }
 status() { curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Host: $1" "http://127.0.0.1:$port$2"; }
 state=$work/state
 
@@ -300,6 +301,15 @@ grep -qx hosted-v0.0.3 "$state/clients/e2ebravo/release-failed" || fail "the fai
 [ "$(git -C "$checkout" describe --tags --exact-match)" = hosted-v0.0.2 ] || fail "the failed tag is still checked out"
 ok "a release that fails its gate puts that client back on its image; the others are not touched"
 
+# A run after the failed canary leaves the tag alone: the other clients are neither released nor restarted.
+[ "$(cat "$state/held-release")" = hosted-v0.0.3 ] || fail "the failed canary is not held"
+charlie_started=$(started e2echarlie)
+hostcmd run || fail "a run after the failed canary failed"
+[ "$(cat "$state/clients/e2echarlie/release")" = hosted-v0.0.2 ] || fail "run rolled the held tag out to charlie"
+[ "$(started e2echarlie)" = "$charlie_started" ] || fail "run restarted charlie's service for the held tag"
+grep -q "hosted-v0.0.3" <<<"$(hostcmd status)" || fail "status does not name the held release"
+ok "a release that failed its canary is held: a later run leaves the other clients as they are"
+
 hostcmd rollback e2ebravo || fail "rollback failed"
 [ "$(cat "$state/clients/e2ebravo/release")" = hosted-v0.0.1 ] || fail "bravo is not on hosted-v0.0.1"
 [ "$(cat "$state/clients/e2echarlie/release")" = hosted-v0.0.2 ] || fail "charlie went back with bravo"
@@ -375,10 +385,41 @@ git commit --quiet -m "delta, copied from charlie"
 git push --quiet "$work/list.git" main
 cd "$src"
 put inbox-core/hosted/clients/e2edelta/INBOX_CORE_MODEL_API_KEY made-up-key-d
+charlie_started=$(started e2echarlie)
+bravo_started=$(started e2ebravo)
 hostcmd run || fail "a run with a copied client failed"
+[ "$(started e2echarlie)" = "$charlie_started" ] && [ "$(started e2ebravo)" = "$bravo_started" ] \
+  || fail "a list commit about another client restarted a client"
 [ ! -e "$state/clients/e2edelta/enrolled" ] || fail "a client with another's account name was added"
 [ "$(rails "puts Account.where(name: 'Charlie Choir').count")" = 1 ] || fail "the copy made or took an account"
 [ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "charlie stopped answering"
 ok "a client whose hosting.toml repeats another's account name is refused; the other client is untouched"
+
+# --- a client's account renamed and its administrator replaced, in place -----------------
+charlie_account=$(account e2echarlie)
+cd "$list"
+sed -i -e 's/account_name = "Charlie Choir"/account_name = "Charlie Chorale"/' -e 's/admin@e2echarlie/lead@e2echarlie/' clients/e2echarlie/hosting.toml
+# The refused copy leaves the list, or it would be added under the name charlie gives up.
+git rm -rq clients/e2edelta
+git commit --quiet -am "charlie renames its account and changes its administrator; the copy is dropped"
+git push --quiet "$work/list.git" main
+cd "$src"
+hostcmd run || fail "a run with charlie's renamed account failed"
+[ "$(account e2echarlie)" = "$charlie_account" ] || fail "the rename made a second account for charlie"
+[ "$(rails "puts Account.find($charlie_account).name")" = "Charlie Chorale" ] || fail "the account was not renamed"
+[ "$(rails "puts Account.where(name: 'Charlie Choir').count")" = 0 ] || fail "an account is still named as before"
+[ "$(rails "puts User.where(email: 'admin@e2echarlie.example.com').count")" = 0 ] || fail "the earlier administrator still has a sign-in"
+[ "$(rails "puts AccountUser.where(account_id: $charlie_account).joins(:user).where(users: {email: 'lead@e2echarlie.example.com'}).count")" = 1 ] \
+  || fail "the new administrator is not in the account"
+[ "$(rails "puts Inbox.where(account_id: $charlie_account).where(channel_type: 'Channel::WebWidget').count")" = 1 ] || fail "the rename made a second website inbox"
+[ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "charlie stopped answering"
+ok "a changed account name renames the account and a changed administrator replaces the earlier one"
+
+# --- a paused client stays down when its files are set ----------------------------------
+hostcmd pause e2echarlie || fail "pausing charlie failed"
+hostcmd set-client e2echarlie "$(git -C "$list" rev-parse main)" && fail "set-client on a paused client was accepted"
+[ "$(status "e2echarlie.$domain" /tab)" != 200 ] || fail "a paused client answers after set-client"
+hostcmd resume e2echarlie || fail "resuming charlie failed"
+ok "set-client on a paused client is refused and the client stays down until resumed"
 
 echo "$passed checks passed"

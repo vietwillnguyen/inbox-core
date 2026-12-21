@@ -105,7 +105,16 @@ out_of_office_text = ENV.fetch('OUT_OF_OFFICE_TEXT', '')
 # The chat bubble's colour, as #rrggbb; empty leaves whatever the inbox has.
 widget_color = ENV.fetch('WIDGET_COLOR', '')
 
-account = Account.find_or_create_by!(name: org_name)
+# A host that holds the account's id passes it, so a changed name renames the account
+# instead of making a second, empty one. The name finds it the first time and in the demo.
+account_id = ENV.fetch('CHATWOOT_ACCOUNT_ID', '')
+account = if account_id.empty?
+            Account.find_or_create_by!(name: org_name)
+          else
+            Account.find(account_id)
+          end
+previous_name = account.name
+account.update!(name: org_name) if previous_name != org_name
 # No visitor IP addresses on contacts (configs_controller.rb, contact.rb). Off by default; kept off on purpose.
 account.disable_features!('ip_lookup')
 
@@ -138,6 +147,17 @@ if explicit_admin && AccountUser.where(user: admin).where.not(account: account).
 end
 
 admin.update!(name: admin_name) if admin.name == 'Example Admin'
+# The administrator named before this one no longer has the account: a changed
+# address replaces the person, and the old sign-in stops working here.
+previous_admin_email = ENV.fetch('PREVIOUS_ADMIN_EMAIL', '')
+if explicit_admin && previous_admin_email.present? && previous_admin_email.casecmp?(admin_email) == false
+  previous_admin = User.find_by(email: previous_admin_email.downcase)
+  if previous_admin && previous_admin.type != 'SuperAdmin'
+    AccountUser.where(account: account, user: previous_admin).destroy_all
+    InboxMember.where(user: previous_admin, inbox: account.inboxes).destroy_all
+    previous_admin.destroy! unless AccountUser.where(user: previous_admin).exists?
+  end
+end
 # Made once: a password changed since (in Profile settings) or given anew is
 # not set here, so the scripts can say the one given does not sign in.
 admin_password_kept = !admin.valid_password?(admin_password)
@@ -153,7 +173,7 @@ end
 # Only a website widget inbox is this one: a Messenger, Instagram or email inbox
 # is often named after the organisation too, and its channel has no widget
 # settings. The oldest is taken when there are several.
-inbox = account.inboxes.where(channel_type: 'Channel::WebWidget', name: ['Website chat', org_name])
+inbox = account.inboxes.where(channel_type: 'Channel::WebWidget', name: ['Website chat', org_name, previous_name])
                .order(:id).first
 unless inbox
   widget = Channel::WebWidget.create!(account: account, website_url: widget_origin,

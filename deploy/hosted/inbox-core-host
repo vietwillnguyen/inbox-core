@@ -456,6 +456,18 @@ check_unique() {
 
 # stage_client NAME COMMIT STAGING: hosting.toml (from the list's current commit) and
 # client.toml with its knowledge file (from COMMIT of the source), all checked, or nothing.
+# fingerprint NAME COMMIT: what the client runs from, so another client's list commit changes nothing here.
+# The hosting.toml blob at the list's commit, and for files kept in the list itself the tree of the
+# client's own folder (the list's commit would change with every client's edit).
+fingerprint() {
+  local name=$1 commit=$2 list files
+  list=$(list_commit)
+  files=$commit
+  if [ -z "${H_SRC_REPOSITORY:-}" ]; then
+    files=$(git -C "$(list_git)" rev-parse "${commit}:$(source_dir_of "$name")" 2>/dev/null) || files=$commit
+  fi
+  printf '%s %s\n' "$(git -C "$(list_git)" rev-parse "${list}:clients/${name}/hosting.toml" 2>/dev/null || echo -)" "$files"
+}
 stage_client() {
   local name=$1 commit=$2 staging=$3 list repo dir prefix gitdir
   list=$(list_commit)
@@ -481,7 +493,7 @@ stage_client() {
   python3 -I "$(hosted_dir)/../demo/client_info.py" check "$staging/client.toml" "$staging/knowledge.md" \
     || { log "${name}: the files at ${commit} are not a usable client"; return 1; }
   printf '%s\n' "$commit" > "$staging/commit"
-  printf '%s\n' "$list" > "$staging/list-commit"
+  fingerprint "$name" "$commit" > "$staging/fingerprint"
 }
 load_hosting_file() {
   local line key value
@@ -648,7 +660,7 @@ swap_files() {
   install -m 644 "$staging/hosting.toml" "$d/files/hosting.toml"
   install -m 600 "$staging/hosting.env" "$d/hosting.env"
   cp "$staging/commit" "$d/applied-commit"
-  cp "$staging/list-commit" "$d/applied-list-commit"
+  cp "$staging/fingerprint" "$d/applied-fingerprint"
   chmod 755 "$d/files"
 }
 restore_files() {
@@ -664,7 +676,7 @@ restore_files() {
 # 1: the gate failed, and the files and service are as they were. 2: nothing
 # could be read, nothing changed.
 converge() {
-  local name=$1 commit=${2:-} d staging hosting_before env_before applied_before list_before
+  local name=$1 commit=${2:-} d staging hosting_before env_before applied_before fingerprint_before
   d=$(cdir "$name")
   staging=$(mktemp -d "${d}/staging.XXXXXX")
   # hosting.toml is read first: the source's address and its commit may come from it.
@@ -679,7 +691,7 @@ converge() {
   env_before=$d/service.env.prev
   cp "$d/service.env" "$env_before" 2>/dev/null || : > "$env_before"
   applied_before=$(cat "$d/applied-commit" 2>/dev/null || true)
-  list_before=$(cat "$d/applied-list-commit" 2>/dev/null || true)
+  fingerprint_before=$(cat "$d/applied-fingerprint" 2>/dev/null || true)
   swap_files "$staging" "$name"
   rm -rf "$staging"
   # The account seed reads the new files, so a changed name, hand-off address, site
@@ -696,7 +708,7 @@ converge() {
   rm -f "$hosting_before" "$env_before"
   # The commit the client runs, not the one that failed: a followed branch's failing head is tried again.
   if [ -n "$applied_before" ]; then printf '%s\n' "$applied_before" > "$d/applied-commit"; else rm -f "$d/applied-commit"; fi
-  if [ -n "$list_before" ]; then printf '%s\n' "$list_before" > "$d/applied-list-commit"; else rm -f "$d/applied-list-commit"; fi
+  if [ -n "$fingerprint_before" ]; then printf '%s\n' "$fingerprint_before" > "$d/applied-fingerprint"; else rm -f "$d/applied-fingerprint"; fi
   if [ -f "$d/files/client.toml" ]; then
     seed_account "$name" || log "${name}: its Chatwoot account could not be put back as it was"
     client_up "$name" || log "${name}: the client did not pass the gate even as it was"
@@ -726,6 +738,18 @@ seed_account() {
     ACCOUNT_ADMIN_EMAIL=$H_ADMIN_EMAIL
     TEST_FIXTURES=false
     BOT_ON_EVERY_INBOX=true
+    # The account is found by the id kept from the first seed, so a changed name renames it.
+    CHATWOOT_ACCOUNT_ID=$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID 2>/dev/null || true)
+    # The administrator of the files being replaced, when it is another person.
+    PREVIOUS_ADMIN_EMAIL=""
+    [ ! -f "$d/hosting.env.prev" ] || PREVIOUS_ADMIN_EMAIL=$(hosting_value "$d/hosting.env.prev" ADMIN_EMAIL)
+    BOT_AVATAR_PATH=""
+    if [ -n "${BOT_ICON:-}" ]; then
+      # Read from a file in the container, as the logo is; one path per client, and an empty
+      # path removes an avatar an earlier seed attached.
+      BOT_AVATAR_PATH=/tmp/bot-avatar-${name}.png
+      shared cp "$(hosted_dir)/../chatwoot/agent_icons/${BOT_ICON}.png" "rails:${BOT_AVATAR_PATH}" >/dev/null || return 1
+    fi
     BOT_OUTGOING_URL="http://$(project_of "$name"):8000/chatwoot/webhook/$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)"
     DASHBOARD_APP_URL="${PUBLIC_SCHEME}://${H_TAB_HOST}/tab"
     WIDGET_ORIGIN=$H_SITE_ORIGIN
@@ -740,6 +764,7 @@ seed_account() {
     (cd "$(hosted_dir)/../chatwoot" && cat seed_common.rb seed_account.rb) | chatwoot_runner \
       ACCOUNT_NAME ACCOUNT_ADMIN_EMAIL ACCOUNT_ADMIN_PASSWORD TEST_FIXTURES BOT_OUTGOING_URL DASHBOARD_APP_URL \
       WIDGET_ORIGIN WIDGET_TAGLINE WIDGET_ATTACHMENTS WIDGET_ALLOWED_DOMAINS HANDOFF_ASSIGNEE_EMAIL HIDE_POWERED_BY HISTORY_READER BOT_ON_EVERY_INBOX \
+      CHATWOOT_ACCOUNT_ID PREVIOUS_ADMIN_EMAIL BOT_AVATAR_PATH \
       ORG_NAME BOT_NAME WIDGET_COLOR CATEGORY_LABELS FALLBACK_TEXT BUSINESS_TIMEZONE
   ) | grep -E '^(CHATWOOT_[A-Z_]+=|SEED_ADMIN_PASSWORD=)' | write_atomic "$d/tokens.env.new"
   if ! grep -q '^CHATWOOT_ADMIN_TOKEN=' "$d/tokens.env.new"; then rm -f "$d/tokens.env.new"; return 1; fi
@@ -929,6 +954,8 @@ client_set_client() {
   local name=$1 commit=$2 d rc=0 before_commit before_branch
   full_commit "$commit" || die "COMMIT must be a full commit id, not a branch or tag"
   enrolled "$name" || die "${name} is not added"
+  # Converging starts the service and its public route, which a paused client must not have.
+  ! paused "$name" || die "${name} is paused: resume it first, then set its files"
   d=$(cdir "$name")
   before_commit=$(cat "$d/commit" 2>/dev/null || true)
   before_branch=$(cat "$d/branch" 2>/dev/null || true)
@@ -967,8 +994,9 @@ reconcile_client_files() {
   load_hosting "$name"
   commit=$(source_commit "$name") || { log "${name}: its source could not be read; nothing changed"; return 1; }
   applied=$(cat "$d/applied-commit" 2>/dev/null || true)
-  # A list-sourced client's hosting.toml may have changed in a new list commit even at the same files.
-  if [ "$commit" = "$applied" ] && [ "$(list_commit)" = "$(cat "$d/applied-list-commit" 2>/dev/null)" ]; then return 0; fi
+  # Only this client's own hosting.toml or files count: another client's list commit is not a change here.
+  if [ "$(fingerprint "$name" "$commit")" = "$(cat "$d/applied-fingerprint" 2>/dev/null)" ] \
+    && { [ "$commit" = "$applied" ] || [ -z "${H_SRC_REPOSITORY:-}" ]; }; then return 0; fi
   grep -qxF -- "$commit" "$d/client-failed" 2>/dev/null && return 0
   converge "$name" "$commit" || rc=$?
   case "$rc" in
@@ -1095,6 +1123,13 @@ apply_release() {
 
 newest_tag() { release_tags | head -n 1; }
 
+# hold_release TAG CLIENT: a tag that failed its canary is not rolled out by run until a newer tag
+# arrives or release TAG is given for every client; the other clients keep the release they run.
+hold_release() {
+  printf '%s\n' "$1" > "$STATE_DIR/held-release"
+  history "release ${1} held: it failed its canary on ${2:-every client}"
+  log "${1} failed its canary on ${2:-every client}; run will not roll it out until a newer tag or release ${1} for all"
+}
 do_run() {
   install_if_needed
   if ! list_refresh; then log "the client list could not be read; nothing was changed"; return 1; fi
@@ -1112,7 +1147,9 @@ do_run() {
   git_c fetch --quiet --force --prune --prune-tags --tags "$REMOTE" || log "could not fetch the release tags"
   tag=$(newest_tag)
   current=$(current_release)
-  if [ -n "$tag" ] && { [ -z "$current" ] || newer_than "$tag" "$current"; }; then
+  if [ -n "$tag" ] && [ "$tag" = "$(cat "$STATE_DIR/held-release" 2>/dev/null)" ]; then
+    log "${tag} failed its canary and is held; release it to every client to lift the hold"
+  elif [ -n "$tag" ] && { [ -z "$current" ] || newer_than "$tag" "$current"; }; then
     if ensure_image "$tag"; then
       apply_release "$tag" || true
     else
@@ -1179,6 +1216,7 @@ do_status() {
     client_status "$1"
     return
   fi
+  [ ! -s "$STATE_DIR/held-release" ] || printf 'held:    %s (failed its canary; run leaves it alone)\n' "$(cat "$STATE_DIR/held-release")"
   printf 'release: %s\nlist:    %s (%s)\ninstalled: %s\n' "$(current_release || true)" "$(list_commit || echo -)" \
     "$(cat "$STATE_DIR/list-branch" 2>/dev/null || cat "$STATE_DIR/list-pinned" 2>/dev/null || echo "followed")" \
     "$(installed && echo yes || echo no)"
@@ -1228,10 +1266,12 @@ case "$cmd" in
     ensure_image "$tag" || die "the image of ${tag} could not be built"
     only=""
     [ "${3:-}" != --client ] || { only=${4:?usage: release TAG --client NAME}; enrolled "$only" || die "${only} is not added"; }
-    apply_release "$tag" "$only" force || exit 1
-    [ "$ROLLOUT_TRIED" -eq 0 ] || [ "$ROLLOUT_ON_TAG" -gt 0 ] || exit 1
+    apply_release "$tag" "$only" force || { hold_release "$tag" "$only"; exit 1; }
     # A canary is judged by its own client alone.
-    [ -z "$only" ] || [ "$(cat "$(cdir "$only")/release")" = "$tag" ] || exit 1
+    if [ -n "$only" ] && [ "$(cat "$(cdir "$only")/release")" != "$tag" ]; then hold_release "$tag" "$only"; exit 1; fi
+    [ "$ROLLOUT_TRIED" -eq 0 ] || [ "$ROLLOUT_ON_TAG" -gt 0 ] || exit 1
+    # A release to every client is the person's own word that the tag is good.
+    [ -n "$only" ] || rm -f "$STATE_DIR/held-release"
     exit 0 ;;
   rollback) [ $# -eq 2 ] || usage "rollback NAME"; client_rollback "$2" ;;
   status) do_status "${2:-}" ;;
