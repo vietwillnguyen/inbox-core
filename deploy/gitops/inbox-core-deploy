@@ -194,6 +194,7 @@ INITIAL_TAG=${INITIAL_TAG:-}
 SECRETS_COMMAND=${SECRETS_COMMAND:-}
 SECRETS_FILE=${SECRETS_FILE:-}
 SETTINGS_COMMAND=${SETTINGS_COMMAND:-}
+SETTINGS_SOCKET_DIR=${SETTINGS_SOCKET_DIR:-/run/inbox-core}
 SMOKE_ATTEMPTS=${SMOKE_ATTEMPTS:-3}
 SMOKE_RETRY_SECONDS=${SMOKE_RETRY_SECONDS:-30}
 CLIENT_REPOSITORY=${CLIENT_REPOSITORY:-}
@@ -594,6 +595,8 @@ settings_and_secrets() {
   if [ -n "$MODE_INBOXES" ]; then
     echo "DEMO_MODE_INBOXES=$(merged_modes "$(host_setting DEMO_MODE_INBOXES)" "$MODE_INBOXES_FILE")"
   fi
+  # Where the console reaches the host's settings broker (SETTINGS_COMMAND).
+  if [ -n "$SETTINGS_COMMAND" ]; then echo "DEMO_SETTINGS_SOCKET_DIR=${SETTINGS_SOCKET_DIR}"; fi
   if [ -n "$SECRETS_COMMAND" ]; then
     # Split on purpose: the command may carry its own arguments.
     # shellcheck disable=SC2086

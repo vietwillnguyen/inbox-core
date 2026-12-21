@@ -383,6 +383,7 @@ DEMO_CLIENT_TOML_PATH=${CLIENT_TOML:+./.local/client/client.toml}
 DEMO_KNOWLEDGE_PATH=${CLIENT_TOML:+./.local/client/knowledge.md}
 DEMO_LITELLM_UI_HOST=${DEMO_LITELLM_UI_HOST}
 DEMO_LITELLM_UI_PORT=${DEMO_LITELLM_UI_PORT}
+DEMO_SETTINGS_SOCKET_DIR=${DEMO_SETTINGS_SOCKET_DIR:-./.local/settings}
 ENV
   # Written in every mode, empty without the tunnel, so the file compose reads exists.
   printf 'TUNNEL_TOKEN=%s\n' "${DEMO_TUNNEL_TOKEN:-}" > .local/tunnel.env
@@ -615,8 +616,15 @@ INBOX_CORE_MODE_CHANNELS=${DEMO_MODE_CHANNELS}
 INBOX_CORE_MODE_INBOXES=${DEMO_MODE_INBOXES}
 INBOX_CORE_ALERT_URL=${DEMO_ALERT_URL}
 INBOX_CORE_AUDIT_PATH=${AUDIT_PATH}
+INBOX_CORE_SPEND_SNAPSHOT=/spend/spend.json
 LITELLM_LOCAL_MODEL_COST_MAP=True
 ENV
+  # The console changes the model only where a host settings broker listens
+  # (deploy/aws/files/ssm-settings.py): the agent names its directory. Without
+  # one the Model and cost view reads and changes nothing.
+  if [ -n "${DEMO_SETTINGS_SOCKET_DIR:-}" ]; then
+    echo "INBOX_CORE_MODEL_STORE_SOCKET=/settings/settings.sock" >> .local/service.env
+  fi
   [ -z "$history_token" ] || echo "CHATWOOT_HISTORY_TOKEN=${history_token}" >> .local/service.env
   cat > .local/reset.env <<ENV
 CHATWOOT_ADMIN_TOKEN=${CHATWOOT_ADMIN_TOKEN}

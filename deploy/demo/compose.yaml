@@ -153,11 +153,14 @@ services:
     entrypoint: ["python", "/etc/litellm/spend_report.py", "watch"]
     # The database, Redis, the budget and the alert URL: never the master key.
     env_file: .local/spend.env
+    user: "65534:65534"
     environment:
       PYTHONDONTWRITEBYTECODE: "1"
-    user: "65534:65534"
+      # The figures the inbox-core console reads, replaced whole every minute.
+      SPEND_SNAPSHOT: /snapshot/spend.json
     volumes:
       - ./litellm/spend_report.py:/etc/litellm/spend_report.py:ro
+      - spend_snapshot:/snapshot
     depends_on: [litellm]
     restart: unless-stopped
     mem_limit: 128m
@@ -173,6 +176,10 @@ services:
     env_file: .local/service.env
     volumes:
       - service_data:/data
+      # Numbers and names the spend watch writes, for the console's Model and cost view.
+      - spend_snapshot:/spend:ro
+      # The host's settings broker socket, where there is one (docs/aws.md).
+      - ${DEMO_SETTINGS_SOCKET_DIR:-./.local/settings}:/settings
       # The bundled shop's, unless demo.sh was given DEMO_CLIENT_DIR: then that
       # client's client.toml and knowledge file, each on its own.
       - type: bind
@@ -239,6 +246,14 @@ services:
     logging: *logging
 
 volumes:
+  # In memory and owned by the spend watch's user: one writer, and a restart
+  # starts empty until its next pass, a minute later.
+  spend_snapshot:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=65534,gid=65534,mode=0755
   storage_data:
   postgres_data:
   redis_data:
