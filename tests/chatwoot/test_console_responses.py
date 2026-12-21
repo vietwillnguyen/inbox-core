@@ -10,6 +10,7 @@ changes land as a request for a reviewed configuration change.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +129,27 @@ def test_a_client_with_no_tone_or_disclosure_says_so(stack: Stack) -> None:
     assert body["disclosure"]["on"] is False
 
 
+def test_a_client_with_no_category_the_assistant_answers_still_has_a_responses_view(
+    tmp_path: Path,
+) -> None:
+    stack = stack_with(tmp_path, EXTRA)
+    path = tmp_path / "client.toml"
+    text = path.read_text().replace("auto_answer = true", "auto_answer = false")
+    path.write_text(re.sub(r"(?m)^confidence_threshold = .*\n", "", text))
+    stack = build_stack(tmp_path, mode="draft", env={"INBOX_CORE_CONFIG": str(path)})
+    response = get(stack, "/tab/assistant/responses", admin(stack))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["confidence_threshold"] is None
+    assert next(g for g in body["groups"] if g["who"] == "assistant")["categories"] == []
+    assert trial(stack, "What are your opening hours?").status_code == 200
+
+
+def test_try_refuses_a_message_over_the_length_limit(stack: Stack) -> None:
+    assert trial(stack, "a" * 2000).status_code == 200
+    assert trial(stack, "a" * 2001).status_code in (400, 422)
+
+
 def test_an_ordinary_agent_is_refused_responses_try_and_identity(tmp_path: Path) -> None:
     stack = stack_with(tmp_path, EXTRA)
     agent = session_of(stack, AGENT_TOKEN)
@@ -150,17 +172,26 @@ def test_try_a_message_answers_from_knowledge_and_sends_stores_and_audits_nothin
     body = response.json()
     assert body["outcome"] == "would_hold"  # the example runs in draft mode
     assert body["mode"] == "draft"
+    assert body["disclosure"] == ""  # a held reply goes without the line
     keys = [step["key"] for step in body["steps"]]
     assert keys == ["guard", "triage", "tier", "history", "knowledge", "checks", "delivery"]
     knowledge = next(s for s in body["steps"] if s["key"] == "knowledge")
     assert any(item["used"] for item in knowledge["items"])
     assert body["reply"]
-    assert body["disclosure"] == "Hi, I'm Mai, the Brambleford assistant, an AI."
     assert stack.audit.records == []
     assert stack.chatwoot.writes == []
     # The trial took no conversation id and no stored message: the first real one is number 1.
     stack.visitor_says(31, 901, "What are your opening hours?")
     assert [r.conversation_id for r in stack.audit.records] == [1]
+
+
+def test_a_reply_that_would_be_sent_opens_with_the_disclosure_line_and_the_agents_name(
+    tmp_path: Path,
+) -> None:
+    stack = stack_with(tmp_path, EXTRA, mode="auto")
+    body = trial(stack, "What are your opening hours?").json()
+    assert body["outcome"] == "would_send"
+    assert body["disclosure"] == "Hi, I'm Mai, the Brambleford assistant, an AI."
 
 
 def test_try_a_message_that_mentions_money_goes_to_a_person_with_no_reply(tmp_path: Path) -> None:

@@ -667,7 +667,7 @@ class Pipeline:
                 fixed_text=True,
             )
             return Trial(
-                outcome="would_send" if route is Route.SEND else "delivery_off",
+                outcome="would_send" if route is Route.SEND else "would_hand_off",
                 mode=choice.mode.value,
                 mode_from=choice.source,
                 identity_answer=True,
@@ -727,7 +727,7 @@ class Pipeline:
         """The answer step of a trial: the handler, the reply checks and where it would go."""
         config = self._config
         if choice.mode is DeliveryMode.OFF:
-            return replace(triaged, outcome="delivery_off", reason="delivery is off")
+            return replace(triaged, reason="delivery is off")
         handler = self._handlers.for_category(decision.category)
         try:
             result = handler.handle(HandlerRequest(message, decision, config))
@@ -747,9 +747,19 @@ class Pipeline:
         checks = check_reply(result.signed_text, result.sources, decision, config)
         answered = replace(answered, checks=checks.outcomes)
         if checks.payments.unstated:
-            return replace(answered, reason=UNSTATED_PAYMENT)
+            return replace(
+                answered,
+                tier="needs_executive",
+                tags=(*result.tags, "payment:unstated"),
+                reason=UNSTATED_PAYMENT,
+            )
         if checks.prices.unstated:
-            return replace(answered, reason=UNSTATED_PRICE)
+            return replace(
+                answered,
+                tier="needs_executive",
+                tags=(*result.tags, "price:unstated"),
+                reason=UNSTATED_PRICE,
+            )
         requires_approval = result.requires_approval
         approval_reason = HANDLER_APPROVAL
         if not requires_approval and decision.category in config.delivery.approval_categories:
@@ -772,14 +782,16 @@ class Pipeline:
             requires_approval=requires_approval,
             approval_reason=approval_reason,
         )
-        # Whether the disclosure line would open this reply depends on the
-        # conversation, which a trial does not have; it is shown as the line a
-        # first automatic reply carries.
+        # Only a sent reply carries the disclosure line, and whether it opens
+        # that reply depends on the conversation, which a trial does not have;
+        # it is shown as the line a first automatic reply carries.
         return replace(
             answered,
             outcome="would_send" if route is Route.SEND else "would_hold",
             reply=text,
-            disclosure=config.disclosure_text(decision.language) or "",
+            disclosure=(config.disclosure_text(decision.language) or "")
+            if route is Route.SEND
+            else "",
             held_because=why if route is Route.HOLD else "",
         )
 

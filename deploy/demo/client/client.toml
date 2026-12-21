@@ -72,6 +72,9 @@ description = "not written by a person for this shop: newsletters, receipts, del
 # The shop's own address, published on purpose: an answer may give it.
 allow = ["hello@quillmoor-cycles.example"]
 
+[agent]
+name = "Quillmoor assistant"
+
 [delivery]
 mode = "auto"
 auto_languages = ["en"]

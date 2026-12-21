@@ -31,7 +31,7 @@ inbox-core does not copy Captain's code; this comparison describes Captain from 
 |---|---|---|---|
 | One inbox for web, Messenger, Instagram, email and WhatsApp | Built | Built | Uses Chatwoot's inbox |
 | Quick replies with no model | Canned responses, macros, automation rules | Not applicable | Templates after a model classifies; planned, see the roadmap |
-| Bot name and avatar | Built (agent bot) | Built | Name only today; name and icon planned |
+| Bot name and avatar | Built (agent bot) | Built | Name and icon |
 | Help center | Built | Built | Not needed |
 | Editor AI for staff | Built, on the account's own OpenAI key | Copilot | Not planned |
 | Learning from a website, Drive and Instagram | No | Crawl and PDFs, model-written question and answer pairs, live and unreviewed | Built: a nightly sync into reviewed pull requests |
@@ -182,7 +182,7 @@ The interviews decide the order of WhatsApp and Zalo.
 Each client's agent has a name and a small icon.
 Chatwoot's agent bot already takes a name and an avatar.
 The configuration gains the agent's name and icon, the seed sets them on the bot, and the disclosure line can use the name.
-The Identity view in the console is planned.
+The Identity view in the console shows both and takes a change as a request; applying one as a reviewed configuration change is planned.
 
 ## Validation
 

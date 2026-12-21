@@ -14,10 +14,12 @@ import pytest
 from inbox_core.config import DeliveryPolicy
 from inbox_core.delivery import DeliveryMode
 from inbox_core.guards import SenderFloodGuard
+from inbox_core.handlers import HandlerRegistry, HandlerRequest, HandlerResult
+from inbox_core.pipeline import UNSTATED_PAYMENT, UNSTATED_PRICE
 from inbox_core.testing.fakes import FakeClassifier, signals
 from inbox_core.triage import TriageUnavailable
 from tests.helpers import message
-from tests.test_pipeline import HOLDING, QUESTION, Harness, harness
+from tests.test_pipeline import HOLDING, QUESTION, Harness, config, harness
 
 
 def untouched(h: Harness) -> None:
@@ -43,11 +45,56 @@ def test_an_answerable_question_shows_the_reply_the_knowledge_and_the_checks() -
     untouched(h)
 
 
-def test_draft_mode_would_hold_and_off_would_send_nothing() -> None:
+def test_draft_mode_would_hold_and_off_would_hand_off() -> None:
     held = harness(mode="draft").pipeline.try_message(QUESTION)
     assert (held.outcome, held.held_because) == ("would_hold", "draft mode")
     off = harness(mode="off").pipeline.try_message(QUESTION)
-    assert (off.outcome, off.reason) == ("delivery_off", "delivery is off")
+    assert (off.outcome, off.reason) == ("would_hand_off", "delivery is off")
+    assert off.reply == ""
+
+
+def test_a_held_reply_does_not_carry_the_disclosure_line_and_a_sent_one_does() -> None:
+    said = {"en": "You are talking to a bot."}
+    held = harness(client=config("draft", disclosure=said)).pipeline.try_message(QUESTION)
+    sent = harness(client=config("auto", disclosure=said)).pipeline.try_message(QUESTION)
+    assert (held.outcome, held.disclosure) == ("would_hold", "")
+    assert (sent.outcome, sent.disclosure) == ("would_send", "You are talking to a bot.")
+
+
+class _Says:
+    """A handler that answers with a fixed text, as a model might invent one."""
+
+    name = "says"
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def handle(self, request: HandlerRequest) -> HandlerResult:
+        return HandlerResult.reply(self.name, self.text)
+
+
+@pytest.mark.parametrize(
+    ("text", "reason", "tag"),
+    [
+        ("A tune-up costs $60.", UNSTATED_PRICE, "price:unstated"),
+        ("Pay into account 123-456-789 please.", UNSTATED_PAYMENT, "payment:unstated"),
+    ],
+)
+def test_an_invented_price_or_payment_detail_goes_to_the_executive_with_no_reply(
+    text: str, reason: str, tag: str
+) -> None:
+    h = harness(handlers=HandlerRegistry({"faq": _Says(text)}))
+    real = harness(handlers=HandlerRegistry({"faq": _Says(text)}))
+    real.pipeline.process(message(QUESTION))
+    trial = h.pipeline.try_message(QUESTION)
+    assert (trial.outcome, trial.tier, trial.reason) == (
+        "would_hand_off",
+        "needs_executive",
+        reason,
+    )
+    assert tag in trial.tags
+    assert [(e.tier, e.reason) for e in real.notifier.escalations] == [(trial.tier, reason)]
+    untouched(h)
 
 
 def test_money_goes_to_a_person_and_no_reply_is_drafted() -> None:

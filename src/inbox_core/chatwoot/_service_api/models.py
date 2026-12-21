@@ -201,7 +201,7 @@ class ResponsesView(BaseModel):
     voice: Dict[str, Any]
     fixed_replies: List[FixedReply]
     disclosure: Dict[str, Any]
-    confidence_threshold: float
+    confidence_threshold: Optional[float] = None
     languages: Dict[str, str]
 
 
@@ -214,14 +214,7 @@ class TryRequest(BaseModel):
 
 
 class TrialView(BaseModel):
-    outcome: Literal[
-        "would_send",
-        "would_hold",
-        "would_hand_off",
-        "would_skip",
-        "would_drop",
-        "delivery_off",
-    ]
+    outcome: Literal["would_send", "would_hold", "would_hand_off", "would_skip", "would_drop"]
     outcome_text: str
     mode: Literal["off", "draft", "auto"]
     origin: str

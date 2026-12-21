@@ -769,7 +769,6 @@ _OUTCOMES = {
     "would_hand_off": "Would be handed to a person.",
     "would_skip": "Would be left alone: no reply and no hand-off.",
     "would_drop": "Would be dropped before triage.",
-    "delivery_off": "Delivery is off, so nothing would be sent.",
 }
 
 

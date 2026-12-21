@@ -131,11 +131,15 @@ prices = "published_prices_only"   # or "always_hand_off" (the default), or "dra
 published_money_topics = ["how to give money, from inside or outside the country"]
 # General money questions on these topics may be answered from the knowledge base.
 
+[agent]                            # the assistant's name and icon, on Chatwoot's agent bot and in the disclosure line
+name = "Mai"                       # at most 40 characters, on one line, no braces
+icon = "heart"                     # one of: heart, star, leaf, sun
+
 [delivery]
 disclosure_after_hours = 24        # a stretch this quiet ends; the next automatic reply says it again (0: only start and hand-back)
 
 [delivery.disclosure]              # put before the first automatic reply of each stretch, by language
-en = "You are talking to the Example Tool Library bot."
+en = "Hi, I'm {agent}, the Example Tool Library assistant, an AI."   # {agent} becomes [agent] name
 es = "Está hablando con el bot de Example Tool Library."
 
 [notifications]                    # needs the notify extra

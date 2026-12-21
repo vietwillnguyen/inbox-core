@@ -560,3 +560,10 @@ def test_check_refuses_a_logo_outside_plain_paths_or_of_another_kind(
     (client / "page.toml").write_text(text, encoding="utf-8")
     with pytest.raises(client_info.ClientError, match=re.escape(reason)):
         client_info.check(client / "client.toml", client / "knowledge.md")
+
+
+def test_the_bundled_shop_keeps_its_bot_name_from_its_own_configuration() -> None:
+    """demo.sh reads the bundled shop's bot name from [agent], so Chatwoot and the console agree."""
+    values = client_info.seed_values(client_info.load(DEMO / "client" / "client.toml"), ONE_DAY)
+    assert values["BOT_NAME"] == "Quillmoor assistant"
+    assert values["BOT_ICON"] == ""

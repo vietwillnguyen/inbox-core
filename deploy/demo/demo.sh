@@ -720,7 +720,9 @@ client_values() {
     BUSINESS_HOURS="sun-sat all-day"
   else
     ORG_NAME=$SHOP_NAME
-    BOT_NAME="Quillmoor assistant"
+    # The bot's name and icon come from the bundled client's [agent].
+    eval "$(python3 client_info.py seed-env client/client.toml "$RETENTION_NOTICE" | grep '^BOT_')" \
+      || die "could not read the bundled client's [agent]"
     WIDGET_TAGLINE="A demo of a made-up bike shop. ${RETENTION_NOTICE}."
     WIDGET_COLOR="#1f93ff"
     CATEGORY_LABELS="faq repair_advice booking repair_status refund complaint safety press other"

@@ -24,7 +24,6 @@ TrialOutcome = Literal[
     "would_hand_off",
     "would_skip",
     "would_drop",
-    "delivery_off",
 ]
 """What the pipeline would do with the typed message under its current delivery mode."""
 

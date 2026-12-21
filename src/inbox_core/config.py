@@ -525,7 +525,8 @@ class DeliveryPolicy:
     texts in :mod:`inbox_core.fixed_replies` for the languages they name.
 
     ``disclosure`` is one line, by language, saying the replies are automated
-    (such as "You are talking to the Example Shop bot."), which the pipeline
+    (such as "You are talking to the Example Shop bot."; ``{agent}`` becomes
+    ``agent.name``, which must then be set), which the pipeline
     puts before the first automatic reply in a conversation and again at the
     start of each later stretch of them (:mod:`inbox_core.pipeline`, "Saying it
     is automated"); :meth:`ClientConfig.disclosure_text` falls back to the
