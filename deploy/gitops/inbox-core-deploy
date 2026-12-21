@@ -41,6 +41,13 @@
 #                                  Store) and apply the model routes, their order and
 #                                  keys with a restart of the LiteLLM gateway alone,
 #                                  the smoke test as the gate; no new host, no redeploy
+#   inbox-core-deploy apply-settings
+#                                  apply a model change the console asked for: if
+#                                  SETTINGS_COMMAND reports a request not applied yet,
+#                                  run reload-models, put the console's values back
+#                                  when it fails, and report the outcome to the console
+#                                  (a timer runs it every minute; nothing without
+#                                  SETTINGS_COMMAND)
 #   inbox-core-deploy spend        the model spend in the daily cap's current window
 #                                  against DEMO_DAILY_BUDGET_USD, and calls, failures
 #                                  and cost by route, kind of channel and purpose,
@@ -119,6 +126,21 @@
 # (outcome reverted). The other services keep running throughout; whatever
 # else changed in the settings or secrets waits for the next deploy.
 #
+# apply-settings is reload-models for a change the inbox-core console made
+# (docs/aws.md, "Change the model from the console"). The console writes the
+# new order or key to the secret store and then a request; SETTINGS_COMMAND
+# (on AWS, deploy/aws/files/ssm-settings.py) is called as
+#
+#   SETTINGS_COMMAND request-id           the id of the request, or nothing
+#   SETTINGS_COMMAND restore              put the values from before the request back
+#   SETTINGS_COMMAND result ID OUTCOME    tell the console how it ended: applied,
+#                                         reverted, revert-failed or failed
+#
+# Each request is acted on once, whatever the outcome ($STATE_DIR/applied-request),
+# so a change that failed is not retried every minute. When the smoke test fails
+# the gateway's old settings come back as for reload-models and the secret
+# store gets its old values back, so the next deploy does not pick up the bad ones.
+#
 # check runs the same smoke test, with the same attempts, on the tag and client
 # running now, and changes nothing but its outcome: check-passed or
 # check-failed, in $STATE_DIR/check-status, history.log and the status
@@ -171,6 +193,7 @@ REMOTE=${REMOTE:-origin}
 INITIAL_TAG=${INITIAL_TAG:-}
 SECRETS_COMMAND=${SECRETS_COMMAND:-}
 SECRETS_FILE=${SECRETS_FILE:-}
+SETTINGS_COMMAND=${SETTINGS_COMMAND:-}
 SMOKE_ATTEMPTS=${SMOKE_ATTEMPTS:-3}
 SMOKE_RETRY_SECONDS=${SMOKE_RETRY_SECONDS:-30}
 CLIENT_REPOSITORY=${CLIENT_REPOSITORY:-}
@@ -768,6 +791,10 @@ written_models() {
   ( set +eu; set -a; . "$ENV_FILE" >/dev/null 2>&1; printf '%s' "${DEMO_MODELS:-${DEMO_MODEL:-stand-in}}" )
 }
 
+# How the last reload_models ended, for apply_settings: reconfigured, reverted,
+# revert-failed or failed.
+RELOAD_OUTCOME=""
+
 # Apply the model routes the settings and secrets give now, restarting the
 # gateway alone, gated on the smoke test; put the settings file back if not.
 reload_models() {
@@ -775,6 +802,7 @@ reload_models() {
   tag=$(current_tag)
   if [ -z "$tag" ]; then
     log "reload-models: nothing is deployed yet; the first deploy uses the models"
+    RELOAD_OUTCOME=reconfigured
     return 0
   fi
   before=$(mktemp "${STATE_DIR}/env.XXXXXX")
@@ -782,12 +810,14 @@ reload_models() {
   if ! write_env; then
     rm -f "$before"
     record failed "$tag" "$tag" "reload-models: the secrets could not be fetched; nothing was changed"
+    RELOAD_OUTCOME=failed
     return 1
   fi
   log "reloading the models: $(written_models)"
   if demo reload-models && smoke; then
     rm -f "$before"
     record reconfigured "$tag" "$tag" "reload-models $(written_models): the gateway restarted and the smoke test passed"
+    RELOAD_OUTCOME=reconfigured
     return 0
   fi
   log "putting the models back after reload-models"
@@ -795,10 +825,40 @@ reload_models() {
   rm -f "$before"
   if demo reload-models && smoke; then
     record reverted "$tag" "$tag" "reload-models failed the smoke test; the models before it, $(written_models), are back up and passed"
+    RELOAD_OUTCOME=reverted
   else
     record revert-failed "$tag" "$tag" "reload-models failed the smoke test, and the models before it did not pass either"
+    RELOAD_OUTCOME=revert-failed
   fi
   return 1
+}
+
+# A model change the console asked for (SETTINGS_COMMAND, above): reload the
+# models once per request and tell the console how it ended.
+apply_settings() {
+  local id outcome
+  [ -n "$SETTINGS_COMMAND" ] || return 0
+  # Split on purpose: the command may carry its own arguments.
+  # shellcheck disable=SC2086
+  id=$($SETTINGS_COMMAND request-id) || { log "apply-settings: the console's request could not be read"; return 1; }
+  [ -n "$id" ] || return 0
+  if [ -f "$STATE_DIR/applied-request" ] && [ "$(cat "$STATE_DIR/applied-request")" = "$id" ]; then return 0; fi
+  log "apply-settings: the console asked for a model change (${id})"
+  RELOAD_OUTCOME=failed
+  reload_models || true
+  case "$RELOAD_OUTCOME" in
+    reconfigured) outcome=applied ;;
+    reverted|revert-failed|failed)
+      outcome=$RELOAD_OUTCOME
+      # shellcheck disable=SC2086
+      $SETTINGS_COMMAND restore || log "apply-settings: the secret store could not be put back; set it by hand (docs/aws.md)"
+      ;;
+    *) outcome=failed ;;
+  esac
+  printf '%s\n' "$id" > "$STATE_DIR/applied-request"
+  # shellcheck disable=SC2086
+  $SETTINGS_COMMAND result "$id" "$outcome" || log "apply-settings: the console could not be told the result (${outcome})"
+  [ "$outcome" = applied ]
 }
 
 # The newest commit on the followed branch, read from the client's remote
@@ -1130,6 +1190,10 @@ main() {
     reload-models)
       [ $# -eq 1 ] || usage reload-models
       reload_models
+      ;;
+    apply-settings)
+      [ $# -eq 1 ] || usage apply-settings
+      apply_settings
       ;;
     check)
       [ $# -eq 1 ] || usage check
