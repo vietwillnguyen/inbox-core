@@ -64,6 +64,7 @@ def test_the_seed_takes_the_clients_names_categories_holding_message_and_timezon
     assert values == {
         "ORG_NAME": "Rosa's <Club> & Co",
         "BOT_NAME": "Rosa's <Club> & Co assistant",
+        "BOT_ICON": "",
         "WIDGET_TAGLINE": "A local test of inbox-core. Conversations are deleted within a day.",
         "CATEGORY_LABELS": "faq donation",
         "FALLBACK_TEXT": "Thanks, a person from the club will reply.",
@@ -72,6 +73,26 @@ def test_the_seed_takes_the_clients_names_categories_holding_message_and_timezon
         "LOGO_FILE": "",
         "BRAND_URL": "",
     }
+
+
+def test_the_agents_name_and_icon_become_the_bots_name_and_avatar(tmp_path: Path) -> None:
+    config = tmp_path / "client.toml"
+    config.write_text(
+        '[organisation]\nname = "Club"\n[agent]\nname = "Mai"\nicon = "heart"\n'
+        '[[triage.categories]]\nname = "faq"\n',
+        encoding="utf-8",
+    )
+    values = client_info.seed_values(client_info.load(config), ONE_DAY)
+    assert (values["BOT_NAME"], values["BOT_ICON"]) == ("Mai", "heart")
+
+
+def test_every_icon_the_config_offers_has_an_image_for_the_seed() -> None:
+    from inbox_core.config import AGENT_ICONS
+
+    assert client_info.AGENT_ICONS == AGENT_ICONS
+    icons = DEMO.parent / "chatwoot" / "agent_icons"
+    for name in AGENT_ICONS:
+        assert (icons / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 
 
 def test_without_a_holding_message_the_fallback_names_the_organisation(tmp_path: Path) -> None:
@@ -539,3 +560,10 @@ def test_check_refuses_a_logo_outside_plain_paths_or_of_another_kind(
     (client / "page.toml").write_text(text, encoding="utf-8")
     with pytest.raises(client_info.ClientError, match=re.escape(reason)):
         client_info.check(client / "client.toml", client / "knowledge.md")
+
+
+def test_the_bundled_shop_keeps_its_bot_name_from_its_own_configuration() -> None:
+    """demo.sh reads the bundled shop's bot name from [agent], so Chatwoot and the console agree."""
+    values = client_info.seed_values(client_info.load(DEMO / "client" / "client.toml"), ONE_DAY)
+    assert values["BOT_NAME"] == "Quillmoor assistant"
+    assert values["BOT_ICON"] == ""

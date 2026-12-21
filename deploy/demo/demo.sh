@@ -706,7 +706,7 @@ AUDIT_PATH=/data/audit/audit.jsonl
 # with (docs/chatwoot.md, "Reading the conversation so far"), and removes it
 # when the client stops reading it.
 client_values() {
-  BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT="" LOGO_FILE="" BRAND_URL=""
+  BUSINESS_HOURS="" OUT_OF_OFFICE_TEXT="" LOGO_FILE="" BRAND_URL="" BOT_ICON=""
   HISTORY_READER=$(python3 client_info.py history "${CLIENT_TOML:-client/client.toml}") \
     || die "could not read ${CLIENT_TOML:-client/client.toml}"
   if [ -n "$CLIENT_TOML" ]; then
@@ -720,7 +720,9 @@ client_values() {
     BUSINESS_HOURS="sun-sat all-day"
   else
     ORG_NAME=$SHOP_NAME
-    BOT_NAME="Quillmoor assistant"
+    # The bot's name and icon come from the bundled client's [agent].
+    eval "$(python3 client_info.py seed-env client/client.toml "$RETENTION_NOTICE" | grep '^BOT_')" \
+      || die "could not read the bundled client's [agent]"
     WIDGET_TAGLINE="A demo of a made-up bike shop. ${RETENTION_NOTICE}."
     WIDGET_COLOR="#1f93ff"
     CATEGORY_LABELS="faq repair_advice booking repair_status refund complaint safety press other"
@@ -824,7 +826,7 @@ Or raise the limit, or set DEMO_MAX_STACKS=0 to turn it off, if this machine has
 
 seed() {
   set -a; . .local/people.env; . .local/secrets.env; set +a
-  local names out client product
+  local names out client product icon
   names=$(inside postgres "$ACCOUNT_NAMES") || die "could not read the ${PROJECT} project's Chatwoot accounts"
   same_client "$names"
   # The client's logo and the product's, served beside the visitor's page; one
@@ -834,6 +836,15 @@ seed() {
   client=$(python3 client_info.py logo .local/page "$LOGO_FILE") || die "could not serve the logo ${LOGO_FILE}"
   [ -z "$client" ] || "${COMPOSE[@]}" cp ".local/page/${client}" "rails:/tmp/${client}" >/dev/null \
     || die "could not copy the logo ${LOGO_FILE} to Chatwoot"
+  # The assistant's icon, when the client's [agent] names one: the bot's avatar,
+  # read from a file in the container for the same reason as the logo. Without
+  # one the seed removes any avatar an earlier run attached.
+  icon=""
+  if [ -n "${BOT_ICON:-}" ]; then
+    icon=/tmp/bot-avatar.png
+    "${COMPOSE[@]}" cp "../chatwoot/agent_icons/${BOT_ICON}.png" "rails:${icon}" >/dev/null \
+      || die "could not copy the icon ${BOT_ICON} to Chatwoot"
+  fi
   product=$(python3 client_info.py product-logo .local/page "$PRODUCT_LOGO_FILE") \
     || die "could not serve the product's logo ${PRODUCT_LOGO_FILE}"
   # Messenger's, Instagram's and Gmail's settings (docs/messenger.md,
@@ -849,7 +860,7 @@ seed() {
   export GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-} GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
   out=$("${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e TEST_FIXTURES=false \
-    -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" \
+    -e ORG_NAME="${ORG_NAME}" -e BOT_NAME="${BOT_NAME}" -e BOT_AVATAR_PATH="${icon}" \
     -e WIDGET_TAGLINE="${WIDGET_TAGLINE}" -e WIDGET_COLOR="${WIDGET_COLOR}" \
     -e CATEGORY_LABELS="${CATEGORY_LABELS}" \
     -e WIDGET_ATTACHMENTS=false -e WIDGET_ALLOWED_DOMAINS="${PAGE_HOST}" \

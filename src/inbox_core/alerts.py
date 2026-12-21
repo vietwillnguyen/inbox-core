@@ -149,3 +149,17 @@ class OperatorAlerts:
             "knowledge until you add it to the client's configuration."
         )
         self._transport.notify_staff(title, body)
+
+    def identity_change_requested(self, request_id: str) -> None:
+        """Alert that an administrator asked for a new assistant name or icon. Raises on failure.
+
+        Sent for every request: each one waits for a person. It carries the
+        request's id only; the new name and icon are in the request list.
+        """
+        title = f"{self._organisation}: a change to the assistant's name or icon was requested"
+        body = (
+            f"Alert: identity_change_requested\nAn administrator asked to change the assistant's "
+            f"name or icon (request {request_id}). It is in the request list and changes nothing "
+            "until you apply it to the client's configuration and run the seed."
+        )
+        self._transport.notify_staff(title, body)

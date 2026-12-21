@@ -53,7 +53,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 | `INBOX_CORE_MODE` | Optional runtime override of the delivery mode for every channel; anything unknown reads as `off` |
 | `INBOX_CORE_MODE_CHANNELS`, `INBOX_CORE_MODE_INBOXES` | Optional runtime overrides for a kind of channel and for an inbox, as `web_widget=auto,email=draft` and `12=off` (see [Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)); an entry that is not a channel kind or inbox id with `off`, `draft` or `auto` stops the service at start-up |
 | `INBOX_CORE_CLASSIFIER`, `INBOX_CORE_CONFIG`, `INBOX_CORE_KNOWLEDGE`, `INBOX_CORE_AUDIT_PATH` | See above |
-| `INBOX_CORE_KNOWLEDGE_STATUS`, `INBOX_CORE_SOURCE_REQUESTS` | Optional files for the tab's console (see [The console](#the-console)): the JSON that `python -m inbox_core.knowledge sync --status` writes, and the lines of JSON where links an administrator adds are kept until a person acts on them |
+| `INBOX_CORE_KNOWLEDGE_STATUS`, `INBOX_CORE_SOURCE_REQUESTS`, `INBOX_CORE_IDENTITY_REQUESTS` | Optional files for the tab's console (see [The console](#the-console)): the JSON that `python -m inbox_core.knowledge sync --status` writes, and the lines of JSON where links an administrator adds, and name or icon changes they ask for, are kept until a person acts on them |
 | `INBOX_CORE_MODEL` | With `litellm`, the model both the classifier and the grounded answer call; default Gemini Flash-Lite (`gemini/gemini-3.5-flash-lite`) |
 | Whatever `[notifications]` names | With a `[notifications]` section in the client config, the service announces hand-offs and held drafts through Apprise; each `${VARIABLE}` in its URLs is read from the environment (see [Telling a person](#telling-a-person)) |
 | `INBOX_CORE_ALERT_URL` | Optional: the operator's Apprise URL, such as a Discord webhook. Hand-offs and held drafts are announced there too (beside the client's own URLs, or with `hand_off` and `draft_held` when the client has none), and so is a classifier that cannot be reached, once a UTC day: the model gateway's spent-budget refusal as `model_budget`, anything else as `model_unavailable` (`inbox_core.alerts`). A URL Apprise refuses is logged as a warning and operator alerts are off; the service still starts |
@@ -396,8 +396,22 @@ Everything below is read when the page asks, from files the service keeps: nothi
   Turning a request into a reviewed configuration change, and syncing from the console, are not built yet.
   Nothing writes the sync status in the nightly GitHub Actions run either, so without a `--status` file written where the service can read it the Knowledge view says no sync result is kept.
 
-Chatwoot says whether an agent is an administrator when they sign in (`role` in their profile), and the session carries it, signed, with the administrator's inbox list (id, channel type, name) for the Overview.
-The service refuses the two administrator views, and the request to add a source, to everyone else, whatever the page shows.
+- **Responses** (administrators only, read-only): the client's category table grouped by who answers (the assistant, coordinators, a senior person, nobody), each category with its description; the money rules (`triage.prices` and `triage.published_money_topics`); the tone (`[voice]`); the fixed replies (the holding message, the answer to "are you a bot?", the still-waiting note, and the client's own `[templates]`, built-in texts marked as such); and the AI disclosure line, with `{agent}` filled in.
+  Fixed replies for visitors stay in inbox-core's configuration, not in Chatwoot automation rules, which would also fire in conversations the assistant owns and skip inbox-core's checks.
+  Changing any of it is a reviewed change to the configuration.
+- **Try a message** (in Responses): runs a typed message through the whole pipeline as a dry run and shows each step: the guards, the model's triage, the tier decided in code, the knowledge looked at and used, the checks run in code, and what delivery would do under the chosen inbox's mode, with the reply it would give.
+  It sends nothing, stores nothing (no conversation, no message row, no send-cap count), writes no audit record and tells nobody.
+  It does call the model (a triage call, and an answer call when the message is answerable), so it costs what one message costs and is limited to ten a minute.
+  It reads no earlier messages, since a typed message has none, and skips the per-sender flood guard, the one guard that remembers senders.
+  The typed text and the drafted reply go back to the administrator who typed them and nowhere else.
+- **Identity** (administrators only): the assistant's name and icon (`[agent] name` and `icon`; the icons are `heart`, `star`, `leaf` and `sun`) and the name Chatwoot's bot has.
+  *Ask for a change* records a new name or icon in the file `INBOX_CORE_IDENTITY_REQUESTS` names and tells the operator through `INBOX_CORE_ALERT_URL` (the request's id only).
+  Nothing changes until the operator applies it as a reviewed change to `[agent]` and runs the seed, which sets the name and the icon's image as the avatar of Chatwoot's agent bot (`BOT_NAME` and `BOT_AVATAR_PATH`; `demo.sh` reads both from the client's configuration), so staff and visitors see the same one.
+  The disclosure line may use the name: with `agent.name = "Mai"`, `delivery.disclosure.en = "Hi, I'm {agent}, the Brambleford assistant, an AI."` is sent as "Hi, I'm Mai, the Brambleford assistant, an AI."
+  A disclosure that uses `{agent}` without `agent.name` is a configuration error.
+
+Chatwoot says whether an agent is an administrator when they sign in (`role` in their profile), and the session carries it, signed, with the administrator's inbox list (id, channel type, name) for the Overview and for choosing which inbox's mode Try a message runs under.
+The service refuses every administrator view, Try a message, and the requests to add a source or change the identity, to everyone else, whatever the page shows.
 
 ## When the service is down
 

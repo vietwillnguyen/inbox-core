@@ -13,6 +13,12 @@ construction, and each reader below copies only the fields it knows, so a
 record with an extra field is read without echoing it. An unreadable or
 missing file is a view that says so, never an error.
 
+**Responses and Identity.** The Responses view reads the client's configuration
+and changes nothing. *Try a message* runs :meth:`inbox_core.pipeline.Pipeline.try_message`,
+a dry run that sends, stores and audits nothing. A new name or icon is, like a
+source link, only *recorded* (:class:`IdentityRequests`) for the operator to
+apply as a reviewed configuration change.
+
 **Sources by link.** A link an administrator adds is only *recorded* as a
 request (:class:`SourceRequests`). Nothing is fetched and no configuration is
 written: the operator adds the source to the client's configuration by
@@ -32,20 +38,31 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from inbox_core.config import KnowledgeSource
+from inbox_core.config import (
+    AGENT_ICONS,
+    MAX_AGENT_NAME,
+    ClientConfig,
+    KnowledgeSource,
+    agent_problems,
+)
 from inbox_core.delivery import ModeChoice, mode_origin
 from inbox_core.knowledge import is_public_url
 from inbox_core.pipeline import HISTORY_UNAVAILABLE, IDENTITY, UNAVAILABLE
+from inbox_core.trial import Trial
 
 __all__ = [
     "ADMIN_ROLE",
     "AuditReader",
+    "IdentityRequests",
     "SourceRequestError",
     "SourceRequests",
+    "identity_view",
     "jsonl_audit_reader",
     "knowledge_view",
     "memory_audit_reader",
     "overview_view",
+    "responses_view",
+    "trial_view",
     "why_view",
 ]
 
@@ -626,3 +643,344 @@ class SourceRequests:
                 handle.write(json.dumps(request, sort_keys=True) + "\n")
         logger.info("knowledge source request %s from %s", request["id"], by)
         return {k: request[k] for k in ("id", "link", "type", "at")}
+
+
+_WHO: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "assistant",
+        "The assistant answers",
+        "auto_answer",
+        "Answered when the model is sure enough.",
+    ),
+    ("coordinators", "Coordinators answer", "needs_admin", "The assistant does not answer these."),
+    ("senior_person", "A senior person answers", "needs_executive", "Always handed to a person."),
+    ("nobody", "Nobody answers", "skip", "Left alone: no reply, no hand-off."),
+)
+
+_PRICES = {
+    "always_hand_off": "Any mention of money goes to a senior person.",
+    "published_prices_only": (
+        "A question about a usual price is answered from the published prices only. "
+        "A price the cited knowledge does not state goes to a senior person."
+    ),
+    "draft_for_approval": (
+        "A question about a usual price is answered, but the reply waits for approval."
+    ),
+}
+
+
+def _fixed_replies(config: ClientConfig) -> list[dict[str, Any]]:
+    delivery = config.delivery
+    found: list[dict[str, Any]] = []
+    languages = list(config.triage.languages)
+    for kind, label, own, text_of in (
+        ("holding", "Holding message, when a person is brought in", delivery.holding, None),
+        ("identity", 'Answer to "are you a bot?"', delivery.identity, config.identity_text),
+        (
+            "still_waiting",
+            "Still waiting, after a hand-off nobody answered",
+            delivery.still_waiting,
+            config.still_waiting_text,
+        ),
+    ):
+        for language in languages:
+            text = text_of(language) if text_of is not None else own.get(language)
+            if text:
+                found.append(
+                    {
+                        "kind": kind,
+                        "label": label,
+                        "language": language,
+                        "text": text,
+                        "built_in": language not in own,
+                    }
+                )
+    for name, texts in sorted(config.templates.items()):
+        for language, text in sorted(texts.items()):
+            found.append(
+                {
+                    "kind": "template",
+                    "label": f"Fixed answer: {name.replace('_', ' ')}",
+                    "language": language,
+                    "text": text,
+                    "built_in": False,
+                }
+            )
+    return found
+
+
+def responses_view(config: ClientConfig) -> dict[str, Any]:
+    """The client's category table by who answers, and the rest of what visitors are told.
+
+    Read-only: it is built from the configuration alone.
+    """
+    triage = config.triage
+    groups = []
+    for who, label, tier, note in _WHO:
+        rows = [
+            {"name": rule.name, "description": rule.description, "escalates_to": rule.escalates_to}
+            for rule in triage.categories
+            if (rule.auto_answer and tier == "auto_answer")
+            or (not rule.auto_answer and rule.escalates_to == tier)
+        ]
+        groups.append({"who": who, "label": label, "note": note, "categories": rows})
+    voice = config.voice
+    styles = [{"language": "", **_style(voice.style)}] + [
+        {"language": code, **_style(style)} for code, style in voice.languages.items()
+    ]
+    disclosure = {
+        "on": bool(config.delivery.disclosure),
+        "lines": [
+            {"language": code, "text": config.with_agent_name(text)}
+            for code, text in config.delivery.disclosure.items()
+        ],
+        "after_hours": config.delivery.disclosure_after_hours,
+    }
+    return {
+        "groups": groups,
+        "money": {
+            "prices": triage.prices,
+            "prices_text": _PRICES[triage.prices],
+            "topics": list(triage.published_money_topics),
+            "always_senior": (
+                "Money a person gave or plans to give, account details, and any other mention "
+                "of money go to a senior person."
+            ),
+        },
+        "voice": {"enabled": voice.enabled, "styles": [s for s in styles if s["set"]]},
+        "fixed_replies": _fixed_replies(config),
+        "disclosure": disclosure,
+        "confidence_threshold": triage.confidence_threshold,
+        "languages": dict(triage.languages),
+    }
+
+
+def _style(style: Any) -> dict[str, Any]:
+    values = {
+        name: getattr(style, name) or ""
+        for name in ("tone", "formality", "warmth", "emoji", "sign_off")
+    }
+    return {**values, "set": any(values.values())}
+
+
+_OUTCOMES = {
+    "would_send": "Would be sent to the visitor.",
+    "would_hold": "Would be held for a person to review.",
+    "would_hand_off": "Would be handed to a person.",
+    "would_skip": "Would be left alone: no reply and no hand-off.",
+    "would_drop": "Would be dropped before triage.",
+}
+
+
+def trial_view(
+    trial: Trial, *, titles: Mapping[str, str], mode_origin_text: str = ""
+) -> dict[str, Any]:
+    """A trial's steps in the same shape as *why this reply*, plus the drafted reply."""
+    guard = trial.guard
+    steps = [
+        _step(
+            "guard",
+            "Guard",
+            f"Stopped by the {_words(guard)} guard." if guard else "No guard stopped it.",
+            code=True,
+            tone="stop" if guard else "pass",
+        )
+    ]
+    if guard:
+        return _trial_dict(trial, steps, mode_origin_text)
+    if trial.identity_answer:
+        steps.append(
+            _step(
+                "triage",
+                "Triage",
+                "Recognised in code as a question about whether this is an automated "
+                "assistant. No model was asked.",
+                code=True,
+            )
+        )
+        steps.append(
+            _step("reply", "Fixed reply", "Answered with the client's identity text.", code=True)
+        )
+    else:
+        steps.append(_step("triage", "Triage", _trial_triage(trial), code=False))
+        steps.append(
+            _step(
+                "tier",
+                "Tier, in code",
+                (
+                    f"{_words(trial.tier)}, from the client's table. The model cannot choose it."
+                    if trial.model_asked
+                    else f"{_words(trial.tier)}, fixed in code. No model decided it."
+                ),
+                code=True,
+            )
+        )
+        steps.append(
+            _step(
+                "history",
+                "History",
+                "A trial reads no earlier messages: a typed message has none.",
+                code=False,
+            )
+        )
+        steps.append(
+            _step(
+                "knowledge",
+                "Knowledge",
+                "Looked at these entries."
+                if trial.knowledge
+                else "No knowledge was looked up for this message.",
+                code=False,
+                items=[
+                    {
+                        "id": entry.id,
+                        "title": titles.get(entry.id, ""),
+                        "score": None if entry.score is None else round(entry.score, 2),
+                        "used": entry.used,
+                    }
+                    for entry in trial.knowledge
+                ],
+            )
+        )
+        steps.append(
+            _step(
+                "checks",
+                "Checks, in code",
+                "Checked the drafted reply."
+                if trial.checks
+                else "No reply was drafted, so no reply checks ran.",
+                code=True,
+                items=[
+                    {"label": name, "value": outcome}
+                    for name, _, outcome in (c.partition(":") for c in trial.checks)
+                ],
+            )
+        )
+    delivery_items = []
+    if trial.reason:
+        delivery_items.append({"label": "Because", "value": _words(trial.reason)})
+    if trial.held_because:
+        delivery_items.append({"label": "Held because", "value": _words(trial.held_because)})
+    steps.append(
+        _step(
+            "delivery",
+            "Delivery",
+            f"{_OUTCOMES[trial.outcome]} Delivery mode: {trial.mode}"
+            + (f", {mode_origin_text}" if mode_origin_text else "")
+            + ". Nothing was sent.",
+            code=True,
+            items=delivery_items,
+        )
+    )
+    return _trial_dict(trial, steps, mode_origin_text)
+
+
+def _trial_triage(trial: Trial) -> str:
+    if trial.classifier == UNAVAILABLE:
+        return "The model could not be reached."
+    said = f"The model reported {_words(trial.category)}"
+    if trial.confidence is not None:
+        said += f" at {round(trial.confidence * 100)}%"
+    return said + "."
+
+
+def _trial_dict(trial: Trial, steps: list[dict[str, Any]], origin: str) -> dict[str, Any]:
+    return {
+        "outcome": trial.outcome,
+        "outcome_text": _OUTCOMES[trial.outcome],
+        "mode": trial.mode,
+        "origin": origin,
+        "steps": steps,
+        "reply": trial.reply,
+        "disclosure": trial.disclosure,
+    }
+
+
+def identity_view(config: ClientConfig, requests: IdentityRequests | None) -> dict[str, Any]:
+    """The assistant's name and icon, and the changes waiting for the operator."""
+    agent = config.agent
+    shown = agent.name or f"{config.organisation.name} assistant"
+    return {
+        "name": agent.name,
+        "icon": agent.icon,
+        "icons": list(AGENT_ICONS),
+        "name_max": MAX_AGENT_NAME,
+        "in_chatwoot_as": shown,
+        "disclosure_example": next(
+            (config.with_agent_name(text) for text in config.delivery.disclosure.values()),
+            "",
+        ),
+        "requests": requests.pending() if requests is not None else [],
+        "can_request": requests is not None,
+    }
+
+
+MAX_PENDING_IDENTITY_REQUESTS = 5
+
+
+class IdentityRequests:
+    """Name and icon changes an administrator asked for, kept as lines of JSON until applied."""
+
+    def __init__(self, path: Path, *, config: ClientConfig) -> None:
+        self._path = path
+        self._config = config
+        self._lock = threading.Lock()
+
+    def _read(self) -> list[dict[str, Any]]:
+        try:
+            lines = self._path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        found = []
+        for line in lines:
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(data, dict) and data.get("state") in ("pending", "applied"):
+                found.append(data)
+        return found
+
+    def pending(self) -> list[dict[str, Any]]:
+        """The requests still waiting, oldest first."""
+        return [
+            {
+                "id": _text(r.get("id")),
+                "name": r["name"] if isinstance(r.get("name"), str) else None,
+                "icon": r["icon"] if isinstance(r.get("icon"), str) else None,
+                "at": _text(r.get("at")),
+            }
+            for r in self._read()
+            if r.get("state") == "pending"
+        ]
+
+    def add(self, name: str | None, icon: str | None, *, by: str, now: datetime) -> dict[str, Any]:
+        """Record a change. Raises :class:`SourceRequestError`, whose status fits the problem."""
+        name = name.strip() if name is not None else None
+        problems = list(agent_problems(name, icon, "agent"))
+        if problems:
+            raise SourceRequestError(400, problems[0])
+        current = self._config.agent
+        name = None if name == current.name else name
+        icon = None if icon == current.icon else icon
+        if name is None and icon is None:
+            raise SourceRequestError(400, "Choose a new name or a new icon")
+        with self._lock:
+            waiting = self.pending()
+            if any(r["name"] == name and r["icon"] == icon for r in waiting):
+                raise SourceRequestError(409, "That change is already waiting for review")
+            if len(waiting) >= MAX_PENDING_IDENTITY_REQUESTS:
+                raise SourceRequestError(409, "Too many changes are waiting for review")
+            request = {
+                "id": f"identity-request-{len(self._read()) + 1}",
+                "name": name,
+                "icon": icon,
+                "at": now.astimezone(UTC).replace(microsecond=0).isoformat(),
+                "by": by,
+                "state": "pending",
+            }
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with self._path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(request, sort_keys=True) + "\n")
+        logger.info("identity change request %s from %s", request["id"], by)
+        return {k: request[k] for k in ("id", "name", "icon", "at")}

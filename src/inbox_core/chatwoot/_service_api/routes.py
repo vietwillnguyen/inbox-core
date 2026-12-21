@@ -23,16 +23,22 @@ from .models import (
     DiscardRequest,
     DraftList,
     Health,
+    IdentityRequest,
+    IdentityRequestRecord,
+    IdentityView,
     KnowledgeView,
     Metrics,
     Overview,
     Problem,
+    ResponsesView,
     ReviewOutcome,
     SendRequest,
     Session,
     SessionRequest,
     SourceRequest,
     SourceRequestRecord,
+    TrialView,
+    TryRequest,
     WebhookAck,
     WebhookEvent,
     WhyView,
@@ -85,6 +91,21 @@ class ServiceApi(Protocol):
         """The tab's script or stylesheet"""
         ...
 
+    async def assistant_identity(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """The assistant's name and icon, and any change waiting for review"""
+        ...
+
+    async def request_identity_change(
+        self,
+        request: Request,
+        body: IdentityRequest,
+    ) -> Response | Any:
+        """Ask for a new name or icon"""
+        ...
+
     async def assistant_knowledge(
         self,
         request: Request,
@@ -105,6 +126,21 @@ class ServiceApi(Protocol):
         request: Request,
     ) -> Response | Any:
         """Each inbox's delivery mode, and the last seven days' figures"""
+        ...
+
+    async def assistant_responses(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """Who answers what, the money rules, tone, the fixed replies and the disclosure line"""
+        ...
+
+    async def try_message(
+        self,
+        request: Request,
+        body: TryRequest,
+    ) -> Response | Any:
+        """Run a typed message through every step as a dry run"""
         ...
 
     async def list_drafts(
@@ -248,6 +284,44 @@ def build_router(api: ServiceApi) -> APIRouter:
         )
 
     @router.get(
+        "/tab/assistant/identity",
+        operation_id="assistant_identity",
+        summary="The assistant's name and icon, and any change waiting for review",
+        response_model=IdentityView,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def assistant_identity(
+        request: Request,
+    ) -> Any:
+        return await api.assistant_identity(
+            request,
+        )
+
+    @router.post(
+        "/tab/assistant/identity/requests",
+        operation_id="request_identity_change",
+        summary="Ask for a new name or icon",
+        response_model=IdentityRequestRecord,
+        responses={
+            400: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+            409: {"model": Problem},
+            503: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def request_identity_change(request: Request, body: IdentityRequest) -> Any:
+        return await api.request_identity_change(
+            request,
+            body=body,
+        )
+
+    @router.get(
         "/tab/assistant/knowledge",
         operation_id="assistant_knowledge",
         summary="Each knowledge source, its last sync, and the sources requested but not added yet",
@@ -301,6 +375,43 @@ def build_router(api: ServiceApi) -> APIRouter:
     ) -> Any:
         return await api.assistant_overview(
             request,
+        )
+
+    @router.get(
+        "/tab/assistant/responses",
+        operation_id="assistant_responses",
+        summary="Who answers what, the money rules, tone, the fixed replies and the disclosure line",
+        response_model=ResponsesView,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def assistant_responses(
+        request: Request,
+    ) -> Any:
+        return await api.assistant_responses(
+            request,
+        )
+
+    @router.post(
+        "/tab/assistant/try",
+        operation_id="try_message",
+        summary="Run a typed message through every step as a dry run",
+        response_model=TrialView,
+        responses={
+            400: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+            429: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def try_message(request: Request, body: TryRequest) -> Any:
+        return await api.try_message(
+            request,
+            body=body,
         )
 
     @router.get(
