@@ -103,7 +103,7 @@ run "defaults" {
     error_message = "the chat host has its own record"
   }
   assert {
-    condition = jsonencode([for rule in cloudflare_zero_trust_tunnel_cloudflared_config.host.config.ingress : try(rule.hostname, null)]) == jsonencode(["chat.example.com", "*.clients.example.com", null])
+    condition     = jsonencode([for rule in cloudflare_zero_trust_tunnel_cloudflared_config.host.config.ingress : try(rule.hostname, null)]) == jsonencode(["chat.example.com", "*.clients.example.com", null])
     error_message = "the tunnel serves the chat host and the wildcard, and answers anything else 404"
   }
   assert {
