@@ -48,6 +48,7 @@
 # up as it was, with the outcome recorded and nothing done to any other client.
 # Everything is read from the checked-out release and from Parameter Store (or
 # whatever PARAMS_COMMAND reads); no cloud is known to this script.
+# shellcheck disable=SC2034 # the seeds read their settings by name, from variables set under set -a
 set -euo pipefail
 
 CONF=${INBOX_CORE_HOST_CONF:-/etc/inbox-core/host.conf}

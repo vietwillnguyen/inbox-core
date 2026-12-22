@@ -21,6 +21,8 @@ base_image=${HOSTED_E2E_IMAGE:-inboxcore/inbox-core:demo}
 work=$(mktemp -d)
 passed=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# Throwaway sign-in for people the checks add; made per run so no password sits in the file.
+person_password="Aa1!$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 ok() { passed=$((passed + 1)); echo "ok   $*"; }
 
 export GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1
@@ -465,7 +467,7 @@ hostcmd run || fail "a run after the refused change was taken back failed"
 ok "a refused change of administrator and retention leaves the account, the sign-in and the retention job as they were"
 
 # --- a member already in the account becomes its administrator; the earlier one stays as hand-off ---
-rails "u = User.new(name: 'Bravo Agent', email: 'agent@e2ebravo.example.com', password: 'Aa1!made-up-pass'); u.skip_confirmation!; u.save!; AccountUser.create!(account_id: $b_account, user_id: u.id, role: :agent)" >/dev/null
+rails "u = User.new(name: 'Bravo Agent', email: 'agent@e2ebravo.example.com', password: '$person_password'); u.skip_confirmation!; u.save!; AccountUser.create!(account_id: $b_account, user_id: u.id, role: :agent)" >/dev/null
 cd "$list"
 sed -i -e 's|admin_email = "admin@e2ebravo.example.com"|admin_email = "agent@e2ebravo.example.com"\nhandoff_email = "admin@e2ebravo.example.com"|' clients/e2ebravo/hosting.toml
 git commit --quiet -am "bravo's agent becomes its administrator; the earlier administrator takes the hand-offs"
@@ -498,7 +500,7 @@ cd "$src"
 hostcmd run || fail "a run after the failed seed was taken back failed"
 
 # --- a removal that could not be done is kept and finished by a later run ---------------------
-rails "u = User.new(name: 'Stale Person', email: 'stale@e2ebravo.example.com', password: 'Aa1!made-up-pass'); u.skip_confirmation!; u.save!; AccountUser.create!(account_id: $b_account, user_id: u.id, role: :administrator)" >/dev/null
+rails "u = User.new(name: 'Stale Person', email: 'stale@e2ebravo.example.com', password: '$person_password'); u.skip_confirmation!; u.save!; AccountUser.create!(account_id: $b_account, user_id: u.id, role: :administrator)" >/dev/null
 # What removals that kept failing leave, one line per person: the first two name people hosting.toml now keeps, the stale one is last.
 printf '%s\n' 'agent@e2ebravo.example.com none' 'admin@e2ebravo.example.com none' 'stale@e2ebravo.example.com none' > "$state/clients/e2ebravo/admin-swap-pending"
 hostcmd run || fail "a run with a pending removal failed"
