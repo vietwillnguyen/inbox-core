@@ -499,8 +499,8 @@ hostcmd run || fail "a run after the failed seed was taken back failed"
 
 # --- a removal that could not be done is kept and finished by a later run ---------------------
 rails "u = User.new(name: 'Stale Person', email: 'stale@e2ebravo.example.com', password: 'Aa1!made-up-pass'); u.skip_confirmation!; u.save!; AccountUser.create!(account_id: $b_account, user_id: u.id, role: :administrator)" >/dev/null
-# What a removal that kept failing leaves: one line per person, two of them naming people the file now keeps.
-printf '%s\n' 'stale@e2ebravo.example.com none' 'agent@e2ebravo.example.com none' 'admin@e2ebravo.example.com none' > "$state/clients/e2ebravo/admin-swap-pending"
+# What removals that kept failing leave, one line per person: the first two name people hosting.toml now keeps, the stale one is last.
+printf '%s\n' 'agent@e2ebravo.example.com none' 'admin@e2ebravo.example.com none' 'stale@e2ebravo.example.com none' > "$state/clients/e2ebravo/admin-swap-pending"
 hostcmd run || fail "a run with a pending removal failed"
 [ "$(rails "puts User.where(email: 'stale@e2ebravo.example.com').count")" = 0 ] || fail "the pending removal was not finished"
 [ "$(rails "puts AccountUser.where(account_id: $b_account).joins(:user).where(users: {email: 'agent@e2ebravo.example.com'}).first.role")" = administrator ] \

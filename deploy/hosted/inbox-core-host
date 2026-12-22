@@ -707,7 +707,9 @@ finish_admin_swap() {
     [ "${email,,}" != "${handoff,,}" ] || becomes=agent
     pending+=("$email $becomes")
   done < "$file"
-  : > "$file"
+  # The lines kept go back first, so a run stopped during a retry loses none of them.
+  if [ "${#pending[@]}" -gt 0 ]; then printf '%s\n' "${pending[@]}" > "$file.new"; else : > "$file.new"; fi
+  mv "$file.new" "$file"
   for email in "${pending[@]}"; do
     # shellcheck disable=SC2086 # one word each: an address and a role
     swap_admin "$name" $email
@@ -1231,7 +1233,7 @@ do_run() {
       client_add "$name" || true
       continue
     fi
-    finish_admin_swap "$name"
+    finish_admin_swap "$name" || true
     if paused "$name"; then
       # Paused by the list's own folder disappearing, and back in the list: resumed.
       [ "$(cat "$(cdir "$name")/paused")" = "it is not in the client list" ] && client_resume "$name" || true
