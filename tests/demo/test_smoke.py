@@ -183,7 +183,7 @@ META_SETTINGS = (
 def test_each_channel_signs_with_the_secret_the_seed_gives_chatwoot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # deploy/chatwoot/seed.rb: with INSTAGRAM_CONFIGURATION_ID, Unified Login with
+    # deploy/chatwoot/seed_installation.rb: with INSTAGRAM_CONFIGURATION_ID, Unified Login with
     # INSTAGRAM_UNIFIED_APP_SECRET or else FB_APP_SECRET; without it, Instagram Login.
     for name in META_SETTINGS:
         monkeypatch.delenv(name, raising=False)

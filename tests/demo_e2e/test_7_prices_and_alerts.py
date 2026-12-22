@@ -1,7 +1,7 @@
 """Prices, hand-off alerts and out-of-hours replies, in the real Chatwoot of the demo bundle.
 
 The shop answers the prices its knowledge base lists (``triage.prices``), and
-the seed configures Chatwoot to tell a person (``deploy/chatwoot/seed.rb``):
+the seed configures Chatwoot to tell a person (``deploy/chatwoot/seed_account.rb``):
 an automation rule assigns every hand-off and held draft to the owner once it
 is open, which makes Chatwoot notify them, a folder lists the conversations
 the assistant answered, which the dashboard's open conversations never show,

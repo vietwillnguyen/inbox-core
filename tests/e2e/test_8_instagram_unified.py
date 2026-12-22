@@ -201,7 +201,10 @@ def test_the_seed_refuses_without_chatwoots_encryption_keys_and_changes_nothing(
     ]
     done = subprocess.run(  # noqa: S603 - the stack's own project and seed
         command,
-        input=(DEPLOY / "seed.rb").read_text(),
+        input="".join(
+            (DEPLOY / name).read_text()
+            for name in ("seed_common.rb", "seed_installation.rb", "seed_account.rb")
+        ),
         capture_output=True,
         text=True,
         timeout=180,

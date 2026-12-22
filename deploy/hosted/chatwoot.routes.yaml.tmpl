@@ -1,0 +1,75 @@
+# The shared Chatwoot's routes (the demo's, deploy/demo/traefik/dynamic.yaml,
+# for one chat host), written by inbox-core-host install to the routes folder.
+# Anything not named here or in a client's file is answered 404.
+http:
+  routers:
+    chatwoot:
+      rule: "Host(`@CHAT_HOST@`)"
+      entryPoints: ["web"]
+      service: chatwoot
+      middlewares: ["chat-headers", "general"]
+
+    visitor-messages:
+      rule: "Host(`@CHAT_HOST@`) && Method(`POST`) && (Path(`/api/v1/widget/messages`) || Path(`/api/v1/widget/conversations`))"
+      priority: 100
+      entryPoints: ["web"]
+      service: chatwoot
+      middlewares: ["chat-headers", "visitor-messages"]
+
+    visitor-contacts:
+      rule: "Host(`@CHAT_HOST@`) && (Path(`/widget`) || Path(`/api/v1/widget/config`))"
+      priority: 90
+      entryPoints: ["web"]
+      service: chatwoot
+      middlewares: ["chat-headers", "visitor-contacts"]
+
+    # No file uploads from visitors and no instance administration from the
+    # internet; see the demo's file for what the dashboard's own uploads need.
+    chatwoot-refused:
+      rule: "Host(`@CHAT_HOST@`) && ((HeaderRegexp(`Content-Type`, `(?i)^multipart/`) && !PathPrefix(`/api/v1/accounts/`) && !Path(`/api/v1/profile`)) || PathPrefix(`/super_admin`) || PathPrefix(`/monitoring`) || PathPrefix(`/rails/active_storage/direct_uploads`) || PathPrefix(`/api/v1/widget/direct_uploads`))"
+      priority: 200
+      entryPoints: ["web"]
+      service: page
+
+    # A host name nothing else names: 404.
+    unknown:
+      rule: "PathPrefix(`/`)"
+      priority: 1
+      entryPoints: ["web"]
+      service: page
+
+  middlewares:
+    visitor-messages:
+      rateLimit:
+        average: @RATE_MESSAGES_PER_MINUTE@
+        period: 1m
+        burst: @RATE_MESSAGES_BURST@
+        sourceCriterion:
+          requestHeaderName: "Cf-Connecting-Ip"
+    visitor-contacts:
+      rateLimit:
+        average: @RATE_CONTACTS_PER_HOUR@
+        period: 1h
+        burst: @RATE_CONTACTS_BURST@
+        sourceCriterion:
+          requestHeaderName: "Cf-Connecting-Ip"
+    general:
+      rateLimit:
+        average: 600
+        period: 1m
+        burst: 200
+        sourceCriterion:
+          requestHeaderName: "Cf-Connecting-Ip"
+    chat-headers:
+      headers:
+        contentTypeNosniff: true
+        stsSeconds: 31536000
+        forceSTSHeader: true
+
+  services:
+    page:
+      loadBalancer:
+        servers: [{url: "http://page:8080"}]
+    chatwoot:
+      loadBalancer:
+        servers: [{url: "http://rails:3000"}]

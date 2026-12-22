@@ -766,7 +766,7 @@ def website_once(run: Run, channel: str) -> None:
 def meta_secret(channel: str) -> tuple[str, str]:
     """The app secret to sign ``channel``'s webhook with, and the setting it came from.
 
-    The one deploy/chatwoot/seed.rb gives Chatwoot: for Instagram, Unified
+    The one deploy/chatwoot/seed_installation.rb gives Chatwoot: for Instagram, Unified
     Login's when INSTAGRAM_CONFIGURATION_ID is set, else Instagram Login's.
     """
     if channel == "Messenger":

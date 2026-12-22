@@ -1,0 +1,39 @@
+# One client's routes, written by inbox-core-host to the routes folder when the
+# client is added and deleted when it is paused or removed. Only the draft tab
+# is public; the webhook, /healthz and /metrics are not (they answer 404 here,
+# and Chatwoot reaches the webhook on the internal network).
+http:
+  routers:
+    tab-@NAME@:
+      rule: "Host(`@TAB_HOST@`) && (Path(`/tab`) || PathPrefix(`/tab/`))"
+      entryPoints: ["web"]
+      service: service-@NAME@
+      middlewares: ["tab-headers-@NAME@", "tab-limit-@NAME@"]
+    tab-other-@NAME@:
+      rule: "Host(`@TAB_HOST@`)"
+      priority: 2
+      entryPoints: ["web"]
+      service: page-@NAME@
+
+  middlewares:
+    tab-limit-@NAME@:
+      rateLimit:
+        average: 600
+        period: 1m
+        burst: 200
+        sourceCriterion:
+          requestHeaderName: "Cf-Connecting-Ip"
+    tab-headers-@NAME@:
+      headers:
+        contentTypeNosniff: true
+        referrerPolicy: no-referrer
+        stsSeconds: 31536000
+        forceSTSHeader: true
+
+  services:
+    service-@NAME@:
+      loadBalancer:
+        servers: [{url: "http://@CONTAINER@:8000"}]
+    page-@NAME@:
+      loadBalancer:
+        servers: [{url: "http://page:8080"}]

@@ -1,0 +1,15 @@
+[Unit]
+Description=inbox-core hosted: read the client list, add and update clients, roll out releases
+Documentation=https://github.com/vietwillnguyen/inbox-core/blob/main/docs/hosted.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Every line goes to the journal (journalctl -u inbox-core-host); each client's
+# last outcome is in `inbox-core-host status`.
+ExecStart=/usr/local/sbin/inbox-core-host run
+# The first install pulls and builds images: give it time.
+TimeoutStartSec=90min
+Nice=5
