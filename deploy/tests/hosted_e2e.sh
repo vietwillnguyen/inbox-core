@@ -478,4 +478,22 @@ hostcmd run || fail "a run with an agent named as administrator failed"
   || fail "the earlier administrator, now the hand-off person, is not an agent of the account"
 ok "a member named as administrator becomes it; the earlier administrator stays as an agent while they take the hand-offs"
 
+# --- an administrator change beside an unknown hand-off person is refused whole ----------
+cd "$list"
+sed -i -e 's|admin_email = "agent@e2ebravo.example.com"|admin_email = "fresh@e2ebravo.example.com"|' -e 's|handoff_email = "admin@e2ebravo.example.com"|handoff_email = "nobody@e2ebravo.example.com"|' clients/e2ebravo/hosting.toml
+git commit --quiet -am "bravo names a new administrator and a hand-off person who has no sign-in"
+git push --quiet "$work/list.git" main
+cd "$src"
+hostcmd run > "$work/handoff.out" 2>&1 || true
+[ "$(rails "puts User.where(email: 'fresh@e2ebravo.example.com').count")" = 0 ] || fail "the administrator of a failed seed was left in Chatwoot"
+[ "$(rails "puts AccountUser.where(account_id: $b_account).joins(:user).where(users: {email: 'agent@e2ebravo.example.com'}).first.role")" = administrator ] \
+  || fail "the administrator before the failed change lost their role"
+[ "$(status "e2ebravo.$domain" /tab)" = 200 ] || fail "bravo does not answer after the failed seed"
+ok "a seed that fails after it made the new administrator takes that person out again"
+cd "$list"
+git revert --no-edit HEAD >/dev/null
+git push --quiet "$work/list.git" main
+cd "$src"
+hostcmd run || fail "a run after the failed seed was taken back failed"
+
 echo "$passed checks passed"

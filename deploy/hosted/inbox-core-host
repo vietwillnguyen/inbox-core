@@ -679,13 +679,32 @@ take_out_of_account() {
   ACCOUNT_ID=$account PERSON_EMAIL=$email BECOMES=$becomes \
     chatwoot_runner ACCOUNT_ID PERSON_EMAIL BECOMES < "$(hosted_dir)/../chatwoot/account_admin_change.rb" >/dev/null
 }
+# swap_admin NAME EMAIL BECOMES: take_out_of_account, and when it fails keep it as pending: status says so
+# and every run tries again, so a replaced administrator never keeps access unnoticed.
+swap_admin() {
+  local name=$1 d
+  d=$(cdir "$name")
+  printf '%s %s\n' "$2" "$3" > "$d/admin-swap-pending"
+  if take_out_of_account "$@"; then
+    rm -f "$d/admin-swap-pending"
+  else
+    note "$name" admin-swap "$2 could not be taken out of the account yet; run tries again, or remove them in the account's Settings > Agents"
+  fi
+}
+finish_admin_swap() {
+  local name=$1 email becomes
+  [ -f "$(cdir "$name")/admin-swap-pending" ] || return 0
+  read -r email becomes < "$(cdir "$name")/admin-swap-pending" || return 0
+  [ -n "$email" ] || return 0
+  swap_admin "$name" "$email" "$becomes"
+}
 # converge NAME [COMMIT]: run the client at COMMIT of its source (resolved when
 # not given) with its current modes and release. 0: it runs, and passed the gate.
 # 1: the gate failed, and the files and service are as they were. 2: nothing
 # could be read, nothing changed.
 converge() {
   local name=$1 commit=${2:-} d staging hosting_before env_before retention_before applied_before fingerprint_before
-  local seeded=false previous_admin refused_admin handoff role_before
+  local previous_admin refused_admin handoff role_before
   d=$(cdir "$name")
   staging=$(mktemp -d "${d}/staging.XXXXXX")
   # hosting.toml is read first: the source's address and its commit may come from it.
@@ -708,14 +727,14 @@ converge() {
   rm -rf "$staging"
   # The account seed reads the new files, so a changed name, hand-off address, site
   # or history setting reaches Chatwoot with the service's own settings.
-  if seed_account "$name" && { seeded=true; write_client_env "$name"; } && client_up "$name"; then
+  if seed_account "$name" && write_client_env "$name" && client_up "$name"; then
     # Only now, with the new files running, does a replaced administrator leave the account: the earlier
     # one stays as an agent while they are the hand-off person, and a refused change never costs a sign-in.
     load_hosting "$name"
     handoff=${H_HANDOFF_EMAIL:-$H_ADMIN_EMAIL}
     if [ -n "$previous_admin" ] && [ "${previous_admin,,}" != "${H_ADMIN_EMAIL,,}" ]; then
-      if [ "${previous_admin,,}" = "${handoff,,}" ]; then take_out_of_account "$name" "$previous_admin" agent || true
-      else take_out_of_account "$name" "$previous_admin" none || true; fi
+      if [ "${previous_admin,,}" = "${handoff,,}" ]; then swap_admin "$name" "$previous_admin" agent
+      else swap_admin "$name" "$previous_admin" none; fi
     fi
     rm -f "$hosting_before" "$env_before" "$retention_before"
     return 0
@@ -735,10 +754,10 @@ converge() {
   if [ -n "$fingerprint_before" ]; then printf '%s\n' "$fingerprint_before" > "$d/applied-fingerprint"; else rm -f "$d/applied-fingerprint"; fi
   if [ -f "$d/files/client.toml" ]; then
     seed_account "$name" || log "${name}: its Chatwoot account could not be put back as it was"
-    if [ "$seeded" = true ] && [ -n "$refused_admin" ] && [ "${refused_admin,,}" != "${previous_admin,,}" ]; then
+    if [ -n "$refused_admin" ] && [ "${refused_admin,,}" != "${previous_admin,,}" ]; then
       case "$role_before" in
-        none) take_out_of_account "$name" "$refused_admin" none || true ;;
-        agent) take_out_of_account "$name" "$refused_admin" agent || true ;;
+        none) swap_admin "$name" "$refused_admin" none ;;
+        agent) swap_admin "$name" "$refused_admin" agent ;;
       esac
     fi
     # Its settings and retention job from the restored files and tokens, not the refused change's.
@@ -1025,6 +1044,7 @@ reconcile_client_files() {
   d=$(cdir "$name")
   paused "$name" && return 0
   load_hosting "$name"
+  finish_admin_swap "$name"
   commit=$(source_commit "$name") || { log "${name}: its source could not be read; nothing changed"; return 1; }
   applied=$(cat "$d/applied-commit" 2>/dev/null || true)
   # Only this client's own hosting.toml or files count: another client's list commit is not a change here.
@@ -1241,6 +1261,7 @@ client_status() {
     printf '\n'
     printf '  modes:    default=%s channels=[%s] inboxes=[%s]\n' "$mode" "$channels" "$inboxes"
     printf '  retention: %s days\n' "$H_RETENTION_DAYS"
+    [ ! -s "$d/admin-swap-pending" ] || printf '  admin swap pending: %s\n' "$(cat "$d/admin-swap-pending")"
   fi
   [ ! -f "$d/outcome" ] || printf '  last:     %s\n' "$(cat "$d/outcome")"
 }

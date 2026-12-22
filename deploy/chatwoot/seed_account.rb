@@ -156,6 +156,9 @@ admin_membership = AccountUser.find_or_initialize_by(account: account, user: adm
 admin_role_before = admin_membership.new_record? ? 'none' : admin_membership.role
 admin_membership.role = :administrator
 admin_membership.save!
+# Printed at once, not with the rest at the end: a seed that fails after this still lets the host put the role back.
+puts "SEED_ADMIN_ROLE_BEFORE=#{admin_role_before}"
+$stdout.flush
 people = [admin]
 if test_fixtures
   agent = person(agent_email, agent_password, 'Example Volunteer')
@@ -432,7 +435,6 @@ else
   end
 end
 
-puts "SEED_ADMIN_ROLE_BEFORE=#{admin_role_before}"
 puts "CHATWOOT_ACCOUNT_ID=#{account.id}"
 puts "CHATWOOT_INBOX_ID=#{inbox.id}"
 puts "CHATWOOT_OTHER_INBOX_ID=#{other.id}" if test_fixtures
