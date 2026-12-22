@@ -197,19 +197,30 @@ Measured on that organisation first, and then per client:
 - Cost per 1,000 messages, measured.
 
 Before any hosted pilot, five interviews with organisations or businesses of any kind that answer customer messages.
-Each takes about 20 minutes and asks:
+The interview follows the Mom Test: it asks about past weeks and what happened, never about what the organisation would do.
+Each takes about 20 minutes.
+The first 15 minutes cover how messages are answered today and what a wrong answer has cost; inbox-core is not mentioned until then, unless the interviewee asks.
+The last 5 minutes are a demo if the interviewee wants one, then the closing ask.
+Write down exact numbers, dates and words.
 
-1. How many messages a week, on which channels, and who answers at night and at weekends?
-2. Which questions come again and again, and where is the answer written today?
-3. When did a wrong price, date or promise cost the organisation, and what did it cost?
-4. Has the organisation tried Meta's business AI or a local chatbot, and was it good enough?
-5. Would the organisation pay for an assistant that answers from its own knowledge and hands the rest to staff, at the price tested?
-6. Who would approve the assistant's answers in the first weeks?
+The questions, in the order asked:
 
-Decision rules: go toward a hosted pilot if five or more say they would pay at the price tested.
-Stop if they say Meta's business AI is good enough.
-Put WhatsApp or Zalo first by which one they use.
-The first paying segment is the kind of organisation that says yes most clearly.
+1. Their inbox now: how many messages came in yesterday, on which channels and who answered each one; what happened to the last message that came in at night or at the weekend; which questions came in more than once last week, and where the answer is written down today.
+2. What it has cost: when someone last sent a customer a wrong price, date or promise, and what happened next; what that cost in money, lost customers or staff hours; what they tried to make it easier, such as saved replies, Meta's business AI or a chatbot, and why they kept or dropped it; what they spend on it each week.
+3. Who decides: who would decide to change how messages are answered, and who would check the replies in the first weeks.
+4. Demo, if wanted: two minutes showing one answered question, one held draft and one hand-off.
+5. The closing ask, at the price stated: a two-week trial in draft mode, so nothing goes out without the organisation's team; the next step is a 30-minute setup call with the decider, links to where the answers live and 20 real questions from last month with names removed; ask whether to book that call now.
+6. Who else answers many customer messages, and what should have been asked and was not?
+
+A commitment is one of three steps that cost the interviewee something: a setup call booked with the decider, links and 20 real questions sent, or a deposit paid.
+Compliments, promises about the future and generic words such as "usually" or "always" are not evidence; answer each with "When was the last time that happened?"
+
+Decision rules:
+
+- Go toward a hosted pilot when 3 or more of the 5 interviews end in a commitment.
+- Rethink when most say what they use now is good enough and name no cost of a wrong answer in the last 3 months.
+- Put WhatsApp or Zalo first by where their messages actually arrive, from question 1.
+- The first segment is the kind of organisation with the most commitments.
 
 ## Roadmap
 
