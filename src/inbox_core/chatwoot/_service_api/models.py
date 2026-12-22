@@ -247,6 +247,8 @@ class IdentityView(BaseModel):
     disclosure_example: Optional[str] = None
     requests: List[IdentityRequestRecord]
     can_request: bool
+
+
 class Tally(BaseModel):
     name: str
     calls: int
