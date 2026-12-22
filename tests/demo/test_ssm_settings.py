@@ -197,7 +197,7 @@ class TestBrokerRules:
             ("openrouter-api-key", "has space in it 12345"),
             ("model-keys", '{"../models": {}}'),
             ("model-change", '{"id": "$(touch pwned)"}'),
-            ("unrelated", "x"),
+            ("cloudflare-tunnel-token", '{"id": "0123456789abcdef"}'),
         ],
     )
     def test_a_write_of_the_wrong_shape_or_name_is_refused_and_writes_nothing(
