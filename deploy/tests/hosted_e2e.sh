@@ -422,4 +422,60 @@ hostcmd set-client e2echarlie "$(git -C "$list" rev-parse main)" && fail "set-cl
 hostcmd resume e2echarlie || fail "resuming charlie failed"
 ok "set-client on a paused client is refused and the client stays down until resumed"
 
+# --- the agent's icon reaches the bot, and goes when the client.toml drops it --------------
+cd "$list"
+printf '\n[agent]\nicon = "heart"\n' >> clients/e2ebravo/client.toml
+git commit --quiet -am "bravo names its agent and an icon"
+git push --quiet "$work/list.git" main
+cd "$src"
+hostcmd run || fail "a run with bravo's agent icon failed"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| b.avatar.attached? }.join(',')")" = true ] || fail "the bot has no avatar: $(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.name, b.avatar.attached?].join(\":\") }.join(\",\")")"
+cd "$list"
+git revert --no-edit HEAD >/dev/null
+git push --quiet "$work/list.git" main
+cd "$src"
+hostcmd run || fail "a run without bravo's agent icon failed"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| b.avatar.attached? }.join(',')")" = false ] || fail "the avatar stayed after the icon was dropped"
+ok "a client's [agent] icon becomes its bot's avatar, and dropping the icon removes it"
+
+# --- a refused change of administrator costs nobody their sign-in -------------------------
+admin_id=$(rails "puts User.find_by(email: 'admin@e2ebravo.example.com').id")
+bravo_started=$(started e2ebravo)
+cd "$list"
+sed -i -e 's/admin@e2ebravo/refused@e2ebravo/' -e 's/days = 14/days = 30/' clients/e2ebravo/hosting.toml
+# Passes the file check; only the service's own start-up refuses it.
+printf '[organisation]\nname = "Bravo Bike Hire"\n[[triage.categories]]\nname = "faq"\nauto_answer = true\n' > clients/e2ebravo/client.toml
+git commit --quiet -am "bravo changes its administrator and retention with a config the service cannot start with"
+git push --quiet "$work/list.git" main
+cd "$src"
+hostcmd run > "$work/refused.out" 2>&1 || true
+grep -q "putting the client back as it was" "$work/refused.out" || fail "the change was not refused by the gate"
+[ "$(rails "puts User.find_by(email: 'admin@e2ebravo.example.com')&.id")" = "$admin_id" ] || fail "the earlier administrator was deleted or recreated"
+[ "$(rails "puts AccountUser.where(account_id: $b_account).joins(:user).where(users: {email: 'admin@e2ebravo.example.com'}).first.role")" = administrator ] \
+  || fail "the earlier administrator is not the account's administrator"
+[ "$(rails "puts User.where(email: 'refused@e2ebravo.example.com').count")" = 0 ] || fail "the refused administrator was left behind"
+grep -qx 'RETENTION_DAYS=14' "$state/clients/e2ebravo/retention.env" || fail "the retention job keeps the refused change's days"
+[ "$(status "e2ebravo.$domain" /tab)" = 200 ] || fail "bravo does not answer after the refused change"
+[ "$(started e2ebravo)" != "$bravo_started" ] || fail "the gate never ran on the refused change"
+cd "$list"
+git revert --no-edit HEAD >/dev/null
+git push --quiet "$work/list.git" main
+cd "$src"
+hostcmd run || fail "a run after the refused change was taken back failed"
+ok "a refused change of administrator and retention leaves the account, the sign-in and the retention job as they were"
+
+# --- a member already in the account becomes its administrator; the earlier one stays as hand-off ---
+rails "u = User.new(name: 'Bravo Agent', email: 'agent@e2ebravo.example.com', password: 'Aa1!made-up-pass'); u.skip_confirmation!; u.save!; AccountUser.create!(account_id: $b_account, user_id: u.id, role: :agent)" >/dev/null
+cd "$list"
+sed -i -e 's|admin_email = "admin@e2ebravo.example.com"|admin_email = "agent@e2ebravo.example.com"\nhandoff_email = "admin@e2ebravo.example.com"|' clients/e2ebravo/hosting.toml
+git commit --quiet -am "bravo's agent becomes its administrator; the earlier administrator takes the hand-offs"
+git push --quiet "$work/list.git" main
+cd "$src"
+hostcmd run || fail "a run with an agent named as administrator failed"
+[ "$(rails "puts AccountUser.where(account_id: $b_account).joins(:user).where(users: {email: 'agent@e2ebravo.example.com'}).first.role")" = administrator ] \
+  || fail "the agent named as administrator is still an agent"
+[ "$(rails "puts AccountUser.where(account_id: $b_account).joins(:user).where(users: {email: 'admin@e2ebravo.example.com'}).first&.role")" = agent ] \
+  || fail "the earlier administrator, now the hand-off person, is not an agent of the account"
+ok "a member named as administrator becomes it; the earlier administrator stays as an agent while they take the hand-offs"
+
 echo "$passed checks passed"

@@ -454,8 +454,6 @@ check_unique() {
   done
 }
 
-# stage_client NAME COMMIT STAGING: hosting.toml (from the list's current commit) and
-# client.toml with its knowledge file (from COMMIT of the source), all checked, or nothing.
 # fingerprint NAME COMMIT: what the client runs from, so another client's list commit changes nothing here.
 # The hosting.toml blob at the list's commit, and for files kept in the list itself the tree of the
 # client's own folder (the list's commit would change with every client's edit).
@@ -468,6 +466,8 @@ fingerprint() {
   fi
   printf '%s %s\n' "$(git -C "$(list_git)" rev-parse "${list}:clients/${name}/hosting.toml" 2>/dev/null || echo -)" "$files"
 }
+# stage_client NAME COMMIT STAGING: hosting.toml (from the list's current commit) and
+# client.toml with its knowledge file (from COMMIT of the source), all checked, or nothing.
 stage_client() {
   local name=$1 commit=$2 staging=$3 list repo dir prefix gitdir
   list=$(list_commit)
@@ -671,12 +671,21 @@ restore_files() {
   mv "$d/files.prev" "$d/files"
 }
 
+# take_out_of_account NAME EMAIL BECOMES: EMAIL leaves the client's Chatwoot account (agent: stays as an agent).
+take_out_of_account() {
+  local name=$1 email=$2 becomes=$3 account
+  account=$(env_get "$(cdir "$name")/tokens.env" CHATWOOT_ACCOUNT_ID)
+  [ -n "$account" ] || return 0
+  ACCOUNT_ID=$account PERSON_EMAIL=$email BECOMES=$becomes \
+    chatwoot_runner ACCOUNT_ID PERSON_EMAIL BECOMES < "$(hosted_dir)/../chatwoot/account_admin_change.rb" >/dev/null
+}
 # converge NAME [COMMIT]: run the client at COMMIT of its source (resolved when
 # not given) with its current modes and release. 0: it runs, and passed the gate.
 # 1: the gate failed, and the files and service are as they were. 2: nothing
 # could be read, nothing changed.
 converge() {
-  local name=$1 commit=${2:-} d staging hosting_before env_before applied_before fingerprint_before
+  local name=$1 commit=${2:-} d staging hosting_before env_before retention_before applied_before fingerprint_before
+  local seeded=false previous_admin refused_admin handoff role_before
   d=$(cdir "$name")
   staging=$(mktemp -d "${d}/staging.XXXXXX")
   # hosting.toml is read first: the source's address and its commit may come from it.
@@ -692,25 +701,48 @@ converge() {
   cp "$d/service.env" "$env_before" 2>/dev/null || : > "$env_before"
   applied_before=$(cat "$d/applied-commit" 2>/dev/null || true)
   fingerprint_before=$(cat "$d/applied-fingerprint" 2>/dev/null || true)
+  retention_before=$d/retention.env.prev
+  cp "$d/retention.env" "$retention_before" 2>/dev/null || : > "$retention_before"
+  previous_admin=$(hosting_value "$hosting_before" ADMIN_EMAIL 2>/dev/null || true)
   swap_files "$staging" "$name"
   rm -rf "$staging"
   # The account seed reads the new files, so a changed name, hand-off address, site
   # or history setting reaches Chatwoot with the service's own settings.
-  if seed_account "$name" && write_client_env "$name" && client_up "$name"; then
-    rm -f "$hosting_before" "$env_before"
+  if seed_account "$name" && { seeded=true; write_client_env "$name"; } && client_up "$name"; then
+    # Only now, with the new files running, does a replaced administrator leave the account: the earlier
+    # one stays as an agent while they are the hand-off person, and a refused change never costs a sign-in.
+    load_hosting "$name"
+    handoff=${H_HANDOFF_EMAIL:-$H_ADMIN_EMAIL}
+    if [ -n "$previous_admin" ] && [ "${previous_admin,,}" != "${H_ADMIN_EMAIL,,}" ]; then
+      if [ "${previous_admin,,}" = "${handoff,,}" ]; then take_out_of_account "$name" "$previous_admin" agent || true
+      else take_out_of_account "$name" "$previous_admin" none || true; fi
+    fi
+    rm -f "$hosting_before" "$env_before" "$retention_before"
     return 0
   fi
   # Put the client back as it was: its files, its settings, its service.
   log "${name}: putting the client back as it was"
+  # The refused change's administrator goes back to the role they had (a person it made is removed).
+  refused_admin=$(hosting_value "$d/hosting.env" ADMIN_EMAIL 2>/dev/null || true)
+  role_before=$(cat "$d/admin-role-before" 2>/dev/null || true)
   restore_files "$name"
   [ ! -s "$hosting_before" ] || install -m 600 "$hosting_before" "$d/hosting.env"
   [ ! -s "$env_before" ] || install -m 600 "$env_before" "$d/service.env"
-  rm -f "$hosting_before" "$env_before"
+  [ ! -s "$retention_before" ] || install -m 600 "$retention_before" "$d/retention.env"
+  rm -f "$hosting_before" "$env_before" "$retention_before"
   # The commit the client runs, not the one that failed: a followed branch's failing head is tried again.
   if [ -n "$applied_before" ]; then printf '%s\n' "$applied_before" > "$d/applied-commit"; else rm -f "$d/applied-commit"; fi
   if [ -n "$fingerprint_before" ]; then printf '%s\n' "$fingerprint_before" > "$d/applied-fingerprint"; else rm -f "$d/applied-fingerprint"; fi
   if [ -f "$d/files/client.toml" ]; then
     seed_account "$name" || log "${name}: its Chatwoot account could not be put back as it was"
+    if [ "$seeded" = true ] && [ -n "$refused_admin" ] && [ "${refused_admin,,}" != "${previous_admin,,}" ]; then
+      case "$role_before" in
+        none) take_out_of_account "$name" "$refused_admin" none || true ;;
+        agent) take_out_of_account "$name" "$refused_admin" agent || true ;;
+      esac
+    fi
+    # Its settings and retention job from the restored files and tokens, not the refused change's.
+    write_client_env "$name" || true
     client_up "$name" || log "${name}: the client did not pass the gate even as it was"
   else
     client_compose "$name" down || true
@@ -740,9 +772,6 @@ seed_account() {
     BOT_ON_EVERY_INBOX=true
     # The account is found by the id kept from the first seed, so a changed name renames it.
     CHATWOOT_ACCOUNT_ID=$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID 2>/dev/null || true)
-    # The administrator of the files being replaced, when it is another person.
-    PREVIOUS_ADMIN_EMAIL=""
-    [ ! -f "$d/hosting.env.prev" ] || PREVIOUS_ADMIN_EMAIL=$(hosting_value "$d/hosting.env.prev" ADMIN_EMAIL)
     BOT_AVATAR_PATH=""
     if [ -n "${BOT_ICON:-}" ]; then
       # Read from a file in the container, as the logo is; one path per client, and an empty
@@ -764,9 +793,13 @@ seed_account() {
     (cd "$(hosted_dir)/../chatwoot" && cat seed_common.rb seed_account.rb) | chatwoot_runner \
       ACCOUNT_NAME ACCOUNT_ADMIN_EMAIL ACCOUNT_ADMIN_PASSWORD TEST_FIXTURES BOT_OUTGOING_URL DASHBOARD_APP_URL \
       WIDGET_ORIGIN WIDGET_TAGLINE WIDGET_ATTACHMENTS WIDGET_ALLOWED_DOMAINS HANDOFF_ASSIGNEE_EMAIL HIDE_POWERED_BY HISTORY_READER BOT_ON_EVERY_INBOX \
-      CHATWOOT_ACCOUNT_ID PREVIOUS_ADMIN_EMAIL BOT_AVATAR_PATH \
+      CHATWOOT_ACCOUNT_ID BOT_AVATAR_PATH \
       ORG_NAME BOT_NAME WIDGET_COLOR CATEGORY_LABELS FALLBACK_TEXT BUSINESS_TIMEZONE
-  ) | grep -E '^(CHATWOOT_[A-Z_]+=|SEED_ADMIN_PASSWORD=)' | write_atomic "$d/tokens.env.new"
+  ) | write_atomic "$d/seed.out"
+  grep -E '^(CHATWOOT_[A-Z_]+=|SEED_ADMIN_PASSWORD=)' "$d/seed.out" | write_atomic "$d/tokens.env.new" || true
+  # What the administrator was in the account before this seed, for putting it back when a change is refused.
+  env_get "$d/seed.out" SEED_ADMIN_ROLE_BEFORE > "$d/admin-role-before"
+  rm -f "$d/seed.out"
   if ! grep -q '^CHATWOOT_ADMIN_TOKEN=' "$d/tokens.env.new"; then rm -f "$d/tokens.env.new"; return 1; fi
   mv "$d/tokens.env.new" "$d/tokens.env"
 }
@@ -988,7 +1021,7 @@ client_follow() {
 # reconcile_client_files NAME: a followed branch's newest commit (or the list's), applied
 # through the gate; three reverts of the same commit and it is not tried again.
 reconcile_client_files() {
-  local name=$1 d commit applied rc=0 attempts
+  local name=$1 d commit applied rc=0 attempts fp
   d=$(cdir "$name")
   paused "$name" && return 0
   load_hosting "$name"
@@ -997,7 +1030,9 @@ reconcile_client_files() {
   # Only this client's own hosting.toml or files count: another client's list commit is not a change here.
   if [ "$(fingerprint "$name" "$commit")" = "$(cat "$d/applied-fingerprint" 2>/dev/null)" ] \
     && { [ "$commit" = "$applied" ] || [ -z "${H_SRC_REPOSITORY:-}" ]; }; then return 0; fi
-  grep -qxF -- "$commit" "$d/client-failed" 2>/dev/null && return 0
+  # Failures are kept by what the client runs from, so another client's list commit does not retry them.
+  fp=$(fingerprint "$name" "$commit")
+  grep -qxF -- "$fp" "$d/client-failed" 2>/dev/null && return 0
   converge "$name" "$commit" || rc=$?
   case "$rc" in
     0) rm -f "$d/client-attempts"; note "$name" updated "files at ${commit}" ;;
@@ -1006,7 +1041,7 @@ reconcile_client_files() {
       attempts=$(cat "$d/client-attempts" 2>/dev/null || echo 0)
       attempts=$((attempts + 1))
       if [ "$attempts" -ge "$MAX_CLIENT_ATTEMPTS" ]; then
-        printf '%s\n' "$commit" >> "$d/client-failed"; rm -f "$d/client-attempts"
+        printf '%s\n' "$fp" >> "$d/client-failed"; rm -f "$d/client-attempts"
         note "$name" reverted "files at ${commit} failed ${attempts} times; not tried again until a newer commit"
       else
         printf '%s\n' "$attempts" > "$d/client-attempts"

@@ -147,21 +147,15 @@ if explicit_admin && AccountUser.where(user: admin).where.not(account: account).
 end
 
 admin.update!(name: admin_name) if admin.name == 'Example Admin'
-# The administrator named before this one no longer has the account: a changed
-# address replaces the person, and the old sign-in stops working here.
-previous_admin_email = ENV.fetch('PREVIOUS_ADMIN_EMAIL', '')
-if explicit_admin && previous_admin_email.present? && previous_admin_email.casecmp?(admin_email) == false
-  previous_admin = User.find_by(email: previous_admin_email.downcase)
-  if previous_admin && previous_admin.type != 'SuperAdmin'
-    AccountUser.where(account: account, user: previous_admin).destroy_all
-    InboxMember.where(user: previous_admin, inbox: account.inboxes).destroy_all
-    previous_admin.destroy! unless AccountUser.where(user: previous_admin).exists?
-  end
-end
 # Made once: a password changed since (in Profile settings) or given anew is
 # not set here, so the scripts can say the one given does not sign in.
 admin_password_kept = !admin.valid_password?(admin_password)
-AccountUser.find_or_create_by!(account: account, user: admin) { |au| au.role = :administrator }
+# The named administrator is the account's administrator, also when they were already a member
+# (an agent, say). The role they had is printed so a refused change can put it back.
+admin_membership = AccountUser.find_or_initialize_by(account: account, user: admin)
+admin_role_before = admin_membership.new_record? ? 'none' : admin_membership.role
+admin_membership.role = :administrator
+admin_membership.save!
 people = [admin]
 if test_fixtures
   agent = person(agent_email, agent_password, 'Example Volunteer')
@@ -438,6 +432,7 @@ else
   end
 end
 
+puts "SEED_ADMIN_ROLE_BEFORE=#{admin_role_before}"
 puts "CHATWOOT_ACCOUNT_ID=#{account.id}"
 puts "CHATWOOT_INBOX_ID=#{inbox.id}"
 puts "CHATWOOT_OTHER_INBOX_ID=#{other.id}" if test_fixtures

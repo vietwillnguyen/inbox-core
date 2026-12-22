@@ -107,15 +107,16 @@ A branch is followed only when `source.branch` or `follow-client` says so.
 | `seed NAME` | runs the client's Chatwoot account seed again, so a Messenger, Instagram or email inbox connected since gets the bot; `run` also reseeds a client whenever its files or `hosting.toml` change |
 | `remove NAME [--yes]` | deletes its service, volume, route and Chatwoot account; asks first |
 | `set-mode NAME off\|draft\|auto\|default [--channel KIND \| --inbox ID]` | delivery mode from now on |
-| `set-client NAME COMMIT` | runs its files at another full commit; stops following a branch |
+| `set-client NAME COMMIT` | runs its files at another full commit; stops following a branch; refused while the client is paused (resume it first) |
 | `follow-client NAME BRANCH\|off\|default` | runs the newest commit of a branch, checked on every run |
 | `set-list COMMIT`, `follow-list BRANCH\|default` | which commit of the list to read |
-| `release TAG [--client NAME]`, `rollback NAME` | releases client by client, or one client alone as a canary (the host's own release is left as it was); rolls one client back alone |
+| `release TAG [--client NAME]`, `rollback NAME` | releases client by client, or one client alone as a canary (the host's own release is left as it was); rolls one client back alone. A canary that fails holds its tag: `run` does not roll it out to the other clients, `status` shows the hold, and `release TAG` for every client or a newer tag lifts it |
 | `status [NAME]`, `sign-in NAME` | what runs and at which commit, mode and release |
 
 Every change to one client is gated on that client alone: its service is recreated, its health is checked inside, and its public routes are checked through the proxy.
 If the gate fails, the files, settings and image are put back, the client is brought up as it was, and nothing is done to any other client.
 A followed commit that fails three times is not tried again until a newer one.
+Only a client's own `hosting.toml` and files count as a change to it, so a list commit about another client restarts nothing.
 
 ## What `run` does not change
 
@@ -123,6 +124,10 @@ A followed commit that fails three times is not tried again until a newer one.
 A change under `installation/` or `host/CHAT_HOST`, or a release that changes `compose.shared.yaml` (a Chatwoot upgrade, which needs its database prepared), reaches the server only when you run `inbox-core-host install` on it.
 The agent itself is the copy `bootstrap.sh` installed: a fixed `inbox-core-host` reaches the server by running `deploy/hosted/bootstrap.sh` again from the checked-out release (it changes nothing else).
 The host's release, which a client added later starts on, moves to a tag only once a client runs it, so a tag that fails every client changes nothing for new ones.
+A changed `account_name` renames the client's account in place, found by the id the first seed kept.
+A changed `admin_email` makes the new person the account's administrator, also when they were already a member.
+Once the change has passed its gate the earlier administrator leaves the account and, when they belong to no other, their sign-in is deleted; they stay as an agent while they are the `handoff_email`.
+A refused change leaves the earlier administrator untouched.
 A client's account name, administrator and tab host must differ from every other client's: `add` and every change refuse a `hosting.toml` that repeats one.
 
 ## What removal leaves behind
