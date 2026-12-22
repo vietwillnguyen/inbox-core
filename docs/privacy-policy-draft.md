@@ -73,8 +73,8 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
   Google may use your message and the answer to improve its products, and its human reviewers may read them: [LINK TO GOOGLE'S ADDITIONAL TERMS].
   Please do not put sensitive or personal information in a message to our assistant; ask for a person instead, and a person will answer.
   [OPENROUTER PARAGRAPH, if the deployment sends text through OpenRouter:]
-  OpenRouter processes the text to produce the answer and does not keep it after processing or use it to train its models, except for content its child-safety screening flags, which may be kept for human review and reporting where the law requires: [LINK TO OPENROUTER'S PRIVACY OR DATA RETENTION TERMS].
-  [EDITOR NOTE: keep the next sentence only if the OpenRouter account allows Safety Retention, its default for self-serve accounts; delete this note.]
+  OpenRouter processes the text to produce the answer and, under the settings we use, does not keep it after processing or use it to train its models, except for content its child-safety screening flags, which may be kept for human review and reporting where the law requires: [LINK TO OPENROUTER'S PRIVACY OR DATA RETENTION TERMS].
+  [EDITOR NOTE: keep the next sentence only if the OpenRouter account allows Safety Retention for Google models, its default for self-serve accounts; set to "ZDR only", OpenRouter refuses Gemini, so no Google model answers through it. Delete this note.]
   When the answer comes from a Google model, Google may keep a prompt its safety classifiers flag for up to 90 days, for abuse monitoring, and does not use it for training: [LINK TO GOOGLE'S SAFETY RETENTION TERMS].
 - **People on our team** read conversations the assistant hands to them, and may check the assistant's answers.
 - We do not sell your information, use it for advertising, or share it with anyone other than the services named in this policy.

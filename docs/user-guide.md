@@ -224,7 +224,7 @@ Where to look:
 - **OpenRouter activity** (https://openrouter.ai/activity): every model call that went through OpenRouter, and its cost, by day.
   A visitor message is one or two calls, a fraction of a cent.
 - **OpenRouter keys** (https://openrouter.ai/settings/keys): the demo key's credit limit and how much of it is used.
-- **OpenRouter privacy** (https://openrouter.ai/settings/privacy): keep prompt logging and endpoints that may train on prompts turned off.
+- **OpenRouter privacy** (https://openrouter.ai/settings/privacy): keep prompt logging and endpoints that may train on prompts turned off; its Safety Retention choice for Google models decides whether Gemini answers, and "ZDR only" makes OpenRouter refuse it ([demo.md](demo.md#with-gemini-through-openrouter)).
 - **The demo's own records**: in a shell on the server, `sudo inbox-core-deploy spend` shows the current window's spend against the daily cap, and calls and cost by route, channel and purpose, for today and the last 7 days ([aws.md, "Model spend"](aws.md#model-spend)).
 
 The gateway's dashboard (LiteLLM) is never on a public address; on the server it can be turned on and reached through a private tunnel only ([aws.md, "The LiteLLM dashboard, privately"](aws.md#the-litellm-dashboard-privately)).
