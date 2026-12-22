@@ -63,6 +63,9 @@ After=network-online.target
 ExecStart=${settings_command} serve
 Restart=always
 RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
 UNIT
 install -m 0644 "$here/systemd/inbox-core-apply-settings.service" "$here/systemd/inbox-core-apply-settings.timer" \
   "${root}/etc/systemd/system/"

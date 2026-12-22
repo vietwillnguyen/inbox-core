@@ -1430,6 +1430,7 @@ for unit in inbox-core-apply-settings.service inbox-core-apply-settings.timer; d
   cmp -s "$host/etc/systemd/system/$unit" "$src/deploy/gitops/systemd/$unit" || fail "$unit was not installed from this clone"
 done
 grep -qx 'ExecStart=/usr/local/libexec/inbox-core/ssm-settings serve' "$host/etc/systemd/system/inbox-core-settings.service" || fail "the broker unit's command"
+grep -qx 'WantedBy=multi-user.target' "$host/etc/systemd/system/inbox-core-settings.service" || fail "the broker unit is not enabled at boot"
 grep -qx 'ExecStart=/usr/local/sbin/inbox-core-deploy apply-settings' "$host/etc/systemd/system/inbox-core-apply-settings.service" || fail "the apply unit's command"
 grep -qx 'OnUnitActiveSec=1min' "$host/etc/systemd/system/inbox-core-apply-settings.timer" || fail "the apply timer runs every minute"
 expect_eq "$(grep -c '^SETTINGS_COMMAND=' "$host/etc/inbox-core/deploy.conf")" 1 "SETTINGS_COMMAND lines"
