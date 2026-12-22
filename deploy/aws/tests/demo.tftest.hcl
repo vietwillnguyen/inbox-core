@@ -117,6 +117,28 @@ run "defaults" {
     condition     = !strcontains(aws_iam_role_policy.read_secrets.policy, "*")
     error_message = "no wildcard in the secrets policy"
   }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.write_model_settings.policy).Statement == [
+      {
+        Sid    = "WriteTheRoutesAndTheTwoModelKeys"
+        Effect = "Allow"
+        Action = ["ssm:PutParameter"]
+        Resource = [
+          "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/gemini-api-key",
+          "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/models",
+          "arn:aws:ssm:ap-southeast-2:123456789012:parameter/inbox-core/demo/openrouter-api-key",
+        ]
+      },
+    ]
+    error_message = "the role may write the route order and the two model keys, and no other parameter"
+  }
+  assert {
+    condition = alltrue([
+      for arn in jsondecode(aws_iam_role_policy.write_model_settings.policy).Statement[0].Resource :
+      contains(jsondecode(aws_iam_role_policy.read_secrets.policy).Statement[0].Resource, arn)
+    ])
+    error_message = "every parameter the role may write it may also read, so the explicit deny on other parameters does not block the broker"
+  }
 
   # --- the user data carries no secret ------------------------------------------
   assert {

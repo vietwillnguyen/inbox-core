@@ -10,7 +10,7 @@ It is written for the owner: the steps only you can do come first, then the orde
 | State bucket | `deploy/aws/state-bucket/` | An S3 bucket for Terraform's state: versioned, encrypted, never public, TLS only, with S3's own state locking |
 | Network | `deploy/aws/network.tf` | A small VPC of its own with one public subnet; the instance's security group has no inbound rule at all, and outbound only to ports 80, 443, 7844 (the tunnel), and 993 and 587 (IMAP and mail submission, for the email inbox) |
 | Instance | `deploy/aws/main.tf` | One `t4g.medium` (2 Graviton vCPU, 4 GB) running Ubuntu 24.04, IMDSv2 required, an encrypted 30 GB gp3 root volume, no SSH key |
-| Role | `deploy/aws/iam.tf` | Session Manager (`AmazonSSMManagedInstanceCore`) and read access to the demo's named parameters (the optional alert webhook's included); every other parameter is explicitly denied |
+| Role | `deploy/aws/iam.tf` | Session Manager (`AmazonSSMManagedInstanceCore`) and read access to the demo's named parameters (the optional alert webhook's included); every other parameter is explicitly denied; write access to three of them only: the route order and the Gemini and OpenRouter keys |
 | Budget | `deploy/aws/budget.tf` | A 50 USD monthly budget that mails you at 80% and 100% of actual spend and at 100% forecast |
 | Tunnel and DNS | `deploy/aws/cloudflare.tf` | With `manage_cloudflare = true` (the path this runbook follows): the tunnel, its three public hostnames, the DNS records, and the tunnel's token in Parameter Store |
 | First boot | `deploy/aws/templates/cloud-init.yaml.tftpl` | Writes the settings and the parameter names, installs the AWS CLI, clones the repository at `initial_tag` and runs the bootstrap |
@@ -21,7 +21,7 @@ It is written for the owner: the steps only you can do come first, then the orde
 The region (`ap-southeast-2`, Sydney), the instance type and the architecture are variables.
 Keep the region: the account allows regional resources only there ([The AWS account](#1-the-aws-account)).
 The budget is not regional: AWS Budgets is a global service whose API endpoint is in `us-east-1`, which the provider reaches by itself.
-Nothing in `deploy/gitops/` knows about AWS: the only AWS-specific step on the host is `deploy/aws/files/fetch-ssm-secrets.sh`, which reads the secrets from Parameter Store.
+Nothing in `deploy/gitops/` knows about AWS: the AWS-specific steps on the host are `deploy/aws/files/fetch-ssm-secrets.sh`, which reads the secrets from Parameter Store, and, only if you turn on [changing the model from the console](#change-the-model-from-the-console), `deploy/aws/files/ssm-settings.py`, which writes the route order and the two model keys.
 The same agent runs a staging machine at home ([Staging on another machine](#staging-on-another-machine)).
 
 How a request reaches the demo, how a release reaches the server, and what Terraform manages:
@@ -645,6 +645,27 @@ How many calls each route answered, and how many fell back to the next one, is i
 The parameter is in Parameter Store, not on the instance, so a replacement keeps it.
 LiteLLM's own dashboard, where a route can also be reordered live, is reached only through a private tunnel ([The LiteLLM dashboard, privately](#the-litellm-dashboard-privately)).
 
+### Change the model from the console
+
+An administrator can reorder the model routes and replace a model key from the inbox-core tab's **Model and cost** view ([chatwoot.md](chatwoot.md)), at run time: nothing rebuilds an image or replaces the server.
+The trade-off, which you chose: the service that serves the tab does not hold the permission to write Parameter Store.
+A small broker on the host (`deploy/aws/files/ssm-settings.py`, a systemd service) holds it, through the instance role, which may put exactly three parameters (`models`, `gemini-api-key`, `openrouter-api-key`, under `parameter_prefix`) and no other.
+The service reaches the broker over a Unix socket and never receives a key: the broker answers a read with whether each key is set, its last four characters and what OpenRouter says about its credit.
+A key is entered once in a masked field and is written, encrypted, to its parameter; it is never shown again.
+The tiers (free or billed), the change request, its result and the values from before the change are small files in `/var/lib/inbox-core/settings`, readable by root only.
+Then `inbox-core-deploy apply-settings`, run every minute by a timer, finds the request, runs `reload-models` (the gateway restarts alone, every channel is checked) and, when a check fails, puts the old order or key back, as `reload-models` does; the console shows the outcome.
+A change takes about a minute to apply.
+
+To turn it on, on a running instance (no replacement; the user data stays the same):
+
+1. `terraform apply`: it adds one role policy, `write-model-settings`, and changes nothing else.
+2. Deploy a release tag that has `deploy/gitops/enable-settings.sh`.
+3. In a shell on the instance ([Shell access](#shell-access)), `sudo -i`, then run what `terraform output -raw settings_setup` prints.
+   It installs the broker and its configuration (the parameter names come from Terraform's variables), the broker's service, the apply timer and `SETTINGS_COMMAND`, then redeploys so the service gets its socket.
+4. Open **Model and cost**: it shows the order, each key's last four characters and a form for each change.
+
+Without the broker the view still shows the spend and says it has no secret store to change; the commands under [Switch or reorder the model](#switch-or-reorder-the-model) work as before.
+
 ### Model spend
 
 The gateway records every model call, metadata only, in its own database in the demo's Postgres, for 90 days, with inbox-core's tags: the client, the kind of channel, the Chatwoot inbox and the purpose ([demo.md, "Spend and usage"](demo.md#spend-and-usage)).
@@ -1246,7 +1267,8 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   For backups, they assert that the bucket blocks public access, encrypts, refuses plain HTTP, keeps versions and expires backups after 30 days; that the instance role may put, get and list under the prefix and never delete; that the user data does not change unless `backups_from_first_boot` is on, and then sets the backups up.
 - `checkov` over `deploy/aws`; each skipped check carries its reason next to the resource.
 - `shellcheck` on every script.
-- `deploy/tests/agent_test.sh`: the agent against a local git remote, in an Ubuntu container: a new tag is deployed, a failing one rolled back, nothing happens without a new tag, and the secrets step fails closed.
+- `deploy/tests/agent_test.sh`: the agent against a local git remote, in an Ubuntu container: a new tag is deployed, a failing one rolled back, nothing happens without a new tag, and the secrets step fails closed, `apply-settings` applies a console change once and puts the old values back when a check fails, and `enable-settings.sh` sets a host up for it.
+- `tests/demo/test_ssm_settings.py`: the settings broker against a stand-in AWS command: only the three parameters are ever written, a read returns each key's last four characters and never a key, a value never reaches a command line, and a failed change puts the old order, key and tiers back.
   A pinned client is taken from exactly its commit, also once its branch has moved on and with its remote gone, and a client that cannot be fetched, lacks a file or has a symlink for one stops the deploy with nothing changed.
   `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
   A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and tried again on the next runs, and given up on with an alert after three reverts (a newer commit starts the count again), a revert that fails records nothing against the commit, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, `CLIENT_BRANCH` in `deploy.conf` follows from the first run, and `set-client default` goes to its newest commit in one redeploy, or to the commit when the branch cannot be read or its newest commit fails the smoke test.

@@ -1419,4 +1419,29 @@ if out=$(TEST_AWS_FAIL_CALL=2 PATH="$work/bin:$PATH" "$fetch" 2>/dev/null); then
 expect_eq "$out" "" "output when a batch fails"
 ok "a failed batch fails the fetch and prints nothing"
 
+# --- letting the console change the model on a host ---------------------------------
+enable_settings=$src/deploy/gitops/enable-settings.sh
+host=$work/settings-host
+mkdir -p "$host/etc/inbox-core"
+printf 'CHECKOUT_DIR=/opt/inbox-core\nSTATE_DIR=/var/lib/inbox-core-deploy\n' > "$host/etc/inbox-core/deploy.conf"
+"$enable_settings" --root "$host" --settings-command /usr/local/libexec/inbox-core/ssm-settings >/dev/null
+cmp -s "$host/usr/local/sbin/inbox-core-deploy" "$agent" || fail "enable-settings: the agent was not installed"
+for unit in inbox-core-apply-settings.service inbox-core-apply-settings.timer; do
+  cmp -s "$host/etc/systemd/system/$unit" "$src/deploy/gitops/systemd/$unit" || fail "$unit was not installed from this clone"
+done
+grep -qx 'ExecStart=/usr/local/libexec/inbox-core/ssm-settings serve' "$host/etc/systemd/system/inbox-core-settings.service" || fail "the broker unit's command"
+grep -qx 'ExecStart=/usr/local/sbin/inbox-core-deploy apply-settings' "$host/etc/systemd/system/inbox-core-apply-settings.service" || fail "the apply unit's command"
+grep -qx 'OnUnitActiveSec=1min' "$host/etc/systemd/system/inbox-core-apply-settings.timer" || fail "the apply timer runs every minute"
+expect_eq "$(grep -c '^SETTINGS_COMMAND=' "$host/etc/inbox-core/deploy.conf")" 1 "SETTINGS_COMMAND lines"
+"$enable_settings" --root "$host" --settings-command /usr/local/bin/other >/dev/null
+expect_eq "$(grep -c '^SETTINGS_COMMAND=' "$host/etc/inbox-core/deploy.conf")" 1 "SETTINGS_COMMAND lines after a second run"
+grep -qx "SETTINGS_COMMAND='/usr/local/bin/other'" "$host/etc/inbox-core/deploy.conf" || fail "the second run's command"
+grep -qx 'CHECKOUT_DIR=/opt/inbox-core' "$host/etc/inbox-core/deploy.conf" || fail "the rest of deploy.conf was changed"
+for args in "" "--settings-command x'y" "--settings-command x --nope"; do
+  # shellcheck disable=SC2086 # the arguments' words
+  if "$enable_settings" --root "$host" $args >/dev/null 2>&1; then fail "enable-settings ${args} passed"; fi
+done
+if "$enable_settings" --root "$work/nohost" --settings-command x >/dev/null 2>&1; then fail "a host without deploy.conf passed"; fi
+ok "enable-settings installs the broker and apply timer and sets SETTINGS_COMMAND once; it refuses a quoted command and an unprepared host"
+
 echo "all ${passed} agent and secrets checks passed"

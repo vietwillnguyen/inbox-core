@@ -4,21 +4,22 @@ The view is built from three things, none of which holds message text:
 
 - the spend snapshot the gateway's spend watch writes every minute (route,
   channel and purpose names with counts and cost; ``deploy/demo/litellm/spend_report.py``);
-- the secret store's non-secret facts: the route order, each key's last four
-  characters, tier and credit;
+- the secret store's non-secret facts, in one read through the host's settings
+  broker: the route order, each key's last four characters, tier and credit;
 - the last change request and the host's result for it.
 
 **Changes.** An administrator reorders the routes or replaces one route's key.
-This service writes the new value to the secret store (Parameter Store on AWS)
-(through the host's settings broker, so this service holds no cloud credentials)
-and then a *change request*. It cannot restart anything: a root timer on the
-host reads the request, runs ``inbox-core-deploy reload-models`` (the gateway
-alone restarts and every channel is checked), puts the old values back in the
-secret store when a check fails, and writes the *result*. Nothing here rebuilds
-an image or replaces a server.
+This service sends the new value to the host's settings broker, which writes
+the secret store (Parameter Store on AWS), so this service holds no cloud
+credentials, and then a *change request*. It cannot restart anything: a timer on
+the host reads the request, runs ``inbox-core-deploy reload-models`` (the gateway
+alone restarts and every channel is checked), puts the old values back when a
+check fails, and writes the *result*. Nothing here rebuilds an image or replaces
+a server.
 
-**Keys.** A key arrives once, is written to the store and is never returned,
-logged or put in an audit record; only its last four characters are shown.
+**Keys.** A key goes to the broker once and is never read back, logged or put in
+an audit record; the broker answers only whether a key is set and its last four
+characters. The service never holds a provider key.
 """
 
 from __future__ import annotations
@@ -28,21 +29,17 @@ import logging
 import re
 import secrets
 import socket
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
 __all__ = [
     "BrokerParameterStore",
-    "CreditInfo",
-    "CreditReader",
     "ModelChangeError",
     "ModelConsole",
     "ParameterStore",
     "SettingsBrokerError",
-    "openrouter_credit",
 ]
 
 logger = logging.getLogger("inbox_core.chatwoot")
@@ -56,7 +53,6 @@ KEY_PARAMETER = {"gemini": "gemini-api-key", "openrouter": "openrouter-api-key"}
 MODELS = "models"
 TIERS = "model-keys"
 REQUEST = "model-change"
-RESULT = "model-change-result"
 
 TIER_NAMES = ("free", "billed")
 
@@ -85,13 +81,20 @@ class ModelChangeError(ValueError):
 
 
 class ParameterStore(Protocol):
-    """The secret store: named values, some of them secrets."""
+    """The host's settings: read as one snapshot, written by name, never a key read back."""
 
-    def get(self, name: str) -> str | None:
-        """The value, decrypted, or None when there is none."""
+    def read(self) -> dict[str, Any]:
+        """The settings as ``models``, ``keys``, ``tiers``, ``request`` and ``result``.
 
-    def put(self, name: str, value: str, *, secret: bool) -> None:
-        """Write ``value``, replacing any earlier one; ``secret`` values are stored encrypted."""
+        ``keys`` has, per route, present, last_four, free_tier and remaining; the last
+        three of the five are JSON text or None.
+        """
+
+    def put(self, name: str, value: str) -> None:
+        """Write ``models``, a provider key, ``model-keys`` or ``model-change``."""
+
+    def abandon(self) -> None:
+        """Put back every value the change in progress replaced, and forget them."""
 
 
 class SettingsBrokerError(RuntimeError):
@@ -133,52 +136,20 @@ class BrokerParameterStore:
             raise SettingsBrokerError("the settings broker refused the call")
         return answer.get("value")
 
-    def get(self, name: str) -> str | None:
-        """The parameter's value, or None when there is none."""
-        value = self._call({"op": "get", "name": name})
-        return value if isinstance(value, str) else None
+    def read(self) -> dict[str, Any]:
+        """The settings, one call, with no key in them."""
+        value = self._call({"op": "view"})
+        if not isinstance(value, dict):
+            raise SettingsBrokerError("the settings broker answered with something else")
+        return value
 
-    def put(self, name: str, value: str, *, secret: bool) -> None:
-        """Overwrite the parameter; keys and requests are stored encrypted."""
-        self._call({"op": "put", "name": name, "value": value, "secret": secret})
+    def put(self, name: str, value: str) -> None:
+        """Write one setting; a key goes to the broker and no further."""
+        self._call({"op": "put", "name": name, "value": value})
 
-
-@dataclass(frozen=True)
-class CreditInfo:
-    """What a provider says about a key's allowance; any part may be unknown."""
-
-    free_tier: bool | None = None
-    remaining: str = ""
-
-
-CreditReader = Callable[[str, str], CreditInfo | None]
-"""``(route, key)`` to what the provider reports, or None when it reports nothing."""
-
-
-def openrouter_credit(route: str, key: str) -> CreditInfo | None:
-    """OpenRouter's own key endpoint; Google reports no credit for a Gemini key."""
-    if route != "openrouter":
-        return None
-    import httpx
-
-    try:
-        response = httpx.get(
-            "https://openrouter.ai/api/v1/key",
-            headers={"Authorization": f"Bearer {key}"},
-            timeout=5,
-        )
-        response.raise_for_status()
-        data = response.json()["data"]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        return None
-    left = data.get("limit_remaining")
-    remaining = (
-        f"{float(left):.2f} US dollars left"
-        if isinstance(left, int | float) and not isinstance(left, bool)
-        else "no limit set"
-    )
-    free = data.get("is_free_tier")
-    return CreditInfo(free if isinstance(free, bool) else None, remaining)
+    def abandon(self) -> None:
+        """Have the host put back what the change in progress replaced."""
+        self._call({"op": "abandon"})
 
 
 def _last_four(key: str) -> str:
@@ -228,12 +199,9 @@ class ModelConsole:
         self,
         store: ParameterStore | None,
         snapshot: Path | None = None,
-        *,
-        credit: CreditReader | None = None,
     ) -> None:
         self._store = store
         self._snapshot = snapshot
-        self._credit = credit or (lambda route, key: None)
 
     # ---- reading ------------------------------------------------------------
 
@@ -269,12 +237,8 @@ class ModelConsole:
             "fallbacks": _count(data.get("fallbacks_week")),
         }
 
-    def _order(self, store: ParameterStore) -> list[str]:
-        """The configured route order, first route first."""
-        return [item for item in (store.get(MODELS) or "").split(",") if item in ROUTES]
-
     def _key_row(
-        self, store: ParameterStore, route: str, tiers: Mapping[str, Any]
+        self, route: str, keys: Mapping[str, Any], tiers: Mapping[str, Any]
     ) -> dict[str, Any]:
         if route not in KEY_PARAMETER:
             return {
@@ -286,27 +250,29 @@ class ModelConsole:
                 "credit": "",
                 "expires": "",
             }
-        key = store.get(KEY_PARAMETER[route])
-        has = bool(key and key.strip() and not key.startswith("REPLACE_ME"))
+        info = keys[route] if isinstance(keys.get(route), dict) else {}
+        has = info.get("present") is True
+        last_four = info.get("last_four")
         known = tiers[route] if isinstance(tiers.get(route), dict) else {}
         tier = str(known.get("tier")) if known.get("tier") in TIER_NAMES else ""
-        info = self._credit(route, key) if has and key else None
-        if not tier and info is not None and info.free_tier is not None:
-            tier = "free" if info.free_tier else "billed"
+        free = info.get("free_tier")
+        if not tier and isinstance(free, bool):
+            tier = "free" if free else "billed"
         expires = known.get("expires")
+        remaining = info.get("remaining")
         return {
             "route": route,
             "needs_key": True,
             "present": has,
-            "last_four": _last_four(key) if has and key else "",
+            "last_four": last_four if has and isinstance(last_four, str) else "",
             "tier": tier,
-            "credit": info.remaining if info else "",
+            "credit": remaining if isinstance(remaining, str) else "",
             "expires": expires if isinstance(expires, str) else "",
         }
 
-    def _change(self, store: ParameterStore, now: datetime) -> dict[str, Any]:
-        request = _json(store.get(REQUEST))
-        result = _json(store.get(RESULT))
+    def _change(self, settings: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+        request = _json(settings.get("request"))
+        result = _json(settings.get("result"))
         ident = request.get("id")
         if not isinstance(ident, str):
             return {"state": "none", "what": "", "at": "", "id": ""}
@@ -342,17 +308,19 @@ class ModelConsole:
         if store is None:
             return base
         try:
-            order = self._order(store)
-            tiers = _json(store.get(TIERS))
+            settings = store.read()
+            order = [i for i in str(settings.get("models") or "").split(",") if i in ROUTES]
+            keys = settings["keys"] if isinstance(settings.get("keys"), dict) else {}
+            tiers = _json(settings.get("tiers"))
             base["routes"] = [
                 {
                     "order": index * 10 + 10,
                     "answered": route == spend.get("answering"),
-                    **self._key_row(store, route, tiers),
+                    **self._key_row(route, keys, tiers),
                 }
                 for index, route in enumerate(order)
             ]
-            base["change"] = self._change(store, now)
+            base["change"] = self._change(settings, now)
         except Exception as exc:
             logger.warning(
                 "model view: the secret store could not be read (%s)", type(exc).__name__
@@ -367,23 +335,34 @@ class ModelConsole:
             raise ModelChangeError(503, "this service has no secret store to change")
         return self._store
 
-    def _idle(self, store: ParameterStore, now: datetime) -> None:
-        state = self._change(store, now)["state"]
-        if state == "pending":
+    def _settings(self, store: ParameterStore, now: datetime) -> dict[str, Any]:
+        """The settings, refused while the last change is still being applied."""
+        try:
+            settings = store.read()
+        except Exception as exc:
+            logger.warning("settings not read (%s)", type(exc).__name__)
+            raise ModelChangeError(502, "the secret store could not be read") from None
+        if self._change(settings, now)["state"] == "pending":
             raise ModelChangeError(
                 409, "the last change is still being applied; wait for its result"
             )
+        return settings
 
-    def _request(
-        self,
-        store: ParameterStore,
-        *,
-        kind: str,
-        route: str,
-        previous: Mapping[str, str | None],
-        by: str,
-        now: datetime,
-    ) -> str:
+    def _write(self, store: ParameterStore, writes: Sequence[tuple[str, str]], what: str) -> None:
+        """Send each write in order; one that fails has the host put back what came before."""
+        try:
+            for name, value in writes:
+                store.put(name, value)
+        except Exception as exc:
+            logger.warning("%s not written (%s)", what, type(exc).__name__)
+            try:
+                store.abandon()
+            except Exception as undo:
+                logger.warning("%s not put back (%s)", what, type(undo).__name__)
+            raise ModelChangeError(502, "the secret store refused the change") from None
+
+    @staticmethod
+    def _request(*, kind: str, route: str, by: str, now: datetime) -> tuple[str, str]:
         ident = secrets.token_hex(8)
         body = {
             "id": ident,
@@ -391,11 +370,8 @@ class ModelConsole:
             "route": route,
             "at": now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "by": by,
-            "previous": dict(previous),
         }
-        # Written last: the host acts on the request, so everything it needs is already stored.
-        store.put(REQUEST, json.dumps(body, sort_keys=True), secret=True)
-        return ident
+        return ident, json.dumps(body, sort_keys=True)
 
     def reorder(self, order: Sequence[str], *, by: str, now: datetime) -> dict[str, Any]:
         """Write a new route order; every route in it that needs a key must have one."""
@@ -403,32 +379,25 @@ class ModelConsole:
         routes = list(order)
         if not routes or len(set(routes)) != len(routes) or any(r not in ROUTES for r in routes):
             raise ModelChangeError(422, "name each route once: gemini, openrouter or stand-in")
-        self._idle(store, now)
+        settings = self._settings(store, now)
+        keys = settings["keys"] if isinstance(settings.get("keys"), dict) else {}
         for route in routes:
-            if route in KEY_PARAMETER:
-                key = store.get(KEY_PARAMETER[route])
-                if not key or not key.strip() or key.startswith("REPLACE_ME"):
-                    raise ModelChangeError(
-                        422, f"the {route} route has no key; replace its key first"
-                    )
-        previous = store.get(MODELS)
-        if previous is not None and previous.split(",") == routes:
+            info = keys.get(route)
+            if route in KEY_PARAMETER and not (isinstance(info, dict) and info.get("present")):
+                raise ModelChangeError(422, f"the {route} route has no key; replace its key first")
+        previous = settings.get("models")
+        if isinstance(previous, str) and previous.split(",") == routes:
             raise ModelChangeError(422, "that is already the order")
-        try:
-            store.put(MODELS, ",".join(routes), secret=False)
-            ident = self._request(
-                store, kind="order", route="", previous={"models": previous}, by=by, now=now
-            )
-        except Exception as exc:
-            logger.warning("route order not written (%s)", type(exc).__name__)
-            raise ModelChangeError(502, "the secret store refused the change") from None
+        ident, request = self._request(kind="order", route="", by=by, now=now)
+        # The request goes last: the host acts on it, so everything it needs is already stored.
+        self._write(store, [(MODELS, ",".join(routes)), (REQUEST, request)], "route order")
         logger.info("route order changed by %s: %s", by, ",".join(routes))
         return {"id": ident, "state": "pending"}
 
     def replace_key(
         self, route: str, key: str, *, tier: str, expires: str, by: str, now: datetime
     ) -> dict[str, Any]:
-        """Write one route's key once, with its tier; the key itself is never returned."""
+        """Send one route's key once, with its tier; the key itself is never returned."""
         store = self._require_store()
         if route not in KEY_PARAMETER:
             raise ModelChangeError(422, "that route has no key")
@@ -443,25 +412,19 @@ class ModelConsole:
                 raise ModelChangeError(
                     422, "the credit end date is a date such as 2027-03-15"
                 ) from None
-        self._idle(store, now)
-        try:
-            previous = store.get(KEY_PARAMETER[route])
-            before = store.get(TIERS)
-            tiers = _json(before)
-            tiers[route] = {"tier": tier, "expires": expires}
-            store.put(KEY_PARAMETER[route], key, secret=True)
-            store.put(TIERS, json.dumps(tiers, sort_keys=True), secret=False)
-            ident = self._request(
-                store,
-                kind="key",
-                route=route,
-                previous={"key": previous, "tiers": before},
-                by=by,
-                now=now,
-            )
-        except Exception as exc:
-            logger.warning("%s key not written (%s)", route, type(exc).__name__)
-            raise ModelChangeError(502, "the secret store refused the change") from None
+        settings = self._settings(store, now)
+        tiers = _json(settings.get("tiers"))
+        tiers[route] = {"tier": tier, "expires": expires}
+        ident, request = self._request(kind="key", route=route, by=by, now=now)
+        self._write(
+            store,
+            [
+                (KEY_PARAMETER[route], key),
+                (TIERS, json.dumps(tiers, sort_keys=True)),
+                (REQUEST, request),
+            ],
+            f"{route} key",
+        )
         logger.info("%s key replaced by %s", route, by)
         return {"id": ident, "state": "pending", "last_four": _last_four(key)}
 

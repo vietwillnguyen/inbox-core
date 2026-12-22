@@ -56,3 +56,10 @@ BACKUP_COMMAND=
 BACKUP_TIMEOUT=1800
 # The most seconds a backup waits for a deploy in progress before it gives up.
 BACKUP_LOCK_WAIT=3600
+# The console's model changes (docs/aws.md, "Change the model from the console"):
+# the host's settings broker, called as "serve", "request-id", "restore" and
+# "result ID OUTCOME". Empty: the console reads the model and changes nothing.
+# deploy/gitops/enable-settings.sh sets it.
+SETTINGS_COMMAND=
+# The directory of the broker's socket, which the inbox-core service container mounts.
+SETTINGS_SOCKET_DIR=/run/inbox-core

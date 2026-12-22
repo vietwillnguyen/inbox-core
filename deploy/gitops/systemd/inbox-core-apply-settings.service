@@ -1,0 +1,16 @@
+[Unit]
+Description=inbox-core demo: apply a model change the console asked for
+Documentation=https://github.com/vietwillnguyen/inbox-core/blob/main/docs/aws.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Nothing happens unless the console left a request that was not applied yet. The
+# outcome goes to the journal (journalctl -u inbox-core-apply-settings), to
+# history.log, and back to the console as the request's result.
+ExecStart=/usr/local/sbin/inbox-core-deploy apply-settings
+# A reload waits for a deploy's lock and runs the smoke test over its attempts.
+TimeoutStartSec=90min
+Nice=5

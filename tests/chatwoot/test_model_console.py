@@ -17,14 +17,14 @@ import tempfile
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
 from inbox_core.chatwoot.model_console import (
     BrokerParameterStore,
-    CreditInfo,
     ModelChangeError,
     ModelConsole,
     SettingsBrokerError,
@@ -39,21 +39,52 @@ OPENROUTER_KEY = "sk-or-v1-example000000000000000000000k3m9"
 
 
 class MemoryStore:
-    """A stand-in secret store that records each write in order."""
+    """A stand-in for the host's settings broker: keys go in and only their last four come out.
+
+    ``abandon`` puts back the value each name had before its first write, as the broker does.
+    """
 
     def __init__(self, values: dict[str, str] | None = None) -> None:
         self.values = dict(values or {})
-        self.writes: list[tuple[str, str, bool]] = []
+        self.seed = dict(self.values)
+        self.writes: list[tuple[str, str]] = []
+        self.before: dict[str, str | None] = {}
         self.fail_on: str | None = None
+        self.abandoned = 0
+        self.free_tier: bool | None = False
 
-    def get(self, name: str) -> str | None:
-        return self.values.get(name)
+    def read(self) -> dict[str, Any]:
+        keys: dict[str, Any] = {}
+        for route, name in (("gemini", "gemini-api-key"), ("openrouter", "openrouter-api-key")):
+            key = self.values.get(name, "")
+            present = bool(key) and not key.startswith("REPLACE_ME")
+            keys[route] = {"present": present, "last_four": key[-4:] if present else ""}
+        keys["openrouter"].update(
+            {"free_tier": self.free_tier, "remaining": "4.10 US dollars left"}
+        )
+        return {
+            "models": self.values.get("models"),
+            "keys": keys,
+            "tiers": self.values.get("model-keys"),
+            "request": self.values.get("model-change"),
+            "result": self.values.get("model-change-result"),
+        }
 
-    def put(self, name: str, value: str, *, secret: bool) -> None:
+    def put(self, name: str, value: str) -> None:
         if name == self.fail_on:
             raise RuntimeError("AccessDenied " + value)
+        self.before.setdefault(name, self.values.get(name))
         self.values[name] = value
-        self.writes.append((name, value, secret))
+        self.writes.append((name, value))
+
+    def abandon(self) -> None:
+        self.abandoned += 1
+        for name, old in self.before.items():
+            if old is None:
+                self.values.pop(name, None)
+            else:
+                self.values[name] = old
+        self.before = {}
 
 
 def seeded() -> MemoryStore:
@@ -90,14 +121,6 @@ def snapshot(path: Path, now: datetime, **changes: Any) -> Path:
     return path
 
 
-def credit(route: str, key: str) -> CreditInfo | None:
-    return (
-        CreditInfo(free_tier=False, remaining="4.10 US dollars left")
-        if route == "openrouter"
-        else None
-    )
-
-
 @pytest.fixture
 def short_tmp() -> Iterator[Path]:
     """A short directory: a Unix socket's path is limited to about 100 bytes."""
@@ -110,7 +133,7 @@ NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 
 class TestView:
     def test_route_order_answering_route_spend_and_keys(self, tmp_path: Path) -> None:
-        console = ModelConsole(seeded(), snapshot(tmp_path / "s.json", NOW), credit=credit)
+        console = ModelConsole(seeded(), snapshot(tmp_path / "s.json", NOW))
         view = console.view(NOW)
         assert [route["route"] for route in view["routes"]] == ["gemini", "openrouter"]
         assert [route["order"] for route in view["routes"]] == [10, 20]
@@ -133,7 +156,7 @@ class TestView:
         assert spend["by"]["purpose"][0]["name"] == "answer"
 
     def test_no_key_value_is_in_the_view(self, tmp_path: Path) -> None:
-        console = ModelConsole(seeded(), snapshot(tmp_path / "s.json", NOW), credit=credit)
+        console = ModelConsole(seeded(), snapshot(tmp_path / "s.json", NOW))
         text = json.dumps(console.view(NOW))
         for key in (GEMINI_KEY, OPENROUTER_KEY):
             assert key not in text
@@ -142,11 +165,15 @@ class TestView:
     def test_a_key_the_provider_reports_free_is_marked_free_when_none_was_recorded(
         self, tmp_path: Path
     ) -> None:
-        free = lambda route, key: CreditInfo(free_tier=True, remaining="no limit set")  # noqa: E731
-        console = ModelConsole(seeded(), None, credit=free)
-        routes = {r["route"]: r for r in console.view(NOW)["routes"]}
+        store = seeded()
+        store.values["model-keys"] = "{}"
+        store.free_tier = True
+        routes = {r["route"]: r for r in ModelConsole(store).view(NOW)["routes"]}
         assert routes["openrouter"]["tier"] == "free"
-        assert routes["gemini"]["tier"] == "billed"  # what an administrator recorded wins
+        assert routes["gemini"]["tier"] == ""  # Google reports no tier: only a recorded one shows
+        store.values["model-keys"] = json.dumps({"openrouter": {"tier": "billed", "expires": ""}})
+        routes = {r["route"]: r for r in ModelConsole(store).view(NOW)["routes"]}
+        assert routes["openrouter"]["tier"] == "billed"  # what an administrator recorded wins
 
     def test_a_stale_or_missing_or_corrupt_snapshot_says_so(self, tmp_path: Path) -> None:
         old = snapshot(tmp_path / "old.json", NOW - timedelta(hours=1))
@@ -167,7 +194,7 @@ class TestView:
 
     def test_an_unreadable_store_is_a_view_that_says_so(self) -> None:
         class Broken(MemoryStore):
-            def get(self, name: str) -> str | None:
+            def read(self) -> dict[str, Any]:
                 raise RuntimeError("no credentials")
 
         view = ModelConsole(Broken(), None).view(NOW)
@@ -188,12 +215,12 @@ class TestReorder:
         console = ModelConsole(store)
         changed = console.reorder(["openrouter", "gemini"], by="chatwoot-user:7", now=NOW)
         assert changed["state"] == "pending"
-        names = [name for name, _, _ in store.writes]
+        names = [name for name, _ in store.writes]
         assert names == ["models", "model-change"]  # the request last: the host acts on it
         assert store.values["models"] == "openrouter,gemini"
         request = json.loads(store.values["model-change"])
         assert request["id"] == changed["id"]
-        assert request["previous"] == {"models": "gemini,openrouter"}
+        assert "previous" not in request  # the host keeps what was replaced, not the service
         assert console.view(NOW)["change"]["state"] == "pending"
 
     def test_the_hosts_result_ends_pending(self) -> None:
@@ -235,12 +262,14 @@ class TestReorder:
         assert console.view(later)["change"]["state"] == "lost"
         console.reorder(["gemini", "openrouter"], by="u", now=later)
 
-    def test_a_store_that_refuses_is_a_502_and_no_request_is_left(self) -> None:
+    def test_a_store_that_refuses_is_a_502_and_nothing_half_applied_is_left(self) -> None:
         store = seeded()
         store.fail_on = "model-change"
         with pytest.raises(ModelChangeError) as refused:
             ModelConsole(store).reorder(["openrouter", "gemini"], by="u", now=NOW)
         assert refused.value.status == 502
+        assert store.values == store.seed
+        assert store.abandoned == 1
 
 
 class TestKey:
@@ -261,26 +290,30 @@ class TestKey:
         assert answer["last_four"] == "q7r8"
         assert NEW_KEY not in json.dumps(answer)
         key_writes = [w for w in store.writes if w[1] == NEW_KEY]
-        assert key_writes == [("gemini-api-key", NEW_KEY, True)]
+        assert key_writes == [("gemini-api-key", NEW_KEY)]
         # nothing else holds it: the metadata and the request carry no new key
-        for name, value, _ in store.writes:
+        for name, value in store.writes:
             if name != "gemini-api-key":
                 assert NEW_KEY not in value
-        assert [name for name, _, _ in store.writes][-1] == "model-change"
+        assert [name for name, _ in store.writes][-1] == "model-change"
 
-    def test_the_request_keeps_the_old_key_so_a_failed_check_can_put_it_back(self) -> None:
+    def test_the_service_never_reads_the_old_key_and_the_tier_is_recorded(self) -> None:
         store = seeded()
         self.replace(store, tier="free", expires="2027-03-15")
-        request = json.loads(store.values["model-change"])
-        assert request["previous"]["key"] == GEMINI_KEY
-        assert json.loads(request["previous"]["tiers"]) == {
-            "gemini": {"tier": "billed", "expires": ""}
-        }
+        assert "previous" not in json.loads(store.values["model-change"])
         assert json.loads(store.values["model-keys"])["gemini"] == {
             "tier": "free",
             "expires": "2027-03-15",
         }
-        assert [w[2] for w in store.writes if w[0] == "model-change"] == [True]
+
+    def test_a_write_that_fails_after_the_key_leaves_the_old_key_and_tiers(self) -> None:
+        store = seeded()
+        store.fail_on = "model-keys"
+        with pytest.raises(ModelChangeError) as refused:
+            self.replace(store)
+        assert refused.value.status == 502
+        assert store.values == store.seed
+        assert store.abandoned == 1
 
     def test_the_view_afterwards_shows_the_new_last_four_only(self) -> None:
         store = seeded()
@@ -360,20 +393,25 @@ class TestBrokerStore:
         thread.start()
         return seen, thread
 
-    def test_a_read_and_a_write_are_one_json_line_each(self, short_tmp: Path) -> None:
+    def test_a_read_a_write_and_an_abandon_are_one_json_line_each(self, short_tmp: Path) -> None:
         path = short_tmp / "s.sock"
-        seen, thread = self.serve(
-            path, [{"ok": True, "value": "gemini"}, {"ok": True}, {"ok": True, "value": None}]
-        )
+        view: dict[str, Any] = {
+            "models": "gemini",
+            "keys": {},
+            "tiers": None,
+            "request": None,
+            "result": None,
+        }
+        seen, thread = self.serve(path, [{"ok": True, "value": view}, {"ok": True}, {"ok": True}])
         store = BrokerParameterStore(str(path))
-        assert store.get("models") == "gemini"
-        store.put("gemini-api-key", "k", secret=True)
-        assert store.get("model-change") is None
+        assert store.read() == view
+        store.put("gemini-api-key", "k")
+        store.abandon()
         thread.join(5)
         assert seen == [
-            {"op": "get", "name": "models"},
-            {"op": "put", "name": "gemini-api-key", "value": "k", "secret": True},
-            {"op": "get", "name": "model-change"},
+            {"op": "view"},
+            {"op": "put", "name": "gemini-api-key", "value": "k"},
+            {"op": "abandon"},
         ]
 
     def test_a_refusal_or_a_missing_broker_is_an_error_that_names_no_value(
@@ -382,11 +420,18 @@ class TestBrokerStore:
         path = short_tmp / "r.sock"
         _, thread = self.serve(path, [{"ok": False, "error": "no"}])
         with pytest.raises(SettingsBrokerError) as refused:
-            BrokerParameterStore(str(path)).put("models", "SECRET-VALUE", secret=False)
+            BrokerParameterStore(str(path)).put("models", "SECRET-VALUE")
         thread.join(5)
         assert "SECRET-VALUE" not in str(refused.value)
         with pytest.raises(SettingsBrokerError, match="not reachable"):
-            BrokerParameterStore(str(short_tmp / "none.sock")).get("models")
+            BrokerParameterStore(str(short_tmp / "none.sock")).read()
+
+    def test_an_answer_that_is_not_a_view_is_an_error(self, short_tmp: Path) -> None:
+        path = short_tmp / "w.sock"
+        _, thread = self.serve(path, [{"ok": True, "value": "text"}])
+        with pytest.raises(SettingsBrokerError, match="something else"):
+            BrokerParameterStore(str(path)).read()
+        thread.join(5)
 
 
 def model_stack(tmp_path: Path, store: MemoryStore | None = None) -> tuple[Stack, MemoryStore]:
@@ -498,47 +543,43 @@ class TestHttp:
         assert response.status_code == 503
 
 
-class TestOpenRouterCredit:
-    """OpenRouter's key endpoint is the one place a provider reports credit and tier."""
+class TestPage:
+    """Every view is its own block, so a shown view is never hidden by another one."""
 
-    def answer(self, monkeypatch: pytest.MonkeyPatch, payload: Any, status: int = 200) -> list[Any]:
-        import httpx
+    def test_each_view_and_the_status_line_sit_directly_in_the_page(self) -> None:
+        import inbox_core.chatwoot as package
 
-        asked: list[Any] = []
+        page = (Path(package.__file__).parent / "static" / "tab.html").read_text(encoding="utf-8")
+        ancestors: dict[str, list[str]] = {}
 
-        def fake_get(url: str, **kwargs: Any) -> httpx.Response:
-            asked.append((url, kwargs["headers"]["Authorization"]))
-            return httpx.Response(status, json=payload, request=httpx.Request("GET", url))
+        class Parse(HTMLParser):
+            void: ClassVar[set[str]] = {"input", "meta", "link", "br", "img"}
 
-        monkeypatch.setattr(httpx, "get", fake_get)
-        return asked
+            def __init__(self) -> None:
+                super().__init__()
+                self.open: list[str] = []
 
-    def test_remaining_credit_and_the_free_tier_flag_are_read(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from inbox_core.chatwoot.model_console import openrouter_credit
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                ident = dict(attrs).get("id")
+                if ident:
+                    ancestors[ident] = [name for name in self.open if name]
+                if tag not in self.void:
+                    self.open.append(ident or "")
 
-        asked = self.answer(monkeypatch, {"data": {"limit_remaining": 4.1, "is_free_tier": False}})
-        info = openrouter_credit("openrouter", OPENROUTER_KEY)
-        assert info == CreditInfo(free_tier=False, remaining="4.10 US dollars left")
-        assert asked == [("https://openrouter.ai/api/v1/key", f"Bearer {OPENROUTER_KEY}")]
+            def handle_endtag(self, tag: str) -> None:
+                if tag not in self.void and self.open:
+                    self.open.pop()
 
-    def test_an_unlimited_key_says_so_and_another_route_asks_nobody(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from inbox_core.chatwoot.model_console import openrouter_credit
-
-        asked = self.answer(monkeypatch, {"data": {"limit_remaining": None, "is_free_tier": True}})
-        assert openrouter_credit("openrouter", OPENROUTER_KEY) == CreditInfo(True, "no limit set")
-        assert openrouter_credit("gemini", GEMINI_KEY) is None
-        assert len(asked) == 1
-
-    def test_a_refused_key_or_a_strange_answer_is_no_credit_not_an_error(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from inbox_core.chatwoot.model_console import openrouter_credit
-
-        self.answer(monkeypatch, {"error": "no"}, status=401)
-        assert openrouter_credit("openrouter", OPENROUTER_KEY) is None
-        self.answer(monkeypatch, {"unexpected": 1})
-        assert openrouter_credit("openrouter", OPENROUTER_KEY) is None
+        parser = Parse()
+        parser.feed(page)
+        assert parser.open == []  # every element is closed
+        for ident in (
+            "view-conversation",
+            "view-overview",
+            "view-models",
+            "view-identity",
+            "status",
+        ):
+            if ident in ancestors:
+                assert ancestors[ident] == [], f"{ident} sits inside {ancestors[ident]}"
+        assert "view-models" in ancestors

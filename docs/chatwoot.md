@@ -406,6 +406,11 @@ Everything below is read when the page asks, from files the service keeps: nothi
   It does call the model (a triage call, and an answer call when the message is answerable), so it costs what one message costs and is limited to ten a minute.
   It reads no earlier messages, since a typed message has none, and skips the per-sender flood guard, the one guard that remembers senders.
   The typed text and the drafted reply go back to the administrator who typed them and nowhere else.
+- **Model and cost** (administrators only): the route order with the route that answered last, today's spend against the daily cap, the last seven days by route, channel and purpose, and each key's tier (free or billed), credit left and last four characters.
+  An administrator can reorder the routes and replace a key: the service sends the change to the host's settings broker (`INBOX_CORE_MODEL_STORE_SOCKET`), which writes the secret store, and `inbox-core-deploy apply-settings` restarts the gateway alone, checks every channel and puts the old order or key back when a check fails ([aws.md](aws.md#change-the-model-from-the-console)).
+  A key is entered once in a masked field and is never shown again; the service never holds a provider key.
+  `INBOX_CORE_SPEND_SNAPSHOT` names the file the spend watch writes every minute.
+  Without the socket the view reads and changes nothing.
 - **Identity** (administrators only): the assistant's name and icon (`[agent] name` and `icon`; the icons are `heart`, `star`, `leaf` and `sun`) and the name Chatwoot's bot has.
   *Ask for a change* records a new name or icon in the file `INBOX_CORE_IDENTITY_REQUESTS` names and tells the operator through `INBOX_CORE_ALERT_URL` (the request's id only).
   Nothing changes until the operator applies it as a reviewed change to `[agent]` and runs the seed, which sets the name and the icon's image as the avatar of Chatwoot's agent bot (`BOT_NAME` and `BOT_AVATAR_PATH`; `demo.sh` reads both from the client's configuration), so staff and visitors see the same one.

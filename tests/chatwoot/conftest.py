@@ -249,8 +249,6 @@ def build_stack(
         sleep=slept.append,
         clock=clock,
         parameter_store=parameter_store,
-        # The suite has no network: no provider is asked about a key's credit.
-        credit_reader=lambda route, key: None,
         **wiring,
     )
     track(parts.store)

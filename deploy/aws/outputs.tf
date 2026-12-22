@@ -56,6 +56,18 @@ output "backup_setup" {
   EOT
 }
 
+output "settings_setup" {
+  description = "Run once in a shell on a running instance (docs/aws.md, Change the model from the console), as root, after terraform apply has given the instance role write access to the model settings, so the console can reorder the routes and replace a key without replacing the instance."
+  value       = <<-EOT
+    install -d -m 0755 /usr/local/libexec/inbox-core
+    install -m 0755 /opt/inbox-core/deploy/aws/files/ssm-settings.py /usr/local/libexec/inbox-core/ssm-settings
+    printf 'AWS_REGION=%s\nPARAMETER_PREFIX=%s\nMODELS_PARAMETER=%s\nGEMINI_PARAMETER=%s\nOPENROUTER_PARAMETER=%s\n' '${var.region}' '${var.parameter_prefix}' '${var.models_parameter}' '${local.model_setting_names[1]}' '${local.model_setting_names[2]}' > /etc/inbox-core/ssm-settings.conf
+    chmod 0600 /etc/inbox-core/ssm-settings.conf
+    /opt/inbox-core/deploy/gitops/enable-settings.sh --settings-command /usr/local/libexec/inbox-core/ssm-settings
+    inbox-core-deploy redeploy
+  EOT
+}
+
 output "tunnel_id" {
   description = "The Cloudflare tunnel (manage_cloudflare only)."
   value       = var.manage_cloudflare ? cloudflare_zero_trust_tunnel_cloudflared.demo[0].id : null
