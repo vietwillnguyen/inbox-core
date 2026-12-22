@@ -77,7 +77,7 @@ Measured on the local bundle (amd64) after its end-to-end suite had run:
 |---|---|
 | `sidekiq` | 571 MiB |
 | `rails` | 516 MiB |
-| `litellm` | 606 MiB (508 MiB before it kept its records in a database) |
+| `litellm` | 654 MiB (606 MiB on LiteLLM v1.103.2, 508 MiB before it kept its records in a database) |
 | `inbox-core` | 225 MiB |
 | `postgres` | 132 MiB |
 | `proxy`, `redis`, `reset`, `page` | 40 MiB together |
