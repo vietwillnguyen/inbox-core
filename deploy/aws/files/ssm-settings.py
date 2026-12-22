@@ -302,9 +302,15 @@ def serve(conf: dict[str, str], store: Store) -> None:
     if os.path.exists(path):
         os.unlink(path)
     os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
-    with socketserver.ThreadingUnixStreamServer(path, Handler) as server:
-        os.chown(path, uid, -1)
-        os.chmod(path, 0o600)  # only the service's user, and root
+    # bind() creates the socket with the umask's bits, so a umask of 0o177 makes it 0600
+    # from the first instant instead of briefly wider before a chmod.
+    previous_umask = os.umask(0o177)
+    try:
+        server = socketserver.ThreadingUnixStreamServer(path, Handler)
+    finally:
+        os.umask(previous_umask)
+    with server:
+        os.chown(path, uid, -1)  # only the service's user, and root, can connect
         server.serve_forever()
 
 
