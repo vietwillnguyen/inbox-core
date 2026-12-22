@@ -656,7 +656,11 @@ Run `up` and `reload-models` the same way every time: `DEMO_MODELS=openrouter` w
 The model is `DEMO_OPENROUTER_MODEL`, by default `openrouter/google/gemini-3.5-flash-lite`, paid from the OpenRouter account's credit (0.30 and 2.50 US dollars per million input and output tokens; a visitor message is one or two calls, the triage call and then the answer, so a fraction of a cent).
 The gateway's daily cap, `DEMO_DAILY_BUDGET_USD`, counts it at a higher price than that, so the real spend stays below the cap.
 Every call sends OpenRouter's provider preferences `data_collection: deny`, which skips providers that store user data non-transiently and may train on it, and `zdr: true`, which keeps to endpoints with a zero data retention policy.
-A live call through the gateway with both preferences was verified on 2026-12-04: OpenRouter served Gemini 3.5 Flash-Lite from Google Vertex (`google-vertex/global`).
+For Google models such as Gemini, that is not a zero retention guarantee: Google's endpoints on Vertex use Safety Retention, where Google may keep a prompt its safety classifiers flag for up to 90 days, for abuse monitoring, and never for training.
+`zdr: true` reaches those endpoints only when the account allows Safety Retention, which self-serve accounts do by default.
+If the account is set to "ZDR only", OpenRouter excludes them, makes most Google models unavailable and refuses the Gemini call, so the demo's route fails and the visitor is handed to a person.
+Check the setting in the account's [privacy settings](https://openrouter.ai/settings/privacy).
+A live call through the gateway with both preferences was verified on 2026-12-04: OpenRouter served Gemini 3.5 Flash-Lite from Google Vertex (`google-vertex/global`), which is an endpoint that uses Safety Retention.
 On the account itself, in OpenRouter's [privacy settings](https://openrouter.ai/settings/privacy), also turn off logging of prompts and the endpoints that may train on them; credit on the account does not do that by itself.
 `demo.sh` accepts any free model (`openrouter/<slug>:free`), but of the paid ones only those it lists, so a mistyped or unreviewed slug cannot run up a bill: today the list is Gemini 3.5 Flash-Lite alone.
 To add one, score it as in [Before you start](#before-you-start-prove-the-real-model), add it to the list in `demo.sh`, and check that the prices in `deploy/demo/litellm/routes.py` are at or above its own.
