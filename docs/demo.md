@@ -23,7 +23,7 @@ To run it on AWS with no inbound port at all, behind a Cloudflare Tunnel, and de
 | `rails`, `sidekiq` | `chatwoot/chatwoot:v4.20.3-ce` | Chatwoot Community Edition: the widget's API and the owner's dashboard |
 | `postgres`, `redis` | `pgvector/pgvector:pg16`, `redis:7-alpine` | Chatwoot's database and queue, and the gateway's own database for its records; Redis also keeps the model spend counter |
 | `inbox-core` | built from this repository | The Chatwoot connection ([chatwoot.md](chatwoot.md)) with the shop's configuration, reaching the model through the gateway |
-| `litellm` | `ghcr.io/berriai/litellm:v1.103.2` | The model gateway: the one model name inbox-core asks for, `assistant`, mapped to the routes in `DEMO_MODELS` with fallback, and the daily spend cap; it records every call, metadata only ([Spend and usage](#spend-and-usage)). Never published, except its dashboard in a local run or on the host's loopback ([The LiteLLM dashboard](#the-litellm-dashboard)) |
+| `litellm` | `ghcr.io/berriai/litellm:v1.108.33` | The model gateway: the one model name inbox-core asks for, `assistant`, mapped to the routes in `DEMO_MODELS` with fallback, and the daily spend cap; it records every call, metadata only ([Spend and usage](#spend-and-usage)). Never published, except its dashboard in a local run or on the host's loopback ([The LiteLLM dashboard](#the-litellm-dashboard)) |
 | `spend-watch` | the gateway's image | Every minute: keeps the gateway's records free of text, and sends the 50% and 80% budget alerts and the daily spend summary ([Spend and usage](#spend-and-usage)) |
 | `page` | `busybox:1.37` | The visitor's page with the widget, and the 404 for everything else |
 | `reset` | the inbox-core image | Deletes conversations and contacts older than a day (`DEMO_RESET_DAYS`), every hour; with `DEMO_RESET_DAYS=off`, nothing |
@@ -77,7 +77,7 @@ Measured on the local bundle (amd64) after its end-to-end suite had run:
 |---|---|
 | `sidekiq` | 571 MiB |
 | `rails` | 516 MiB |
-| `litellm` | 606 MiB (508 MiB before it kept its records in a database) |
+| `litellm` | 654 MiB (606 MiB on LiteLLM v1.103.2, 508 MiB before it kept its records in a database) |
 | `inbox-core` | 225 MiB |
 | `postgres` | 132 MiB |
 | `proxy`, `redis`, `reset`, `page` | 40 MiB together |
@@ -601,6 +601,8 @@ The audit record's `classifier` is always `litellm:litellm_proxy/assistant`; whi
 Every image is pinned.
 Upgrade one on purpose: change its tag in `compose.yaml`, run the end-to-end suite locally, then `git pull` and `demo.sh up` on the server.
 Chatwoot in particular is pinned because the connection was checked against v4.20.3's source ([chatwoot.md](chatwoot.md)).
+The gateway follows LiteLLM's long-term-support line, which gets LiteLLM's security fixes ([its advisories](https://github.com/BerriAI/litellm/security/advisories)); `spend-watch` runs the same image, so change both tags together.
+After changing them, also run `deploy/tests/model_routes_test.sh`, `deploy/tests/openrouter_privacy_test.sh` and `deploy/tests/spend_records_test.sh`, which run the image `compose.yaml` names.
 
 ### Teardown
 
