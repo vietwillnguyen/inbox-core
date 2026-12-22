@@ -76,7 +76,7 @@ class Store:
 
     def get(self, name: str) -> str | None:
         """The decrypted value, or None when the parameter does not exist."""
-        done = subprocess.run(
+        done = subprocess.run(  # noqa: S603 - fixed aws subcommand, the value goes by stdin or a path
             [self.command, "ssm", "get-parameter", "--region", self.region, "--name",
              f"{self.prefix}/{name}", "--with-decryption", "--query", "Parameter.Value",
              "--output", "text"],
@@ -98,7 +98,7 @@ class Store:
                 "Overwrite": True,
             }
         )
-        done = subprocess.run(
+        done = subprocess.run(  # noqa: S603 - fixed aws subcommand, the value goes by stdin or a path
             [self.command, "ssm", "put-parameter", "--region", self.region,
              "--cli-input-json", "file:///dev/stdin"],
             input=body, capture_output=True, text=True, check=False, timeout=30,
