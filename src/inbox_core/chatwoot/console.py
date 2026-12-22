@@ -361,12 +361,17 @@ class WeekFigures:
     handed_off_reached: int = 0
 
 
-def _week(records: Iterable[Mapping[str, Any]], since: datetime) -> WeekFigures:
+def figures_between(
+    records: Iterable[Mapping[str, Any]], start: datetime, end: datetime | None = None
+) -> WeekFigures:
+    """Messages and their outcomes for audit records dated in ``[start, end)`` (naive UTC)."""
     messages = answered = held = handed = reached = 0
     for record in records:
         when = _moment(record["at"])
         decision = record["decision"]
-        if when is None or when < since or decision in NOT_COUNTED:
+        if when is None or when < start or decision in NOT_COUNTED:
+            continue
+        if end is not None and when >= end:
             continue
         messages += 1
         answered += decision == "answered"
@@ -375,6 +380,10 @@ def _week(records: Iterable[Mapping[str, Any]], since: datetime) -> WeekFigures:
             handed += 1
             reached += not record["handoff_failures"]
     return WeekFigures(messages, answered, held, handed, reached)
+
+
+def _week(records: Iterable[Mapping[str, Any]], since: datetime) -> WeekFigures:
+    return figures_between(records, since)
 
 
 _CHANNEL_LABELS = {

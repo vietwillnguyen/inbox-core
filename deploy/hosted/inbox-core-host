@@ -48,6 +48,21 @@
 #   inbox-core-host spend NAME           the model spend in the cap's current window (and the
 #                                         last 7 days) for one client; `spend --monthly [YYYY-MM]`
 #                                         is every client's cost in a month
+#   inbox-core-host backup [chatwoot|NAME]
+#                                         back the shared Chatwoot (whole) and each client (alone)
+#                                         up to the backup store; a timer runs it every six hours
+#   inbox-core-host backups [chatwoot|NAME]
+#                                         the backups kept, newest last
+#   inbox-core-host restore client NAME FILE|KEY|latest [--yes]
+#                                         put one client back as a backup had it; nothing else
+#                                         changes
+#   inbox-core-host restore chatwoot FILE|KEY|latest [--yes]
+#                                         put the whole shared Chatwoot back: EVERY client's
+#                                         conversations go back to the backup's time
+#   inbox-core-host check [NAME]          ask the client's question on every channel of what
+#                                         runs; a timer runs it daily for every client
+#   inbox-core-host watch                 spend alerts, the daily summary, the monthly report,
+#                                         host memory and disk alerts (run does this too)
 #
 # A change to one client (a release, a commit of its files, a mode) is gated on
 # that client alone: its service is recreated, its health and its public routes
@@ -82,6 +97,19 @@ FETCH_TIMEOUT=${FETCH_TIMEOUT:-120}
 LOCK_WAIT=${LOCK_WAIT:-600}
 CHATWOOT_WAIT_ATTEMPTS=${CHATWOOT_WAIT_ATTEMPTS:-90}
 MAX_CLIENT_ATTEMPTS=3
+# Backups, checks and alerts (docs/hosted.md#backups-checks-and-alerts). BACKUP_COMMAND is
+# called as "CMD put NAME FILE", "CMD get NAME FILE" and "CMD list"; unset, the AWS command
+# is used once the host setting BACKUP_BUCKET names a bucket.
+BACKUP_COMMAND=${BACKUP_COMMAND:-}
+BACKUP_TIMEOUT=${BACKUP_TIMEOUT:-1800}
+# SPEND_COMMAND NAME today|YYYY-MM-DD|YYYY-MM prints the client's model cost in US dollars
+# for that window, and exits non-zero when it cannot say. Unset, no spend alert is sent.
+SPEND_COMMAND=${SPEND_COMMAND:-}
+# Prints "memory N" and "disk N" (percent used) lines; unset, the host's own are read.
+HOST_READINGS_COMMAND=${HOST_READINGS_COMMAND:-}
+CHECK_TIMEOUT=${CHECK_TIMEOUT:-900}
+CHECK_AFTER_CHANGE=${CHECK_AFTER_CHANGE:-on}
+SUMMARY_HOUR_UTC=${SUMMARY_HOUR_UTC:-7}
 
 # The scripts and files of the release checked out; the agent itself may be an
 # older copy, so nothing here assumes its own directory is the checkout.
@@ -120,6 +148,15 @@ note() {
   printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" > "$(cdir "$1")/outcome"
   history "$1 $2 $3"
   log "$1: $2: $3"
+  case "$2" in
+    added|updated|reverted|released|rolled-back|rollback-failed|failed|waiting|paused|resumed|mode-set|client-set|follow-set|seeded)
+      vn_outcome "$1" "$2" "$3" || true ;;
+  esac
+  case "$2" in
+    # A change that left the client running is followed by a check of it (finish).
+    added|updated|released|rolled-back|resumed|mode-set|client-set)
+      [ "$CHECK_AFTER_CHANGE" != on ] || printf '%s\n' "$1" >> "$STATE_DIR/check-pending" ;;
+  esac
 }
 
 # --- Parameter Store (or what stands in for it) ----------------------------
@@ -1261,6 +1298,7 @@ client_remove() {
   history "${name} removed"
   log "${name}: removed"
   refresh_spend_watch
+  vn_outcome "$name" removed "its service and Chatwoot account are deleted and it is no longer backed up; its earlier backups expire with the bucket's retention" || true
 }
 
 # --- changes to one client --------------------------------------------------
@@ -1587,12 +1625,462 @@ do_status() {
   return 0
 }
 
+# --- alerts -----------------------------------------------------------------
+# Every message is a fixed phrase with a name and numbers (ops.py): never text from a
+# conversation. VN Labs' webhook is the host setting ALERT_URL; a client's own is its
+# INBOX_CORE_ALERT_URL parameter, which the service also posts hand-offs and held drafts to.
+ops() { python3 -I "$(hosted_dir)/ops.py" "$@"; }
+host_name() { uname -n; }
+# post_to URL TEXT: best effort; the URL goes in the environment, never on a command line.
+post_to() {
+  [ -n "$1" ] || return 0
+  OPS_WEBHOOK_URL=$1 ops post "$2" || { log "an alert could not be sent"; return 1; }
+}
+vn_post() { post_to "$(host_setting ALERT_URL)" "$1"; }
+client_post() { post_to "$(env_get "$(cdir "$1")/service.env" INBOX_CORE_ALERT_URL)" "$2"; }
+outcome_category() {
+  case "$1" in
+    backed-up|backup-failed) echo backup ;;
+    restored|restore-failed) echo restore ;;
+    check-passed|check-failed) echo check ;;
+    *) echo deploy ;;
+  esac
+}
+# vn_outcome NAME OUTCOME DETAIL: NAME is a client, or chatwoot. Sent when it differs from the
+# last one sent of its kind for that name, so a backup every six hours and a check every day
+# speak when something changes, not each time.
+vn_outcome() {
+  local name=$1 outcome=$2 detail=$3 url file key
+  url=$(host_setting ALERT_URL)
+  [ -n "$url" ] || return 0
+  mkdir -p "$STATE_DIR/vn-sent"
+  [ "$outcome" != added ] || rm -f "$STATE_DIR/vn-sent/${name}".*
+  file=$STATE_DIR/vn-sent/${name}.$(outcome_category "$outcome")
+  key="${outcome} ${detail}"
+  [ "$(cat "$file" 2>/dev/null || true)" != "$key" ] || return 0
+  if post_to "$url" "$(ops outcome-text "$(host_name)" "$name" "$outcome" "$detail")"; then
+    printf '%s\n' "$key" > "$file"
+  fi
+}
+utc() { date -u -d "${HOST_NOW:-now}" +"$1"; }
+stamp() { date -u +%Y%m%dT%H%M%SZ; }
+
+# --- backups ----------------------------------------------------------------
+# The shared Chatwoot is one archive of its database and files, restorable only whole; each
+# client is its own archive (service data and audit records, generated secrets, Chatwoot
+# tokens, modes, commit and followed branch), restorable alone.
+BACKUP_AWS_TOOL=/usr/local/libexec/inbox-core/backup-s3
+backups_configured() {
+  [ -n "$BACKUP_COMMAND" ] && return 0
+  [ -x "$BACKUP_AWS_TOOL" ] && [ -n "$(host_setting BACKUP_BUCKET)" ]
+}
+# store put|get|list ...: the backup store, with a time limit on each call.
+store() {
+  if [ -n "$BACKUP_COMMAND" ]; then
+    # shellcheck disable=SC2086 # the command is split on purpose
+    timeout "$BACKUP_TIMEOUT" $BACKUP_COMMAND "$@"
+    return
+  fi
+  local conf=$STATE_DIR/backup-s3.conf
+  printf 'AWS_REGION=%s\nBACKUP_BUCKET=%s\nBACKUP_PREFIX=hosted\n' "${AWS_REGION:-}" "$(host_setting BACKUP_BUCKET)" > "$conf"
+  INBOX_CORE_BACKUP_S3_CONF=$conf timeout "$BACKUP_TIMEOUT" "$BACKUP_AWS_TOOL" "$@"
+}
+archive() { python3 -I "$(hosted_dir)/archive.py" "$@"; }
+pg_ready() { shared exec -T postgres pg_isready -q -h postgres -U postgres >/dev/null 2>&1; }
+schema_version() {
+  shared exec -T postgres psql -U postgres -d chatwoot_production -tAc 'select max(version) from schema_migrations' 2>/dev/null | tr -d '[:space:]' || true
+}
+# client_volume NAME pack-volume|unpack-volume: the service's data volume as a tar, through a
+# container of the client's image (the demo's backup_archive.py reads SQLite through its backup API).
+client_volume() {
+  client_compose "$1" run --rm --no-deps -T -v "$(hosted_dir)/../demo/backup_archive.py:/tmp/backup_archive.py:ro" \
+    --entrypoint /app/.venv/bin/python inbox-core /tmp/backup_archive.py "$2" /data
+}
+
+# backup_note NAME OUTCOME DETAIL KIND: the outcome of a backup or restore; KIND is client or chatwoot.
+backup_note() {
+  local name=$1 outcome=$2 detail=$3 file
+  file=$STATE_DIR/chatwoot-backup-status
+  [ "$name" = chatwoot ] || file=$(cdir "$name")/backup-status
+  printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$outcome" "$detail" > "$file"
+  history "${name} ${outcome} ${detail}"
+  log "${name}: ${outcome}: ${detail}"
+  vn_outcome "$name" "$outcome" "$detail" || true
+}
+
+# seal_client NAME OUT: a client's archive at OUT.
+seal_client() {
+  local name=$1 out=$2 d staging
+  d=$(cdir "$name")
+  staging=$(mktemp -d "$STATE_DIR/backup.XXXXXX")
+  if client_volume "$name" pack-volume > "$staging/service.tar" \
+    && archive pack-settings "$d" "$staging/state.tar" \
+    && install -m 600 "$d/secrets.env" "$d/people.env" "$d/tokens.env" "$staging/" \
+    && archive seal client "$staging" "$out" --client "$name" --release "$(cat "$d/release" 2>/dev/null || true)"; then
+    rm -rf "$staging"
+    return 0
+  fi
+  rm -rf "$staging"
+  rm -f "$out"
+  return 1
+}
+seal_chatwoot() {
+  local out=$1 staging
+  staging=$(mktemp -d "$STATE_DIR/backup.XXXXXX")
+  if pg_ready \
+    && shared exec -T postgres pg_dump -U postgres -Fc chatwoot_production > "$staging/chatwoot.dump" \
+    && shared run --rm --no-deps -T --entrypoint tar rails -cf - -C /app/storage . > "$staging/storage.tar" \
+    && install -m 600 "$STATE_DIR/shared/chatwoot.env" "$STATE_DIR/shared/people.env" "$staging/" \
+    && archive seal chatwoot "$staging" "$out" --schema-version "$(schema_version)" --release "$(current_release)"; then
+    rm -rf "$staging"
+    return 0
+  fi
+  rm -rf "$staging"
+  rm -f "$out"
+  return 1
+}
+
+backup_client() {
+  local name=$1 out
+  out=$STATE_DIR/backup-${name}.tar
+  if seal_client "$name" "$out" && store put "clients/${name}/$(stamp).tar" "$out"; then
+    rm -f "$out"
+    backup_note "$name" backed-up "the client's backup is kept"
+    return 0
+  fi
+  rm -f "$out"
+  backup_note "$name" backup-failed "the client's backup could not be made or kept"
+  return 1
+}
+backup_chatwoot() {
+  local out=$STATE_DIR/backup-chatwoot.tar
+  if seal_chatwoot "$out" && store put "chatwoot/$(stamp).tar" "$out"; then
+    rm -f "$out"
+    backup_note chatwoot backed-up "the shared Chatwoot's backup is kept"
+    return 0
+  fi
+  rm -f "$out"
+  backup_note chatwoot backup-failed "the shared Chatwoot's backup could not be made or kept"
+  return 1
+}
+do_backup() {
+  local target=${1:-all} name rc=0
+  backups_configured || die "backups are not set up: set the host setting BACKUP_BUCKET (docs/hosted.md#backups)"
+  installed || die "the shared stack is not installed yet"
+  case "$target" in
+    all)
+      backup_chatwoot || rc=1
+      # A removed client is no longer enrolled: it is not backed up again.
+      for name in $(client_names); do
+        enrolled "$name" || continue
+        backup_client "$name" || rc=1
+      done ;;
+    chatwoot) backup_chatwoot || rc=1 ;;
+    *) client_name "$target" || die "bad client name"; enrolled "$target" || die "${target} is not added"; backup_client "$target" || rc=1 ;;
+  esac
+  return "$rc"
+}
+# backup_names FOLDER: the names kept under chatwoot or clients/NAME, oldest first.
+backup_names() { store list | grep -E "^${1}/[A-Za-z0-9._-]+$" | sort; }
+do_backups() {
+  backups_configured || die "backups are not set up"
+  case "${1:-}" in
+    '') store list | sort ;;
+    chatwoot) backup_names chatwoot ;;
+    *) client_name "$1" || die "bad client name"; backup_names "clients/$1" ;;
+  esac
+}
+
+# fetch_archive FOLDER WHAT DEST: WHAT is a file on this host, `latest`, or a name in the store.
+fetch_archive() {
+  local folder=$1 what=$2 dest=$3 key
+  if [ -f "$what" ]; then cp -- "$what" "$dest"; return; fi
+  if [ "$what" = latest ]; then
+    key=$(backup_names "$folder" | tail -n 1)
+    [ -n "$key" ] || { log "no backup is kept under ${folder}"; return 1; }
+  else
+    key=$what
+    [[ "$key" == "${folder}/"* ]] || key="${folder}/${key}"
+  fi
+  backups_configured || { log "no backup store is set up, and ${what} is not a file"; return 1; }
+  store get "$key" "$dest"
+}
+confirm() { # TEXT NAME: --yes, or the name typed
+  local answer
+  [ "$3" != --yes ] || return 0
+  [ -t 0 ] || die "$1: add --yes"
+  read -r -p "$1 Type ${2} to confirm: " answer || true
+  [ "$answer" = "$2" ] || die "nothing was restored"
+}
+
+# apply_client NAME STAGING: an opened client archive's files in place, and the client running on them.
+apply_client() {
+  local name=$1 staging=$2 d
+  d=$(cdir "$name")
+  drop_route "$name"
+  client_compose "$name" stop || true
+  client_volume "$name" unpack-volume < "$staging/service.tar" || return 1
+  install -m 600 "$staging/secrets.env" "$staging/people.env" "$staging/tokens.env" "$d/"
+  archive unpack-settings "$staging/state.tar" "$d" || return 1
+  write_client_env "$name" && client_up "$name"
+}
+restore_client() {
+  local name=$1 what=${2:-} yes=${3:-} d staging archive_file before
+  local BACKUP_CREATED="" BACKUP_CLIENT="" BACKUP_SCHEMA_VERSION="" BACKUP_RELEASE="" values
+  client_name "$name" || die "bad client name"
+  [ -n "$what" ] || usage "restore client NAME FILE|KEY|latest [--yes]"
+  enrolled "$name" || die "${name} is not added: add it first, then restore it"
+  ! paused "$name" || die "${name} is paused: resume it first, then restore it"
+  d=$(cdir "$name")
+  staging=$(mktemp -d "$STATE_DIR/restore.XXXXXX")
+  archive_file=$staging/archive.tar
+  mkdir "$staging/files"
+  fetch_archive "clients/${name}" "$what" "$archive_file" || { rm -rf "$staging"; die "could not read the backup ${what}"; }
+  values=$(archive open client "$archive_file" "$staging/files" --client "$name") \
+    || { rm -rf "$staging"; backup_note "$name" restore-failed "the backup was refused before anything changed"; die "${what} cannot be restored for ${name}; nothing was changed"; }
+  eval "$values"
+  # An account removed and made again has a new id: the old tokens would point at nothing.
+  if [ "$(env_get "$staging/files/tokens.env" CHATWOOT_ACCOUNT_ID)" != "$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID)" ]; then
+    rm -rf "$staging"
+    backup_note "$name" restore-failed "the backup is of another Chatwoot account than the client's now"
+    die "the backup is of another Chatwoot account than ${name}'s now; nothing was changed"
+  fi
+  confirm "Replace ${name}'s data, secrets and settings with the backup taken ${BACKUP_CREATED}?" "$name" "$yes"
+  before=$d/before-restore.tar
+  seal_client "$name" "$before" || { rm -rf "$staging"; die "could not keep what is there now; nothing was restored"; }
+  log "${name}: restoring the backup taken ${BACKUP_CREATED}; what is there now is kept in ${before}"
+  if apply_client "$name" "$staging/files"; then
+    rm -rf "$staging"
+    backup_note "$name" restored "the client was put back as a backup had it"
+    reconcile_client_files "$name" || true
+    [ "$CHECK_AFTER_CHANGE" != on ] || printf '%s\n' "$name" >> "$STATE_DIR/check-pending"
+    return 0
+  fi
+  log "${name}: the backup did not pass the gate; putting back what was there"
+  rm -rf "$staging/files"; mkdir "$staging/files"
+  if archive open client "$before" "$staging/files" --client "$name" >/dev/null && apply_client "$name" "$staging/files"; then
+    backup_note "$name" restore-failed "the backup did not pass the gate; the client is as it was"
+  else
+    backup_note "$name" restore-failed "the backup did not pass the gate, and the client did not come back either"
+  fi
+  rm -rf "$staging"
+  return 1
+}
+
+restore_chatwoot() {
+  local what=${1:-} yes=${2:-} staging current clients=() name
+  local BACKUP_CREATED="" BACKUP_CLIENT="" BACKUP_SCHEMA_VERSION="" BACKUP_RELEASE="" values
+  [ -n "$what" ] || usage "restore chatwoot FILE|KEY|latest [--yes]"
+  installed || die "the shared stack is not installed yet"
+  staging=$(mktemp -d "$STATE_DIR/restore.XXXXXX")
+  mkdir "$staging/files"
+  fetch_archive chatwoot "$what" "$staging/archive.tar" || { rm -rf "$staging"; die "could not read the backup ${what}"; }
+  values=$(archive open chatwoot "$staging/archive.tar" "$staging/files") \
+    || { rm -rf "$staging"; backup_note chatwoot restore-failed "the backup was refused before anything changed"; die "${what} cannot be restored; nothing was changed"; }
+  eval "$values"
+  current=$(schema_version)
+  if [ -n "$current" ] && [ -n "$BACKUP_SCHEMA_VERSION" ] && [ "$BACKUP_SCHEMA_VERSION" -gt "$current" ]; then
+    rm -rf "$staging"
+    backup_note chatwoot restore-failed "the backup is from a newer Chatwoot than this release's"
+    die "the backup was taken with a newer Chatwoot (migration ${BACKUP_SCHEMA_VERSION}) than this release's (${current}); nothing was changed"
+  fi
+  confirm "Restoring Chatwoot puts EVERY client's conversations back to ${BACKUP_CREATED}. Replace the shared Chatwoot?" chatwoot "$yes"
+  seal_chatwoot "$STATE_DIR/before-restore-chatwoot.tar" || { rm -rf "$staging"; die "could not keep what is there now; nothing was restored"; }
+  log "restoring the shared Chatwoot to ${BACKUP_CREATED}; every client's Chatwoot data goes back with it"
+  for name in $(client_names); do
+    if ! enrolled "$name" || paused "$name"; then continue; fi
+    clients+=("$name")
+    drop_route "$name"
+    client_compose "$name" stop || true
+  done
+  shared stop rails sidekiq || true
+  install -m 600 "$staging/files/chatwoot.env" "$STATE_DIR/shared/chatwoot.env"
+  install -m 600 "$staging/files/people.env" "$STATE_DIR/shared/people.env"
+  write_shared_files
+  shared up -d postgres redis
+  local attempt
+  for attempt in $(seq 60); do pg_ready && break; sleep 2; done
+  # A database volume made with other secrets has another password than the restored ones.
+  # shellcheck disable=SC2016 # expanded by psql
+  shared exec -T -e POSTGRES_PASSWORD="$(env_get "$STATE_DIR/shared/chatwoot.env" POSTGRES_PASSWORD)" postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL' >/dev/null || true
+\getenv password POSTGRES_PASSWORD
+ALTER ROLE postgres WITH PASSWORD :'password';
+SQL
+  if shared exec -T postgres dropdb -U postgres --if-exists --force chatwoot_production \
+    && shared exec -T postgres pg_restore -U postgres --create --exit-on-error -d postgres < "$staging/files/chatwoot.dump" \
+    && shared run --rm --no-deps -T --entrypoint sh rails -c 'find /app/storage -mindepth 1 -delete && tar -xf - -C /app/storage' < "$staging/files/storage.tar"; then
+    local profile=()
+    [ "$(host_setting TUNNEL)" = off ] || profile=(--profile tunnel)
+    shared "${profile[@]}" up -d rails sidekiq proxy page ${profile:+tunnel}
+    wait_for_chatwoot || { backup_note chatwoot restore-failed "Chatwoot did not come back after the restore"; rm -rf "$staging"; return 1; }
+    rm -rf "$staging"
+    local failed=0
+    for name in "${clients[@]}"; do
+      if write_client_env "$name" && client_up "$name"; then
+        [ "$CHECK_AFTER_CHANGE" != on ] || printf '%s\n' "$name" >> "$STATE_DIR/check-pending"
+      else
+        failed=$((failed + 1))
+        note "$name" failed "the client did not pass the gate after Chatwoot was restored; seed it again or remove and add it"
+      fi
+    done
+    backup_note chatwoot restored "the shared Chatwoot was put back; every client's Chatwoot data went back with it (${failed} clients need attention)"
+    return 0
+  fi
+  rm -rf "$staging"
+  backup_note chatwoot restore-failed "the database or files could not be restored; what was there is in before-restore-chatwoot.tar"
+  return 1
+}
+
+# --- checks -----------------------------------------------------------------
+# client_check NAME strict|loose: the demo's smoke test (deploy/demo/smoke.py) against the client's
+# own service, Chatwoot account and public routes, through the proxy. It asks the client's question
+# on the website chat and on each connected Messenger and Instagram inbox, and leaves no
+# conversation behind. Strict (the daily check) also fails on an inbox Chatwoot needs reconnected.
+client_check() {
+  local name=$1 mode=${2:-loose} d out failures total rc=0 chat
+  d=$(cdir "$name")
+  load_hosting "$name"
+  chat=$(host_setting CHAT_HOST)
+  out=$(mktemp "$STATE_DIR/check.XXXXXX")
+  (
+    export CHATWOOT_ADMIN_TOKEN CLIENT_NAME=$name CLIENT_PROJECT CLIENT_DIR=$d CLIENT_IMAGE HOSTED_NETWORK=$NETWORK
+    CHATWOOT_ADMIN_TOKEN=$(env_get "$d/tokens.env" CHATWOOT_ADMIN_TOKEN)
+    CLIENT_PROJECT=$(project_of "$name")
+    CLIENT_IMAGE=$(cat "$d/image")
+    for key in FB_APP_SECRET INSTAGRAM_APP_SECRET INSTAGRAM_UNIFIED_APP_SECRET INSTAGRAM_CONFIGURATION_ID; do
+      export "$key=$(env_get "$STATE_DIR/shared/installation.params" "$key")"
+    done
+    SMOKE_COMPOSE_FILE=$(hosted_dir)/compose.client.yaml
+    export SMOKE_COMPOSE_FILE SMOKE_CONNECT_TO=$PROXY_ADDR
+    flags=()
+    [ "$mode" != strict ] || flags+=(--strict)
+    timeout "$CHECK_TIMEOUT" python3 -I "$(hosted_dir)/../demo/smoke.py" --no-page \
+      --chat "${PUBLIC_SCHEME}://${chat}" --bot "${PUBLIC_SCHEME}://${H_TAB_HOST}" \
+      --website-token "$(env_get "$d/tokens.env" CHATWOOT_WEBSITE_TOKEN)" \
+      --account-id "$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID)" --inbox-id "$(env_get "$d/tokens.env" CHATWOOT_INBOX_ID)" \
+      --compose-project "$CLIENT_PROJECT" --compose-env-file "" --client-toml "$d/files/client.toml" \
+      "${flags[@]}"
+  ) > "$out" 2>&1 || rc=$?
+  failures=$(grep -c '^FAIL' "$out" || true)
+  total=$(grep -cE '^(ok  |FAIL)' "$out" || true)
+  if [ "$rc" -eq 0 ]; then
+    rm -f "$out"
+    check_note "$name" check-passed "every channel answered and ${total} checks passed"
+    return 0
+  fi
+  # The smoke test prints its own phrases only, no message text, so its lines may be read in the journal.
+  sed 's/^/  | /' "$out" >&2 || true
+  rm -f "$out"
+  check_note "$name" check-failed "${failures} of ${total} checks failed; read the journal (journalctl -u inbox-core-host)"
+  return 1
+}
+check_note() {
+  printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" > "$(cdir "$1")/check-status"
+  history "$1 $2 $3"
+  log "$1: $2: $3"
+  vn_outcome "$1" "$2" "$3" || true
+}
+do_check() {
+  local only=${1:-} name rc=0
+  installed || die "the shared stack is not installed yet"
+  if [ -n "$only" ]; then enrolled "$only" || die "${only} is not added"; fi
+  for name in $(client_names); do
+    [ -z "$only" ] || [ "$only" = "$name" ] || continue
+    if ! enrolled "$name" || paused "$name"; then continue; fi
+    client_check "$name" strict || rc=1
+  done
+  return "$rc"
+}
+# run_pending_checks: a check of each client a change was applied to, once, after the command's work.
+run_pending_checks() {
+  local file=$STATE_DIR/check-pending names name
+  [ -s "$file" ] || return 0
+  names=$(sort -u "$file")
+  : > "$file"
+  for name in $names; do
+    if ! enrolled "$name" || paused "$name"; then continue; fi
+    client_check "$name" loose || true
+  done
+}
+finish() {
+  local rc=$?
+  trap - EXIT
+  run_pending_checks || true
+  exit "$rc"
+}
+
+# --- watching: spend, summaries, reports, the host ---------------------------
+host_readings() {
+  if [ -n "$HOST_READINGS_COMMAND" ]; then $HOST_READINGS_COMMAND; return; fi
+  awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {if (t > 0) printf "memory %d\n", (t - a) * 100 / t}' /proc/meminfo
+  local used
+  used=$(df --output=pcent "$STATE_DIR" 2>/dev/null | tail -n 1 | tr -dc '0-9')
+  [ -z "$used" ] || printf 'disk %s\n' "$used"
+}
+host_watch() {
+  local kind percent change state=$STATE_DIR/host-watch.json
+  while read -r kind percent; do
+    [[ "$percent" =~ ^[0-9]+$ ]] || continue
+    case "$kind" in memory|disk) ;; *) continue ;; esac
+    change=$(ops watch-due "$state" "$kind" "$percent")
+    [ -n "$change" ] || continue
+    vn_post "$(ops watch-text "$(host_name)" "$kind" "$percent" "$change")" && ops watch-mark "$state" "$kind" "$change"
+  done < <(host_readings)
+}
+# client_cost NAME WINDOW: the SPEND_COMMAND's number, or nothing.
+client_cost() {
+  [ -n "$SPEND_COMMAND" ] || return 1
+  # shellcheck disable=SC2086 # the command is split on purpose
+  $SPEND_COMMAND "$1" "$2" 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+)?$' | head -n 1
+}
+client_report() { docker exec "$(project_of "$1")" /app/.venv/bin/python -m inbox_core.chatwoot report --since "$2" --until "$3"; }
+# client_watch NAME: spend alerts at 50 and 80 percent of the daily cap, the daily summary of the
+# day before and the monthly report of the month before, each once, to the client's own webhook.
+client_watch() {
+  local name=$1 d w today month spent percent cost counts first
+  d=$(cdir "$name"); w=$d/watch
+  mkdir -p "$w"
+  load_hosting "$name"
+  today=$(utc %Y-%m-%d); month=$(utc %Y-%m)
+  if [ -n "${H_DAILY_CAP_USD:-}" ] && spent=$(client_cost "$name" today); then
+    for percent in $(ops spend-due "$w/spend.json" "$today" "$H_DAILY_CAP_USD" "$spent"); do
+      client_post "$name" "$(ops spend-text "$name" "$percent" "$H_DAILY_CAP_USD" "$spent")" && ops spend-mark "$w/spend.json" "$today" "$percent"
+    done
+  fi
+  # A client seen for the first time has nothing to summarise yet: its first day is only marked.
+  if [ ! -f "$w/summary-day" ]; then printf '%s\n' "$today" > "$w/summary-day"
+  elif [ "$(cat "$w/summary-day")" != "$today" ] && [ "$(utc %-H)" -ge "$SUMMARY_HOUR_UTC" ]; then
+    first=$(date -u -d "${today} -1 day" +%Y-%m-%d)
+    if counts=$(client_report "$name" "${first}T00:00:00Z" "${today}T00:00:00Z"); then
+      cost=$(client_cost "$name" "$first" || echo unknown)
+      client_post "$name" "$(printf '%s' "$counts" | ops summary-text "$name" "summary for ${first}" "$cost")" && printf '%s\n' "$today" > "$w/summary-day"
+    fi
+  fi
+  if [ ! -f "$w/report-month" ]; then printf '%s\n' "$month" > "$w/report-month"
+  elif [ "$(cat "$w/report-month")" != "$month" ]; then
+    first=$(date -u -d "${month}-01 -1 month" +%Y-%m)
+    if counts=$(client_report "$name" "${first}-01T00:00:00Z" "${month}-01T00:00:00Z"); then
+      cost=$(client_cost "$name" "$first" || echo unknown)
+      client_post "$name" "$(printf '%s' "$counts" | ops summary-text "$name" "monthly report for ${first}" "$cost")" && printf '%s\n' "$month" > "$w/report-month"
+    fi
+  fi
+}
+do_watch() {
+  local name
+  host_watch || true
+  for name in $(client_names); do
+    if ! enrolled "$name" || paused "$name"; then continue; fi
+    client_watch "$name" || log "${name}: its alerts and reports could not be worked out this time"
+  done
+}
+
 # --- main -------------------------------------------------------------------
 cmd=${1:-help}
 case "$cmd" in
-  help|-h|--help) sed -n '2,54p' "$0"; exit 0 ;;
+  help|-h|--help) sed -n '2,72p' "$0"; exit 0 ;;
   status|sign-in) ;;
-  *) mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
+  *) trap finish EXIT
+     mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
      exec 9>"$STATE_DIR/lock"
      if [ "$cmd" = run ]; then flock -n 9 || { log "another run is in progress"; exit 0; }
      else flock -w "$LOCK_WAIT" 9 || die "another command has held the lock for ${LOCK_WAIT} seconds"; fi ;;
@@ -1600,7 +2088,18 @@ esac
 mkdir -p "$STATE_DIR/clients" "$STATE_DIR/git"
 
 case "$cmd" in
-  run) do_run ;;
+  run) do_run; do_watch || true ;;
+  backup) [ $# -le 2 ] || usage "backup [chatwoot|NAME]"; do_backup "${2:-all}" ;;
+  backups) [ $# -le 2 ] || usage "backups [chatwoot|NAME]"; do_backups "${2:-}" ;;
+  restore)
+    { [ $# -ge 3 ] && [ $# -le 5 ]; } || usage "restore client NAME FILE|KEY|latest [--yes] | restore chatwoot FILE|KEY|latest [--yes]"
+    case "$2" in
+      client) [ $# -ge 4 ] || usage "restore client NAME FILE|KEY|latest [--yes]"; restore_client "$3" "$4" "${5:-}" ;;
+      chatwoot) restore_chatwoot "$3" "${4:-}" ;;
+      *) usage "restore client NAME ... | restore chatwoot ..." ;;
+    esac ;;
+  check) [ $# -le 2 ] || usage "check [NAME]"; do_check "${2:-}" ;;
+  watch) do_watch ;;
   install) install_stack ;;
   add) [ $# -eq 2 ] || usage "add NAME"; install_if_needed; client_add "$2" ;;
   seed) [ $# -eq 2 ] || usage "seed NAME"; client_reseed "$2" ;;
@@ -1645,5 +2144,5 @@ case "$cmd" in
     d=$(cdir "$2"); [ -f "$d/hosting.env" ] || die "${2} is not known"
     load_hosting "$2"
     printf 'Chatwoot %s://%s: %s, password in %s/people.env\n' "$PUBLIC_SCHEME" "$(host_setting CHAT_HOST)" "$H_ADMIN_EMAIL" "$d" ;;
-  *) usage "run | install | add | seed | pause | resume | remove | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in" ;;
+  *) usage "run | install | add | seed | pause | resume | remove | backup | backups | restore | check | watch | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in" ;;
 esac

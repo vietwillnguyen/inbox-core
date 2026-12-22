@@ -166,13 +166,13 @@ variable "client_domain" {
 }
 
 variable "host_settings" {
-  description = "Non-secret host settings written to $${parameter_prefix}/host/<NAME> once (their values are yours afterwards, changed in Parameter Store): PRODUCT_NAME, PRODUCT_LOGO_URL, BRAND_URL, SUPER_ADMIN_EMAIL, LIST_BRANCH and so on (docs/hosted.md). DOMAIN and CHAT_HOST are always written from client_domain and chat_host."
+  description = "Non-secret host settings written to $${parameter_prefix}/host/<NAME> once (their values are yours afterwards, changed in Parameter Store): PRODUCT_NAME, PRODUCT_LOGO_URL, BRAND_URL, SUPER_ADMIN_EMAIL, LIST_BRANCH and so on (docs/hosted.md). DOMAIN, CHAT_HOST and BACKUP_BUCKET are always written, from client_domain, chat_host and the backup bucket. ALERT_URL, the webhook VN Labs reads outcomes and host alerts on, is a secret: put it in Parameter Store by hand."
   type        = map(string)
   default     = {}
 
   validation {
-    condition     = alltrue([for key in keys(var.host_settings) : can(regex("^[A-Z][A-Z0-9_]*$", key)) && !contains(["DOMAIN", "CHAT_HOST", "TUNNEL"], key)])
-    error_message = "host_settings keys are upper-case variable names, other than DOMAIN, CHAT_HOST and TUNNEL."
+    condition     = alltrue([for key in keys(var.host_settings) : can(regex("^[A-Z][A-Z0-9_]*$", key)) && !contains(["DOMAIN", "CHAT_HOST", "BACKUP_BUCKET", "TUNNEL", "ALERT_URL"], key)])
+    error_message = "host_settings keys are upper-case variable names, other than DOMAIN, CHAT_HOST, BACKUP_BUCKET, TUNNEL and ALERT_URL."
   }
 }
 

@@ -25,6 +25,8 @@ locals {
   host_settings = merge(var.host_settings, {
     DOMAIN    = var.client_domain
     CHAT_HOST = var.chat_host
+    # Where the agent keeps backups; the bucket is the one in backup.tf.
+    BACKUP_BUCKET = local.backup_bucket
   })
 }
 

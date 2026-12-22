@@ -114,7 +114,10 @@ mkdir -p "${root}/usr/local/sbin" "${root}/usr/local/libexec/inbox-core" "${root
 chmod 700 "${root}/var/lib/inbox-core-host"
 install -m 0755 "$here/inbox-core-host" "${root}/usr/local/sbin/inbox-core-host"
 install -m 0755 "$here/read-params.sh" "${root}/usr/local/libexec/inbox-core/read-params"
-install -m 0644 "$here/systemd/inbox-core-host.service" "${root}/etc/systemd/system/"
+install -m 0755 "$here/backup-s3.sh" "${root}/usr/local/libexec/inbox-core/backup-s3"
+install -m 0644 "$here/systemd/inbox-core-host.service" "$here/systemd/inbox-core-host-backup.service" \
+  "$here/systemd/inbox-core-host-backup.timer" "$here/systemd/inbox-core-host-check.service" \
+  "$here/systemd/inbox-core-host-check.timer" "${root}/etc/systemd/system/"
 sed "s|^OnUnitInactiveSec=.*|OnUnitInactiveSec=${interval}|" "$here/systemd/inbox-core-host.timer" \
   | write_file 0644 /etc/systemd/system/inbox-core-host.timer
 write_file 0700 /etc/inbox-core/.keep < /dev/null
@@ -136,7 +139,7 @@ if [ -z "$root" ]; then
   add_swap
   systemctl daemon-reload
   systemctl enable --now docker.service
-  systemctl enable --now inbox-core-host.timer
+  systemctl enable --now inbox-core-host.timer inbox-core-host-backup.timer inbox-core-host-check.timer
   if [ "$start" = yes ]; then
     # Not waited for: the first bring-up pulls and builds images. Watch it with
     #   journalctl -u inbox-core-host -f

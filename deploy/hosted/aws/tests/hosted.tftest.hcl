@@ -113,8 +113,8 @@ run "defaults" {
 
   # --- no resource per client ---------------------------------------------------------
   assert {
-    condition     = jsonencode(sort(keys(aws_ssm_parameter.host_settings))) == jsonencode(["CHAT_HOST", "DOMAIN"])
-    error_message = "the only parameters Terraform writes (besides the tunnel's token) are the two host names, whatever the number of clients"
+    condition     = jsonencode(sort(keys(aws_ssm_parameter.host_settings))) == jsonencode(["BACKUP_BUCKET", "CHAT_HOST", "DOMAIN"])
+    error_message = "the only parameters Terraform writes (besides the tunnel's token) are the two host names and the backup bucket, whatever the number of clients"
   }
   assert {
     condition     = aws_ssm_parameter.host_settings["DOMAIN"].name == "/inbox-core/hosted/host/DOMAIN" && aws_ssm_parameter.host_settings["DOMAIN"].value == "clients.example.com"
@@ -133,6 +133,34 @@ run "defaults" {
   assert {
     condition     = !contains(flatten([for statement in jsondecode(aws_iam_role_policy.backups.policy).Statement : statement.Action]), "s3:DeleteObject")
     error_message = "the instance role cannot delete a backup"
+  }
+  assert {
+    condition     = alltrue([for statement in jsondecode(aws_iam_role_policy.backups.policy).Statement : !contains(["*", "s3:*"], try(statement.Action, "")) && !contains(try(tolist(statement.Action), []), "s3:*")])
+    error_message = "the instance role names the s3 actions it has: no wildcard that would include a delete"
+  }
+  assert {
+    condition     = alltrue([for resource in flatten([for statement in jsondecode(aws_iam_role_policy.backups.policy).Statement : statement.Resource]) : startswith(resource, aws_s3_bucket.backups.arn)])
+    error_message = "the instance role reaches the backup bucket and no other"
+  }
+  assert {
+    condition     = one(aws_s3_bucket_server_side_encryption_configuration.backups.rule).apply_server_side_encryption_by_default[0].sse_algorithm == "AES256"
+    error_message = "every backup is encrypted with SSE-S3"
+  }
+  assert {
+    condition     = jsondecode(aws_s3_bucket_policy.backups.policy).Statement[0].Effect == "Deny" && jsondecode(aws_s3_bucket_policy.backups.policy).Statement[0].Condition.Bool["aws:SecureTransport"] == "false"
+    error_message = "the bucket refuses requests that are not over TLS"
+  }
+  assert {
+    condition     = [for rule in aws_s3_bucket_lifecycle_configuration.backups.rule : rule.expiration[0].days if rule.id == "expire-backups"][0] == 30
+    error_message = "backups expire after 30 days by default; the lifecycle rule is the only thing that deletes them"
+  }
+  assert {
+    condition     = local.backup_prefix == "hosted" && var.region == "ap-southeast-2"
+    error_message = "backups live under hosted/ in the project's one Region"
+  }
+  assert {
+    condition     = strcontains(aws_ssm_parameter.host_settings["BACKUP_BUCKET"].value, "backups")
+    error_message = "the agent reads the backup bucket's name from a host setting"
   }
 }
 
@@ -156,7 +184,7 @@ run "adding_settings_leaves_the_user_data" {
     error_message = "host settings and budget are not in the user data: the instance is not replaced"
   }
   assert {
-    condition     = length(aws_ssm_parameter.host_settings) == 5
+    condition     = length(aws_ssm_parameter.host_settings) == 6
     error_message = "each host setting is one parameter, not one per client"
   }
 }

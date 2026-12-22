@@ -145,6 +145,13 @@ def fetch(
 ) -> Reply:
     """One request, with the smoke test's own User-Agent; ``raw`` is sent as it is."""
     data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
+    connect_to = os.environ.get("SMOKE_CONNECT_TO", "")
+    if connect_to:
+        # Reach every public address through one local proxy, as the host's own
+        # check does: the request still names the public host.
+        parts = urllib.parse.urlsplit(url)
+        headers = {"Host": parts.netloc, **(headers or {})}
+        url = urllib.parse.urlunsplit(parts._replace(scheme="http", netloc=connect_to))
     request = urllib.request.Request(url, data=data, method=method)  # noqa: S310 - our own URLs
     request.add_header("User-Agent", USER_AGENT)
     request.add_header("Content-Type", "application/json")
@@ -348,9 +355,8 @@ def compose_exec(project: str, env_file: str, *command: str) -> subprocess.Compl
             "-p",
             project,
             "-f",
-            str(HERE / "compose.yaml"),
-            "--env-file",
-            env_file,
+            os.environ.get("SMOKE_COMPOSE_FILE") or str(HERE / "compose.yaml"),
+            *(["--env-file", env_file] if env_file else []),
             "exec",
             "-T",
             "inbox-core",
@@ -887,13 +893,18 @@ def meta_once(run: Run, owner: Owner, inbox: Inbox, channel: str, secret: str) -
 def main() -> int:
     """Run every check; exit 1 if any failed (a warning passes)."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--page", required=True)
+    parser.add_argument("--page", default="")
     parser.add_argument("--chat", required=True)
     parser.add_argument("--bot", required=True)
     parser.add_argument("--website-token", required=True)
     parser.add_argument("--compose-project", required=True)
     parser.add_argument("--compose-env-file", required=True)
     parser.add_argument("--timeout", type=float, default=60)
+    parser.add_argument(
+        "--no-page",
+        action="store_true",
+        help="skip the demo's own visitor page (a hosted client has none)",
+    )
     parser.add_argument(
         "--client-toml", default="", help="the client's configuration, for its [smoke] table"
     )
@@ -920,14 +931,15 @@ def main() -> int:
         return show_modes(args)
 
     results: list[bool] = []
-    page = fetch("GET", args.page)
-    results.append(
-        check(
-            "the visitor's page loads",
-            page.status == 200 and isinstance(page.body, str) and "This is a demo" in page.body,
-            page.why() if page.status != 200 else "HTTP 200, but not the demo's page",
+    if not args.no_page:
+        page = fetch("GET", args.page)
+        results.append(
+            check(
+                "the visitor's page loads",
+                page.status == 200 and isinstance(page.body, str) and "This is a demo" in page.body,
+                page.why() if page.status != 200 else "HTTP 200, but not the demo's page",
+            )
         )
-    )
     results.append(route("Chatwoot answers", f"{args.chat}/api", 200))
     results.append(route("the draft tab is served", f"{args.bot}/tab", 200))
     for path in ("/healthz", "/metrics", "/chatwoot/webhook/anything"):
