@@ -679,24 +679,39 @@ take_out_of_account() {
   ACCOUNT_ID=$account PERSON_EMAIL=$email BECOMES=$becomes \
     chatwoot_runner ACCOUNT_ID PERSON_EMAIL BECOMES < "$(hosted_dir)/../chatwoot/account_admin_change.rb" >/dev/null
 }
-# swap_admin NAME EMAIL BECOMES: take_out_of_account, and when it fails keep it as pending: status says so
-# and every run tries again, so a replaced administrator never keeps access unnoticed.
+# swap_admin NAME EMAIL BECOMES: take_out_of_account, and when it fails keep it pending, one line per person:
+# status says so and every run tries again, so a replaced administrator never keeps access unnoticed.
 swap_admin() {
-  local name=$1 d
-  d=$(cdir "$name")
-  printf '%s %s\n' "$2" "$3" > "$d/admin-swap-pending"
+  local name=$1 file
+  file=$(cdir "$name")/admin-swap-pending
+  { grep -vi -- "^${2} " "$file" 2>/dev/null || true; printf '%s %s\n' "$2" "$3"; } > "$file.new"
+  mv "$file.new" "$file"
   if take_out_of_account "$@"; then
-    rm -f "$d/admin-swap-pending"
+    { grep -vi -- "^${2} " "$file" 2>/dev/null || true; } > "$file.new"
+    mv "$file.new" "$file"
   else
     note "$name" admin-swap "$2 could not be taken out of the account yet; run tries again, or remove them in the account's Settings > Agents"
   fi
 }
+# finish_admin_swap NAME: tries each pending removal again, against what hosting.toml names now: the person
+# it names as administrator is left alone, and the hand-off person stays as an agent.
 finish_admin_swap() {
-  local name=$1 email becomes
-  [ -f "$(cdir "$name")/admin-swap-pending" ] || return 0
-  read -r email becomes < "$(cdir "$name")/admin-swap-pending" || return 0
-  [ -n "$email" ] || return 0
-  swap_admin "$name" "$email" "$becomes"
+  local name=$1 file email becomes handoff pending=()
+  file=$(cdir "$name")/admin-swap-pending
+  [ -s "$file" ] || return 0
+  load_hosting "$name"
+  handoff=${H_HANDOFF_EMAIL:-$H_ADMIN_EMAIL}
+  while read -r email becomes; do
+    [ -n "$email" ] || continue
+    [ "${email,,}" != "${H_ADMIN_EMAIL,,}" ] || continue
+    [ "${email,,}" != "${handoff,,}" ] || becomes=agent
+    pending+=("$email $becomes")
+  done < "$file"
+  : > "$file"
+  for email in "${pending[@]}"; do
+    # shellcheck disable=SC2086 # one word each: an address and a role
+    swap_admin "$name" $email
+  done
 }
 # converge NAME [COMMIT]: run the client at COMMIT of its source (resolved when
 # not given) with its current modes and release. 0: it runs, and passed the gate.
@@ -1044,7 +1059,6 @@ reconcile_client_files() {
   d=$(cdir "$name")
   paused "$name" && return 0
   load_hosting "$name"
-  finish_admin_swap "$name"
   commit=$(source_commit "$name") || { log "${name}: its source could not be read; nothing changed"; return 1; }
   applied=$(cat "$d/applied-commit" 2>/dev/null || true)
   # Only this client's own hosting.toml or files count: another client's list commit is not a change here.
@@ -1217,6 +1231,7 @@ do_run() {
       client_add "$name" || true
       continue
     fi
+    finish_admin_swap "$name"
     if paused "$name"; then
       # Paused by the list's own folder disappearing, and back in the list: resumed.
       [ "$(cat "$(cdir "$name")/paused")" = "it is not in the client list" ] && client_resume "$name" || true

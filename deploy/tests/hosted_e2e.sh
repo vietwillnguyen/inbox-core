@@ -485,6 +485,7 @@ git commit --quiet -am "bravo names a new administrator and a hand-off person wh
 git push --quiet "$work/list.git" main
 cd "$src"
 hostcmd run > "$work/handoff.out" 2>&1 || true
+grep -q "putting the client back as it was" "$work/handoff.out" || fail "the change never reached the gate path"
 [ "$(rails "puts User.where(email: 'fresh@e2ebravo.example.com').count")" = 0 ] || fail "the administrator of a failed seed was left in Chatwoot"
 [ "$(rails "puts AccountUser.where(account_id: $b_account).joins(:user).where(users: {email: 'agent@e2ebravo.example.com'}).first.role")" = administrator ] \
   || fail "the administrator before the failed change lost their role"
@@ -495,5 +496,18 @@ git revert --no-edit HEAD >/dev/null
 git push --quiet "$work/list.git" main
 cd "$src"
 hostcmd run || fail "a run after the failed seed was taken back failed"
+
+# --- a removal that could not be done is kept and finished by a later run ---------------------
+rails "u = User.new(name: 'Stale Person', email: 'stale@e2ebravo.example.com', password: 'Aa1!made-up-pass'); u.skip_confirmation!; u.save!; AccountUser.create!(account_id: $b_account, user_id: u.id, role: :administrator)" >/dev/null
+# What a removal that kept failing leaves: one line per person, two of them naming people the file now keeps.
+printf '%s\n' 'stale@e2ebravo.example.com none' 'agent@e2ebravo.example.com none' 'admin@e2ebravo.example.com none' > "$state/clients/e2ebravo/admin-swap-pending"
+hostcmd run || fail "a run with a pending removal failed"
+[ "$(rails "puts User.where(email: 'stale@e2ebravo.example.com').count")" = 0 ] || fail "the pending removal was not finished"
+[ "$(rails "puts AccountUser.where(account_id: $b_account).joins(:user).where(users: {email: 'agent@e2ebravo.example.com'}).first.role")" = administrator ] \
+  || fail "a pending line removed the person hosting.toml names as administrator"
+[ "$(rails "puts AccountUser.where(account_id: $b_account).joins(:user).where(users: {email: 'admin@e2ebravo.example.com'}).first&.role")" = agent ] \
+  || fail "a pending line removed the hand-off person instead of keeping them as an agent"
+[ ! -s "$state/clients/e2ebravo/admin-swap-pending" ] || fail "the finished removals are still pending"
+ok "a pending removal is finished by a later run, and never touches the administrator or the hand-off person"
 
 echo "$passed checks passed"
