@@ -194,15 +194,37 @@ class TestStart:
         try:
             (alert,) = RECEIVED
             assert (
-                alert["title"] == "Brambleford Tool Library: settings version 4 could not be built"
+                alert["title"] == "Brambleford Tool Library: settings version 4 could not be used"
             )
-            assert "still running on version 2" in alert["body"]
+            assert "now runs version 2 instead" in alert["body"]
             view = get(second, SETTINGS).json()
             assert view["version"] == 2
             assert view["newest"] == 4
             assert second.parts.service._config.delivery.daily_send_cap == 12
             second.visitor_says(50, 750, JOIN)
             assert "Thank you for your interest" in " ".join(second.chatwoot.public_messages(50))
+        finally:
+            second.parts.store.close()
+
+    def test_a_newest_version_that_no_longer_validates_is_skipped_with_an_alert(
+        self, tmp_path: Path
+    ) -> None:
+        first = build_stack(tmp_path)
+        try:
+            invalid = example()
+            invalid["triage"]["confidence_threshold"] = 7
+            SqlAlchemySettingsVersions(first.parts.store._engine).save(
+                invalid, base=1, author="Dana", note="", source="console"
+            )
+        finally:
+            first.parts.store.close()
+        RECEIVED.clear()
+        second = build_stack(tmp_path, env={"INBOX_CORE_ALERT_URL": "inboxcoretest://staff/"})
+        try:
+            (alert,) = RECEIVED
+            assert "settings version 2 could not be used" in alert["title"]
+            assert "now runs version 1 instead" in alert["body"]
+            assert get(second, SETTINGS).json()["version"] == 1
         finally:
             second.parts.store.close()
 

@@ -385,14 +385,17 @@ def model_console_from_env(
 
 
 def settings_candidates(
-    versions: SqlAlchemySettingsVersions, file_config: ClientConfig
+    versions: SqlAlchemySettingsVersions,
+    file_config: ClientConfig,
+    skipped: list[int] | None = None,
 ) -> Iterator[tuple[ClientConfig, int]]:
     """The settings to try running, best first, each with its version number (0 for the file).
 
     The saved versions from the newest down, skipping any that no longer
     validates (a newer release can reject an older version), then the client
     file. A restart therefore keeps the console's newest settings that work
-    instead of falling back to the file.
+    instead of falling back to the file. A version skipped for not validating
+    is added to ``skipped`` when it is given.
     """
     for version in versions.history():
         try:
@@ -406,6 +409,8 @@ def settings_candidates(
                 version.number,
                 len(exc.problems),
             )
+            if skipped is not None:
+                skipped.append(version.number)
     yield file_config, 0
 
 
@@ -435,11 +440,11 @@ def running_config(path: Path, database_url: str) -> ClientConfig:
 
 
 def tell_operator_of(version: int, live: int, alerts: OperatorAlerts | None) -> None:
-    """Tell the operator that ``version`` could not be built and ``live`` runs, once."""
+    """Tell the operator, once, that a restart skipped ``version`` and now runs ``live``."""
     if alerts is None:
         return
     try:
-        alerts.settings_failed(version, live)
+        alerts.settings_failed(version, live, restarted=True)
     except Exception as exc:
         logger.warning("settings alert failed (%s)", type(exc).__name__)
 
@@ -624,10 +629,12 @@ def build_service(
                 # The file is valid or it would not have loaded; a screen that
                 # refuses it must not stop the service.
                 logger.warning("the client file was not imported (%s)", "; ".join(exc.problems))
+        unusable: list[int] = []
         candidates: Iterable[tuple[ClientConfig, int]] = (
-            settings_candidates(versions, file_config) if file_config is not None else [(config, 0)]
+            settings_candidates(versions, file_config, unusable)
+            if file_config is not None
+            else [(config, 0)]
         )
-        unbuilt: list[int] = []
         for config, running in candidates:
             fallback_caps.retune(config.delivery)
             try:
@@ -643,11 +650,12 @@ def build_service(
                 logger.warning(
                     "settings version %d could not be built (%s)", running, type(exc).__name__
                 )
-                unbuilt.append(running)
+                unusable.append(running)
                 continue
             break
-        for number in unbuilt:
-            tell_operator_of(number, running, built.alerts)
+        if unusable:
+            # One alert for the newest version the restart skipped, whatever its reason.
+            tell_operator_of(max(unusable), running, built.alerts)
         modes = pipeline.modes
         service = ChatwootService(
             settings=settings,
