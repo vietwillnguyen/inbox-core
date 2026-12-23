@@ -36,7 +36,9 @@ import phonenumbers
 from inbox_core.config import ClientConfig
 from inbox_core.knowledge import KnowledgeEntry, fold
 from inbox_core.knowledge.captions import NAME, deidentify, find_dates
+from inbox_core.knowledge.gate import DEFAULT_RULES
 from inbox_core.knowledge.gate import check as gate_check
+from inbox_core.prices import price_mentions
 from inbox_core.suggestions.types import SuggestionDraft
 
 __all__ = [
@@ -80,16 +82,17 @@ class CheckedEntry:
 
 _LINK = re.compile(
     r"(?i)\b(?:https?://|www\.)[^\s<>\"']+"
-    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|vn|io|co|edu|gov|info)(?:/[^\s<>\"']*)?"
+    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/[^\s<>\"']*)?"
     r"(?![\w.])"
 )
-_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_EMAIL = re.compile(dict(DEFAULT_RULES)["email address"])
 _CURRENCY = r"(?:\$|€|£|₫|đ|vnd|vnđ|usd|aud|eur|gbp|dong|dollars?|euros?|pounds?)"
 _AMOUNT = re.compile(
     rf"(?i)(?<![\w.,])(?:{_CURRENCY}\s?)(?P<a>\d[\d.,]*)(?![\d])"
     rf"|(?<![\w.,])(?P<b>\d[\d.,]*)\s?(?P<u>k\b|{_CURRENCY}(?![a-z])|%|percent\b)"
     r"|(?<![\w.,])(?P<c>\d{1,3}(?:[.,]\d{3})+)(?![\d.,])"
 )
+_FIGURE_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _PLACEHOLDER = "zzprotected{n}x"
 
 
@@ -110,9 +113,16 @@ def amounts_in(text: str) -> set[str]:
     """Every amount in ``text`` as a plain number: ``50.000đ``, ``50,000 VND`` and ``50k`` agree.
 
     A number is an amount when a currency mark or a percent sign is beside it, or when it is
-    written with thousands separators.
+    written with thousands separators. The currency marks include every one the published-price
+    check knows (:func:`inbox_core.prices.price_mentions`), so ``A$12``, ``SGD 20`` and ``50p``
+    count.
     """
     found: set[str] = set()
+    for mention in price_mentions(text):
+        figure = _FIGURE_NUMBER.search(mention)
+        value = _amount_value(figure.group(0)) if figure else None
+        if value is not None:
+            found.add(value)
     for match in _AMOUNT.finditer(text):
         raw = match.group("a") or match.group("b") or match.group("c")
         value = _amount_value(raw or "")
@@ -268,6 +278,7 @@ def check_entry(
     )
     if NAME in cleaned_title or any(NAME in k for k in cleaned_keywords):
         raise Failed("names")
+    written = answer
     answer = remove_names(answer, named, keep=keep, phone_regions=regions)
     if len(answer) < MIN_ANSWER:
         raise Failed("length")
@@ -278,7 +289,8 @@ def check_entry(
 
     expires: date | None = None
     if facts_in_reply:
-        _facts_in_reply("\n".join((title, *keywords, answer)), "\n".join(replies), today)
+        # The text as written: name removal also eats currency codes such as SGD.
+        _facts_in_reply("\n".join((title, *keywords, written)), "\n".join(replies), today)
     days = find_dates(answer, today, same_day=False).days
     if days:
         expires = max(days)

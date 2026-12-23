@@ -29,8 +29,6 @@ def request(**changes: Any) -> SuggestionRequest:
         "original": None,
         "languages": {"en": "English", "es": "Spanish"},
         "organisation": "Example Bike Workshop",
-        "channel_kind": "web_widget",
-        "inbox": "3",
     }
     values.update(changes)
     return SuggestionRequest(**values)
@@ -66,8 +64,6 @@ def test_one_call_carries_the_handed_off_message_and_the_persons_words() -> None
     assert "original" not in given
     assert call["extra_body"]["metadata"]["tags"] == [
         "client:example-bike-workshop",
-        "channel:web_widget",
-        "inbox:3",
         "purpose:suggestion",
     ]
     assert (draft.title, draft.keywords, draft.language, draft.fact) == (

@@ -50,7 +50,8 @@ The service is `inbox-core` in both stacks; only the Compose invocation differs.
 For the demo bundle, replace `docker compose -p inboxcore -f compose.yaml` with `docker compose -p inboxcore-demo -f compose.yaml --env-file .local/bundle.env`, in `deploy/demo`.
 On the AWS instance, run it there as root.
 Repeat for each contact.
-Erasing a person also deletes the suggested answers written from their conversations that no one has decided, empties a rejected one of its text and of its link to them, and cuts an approved one's link to them: an approved answer was checked free of names and is the organisation's own knowledge.
+Erasing a person also deletes the suggested answers written from their conversations that no one has decided, empties a rejected one of its text and of its link to them, and removes the link between an approved one and them: an approved answer was checked free of names and is the organisation's own knowledge.
+What remains of a rejected or approved suggestion is its conversation number, like the decision record, and, for a rejected one, a keyed hash that keeps the question skipped for 90 days.
 The decision record stays; it holds only a conversation number and a one-way code, never a message or a name.
 
 ## 4. Tell them, and record that you did

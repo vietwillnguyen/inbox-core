@@ -30,11 +30,10 @@ import logging
 from datetime import datetime
 
 from inbox_core.handlers import MISSING_KNOWLEDGE_CODES
-from inbox_core.store import Conversation, ConversationStore
+from inbox_core.store import FIXED_KINDS, Conversation, ConversationStore
 from inbox_core.suggestions.types import SuggestionStore, Trigger
 
 __all__ = [
-    "FIXED_REPLY_KINDS",
     "QUIET_HOURS",
     "count_edited_send",
     "count_person_reply",
@@ -45,9 +44,6 @@ logger = logging.getLogger("inbox_core.suggestions")
 
 QUIET_HOURS = 24.0
 """Hours after a person's last reply that a suggestion is written, if nobody resolves it."""
-
-FIXED_REPLY_KINDS = frozenset({"holding", "still_waiting", "identity"})
-"""Outbound kinds that are the client's fixed text, which no person corrects as an answer."""
 
 
 def record_hand_off_code(
@@ -79,7 +75,7 @@ def count_person_reply(
             return _open(suggestions, conversation, "handoff_gap", code or "", message.id, None, at)
         if message.direction != "outbound" or message.reply_to_id is None:
             continue
-        if message.kind in FIXED_REPLY_KINDS:
+        if message.kind in FIXED_KINDS:
             continue
         if message.review_outcome == "discarded":
             return _open(
@@ -89,8 +85,7 @@ def count_person_reply(
             return _open(
                 suggestions, conversation, "after_auto", "", message.reply_to_id, message.id, at
             )
-        if message.review_outcome is not None:
-            return None
+        return None
     return None
 
 

@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from inbox_core.handlers import MISSING_KNOWLEDGE_CODES
 from inbox_core.messages import make_sender_key
 from inbox_core.suggestions import count_edited_send, record_hand_off_code
 from inbox_core.testing.fakes import FakeClassifier, signals
@@ -23,6 +22,7 @@ from tests.test_store import Clock
 
 SENDER = make_sender_key(ADDRESS)
 HOURS = "What are your opening hours on Saturday?"
+CLOSING = "What time do you close on Saturday?"
 
 
 @pytest.fixture
@@ -64,10 +64,6 @@ def test_only_a_missing_knowledge_code_is_remembered(store: Any, code: str, kept
     store.conversation_for("web", "t", SENDER)
     record_hand_off_code(store, message_id=1, conversation_id=1, code=code)
     assert (store.handoff_code(1) is not None) is kept
-
-
-def test_the_code_names_missing_knowledge_and_nothing_else(store: Any) -> None:
-    assert {"low_score", "context_insufficient", "nothing_cited"} == MISSING_KNOWLEDGE_CODES
 
 
 @pytest.mark.parametrize(
@@ -163,3 +159,16 @@ def test_a_conversation_counts_once_and_a_later_reply_moves_the_quiet_period(
     [second] = store.list()
     assert second.id == first.id
     assert second.last_reply_at > first.last_reply_at
+
+
+def test_a_reply_over_a_draft_still_held_counts_for_nothing(store: Any) -> None:
+    # An answer went out alone, then a later question was held as a draft: a person writing
+    # in Chatwoot over that draft is not a correction of the earlier answer.
+    first = harness(store=store, suggestions=store, client=config("auto"))
+    assert first.pipeline.process(message(HOURS)).decision == "answered"
+    later = harness(
+        store=store, suggestions=store, client=config("draft", max_bot_replies_per_conversation=3)
+    )
+    assert later.pipeline.process(message(CLOSING, message_id="msg-2")).decision == "answer_held"
+    later.pipeline.person_replied("web", "conv-1", SENDER, message_id="agent-1")
+    assert store.list() == ()

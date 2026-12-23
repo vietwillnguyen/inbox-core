@@ -141,11 +141,14 @@ class SuggestionAdmin:
         draft = SuggestionDraft(
             one_off=False, title=title, keywords=tuple(keywords), answer=answer, language=""
         )
-        today = as_naive_utc(self._clock()).date()
+        config = self._config()
+        today = (
+            as_naive_utc(self._clock()).replace(tzinfo=UTC).astimezone(config.delivery.zone).date()
+        )
         try:
             checked = check_entry(
                 draft,
-                config=self._config(),
+                config=config,
                 replies=(),
                 names=(),
                 today=today,

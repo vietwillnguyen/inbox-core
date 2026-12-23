@@ -29,11 +29,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol, runtime_checkable
 
 from inbox_core.config import ClientConfig
-from inbox_core.knowledge import KnowledgeEntry, Retriever, fold
+from inbox_core.knowledge import Retriever, fold
 from inbox_core.store import ConversationStore, as_naive_utc
 from inbox_core.suggestions.checks import Failed, check_entry, digests_of
 from inbox_core.suggestions.triggers import QUIET_HOURS
 from inbox_core.suggestions.types import (
+    REJECTED_SKIP_DAYS,
     Candidate,
     Suggester,
     SuggestionRequest,
@@ -44,7 +45,6 @@ from inbox_core.suggestions.types import (
 __all__ = [
     "JOIN_THRESHOLD",
     "MAX_ATTEMPTS",
-    "REJECTED_SKIP_DAYS",
     "EvidenceReader",
     "EvidenceUnavailable",
     "PersonWords",
@@ -57,7 +57,6 @@ logger = logging.getLogger("inbox_core.suggestions")
 
 JOIN_THRESHOLD = 0.5
 """The share of two entries' keywords that must agree for the newer to join the older."""
-REJECTED_SKIP_DAYS = 90
 MAX_ATTEMPTS = 3
 
 
@@ -118,7 +117,6 @@ class SuggestionWriter:
         evidence: EvidenceReader,
         config: Callable[[], ClientConfig],
         cipher: object,
-        entries: Callable[[], Sequence[KnowledgeEntry]] = lambda: (),
         retriever: Callable[[], Retriever | None] = lambda: None,
         min_score: float = 2.0,
         quiet_hours: float = QUIET_HOURS,
@@ -130,7 +128,6 @@ class SuggestionWriter:
         self._evidence = evidence
         self._config = config
         self._cipher = cipher
-        self._entries = entries
         self._retriever = retriever
         self._min_score = min_score
         self._quiet_hours = quiet_hours
@@ -231,6 +228,15 @@ class SuggestionWriter:
         since = now - timedelta(days=REJECTED_SKIP_DAYS)
         if digests and self._suggestions.rejected_since(digests, since):
             return self._skip(candidate, "rejected_before", now)
+        # A reworded title defeats the hash; a rejected entry whose text is still kept is
+        # also matched by its keywords. After erasure only the hash is left.
+        for rejected in self._suggestions.list("rejected"):
+            if (
+                rejected.decided_at is not None
+                and rejected.decided_at >= since
+                and keyword_overlap(rejected.keywords, entry.keywords) >= JOIN_THRESHOLD
+            ):
+                return self._skip(candidate, "rejected_before", now)
         for waiting in self._suggestions.waiting():
             if (
                 waiting.id != candidate.id

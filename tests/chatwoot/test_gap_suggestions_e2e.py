@@ -8,11 +8,13 @@ exists. Runs the real service over a fake Chatwoot.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from inbox_core.suggestions import SuggestionDraft, SuggestionRequest
 from tests.chatwoot.conftest import (
     PUBLIC_ORIGIN,
     Stack,
@@ -192,6 +194,8 @@ def test_trying_a_suggestion_answers_from_it_and_sends_nothing(written: Any) -> 
     trial = posted(stack, "/tab/assistant/suggestions/1/try", session)
     assert trial.status_code == 200, trial.text
     assert set(trial.json()) == {"reply", "handed_off", "reason", "cited"}
+    assert trial.json()["cited"] == ["suggestion-1"]
+    assert not trial.json()["handed_off"]
     assert stack.chatwoot.writes == before
 
 
@@ -251,3 +255,59 @@ class TestAHeldDraft:
             assert counted.trigger == "discarded_own"
         finally:
             stack.parts.store.close()
+
+
+class AtWriting(FakeSuggester):
+    """Notes what the service had already done when the model was asked."""
+
+    def __init__(self, seen: Callable[[], str]) -> None:
+        super().__init__()
+        self.seen = seen
+        self.status_at_call = ""
+
+    def suggest(self, request: SuggestionRequest) -> SuggestionDraft:
+        self.status_at_call = self.seen()
+        return super().suggest(request)
+
+
+def test_the_conversation_is_given_back_before_a_suggestion_is_written(tmp_path: Path) -> None:
+    holder: dict[str, Stack] = {}
+
+    def status() -> str:
+        found = holder["stack"].parts.store.get_conversation(1)
+        return found.status if found else ""
+
+    suggester = AtWriting(status)
+    stack = build_stack(tmp_path, history_token=AGENT_TOKEN, suggester=suggester)
+    holder["stack"] = stack
+    try:
+        stack.chatwoot.conversation(CONVERSATION)
+        stack.visitor_says(CONVERSATION, 1000, ASKED)
+        stack.chatwoot.message(1001, CONVERSATION, REPLY, message_type=1, sender_type="User")
+        stack.webhook(
+            message_payload(CONVERSATION, 1001, REPLY, message_type="outgoing", sender_type="user")
+        )
+        paused = stack.parts.store.get_conversation(1)
+        assert paused is not None
+        assert paused.status == "paused_manual"
+        stack.chatwoot.conversations[CONVERSATION]["status"] = "resolved"
+        resolve(stack)
+        assert suggester.status_at_call == "bot"
+    finally:
+        stack.parts.store.close()
+
+
+def test_without_the_history_token_nothing_is_counted_or_kept(tmp_path: Path) -> None:
+    stack = build_stack(tmp_path)
+    try:
+        stack.chatwoot.conversation(CONVERSATION)
+        stack.visitor_says(CONVERSATION, 1000, ASKED)
+        stack.chatwoot.message(1001, CONVERSATION, REPLY, message_type=1, sender_type="User")
+        stack.webhook(
+            message_payload(CONVERSATION, 1001, REPLY, message_type="outgoing", sender_type="user")
+        )
+        assert stack.parts.store.list() == ()
+        assert stack.parts.store.handoff_code(1) is None
+        assert listed(stack).json() == {"suggestions": [], "can_approve": False}
+    finally:
+        stack.parts.store.close()

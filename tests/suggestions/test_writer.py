@@ -7,7 +7,9 @@ skipped for 90 days, a close match to an entry is flagged, at most one per conve
 
 from __future__ import annotations
 
+import dataclasses
 import logging
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -224,7 +226,7 @@ def test_a_close_match_to_an_existing_entry_is_flagged_with_its_id(
     store: Any, clock: Clock
 ) -> None:
     entries = (*ENTRIES, KnowledgeEntry("KB-09", "Cargo bike rental", "Rent cargo bikes here."))
-    w = World(store, clock, retriever=lambda: InMemoryRetriever(entries), entries=lambda: entries)
+    w = World(store, clock, retriever=lambda: InMemoryRetriever(entries))
     w.hand_off()
     w.sweep()
     [view] = store.list("waiting")
@@ -246,3 +248,41 @@ def test_an_edited_draft_is_written_only_when_the_edit_added_a_fact(
     assert w.suggester.last is not None
     assert w.suggester.last.original == original
     assert w.suggester.last.replies == (EDITED_TEXT,)
+
+
+def test_a_reworded_question_is_still_skipped_while_the_rejected_text_is_kept(
+    store: Any, clock: Clock
+) -> None:
+    w = World(store, clock)
+    w.hand_off("conv-1")
+    w.sweep()
+    [first] = store.list("waiting")
+    admin = SuggestionAdmin(
+        store, config=bike_config, cipher=store._cipher, clock=lambda: clock.now
+    )
+    admin.reject(first.id, reason="wrong", by="chatwoot-user:5")
+    w.suggester.draft = draft_of(title="Can a weekend cargo bike hire be arranged?")
+    w.hand_off("conv-2", agent="agent-2")
+    assert w.sweep(24) == {"rejected_before": 1}
+
+
+def test_an_edit_reads_dates_in_the_clients_own_zone(store: Any, clock: Clock) -> None:
+    """It is 1 May in UTC but already 2 May in Auckland, so "tomorrow" is 3 May there."""
+    w = World(store, clock)
+    w.hand_off("conv-1")
+    w.sweep()
+    [first] = store.list("waiting")
+    clock.now = datetime(2026, 5, 1, 20, 0, tzinfo=UTC)
+    base = bike_config()
+    config = dataclasses.replace(
+        base, delivery=dataclasses.replace(base.delivery, timezone="Pacific/Auckland")
+    )
+    admin = SuggestionAdmin(store, config=lambda: config, cipher=store._cipher, clock=clock)
+    edited = admin.edit(
+        first.id,
+        title=first.title,
+        keywords=first.keywords,
+        answer="Yes, cargo bikes can be rented for 40 dollars a day, but we are closed tomorrow.",
+        by="chatwoot-user:5",
+    )
+    assert edited.expires_on == date(2026, 5, 3)

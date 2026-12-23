@@ -121,3 +121,17 @@ def test_a_failure_names_the_rule_and_holds_no_text() -> None:
         check({"answer": "Yes, cargo bikes can be rented for 55 dollars a day at the workshop."})
     assert str(failed.value) == "amount"
     assert "dollars" not in repr(failed.value)
+
+
+@pytest.mark.parametrize("figure", ["A$12", "SGD 77", "55p", "¥500", "₹300", "19 EUR"])
+def test_an_amount_in_any_currency_the_person_did_not_write_fails_amount(figure: str) -> None:
+    answer = f"Yes, cargo bikes can be rented for {figure} at the workshop this weekend."
+    assert rule_of({"answer": answer}) == "amount"
+    assert check({"answer": answer}, replies=(f"We rent them for {figure}.",))
+
+
+@pytest.mark.parametrize("domain", ["example.co.uk", "example.app", "bikes.example.dev/rent"])
+def test_a_bare_domain_the_person_did_not_write_fails_link(domain: str) -> None:
+    answer = f"Yes, cargo bikes can be rented for 40 dollars a day, see {domain} for more."
+    assert rule_of({"answer": answer}) == "link"
+    assert check({"answer": answer}, replies=(f"{REPLY} See {domain}",))

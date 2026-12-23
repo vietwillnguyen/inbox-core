@@ -77,8 +77,8 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
   [EDITOR NOTE: keep the next sentence only if the OpenRouter account allows Safety Retention for Google models, its default for self-serve accounts; set to "ZDR only", OpenRouter refuses Gemini, so no Google model answers through it. Delete this note.]
   When the answer comes from a Google model, Google may keep a prompt its safety classifiers flag for up to 90 days, for abuse monitoring, and does not use it for training: [LINK TO GOOGLE'S SAFETY RETENTION TERMS].
 - **Replies from our team can help the assistant learn.**
-  After a person on our team answers something the assistant could not, the assistant sends that reply, and the question it answered, to the same AI model provider so that it can suggest a short question-and-answer entry for our team to review.
-  Names, contact details, amounts you did not write, and one-off cases are filtered out before anything is kept, and nothing is added to what the assistant knows until a person on our team approves it.
+  After a person on our team answers something the assistant could not answer, or edits or corrects an answer the assistant wrote, the assistant sends your question, that reply and, when there was one, the answer or draft it replaced to the same AI model provider, so that it can suggest a short question-and-answer entry for our team to review.
+  Your name and our team members' names are taken out of what is kept, an entry may state only the amounts, dates and links that our team member wrote, one-off cases are dropped, and nothing is added to what the assistant knows until a person on our team approves it.
   [EDITOR NOTE: delete this bullet if the deployment turns suggested answers off by leaving CHATWOOT_HISTORY_TOKEN unset. Delete this note.]
 - **People on our team** read conversations the assistant hands to them, and may check the assistant's answers.
 - We do not sell your information, use it for advertising, or share it with anyone other than the services named in this policy.

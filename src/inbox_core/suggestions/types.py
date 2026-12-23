@@ -14,6 +14,7 @@ from datetime import date, datetime
 from typing import Literal, Protocol, runtime_checkable
 
 __all__ = [
+    "REJECTED_SKIP_DAYS",
     "REJECT_REASONS",
     "TRIGGERS",
     "WRITING_STALE_AFTER_MINUTES",
@@ -47,6 +48,9 @@ FactChange = Literal["added", "corrected", "none"]
 
 RejectReason = Literal["wrong", "one_off", "already_covered"]
 REJECT_REASONS: tuple[RejectReason, ...] = ("wrong", "one_off", "already_covered")
+
+REJECTED_SKIP_DAYS = 90
+"""How long a rejected question is not suggested again, and how long its hash is kept."""
 
 WRITING_STALE_AFTER_MINUTES = 30
 """A candidate claimed longer ago than this is taken by the next sweep: its worker died."""
@@ -126,8 +130,6 @@ class SuggestionRequest:
     original: str | None = field(repr=False)
     languages: Mapping[str, str]
     organisation: str
-    channel_kind: str = ""
-    inbox: str = ""
 
 
 @dataclass(frozen=True)

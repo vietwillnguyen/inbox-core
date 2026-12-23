@@ -50,7 +50,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 | `INBOX_CORE_TAB_SECRET` | At least 32 characters; signs draft-tab sessions |
 | `INBOX_CORE_TAB_SESSION_SECONDS` | How long a tab sign-in lasts; default 1800, between 60 and 28800 |
 | `INBOX_CORE_DATABASE_URL`, `INBOX_CORE_ENCRYPTION_KEYS` | The core's SQL store and its key setting (required: the store is the draft queue) |
-| `CHATWOOT_HISTORY_TOKEN` | Optional: the access token of a dedicated agent who belongs only to the client's inboxes (never an administrator's: the service never holds one), needed only when the client config sets `[history]` (a bot's token may not list messages). The service stops at start-up without it when history is on (see [Reading the conversation so far](#reading-the-conversation-so-far)) |
+| `CHATWOOT_HISTORY_TOKEN` | Optional: the access token of a dedicated agent who belongs only to the client's inboxes (never an administrator's: the service never holds one), needed when the client config sets `[history]` and for suggested answers (a bot's token may not list messages). The service stops at start-up without it when history is on (see [Reading the conversation so far](#reading-the-conversation-so-far)); without it no suggestion is counted or written (see [Suggested answers](#suggested-answers-from-peoples-replies)) |
 | `INBOX_CORE_ASSIGNEE_ID` | Optional agent id that hand-offs and held drafts are assigned to. The service assigns right after it opens the conversation, so Chatwoot notifies that agent of the assignment, and it adds the label `inbox-core-assigns`, so the seed's hand-off rule stands down (see [Telling a person](#telling-a-person)) |
 | `INBOX_CORE_MODE` | Optional runtime override of the delivery mode for every channel; anything unknown reads as `off` |
 | `INBOX_CORE_MODE_CHANNELS`, `INBOX_CORE_MODE_INBOXES` | Optional runtime overrides for a kind of channel and for an inbox, as `web_widget=auto,email=draft` and `12=off` (see [Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)); an entry that is not a channel kind or inbox id with `off`, `draft` or `auto` stops the service at start-up |
@@ -378,13 +378,14 @@ Private notes, the bot's own posts and replies from a Gmail mailbox are not a pe
 ### When it is written
 
 A counted reply is written when the conversation is resolved, or 24 hours after the person's last reply, whichever comes first.
-The service sweeps for due suggestions when a webhook arrives (at most every five minutes) and when a conversation is resolved.
+After a webhook's own work is done, the service sweeps for due suggestions on a worker of its own (at most every five minutes), and again when a conversation is resolved, so a visitor never waits for it.
 `python -m inbox_core.chatwoot suggest` does the same sweep from cron and prints a JSON count by outcome; it needs no extra setting beyond the service's own.
 A model that is down is tried again on the next sweep, up to three times.
 
 The sweep makes one model call per suggestion, with spend purpose `suggestion`.
 It reads the handed-off message from the encrypted store and the person's messages through the history token (`CHATWOOT_HISTORY_TOKEN`), because a bot's token may not list messages.
 Chatwoot lists only the latest 20 messages of a conversation, so a very long conversation is read from its end.
+A person's reply over a draft that is still held counts for nothing: only a discarded or sent draft does.
 Without that token, or with the example keyword classifier, no suggestion is written and the list stays empty.
 The model returns a title, keywords and an answer, or `one-off` for a case that is not a question the next person asks; for an edited draft or a correction it also says whether a fact was added or corrected.
 
@@ -405,7 +406,7 @@ A failure keeps nothing and logs only the rule that stopped it:
 
 - A new suggestion whose keywords overlap a waiting one by at least half joins it and raises its asked count instead of adding a row.
 - A close match to an existing knowledge entry is flagged with that entry's id.
-- A rejected question is skipped for 90 days, found by a keyed hash of its words, so the text itself is not kept after erasure.
+- A rejected question is skipped for 90 days, found by a keyed hash of its title, and by its keywords while the rejected text is still kept; after erasure only the hash is left.
 - A date in the answer sets when the suggestion stops being true.
 
 ### Where it is kept
@@ -413,7 +414,7 @@ A failure keeps nothing and logs only the rule that stopped it:
 Suggestions live in their own table, `inbox_suggestions`, beside `inbox_handoff_codes`; `create_schema` creates both.
 The title, keywords, answer and the draft an edit replaced are encrypted with the service's keys; ids, codes, counts and times are plain.
 Retention (`python -m inbox_core.chatwoot retention`) deletes undecided suggestions older than the cutoff and a rejected question's hash after 90 days.
-Erasing one person ([erase-one-person.md](erase-one-person.md)) deletes their undecided suggestions, empties a rejected one's text and link to the person, and cuts an approved one's link to the person.
+Erasing one person ([erase-one-person.md](erase-one-person.md)) deletes their undecided suggestions, empties a rejected one's text and link to the person, and removes the link between an approved one and the person; each keeps its conversation number, like the decision record.
 Logs, exceptions and audit records hold only ids, reason codes and counts; `run_suggestion_sweep` in `inbox_core.testing.privacy` proves it.
 
 ### The administrator endpoints
@@ -424,7 +425,7 @@ All of them are for Chatwoot administrators only; the changing ones also check t
 |---|---|
 | `GET /tab/assistant/suggestions?status=` | Lists suggestions (`waiting`, `approved` or `rejected`) with their text, and says whether approving is possible. |
 | `POST /tab/assistant/suggestions/{id}/edit` | Replaces the title, keywords and answer; the checks run again, except that an administrator may add facts. |
-| `POST /tab/assistant/suggestions/{id}/try` | Answers the suggestion's question with its entry added, sending and keeping nothing; it shares the console's trial limit. |
+| `POST /tab/assistant/suggestions/{id}/try` | Runs Try a message on the suggestion's question over the knowledge plus its entry, sending and keeping nothing; it shares the console's trial limit. |
 | `POST /tab/assistant/suggestions/{id}/approve` | Refused with 409 until approved answers have a home. |
 | `POST /tab/assistant/suggestions/{id}/reject` | Rejects with a reason (`wrong`, `one_off` or `already_covered`). |
 

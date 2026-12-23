@@ -59,6 +59,7 @@ from inbox_core.store import (
     as_naive_utc,
 )
 from inbox_core.suggestions.types import (
+    REJECTED_SKIP_DAYS,
     WRITING_STALE_AFTER_MINUTES,
     Candidate,
     FactChange,
@@ -253,7 +254,8 @@ def create_schema(engine: Engine) -> None:
     """Create the tables that do not exist yet.
 
     An older database gains ``inbox_reminders``, ``inbox_settings_versions``,
-    ``inbox_golden_runs`` and ``inbox_settings_golden``.
+    ``inbox_golden_runs``, ``inbox_settings_golden``, ``inbox_suggestions`` and
+    ``inbox_handoff_codes``.
 
     Safe when several processes open one new database at once, as the service
     and a scheduled job do when they start together: ``create_all`` checks
@@ -313,10 +315,6 @@ def _message(row: RowMapping) -> StoredMessage:
         reviewed_by=row["reviewed_by"],
         reviewed_at=row["reviewed_at"],
     )
-
-
-REJECTED_SKIP_DAYS = 90
-"""How long a rejected question is remembered, by its keyed hash alone, after its text is erased."""
 
 
 class SqlAlchemyConversationStore:
@@ -843,18 +841,14 @@ class SqlAlchemyConversationStore:
 
     # ---- suggestions (inbox_core.suggestions.types.SuggestionStore) ------------------------
 
-    @property
-    def keeps_text(self) -> bool:
-        """Whether suggestion text can be kept: only with a cipher."""
-        return self._cipher is not None
-
     def _erase_suggestions(self, connection: Connection, condition: Any) -> None:
         """Erase what a person's data reached: waiting text goes, a decision's skeleton stays.
 
-        A suggestion that was not decided is deleted. A rejected one loses its text and the link
-        to the person and keeps its keyed hash, so the question stays skipped for 90 days. An
-        approved one is the client's own knowledge, checked free of names; it keeps its text and
-        loses the link to the person and the draft it was written from.
+        A suggestion that was not decided is deleted. A rejected one loses its text and its
+        sender key and keeps its keyed hash, so the question stays skipped for 90 days. An approved
+        one is the client's own knowledge, checked free of names; it keeps its text and loses its
+        sender key and the draft it was written from. Both keep the conversation id, as the
+        decision record does.
         """
         c = suggestions.c
         connection.execute(

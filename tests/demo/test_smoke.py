@@ -21,7 +21,8 @@ from typing import Any
 
 import pytest
 
-from inbox_core.pipeline import IDENTITY, UNAVAILABLE
+from inbox_core.pipeline import UNAVAILABLE
+from inbox_core.store import IDENTITY
 
 ROOT = Path(__file__).resolve().parents[2]
 

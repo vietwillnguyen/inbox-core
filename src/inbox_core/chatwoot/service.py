@@ -449,12 +449,28 @@ class ChatwootService:
     # ---- the worker -------------------------------------------------------
 
     def _handle(self, event: WebhookEvent, text: str, email: EmailMessage | None = None) -> None:
+        try:
+            self._handle_event(event, text, email)
+        finally:
+            self._after_event(event)
+
+    def _after_event(self, event: WebhookEvent) -> None:
+        """Writing suggestions waits for the event's own work: a visitor is never kept waiting."""
+        try:
+            if event.kind == "conversation_resolved":
+                self._suggest_after_resolution(event)
+            else:
+                self._sweep_suggestions()
+        except Exception as exc:
+            logger.warning("suggestions after an event failed: %s", type(exc).__name__)
+
+    def _handle_event(
+        self, event: WebhookEvent, text: str, email: EmailMessage | None = None
+    ) -> None:
         self._catch_up()
         if event.kind == "conversation_resolved":
-            self._suggest_after_resolution(event)
             self._resolved(event)
             return
-        self._sweep_suggestions()
         conversation_id = event.conversation_id or 0
         record: AuditRecord | None = None
         failure = ""
@@ -664,7 +680,8 @@ class ChatwootService:
             if now - self._last_sweep < SUGGESTION_SWEEP_SECONDS:
                 return
             self._last_sweep = now
-        self._write_suggestions()
+        # Its own worker: up to 20 model calls must not hold this one.
+        self._submit(self._write_suggestions)
 
     def _suggest_after_resolution(self, event: WebhookEvent) -> None:
         """Mark the resolved conversation's counted reply due now and write what is due."""
@@ -681,7 +698,7 @@ class ChatwootService:
                 "conversation %s: not marked resolved (%s)", found and found.id, type(exc).__name__
             )
             return
-        self._write_suggestions()
+        self._submit(self._write_suggestions)
 
     def _resolved(self, event: WebhookEvent) -> None:
         """A resolved conversation is finished: give it back to the bot.

@@ -625,8 +625,6 @@ class LiteLLMSuggester:
                 gateway_tags(
                     client=self._client,
                     purpose="suggestion",
-                    channel_kind=request.channel_kind,
-                    inbox=request.inbox,
                 ),
             ),
         }

@@ -26,6 +26,7 @@ from inbox_core.store import (
     as_naive_utc,
 )
 from inbox_core.suggestions.types import (
+    REJECTED_SKIP_DAYS,
     WRITING_STALE_AFTER_MINUTES,
     Candidate,
     FactChange,
@@ -43,7 +44,6 @@ _ANSWER = "inbox_suggestions.answer"
 _ORIGINAL = "inbox_suggestions.original"
 _STALE = timedelta(minutes=WRITING_STALE_AFTER_MINUTES)
 _RETRY_WAIT = timedelta(minutes=5)
-_REJECTED_SKIP = timedelta(days=90)
 
 
 @dataclass
@@ -513,7 +513,7 @@ class InMemoryConversationStore:
                 for r in self._suggestions.values()
                 if r.status == "rejected"
                 and r.decided_at is not None
-                and r.decided_at < self._now() - _REJECTED_SKIP
+                and r.decided_at < self._now() - timedelta(days=REJECTED_SKIP_DAYS)
             ]:
                 del self._suggestions[found.id]
             rows = {k: r for k, r in self._rows.items() if r.message.created_at < bound}
@@ -570,11 +570,6 @@ class InMemoryConversationStore:
             self._reminders.discard(key)
 
     # ---- suggestions (inbox_core.suggestions.types.SuggestionStore) ------------------------
-
-    @property
-    def keeps_text(self) -> bool:
-        """Whether suggestion text can be kept: only with a cipher."""
-        return self._cipher is not None
 
     def _erase_suggestions(self, matches: Callable[[_Suggestion], bool]) -> None:
         for found in [r for r in self._suggestions.values() if matches(r)]:

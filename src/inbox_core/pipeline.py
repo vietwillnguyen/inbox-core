@@ -149,6 +149,10 @@ from inbox_core.messages import IncomingMessage, OutboundReply
 from inbox_core.notify import Notifications
 from inbox_core.review import DraftReview
 from inbox_core.store import (
+    FIXED_KINDS,
+    HOLDING_KIND,
+    IDENTITY,
+    STILL_WAITING_KIND,
     Conversation,
     ConversationStore,
     StoredMessage,
@@ -200,10 +204,6 @@ Decision = Literal[
 """What the pipeline did with a message; ``person_replied`` comes from ``person_replied``."""
 
 UNAVAILABLE = "unavailable"
-HOLDING_KIND = "holding"
-STILL_WAITING_KIND = "still_waiting"
-IDENTITY = "identity"
-"""The handler, category, classifier and reply kind recorded for an identity answer."""
 REENGAGED = "reengaged"
 """The audit tag of a message the assistant stepped back in for."""
 DISCLOSED = "disclosed"
@@ -212,8 +212,6 @@ PERSON_HAS_IT = frozenset({"handed_off", "left_for_person"})
 """Inbound outcomes that mean a person had the conversation after the reply before them."""
 SENT_BY_A_PERSON = frozenset({"sent_as_written", "sent_edited"})
 """Review outcomes of a held draft a person sent."""
-FIXED_KINDS = frozenset({HOLDING_KIND, STILL_WAITING_KIND, IDENTITY})
-"""Reply kinds that are fixed text, not a handler's answer."""
 
 UNSTATED_PRICE = "the reply states a price that no knowledge entry it cites states"
 """Why a reply was handed off under ``published_prices_only``."""
