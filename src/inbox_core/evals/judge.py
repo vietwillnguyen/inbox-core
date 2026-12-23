@@ -22,6 +22,7 @@ from inbox_core.prompts import PARTIAL_ANSWER_GAP
 
 __all__ = [
     "FOLLOW_UP_PROMISE",
+    "JUDGE_TIMEOUT",
     "Judge",
     "LiteLLMJudge",
     "Verdict",
@@ -185,8 +186,8 @@ def judge_prompt(
     )
 
 
-# Seconds one judge call may take; without a limit a stalled call held a whole run for ever.
 JUDGE_TIMEOUT = 30.0
+"""Seconds one judge call may take by default, so a stalled call cannot hold a run."""
 
 
 class LiteLLMJudge:

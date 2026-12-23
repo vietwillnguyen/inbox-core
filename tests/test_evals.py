@@ -640,7 +640,7 @@ def test_the_litellm_judge_sends_its_key_to_the_gateway() -> None:
 
 
 def test_the_litellm_judge_gives_every_call_a_time_limit() -> None:
-    """A golden-set run once sat for half an hour on one judge call with no limit."""
+    """Each judge call carries a time limit: the default, or the one the judge is given."""
     from inbox_core.evals.judge import LiteLLMJudge
 
     calls: list[dict[str, Any]] = []
