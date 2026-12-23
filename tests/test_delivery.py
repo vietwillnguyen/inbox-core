@@ -184,6 +184,22 @@ class TestDelivery:
         assert (result.action, result.held_because) == ("held", "daily cap reached")
         assert sink.sent == []
 
+    def test_a_checks_message_is_sent_without_using_the_caps(self) -> None:
+        # A check once sent 49 of a day's 50 sends and held people's replies.
+        caps = FixedCaps(allowed=False)
+        delivery, sink = self.build(DeliveryMode.AUTO, caps)
+        result = delivery.deliver(reply(), sender_key="k", check=True)
+        assert result == DeliveryResult(Route.SEND, "sent", "out-1", "")
+        assert len(sink.sent) == 1
+        assert caps.recorded == []
+
+    def test_a_checks_message_still_follows_the_mode(self) -> None:
+        caps = FixedCaps()
+        delivery, sink = self.build(DeliveryMode.DRAFT, caps)
+        result = delivery.deliver(reply(), sender_key="k", check=True)
+        assert (result.action, result.held_because) == ("held", "draft mode")
+        assert sink.sent == []
+
     def test_a_failed_send_is_not_recorded_as_sent(self) -> None:
         class Failing(RecordingSink):
             def send_to_public(self, reply: OutboundReply) -> str | None:

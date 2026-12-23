@@ -547,6 +547,7 @@ class Delivery:
         fixed_text: bool = False,
         preface: str = "",
         mode: DeliveryMode | None = None,
+        check: bool = False,
     ) -> DeliveryResult:
         """Route ``reply`` and deliver it. A failed send propagates and is not counted.
 
@@ -555,6 +556,10 @@ class Delivery:
         ``preface`` is put before the text, after a blank line, only if the
         reply is sent; a held reply never has it. ``mode`` is this reply's
         mode when it is not :attr:`mode` (see :class:`DeliveryModes`).
+        ``check`` says the reply answers a check's own message: it is neither
+        counted against the caps nor held by them, so a check cannot use up the
+        day's sends that people's messages need. The mode and language gates
+        still apply.
         """
         route, why = choose_route(
             self.mode if mode is None else mode,
@@ -566,7 +571,7 @@ class Delivery:
         )
         if route is Route.NONE:
             return DeliveryResult(Route.NONE, "none", None, why)
-        if route is Route.SEND:
+        if route is Route.SEND and not check:
             decision = self.caps.allows(sender_key, reply.thread_key)
             if not decision.allowed:
                 route, why = Route.HOLD, f"{decision.cap} cap reached"
@@ -575,7 +580,8 @@ class Delivery:
         if preface:
             reply = replace(reply, text=f"{preface}\n\n{reply.text}")
         ref = self._send(reply)
-        self.caps.record_send(sender_key, reply.thread_key)
+        if not check:
+            self.caps.record_send(sender_key, reply.thread_key)
         return DeliveryResult(Route.SEND, "sent", ref, "", prefaced=bool(preface))
 
     def release_approved(
