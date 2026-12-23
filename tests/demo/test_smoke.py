@@ -744,6 +744,6 @@ def test_service_questions_reads_the_json_line_the_command_prints(
     monkeypatch.setattr(smoke, "compose_exec", lambda *_: done)
     wanted = [{"answer_contains": ["Hanoi"], "question": "Where?"}]
     assert smoke.service_questions("p", "f") == wanted
-    failed = subprocess.CompletedProcess([], 2, "", "usage")
+    failed = subprocess.CompletedProcess([], 2, "[]\n", "usage")
     monkeypatch.setattr(smoke, "compose_exec", lambda *_: failed)
     assert smoke.service_questions("p", "f") is None
