@@ -629,11 +629,28 @@ def _trigger_exists(cursor: Any) -> bool:
     return cursor.fetchone() is not None
 
 
+DEADLOCK = "40P01"
+ENSURE_ATTEMPTS = 5
+
+
 def ensure(*, scrub: bool = True) -> str:
     """Give the records table its trigger (and scrub older rows); what was done, in words.
 
-    Raises LookupError while the gateway has not made the table yet.
+    Raises LookupError while the gateway has not made the table yet. The gateway builds
+    indexes on that table as it starts, and Postgres picks one side of a deadlock with
+    them; the choice rolls this transaction back whole, so asking again is safe.
     """
+    for attempt in range(1, ENSURE_ATTEMPTS + 1):
+        try:
+            return _ensure_once(scrub=scrub)
+        except Exception as exc:  # psycopg is imported only inside the gateway
+            if getattr(exc, "sqlstate", None) != DEADLOCK or attempt == ENSURE_ATTEMPTS:
+                raise
+            time.sleep(attempt)
+    raise AssertionError("unreachable")
+
+
+def _ensure_once(*, scrub: bool) -> str:
     with _connect() as connection, connection.cursor() as cursor:
         if not _table_exists(cursor):
             raise LookupError("the gateway has not created its records table yet")

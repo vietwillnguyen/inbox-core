@@ -525,3 +525,51 @@ class TestPerClient:
     def test_an_entry_that_is_not_a_client_is_refused(self, entry: dict[str, Any]) -> None:
         with pytest.raises(ValueError, match="not a client"):
             spend.client_budgets({"SPEND_CLIENTS": json.dumps([entry])})
+
+
+class _DeadlockError(Exception):
+    sqlstate = "40P01"
+
+
+class _RefusedError(Exception):
+    sqlstate = "28P01"
+
+
+def _ensure_after(monkeypatch: pytest.MonkeyPatch, failures: list[Exception]) -> list[int]:
+    """Make ensure's one pass raise each of failures, then succeed; the passes it made."""
+    passes: list[int] = []
+
+    def once(*, scrub: bool) -> str:
+        passes.append(1)
+        if failures:
+            raise failures.pop(0)
+        return "records are metadata only: trigger added, 0 older rows scrubbed"
+
+    monkeypatch.setattr(spend, "_ensure_once", once)
+    monkeypatch.setattr(spend.time, "sleep", lambda _seconds: None)
+    return passes
+
+
+class TestEnsureDeadlock:
+    """Seen in CI: the gateway's start-up index build and ensure deadlocked on the records table."""
+
+    def test_a_deadlock_is_asked_again_and_the_second_pass_answers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        passes = _ensure_after(monkeypatch, [_DeadlockError(), _DeadlockError()])
+        assert spend.ensure() == "records are metadata only: trigger added, 0 older rows scrubbed"
+        assert len(passes) == 3
+
+    def test_a_deadlock_that_never_clears_is_raised_after_five_passes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        passes = _ensure_after(monkeypatch, [_DeadlockError() for _ in range(9)])
+        with pytest.raises(_DeadlockError):
+            spend.ensure()
+        assert len(passes) == 5
+
+    def test_any_other_failure_is_raised_at_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        passes = _ensure_after(monkeypatch, [_RefusedError()])
+        with pytest.raises(_RefusedError):
+            spend.ensure()
+        assert len(passes) == 1
