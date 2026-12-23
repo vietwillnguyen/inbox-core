@@ -94,8 +94,16 @@ def install_log_filter() -> None:
 
     def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
         record = make(*args, **kwargs)
-        record.msg = withhold_provider_text(record.getMessage())
-        record.args = None
+        # Leave msg and args alone unless text was withheld: uvicorn's access formatter
+        # unpacks args, and a record whose formatting fails must reach the handler as it was.
+        try:
+            message = record.getMessage()
+        except Exception:
+            message = ""
+        clean = withhold_provider_text(message)
+        if clean != message:
+            record.msg = clean
+            record.args = None
         if record.exc_info and record.exc_info[0] is not None:
             record.exc_text = withhold_provider_text(
                 "".join(traceback.format_exception(*record.exc_info))
@@ -109,6 +117,9 @@ def install_log_filter() -> None:
 
 
 install_log_filter()
+
+
+CHAT_CALL_TYPES = frozenset({"completion", "acompletion"})
 
 
 def key_for(client: str) -> str:
@@ -162,6 +173,14 @@ class DailySpendCap(CustomLogger):
         client = client_of(user_api_key_dict)
         # Tagged first, so a call refused below is still recorded for its client.
         if client:
+            # Other call types keep LiteLLM's metadata elsewhere (litellm_metadata), where the
+            # cap and the client tag would not see them; a client key is for chat only.
+            if str(getattr(call_type, "value", call_type)) not in CHAT_CALL_TYPES:
+                raise litellm.BadRequestError(
+                    message="a client key may only make chat completion calls",
+                    model=str(data.get("model") or ""),
+                    llm_provider="litellm_proxy",
+                )
             _tag_client(data, client)
         cap = self._cap(user_api_key_dict, client)
         spent = float(await self._client().get(key_for(client)) or 0)

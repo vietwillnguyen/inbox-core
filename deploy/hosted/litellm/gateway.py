@@ -29,7 +29,7 @@ removes the new one, which puts the earlier order back with nothing to restore.
 A deployment's id is ``<group>--g<generation>-<digest>-<route>``: the digest is
 of the routes, models and provider keys, so a repeated apply of an unchanged
 state changes nothing. A key's alias is ``<name>-<digest of the key>``, so a
-rotated key is a second key until ``commit`` removes the first.
+rotated key is a second key until ``settle`` removes the first.
 
 Nothing here prints a key, a provider's error text or a message: failures name
 the step, the route and the HTTP status.
@@ -147,8 +147,17 @@ class Gateway:
 
     def keys(self, client: str) -> list[dict[str, Any]]:
         """The client's gateway keys (alias, hashed token, cap), by alias."""
-        listed = self._request("GET", "/key/list?return_full_object=true&size=100", None)
         prefix = f"{client}-"
+        rows: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            listed = self._request(
+                "GET", f"/key/list?return_full_object=true&size=100&page={page}", None
+            )
+            rows.extend(row for row in listed.get("keys", []) if isinstance(row, dict))
+            if page >= int(listed.get("total_pages") or 1):
+                break
+            page += 1
         return [
             {
                 "alias": str(row.get("key_alias")),
@@ -156,9 +165,8 @@ class Gateway:
                 "cap": (row.get("metadata") or {}).get("daily_cap_usd"),
                 "client": (row.get("metadata") or {}).get("client"),
             }
-            for row in listed.get("keys", [])
-            if isinstance(row, dict)
-            and str(row.get("key_alias") or "").startswith(prefix)
+            for row in rows
+            if str(row.get("key_alias") or "").startswith(prefix)
             and (row.get("metadata") or {}).get("client") == client
         ]
 

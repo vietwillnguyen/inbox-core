@@ -183,6 +183,9 @@ hostcmd run || fail "the first run failed"
 [ -f "$state/installation.done" ] || fail "the installation is not recorded"
 ok "the first run installs the shared Chatwoot and adds the two clients that have a model key"
 
+hostcmd install || fail "a second install failed"
+ok "installing again, to apply installation changes, succeeds"
+
 [ "$(status "$chat" /api)" = 200 ] || fail "Chatwoot does not answer through the proxy"
 ok "Chatwoot answers at its own host name"
 for name in e2ealpha e2ebravo; do
@@ -312,10 +315,15 @@ grep -q '"email":"admin@e2ebravo.example.com"' <<<"$b_profile" || fail "bravo's 
 ok "the other clients' Chatwoot accounts are untouched by a removal"
 
 # --- pause and resume --------------------------------------------------------------
+# A parameter ahead of the gateway (a rotation not yet applied) never reaches the service.
+put inbox-core/hosted/clients/e2ebravo/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-b-22222222222222
 hostcmd pause e2ebravo || fail "pause failed"
 [ "$(status "e2ebravo.$domain" /tab)" != 200 ] || fail "a paused client still answers"
 [ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "pausing one client stopped another"
 hostcmd resume e2ebravo || fail "resume failed"
+grep -q '^INBOX_CORE_MODEL_API_KEY=sk-e2e-gateway-key-b-11111111111111$' "$state/clients/e2ebravo/service.env" \
+  || fail "a resume put a key the gateway does not hold on the service"
+put inbox-core/hosted/clients/e2ebravo/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-b-11111111111111
 [ "$(status "e2ebravo.$domain" /tab)" = 200 ] || fail "a resumed client does not answer"
 ok "a client paused stops answering, the others do not notice, and resume brings it back through the gate"
 

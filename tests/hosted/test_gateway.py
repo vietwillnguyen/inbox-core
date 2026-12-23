@@ -52,6 +52,7 @@ class FakeGateway:
         self.refuse_new_after: int | None = None
         self.calls: list[tuple[str, str]] = []
         self.pings: list[str] = []
+        self.page_size = 1000
 
     def __call__(self, method: str, path: str, body: dict[str, Any] | None) -> Any:
         route = path.split("?")[0]
@@ -69,11 +70,15 @@ class FakeGateway:
             del self.models[body["id"]]
             return {}
         if route == "/key/list":
+            page = int(path.split("page=")[1].split("&")[0]) if "page=" in path else 1
+            rows = [
+                {"token": f"hashed-{alias}", "key_alias": alias, **row}
+                for alias, row in self.keys.items()
+            ]
+            start = (page - 1) * self.page_size
             return {
-                "keys": [
-                    {"token": f"hashed-{alias}", "key_alias": alias, **row}
-                    for alias, row in self.keys.items()
-                ]
+                "keys": rows[start : start + self.page_size],
+                "total_pages": max(1, -(-len(rows) // self.page_size)),
             }
         if route == "/key/generate":
             assert body is not None
@@ -218,6 +223,25 @@ def test_a_rotated_key_is_a_second_key_until_the_change_is_settled(api: FakeGate
     assert len(api.keys) == 2
     gw.settle("alpha", NEXT_KEY)
     assert list(api.keys) == [gateway.key_alias("alpha", NEXT_KEY)]
+
+
+def test_a_key_past_the_first_page_of_the_key_list_is_still_found_and_settled(
+    api: FakeGateway,
+) -> None:
+    api.page_size = 2
+    for number in range(5):
+        api.keys[f"other-{number}"] = {
+            "models": ["assistant-other"],
+            "metadata": {"client": "other"},
+        }
+    gw = gateway.Gateway(api)
+    gw.apply(spec(["gemini"]))
+    gw.apply(spec(["gemini"], key=NEXT_KEY))
+
+    assert len(gw.keys("alpha")) == 2
+    gw.settle("alpha", NEXT_KEY)
+    assert [row["alias"] for row in gw.keys("alpha")] == [gateway.key_alias("alpha", NEXT_KEY)]
+    assert len(gw.keys("other")) == 5
 
 
 def test_a_new_cap_updates_the_key_in_place(api: FakeGateway) -> None:

@@ -124,7 +124,7 @@ The key is the client's `INBOX_CORE_MODEL_API_KEY` from Parameter Store, so a cl
   Free models are for evals on test cases, never for a client's visitors.
 
 `inbox-core-host reload-models NAME` applies one client's routes, cap and key now and prints, as the demo's `reload-models` does, `assistant-<name>: <routes in order>` then `the gateway serves, first route first:` and one `  order N  <route>  <model>` line per route.
-`inbox-core-host spend [NAME]` prints a client's spend in the cap's window and the last 7 days, and `spend --monthly [YYYY-MM]` every client's cost in a month.
+`inbox-core-host spend NAME` prints a client's spend in the cap's window and the last 7 days, and `spend --monthly [YYYY-MM]` every client's cost in a month.
 A call refused at the gateway's door (a key asking for another client's group) never reaches a route, so it is recorded under no client.
 
 The public demo and the Vietnam Hearts Portal are not on this gateway yet: the demo keeps its own, and both become clients of this gateway when the demo moves onto the host.
@@ -146,7 +146,7 @@ The demo's routes still accept free OpenRouter slugs until then.
 | `set-list COMMIT`, `follow-list BRANCH\|default` | which commit of the list to read |
 | `release TAG [--client NAME]`, `rollback NAME` | releases client by client, or one client alone as a canary (the host's own release is left as it was); rolls one client back alone. A canary that fails holds its tag: `run` does not roll it out to the other clients, `status` shows the hold, and `release TAG` for every client or a newer tag lifts it |
 | `reload-models NAME` | applies the client's routes, cap and key at once through the gateway's stored models; the routes are checked and the old order is put back on failure |
-| `spend [NAME]`, `spend --monthly [YYYY-MM]` | the model spend of one client, or every client's cost in a month |
+| `spend NAME`, `spend --monthly [YYYY-MM]` | the model spend of one client, or every client's cost in a month |
 | `status [NAME]`, `sign-in NAME` | what runs and at which commit, mode, release and model routes |
 
 Every change to one client is gated on that client alone: its service is recreated, its health is checked inside, and its public routes are checked through the proxy.

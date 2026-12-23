@@ -6,6 +6,7 @@ runs against the real gateway.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import re
@@ -236,7 +237,8 @@ class FakeStore(spend.Store):  # type: ignore[misc,name-defined]
         self.expiries: dict[str, int | None] = {}
 
     def window(self, budget: float) -> Any:
-        return self.current
+        # The real store reads the spend and measures it against the budget it is asked for.
+        return dataclasses.replace(self.current, budget=budget)
 
     def claim(self, key: str, *, value: str = "1", ms: int | None) -> bool:
         assert ms is None or ms > 0
@@ -396,14 +398,17 @@ class TestPerClient:
         assert spend.route_name("assistant-alpine--g0003-0123456789ab-openrouter") == "openrouter"
         assert spend.route_name("assistant-alpine--g0003-0123456789ab-stand-in") == "stand-in"
 
-    def test_two_clients_alert_apart_with_their_own_budget_and_claims(self) -> None:
+    def test_two_clients_on_one_window_alert_by_their_own_budget_and_keep_their_own_claims(
+        self,
+    ) -> None:
         sent: dict[str, list[str]] = {"alpine": [], "bravo": []}
         window = spend.Window(0.55, 1.0, NOW + timedelta(hours=5))
         store = FakeStore(window)
+        budgets = {"alpine": 1.0, "bravo": 0.6}
         watchers = {
             name: spend.Watch(
                 store,
-                1.0,
+                budgets[name],
                 name.title(),
                 sent[name].append,
                 lambda day: [],
@@ -420,9 +425,14 @@ class TestPerClient:
             "Alpine: 50% of the daily model budget is spent"
         ]
         assert [text.splitlines()[0] for text in sent["bravo"]] == [
-            "Bravo: 50% of the daily model budget is spent"
+            "Bravo: 80% of the daily model budget is spent"
         ]
-        assert {f"{spend.ALERTED}alpine:50", f"{spend.ALERTED}bravo:50"} <= set(store.keys)
+        claims = {key for key in store.keys if key.startswith(spend.ALERTED)}
+        assert claims == {
+            f"{spend.ALERTED}alpine:50",
+            f"{spend.ALERTED}bravo:50",
+            f"{spend.ALERTED}bravo:80",
+        }
 
     def test_the_month_before_is_sent_once_on_the_first_day_of_a_month(self) -> None:
         sent: list[str] = []
@@ -496,7 +506,7 @@ class TestPerClient:
         with pytest.raises(ValueError, match="does not match"):
             spend.month_start("last month")
 
-    def test_each_clients_budget_and_alert_url_come_from_spend_clients(self) -> None:
+    def test_each_clients_budget_comes_from_spend_clients(self) -> None:
         env = {
             "SPEND_CLIENTS": json.dumps(
                 [

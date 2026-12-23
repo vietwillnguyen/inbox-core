@@ -81,10 +81,18 @@ class FakePipeline:
                 self.redis.expiries.setdefault(key, int(amount))
 
 
+class BadRequestError(Exception):
+    """LiteLLM's error for a call it will not make."""
+
+    def __init__(self, message: str, model: str, llm_provider: str) -> None:
+        super().__init__(message)
+
+
 @pytest.fixture
 def cap_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     litellm = ModuleType("litellm")
     litellm.BudgetExceededError = BudgetExceededError  # type: ignore[attr-defined]
+    litellm.BadRequestError = BadRequestError  # type: ignore[attr-defined]
     custom_logger = ModuleType("litellm.integrations.custom_logger")
     custom_logger.CustomLogger = type("CustomLogger", (), {})  # type: ignore[attr-defined]
     redis_asyncio = ModuleType("redis.asyncio")
@@ -216,6 +224,23 @@ def test_the_clients_own_tag_replaces_any_the_caller_sent(cap_module: ModuleType
     assert "tags" not in out
 
 
+@pytest.mark.parametrize("call_type", ["responses", "anthropic_messages", "embedding"])
+def test_a_client_key_may_only_make_chat_calls_so_none_escapes_its_cap(
+    cap_module: ModuleType, call_type: str
+) -> None:
+    capped = hook(cap_module, FakeRedis())
+    with pytest.raises(BadRequestError, match="chat completion"):
+        asyncio.run(
+            capped.async_pre_call_hook(key(client="alpha", daily_cap_usd=5), None, {}, call_type)
+        )
+
+
+def test_the_gateways_own_key_may_make_any_call_type(cap_module: ModuleType) -> None:
+    capped = hook(cap_module, FakeRedis())
+    out = asyncio.run(capped.async_pre_call_hook(key(), None, {"x": 1}, "responses"))
+    assert out == {"x": 1}
+
+
 def test_a_call_with_no_tags_gets_its_clients(cap_module: ModuleType) -> None:
     capped = hook(cap_module, FakeRedis())
     out = pre_call(capped, key(client="alpha", daily_cap_usd=5))
@@ -283,6 +308,38 @@ class TestProviderTextInLogs:
         formatted = logging.Formatter().format(record)
         assert "4417" not in formatted
         assert "(text withheld)" in formatted
+
+    def test_an_access_log_record_keeps_its_arguments_for_uvicorns_formatter(
+        self, cap_module: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = logging.getLogRecordFactory()
+        monkeypatch.setattr(logging, "_logRecordFactory", original)
+        cap_module.install_log_filter()
+        try:
+            args = ("10.0.0.1:5000", "POST", "/v1/chat/completions", "1.1", 200)
+            record = logging.getLogger("t").makeRecord(
+                "t", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d', args, None
+            )
+        finally:
+            logging.setLogRecordFactory(original)
+
+        assert record.args == args
+        assert record.getMessage() == '10.0.0.1:5000 - "POST /v1/chat/completions HTTP/1.1" 200'
+
+    def test_a_log_call_that_cannot_be_formatted_still_reaches_its_handler(
+        self, cap_module: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = logging.getLogRecordFactory()
+        monkeypatch.setattr(logging, "_logRecordFactory", original)
+        cap_module.install_log_filter()
+        try:
+            record = logging.getLogger("t").makeRecord(
+                "t", logging.INFO, __file__, 1, "%s and %s", ("one",), None
+            )
+        finally:
+            logging.setLogRecordFactory(original)
+
+        assert record.msg == "%s and %s"
 
     def test_the_output_streams_withhold_text_a_line_at_a_time_and_keep_what_a_subprocess_asks(
         self, cap_module: ModuleType

@@ -45,7 +45,7 @@
 #                                         key now, through the shared gateway's stored models:
 #                                         nothing restarts but, for a new key, this client's
 #                                         service; its routes are checked and put back on failure
-#   inbox-core-host spend [NAME]          the model spend in the cap's current window (and the
+#   inbox-core-host spend NAME           the model spend in the cap's current window (and the
 #                                         last 7 days) for one client; `spend --monthly [YYYY-MM]`
 #                                         is every client's cost in a month
 #
@@ -318,7 +318,8 @@ ENV
     # The window of calls made with no client key (the host's own checks).
     printf 'DEMO_DAILY_BUDGET_USD=%s\n' "$(host_setting GATEWAY_DAILY_BUDGET_USD | grep -E '^[0-9]+(\.[0-9]+)?$' || echo 5)"
   } | write_atomic "$STATE_DIR/shared/litellm.env"
-  write_spend_env
+  # Returns 1 when spend.env is unchanged, which set -e must not read as failure.
+  write_spend_env || true
 }
 
 # spend.env: what the spend watch needs, never a gateway key. One entry per
@@ -679,6 +680,9 @@ ENV
     # The client's own INBOX_CORE_* parameters win over the defaults above, so
     # its gateway key (and, for a test, its address) come from Parameter Store alone.
     grep '^INBOX_CORE_' <<<"$params" || true
+    # The key the gateway last accepted wins over the parameter, which after a rotation is ahead
+    # of the gateway until client_models has checked it.
+    [ ! -s "$d/gateway.key" ] || printf 'INBOX_CORE_MODEL_API_KEY=%s\n' "$(cat "$d/gateway.key")"
   } | write_atomic "$d/service.env.new"
   # With a repeated name the last line wins in an env file; keep one of each.
   python3 -I - "$d/service.env.new" "$d/service.env" <<'PYTHON'
@@ -776,6 +780,14 @@ print(json.dumps({"client": spec["client"], "client_key": spec["client_key"],
     "added": state["added"], "created_key": state["created_key"]}))
 '
 }
+# gateway_accept NAME SPEC: keep the client's key the gateway now holds; later service.env writes use it.
+gateway_accept() {
+  json_field "$2" client_key | write_atomic "$(cdir "$1")/gateway.key"
+}
+# gateway_unaccept NAME PREVIOUS: put back the key kept before gateway_accept (empty: none was kept).
+gateway_unaccept() {
+  if [ -n "$2" ]; then printf '%s\n' "$2" | write_atomic "$(cdir "$1")/gateway.key"; else rm -f "$(cdir "$1")/gateway.key"; fi
+}
 gateway_settle() { printf '%s' "$1" | gateway_run settle >/dev/null; }
 gateway_abort() { gateway_payload "$1" "$2" | gateway_run abort >/dev/null || log "could not drop what the gateway was given for this change; run tries again"; }
 
@@ -787,7 +799,7 @@ gateway_abort() { gateway_payload "$1" "$2" | gateway_run abort >/dev/null || lo
 # restart: bring the service up even when the key is not new (a client being added). 0: applied
 # (or nothing to do). 1: refused, everything put back.
 client_models() {
-  local name=$1 restart=${2:-} d spec state routes_changed key_changed cap_changed pending=false
+  local name=$1 restart=${2:-} d spec state routes_changed key_changed cap_changed pending=false old_key
   d=$(cdir "$name")
   gateway_running || { note "$name" waiting "the model gateway is not running: run inbox-core-host install"; return 1; }
   spec=$(gateway_spec "$name") || { note "$name" failed "its model settings could not be read or are not usable"; return 1; }
@@ -801,6 +813,7 @@ client_models() {
   if [ "$routes_changed" = false ] && [ "$key_changed" = false ] && [ "$cap_changed" = false ] \
     && [ "$pending" = false ] && [ -z "$restart" ]; then
     rm -f "$d/gateway.pending"
+    gateway_accept "$name" "$spec"
     return 0
   fi
   if ! gateway_payload "$spec" "$state" | gateway_run check; then
@@ -812,9 +825,12 @@ client_models() {
   if [ "$key_changed" = true ] || [ -n "$restart" ]; then
     local env_before=$d/service.env.model-prev
     cp "$d/service.env" "$env_before" 2>/dev/null || : > "$env_before"
+    old_key=$(cat "$d/gateway.key" 2>/dev/null || true)
+    gateway_accept "$name" "$spec"
     if paused "$name"; then
-      write_client_env "$name" || { gateway_abort "$spec" "$state"; rm -f "$d/gateway.pending" "$env_before"; return 1; }
+      write_client_env "$name" || { gateway_unaccept "$name" "$old_key"; gateway_abort "$spec" "$state"; rm -f "$d/gateway.pending" "$env_before"; return 1; }
     elif ! { write_client_env "$name" && client_up "$name"; }; then
+      gateway_unaccept "$name" "$old_key"
       gateway_abort "$spec" "$state"
       rm -f "$d/gateway.pending"
       if [ -s "$env_before" ] && [ -z "$restart" ]; then
@@ -832,6 +848,7 @@ client_models() {
     rm -f "$env_before"
   fi
   gateway_settle "$spec" || { note "$name" failed "the gateway kept the earlier routes; run tries again"; return 1; }
+  gateway_accept "$name" "$spec"
   rm -f "$d/gateway.pending"
   note "$name" models "routes $(json_field "$spec" routes | paste -sd,), cap $(client_cap)"
   return 0
@@ -850,15 +867,16 @@ client_reload_models() {
   refresh_spend_watch
 }
 
-# client_spend [NAME | --monthly [YYYY-MM]]: the gateway's spend report, read inside its container.
+# client_spend NAME | --monthly [YYYY-MM]: the spend report, run in the spend watch's own image and
+# settings, which hold each client's cap (the gateway's container does not).
 client_spend() {
   gateway_running || die "the model gateway is not running"
   if [ "${1:-}" = --monthly ]; then
-    shared exec -T litellm python /etc/litellm/spend_report.py monthly ${2:+"$2"}
+    shared run --rm -T --no-deps --entrypoint python spend-watch /etc/litellm/spend_report.py monthly ${2:+"$2"}
   else
     [ -n "${1:-}" ] || die "name a client: spend NAME"
     client_name "$1" || die "bad client name"
-    shared exec -T litellm python /etc/litellm/spend_report.py show "$1"
+    shared run --rm -T --no-deps --entrypoint python spend-watch /etc/litellm/spend_report.py show "$1"
   fi
 }
 
