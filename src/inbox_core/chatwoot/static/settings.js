@@ -1113,12 +1113,12 @@
     draw();
   }
 
-  // Opened each time the Settings tab is chosen: a draft in progress is kept only while the
-  // running version is the one it was made from.
   function resumeGolden() {
     if (S.golden && S.golden.status === "running") pollGolden();
   }
 
+  // Opened each time the Settings tab is chosen: a draft in progress is kept only while the
+  // running version is the one it was made from.
   async function open(api) {
     S.api = api;
     S.root = api.root;
