@@ -11,7 +11,7 @@
 # broker the console service reaches over a socket: CMD serve), the
 # inbox-core-apply-settings service and timer (inbox-core-deploy apply-settings
 # every minute) and sets SETTINGS_COMMAND in deploy.conf. Running it again
-# replaces what it wrote, and nothing else.
+# replaces what it wrote, and nothing else, and restarts the broker.
 #
 # Options:
 #   --settings-command CMD   the host's settings broker, called as "CMD serve",
@@ -79,7 +79,11 @@ mv "$tmp" "$conf"
 
 if [ -z "$root" ]; then
   systemctl daemon-reload
-  systemctl enable --now inbox-core-settings.service inbox-core-apply-settings.timer
+  systemctl enable inbox-core-settings.service inbox-core-apply-settings.timer
+  # Restart, not start: a running broker keeps the code it started with, so a run
+  # again after a release that changed the broker brings the new one in.
+  systemctl restart inbox-core-settings.service
+  systemctl start inbox-core-apply-settings.timer
   say "the console may change the model; the gateway restarts alone, at most a minute after a change"
   say "the next deploy (or: sudo inbox-core-deploy redeploy) gives the service its broker socket"
 fi
