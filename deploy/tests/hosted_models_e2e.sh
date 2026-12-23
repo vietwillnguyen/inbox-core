@@ -49,11 +49,13 @@ hookport=${HOSTED_E2E_HOOK_PORT:-18091}
 python3 "$work/listener.py" "$hookport" "$hooks" &
 listener=$!
 # The stand-ins go first (the provider holds the network the lib removes); the lib's
-# cleanup reads the script's exit status from $?, so it is put back before it runs.
+# cleanup reads the script's exit status from $?, so it is put back before it runs, with
+# errexit off: under it, putting back a failing status would end the script before cleanup.
 stop_stand_ins() {
   local rc=$?
-  kill "$listener" 2>/dev/null || true
-  docker rm -f "$provider" >/dev/null 2>&1 || true
+  set +e
+  kill "$listener" 2>/dev/null
+  docker rm -f "$provider" >/dev/null 2>&1
   (exit "$rc")
   cleanup
 }
