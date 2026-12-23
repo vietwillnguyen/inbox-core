@@ -448,7 +448,7 @@ A service started with a configuration object rather than a file keeps no versio
 ### The Settings entry
 
 Chatwoot lists Settings in its sidebar, and a Dashboard App cannot add to that list.
-The seed adds one entry there, **inbox-core settings**, directly after Agent bots (beside Automation and Macros), without changing Chatwoot's image.
+The seed adds one entry there, **inbox-core settings**, directly after Agent bots, which Chatwoot's sidebar labels Bots (beside Automation and Macros), without changing Chatwoot's image.
 A click shows the console in a frame over the dashboard's main area, to the right of the sidebar, and the address ends `#inbox-core`, so a reload comes back to it.
 Any other sidebar item closes it.
 The frame is the same page as the tab, opened with `?console=1`: it opens on the administrator views (Overview first), has no *This conversation* button, and tells an agent who is not an administrator that the console is for administrators.

@@ -23,6 +23,7 @@
   const $ = (id) => document.getElementById(id);
   let conversationId = null;
   const CONSOLE = new URLSearchParams(window.location.search).get("console") === "1";
+  if (CONSOLE) $("sign-in-title").textContent = "Sign in to the inbox-core console";
 
   const storage = {
     get() {
