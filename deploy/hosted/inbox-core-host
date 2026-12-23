@@ -932,7 +932,8 @@ print(json.dumps(kept))
 # put back the same way and checked again: outcome reverted, or revert-failed when they fail too, or
 # when there are none. run then leaves the refused settings alone until they change; reload (the
 # reload-models command) tries them again at once, and checks the channels even when nothing changed.
-# A cap alone is not gated, and a client being added (restart) or paused has no channels to check.
+# A cap alone is not gated. Nor is a client being added (restart): it has no earlier settings to put
+# back, and its add is followed by the check after a change.
 # 0: applied, or nothing to do. 1: refused, or failed its check and put back.
 client_models() {
   local name=$1 how=${2:-} d spec digest restart=""
@@ -954,12 +955,32 @@ client_models() {
   fi
   if client_check "$name" models; then
     models_keep "$name" "$spec"
-    rm -f "$d/gateway.pending" "$d/gateway.refused"
+    # A pass is not told, so the next refusal is news even in the words of the last one told.
+    rm -f "$d/gateway.pending" "$d/gateway.refused" "$STATE_DIR/vn-sent/${name}.deploy"
     note "$name" models "routes $(spec_routes "$spec"), cap $(client_cap); a model route answered on every channel"
     return 0
   fi
   models_revert "$name" "$spec" "$digest"
   return 1
+}
+
+# models_change NAME SPEC: SPEC in an outcome's words: its routes, and which of its keys are not the
+# kept settings', so two refused changes that put back the same settings are told apart.
+models_change() {
+  KEPT_FILE=$(cdir "$1")/gateway.kept GW_SPEC=$2 python3 -I -c '
+import json, os
+spec = json.loads(os.environ["GW_SPEC"])
+try:
+    with open(os.environ["KEPT_FILE"], encoding="utf-8") as handle:
+        kept = json.load(handle)
+except (OSError, ValueError):
+    kept = {}
+new = []
+if kept and kept["client_key"] != spec["client_key"]:
+    new.append("gateway")
+new += [route for route, key in sorted(spec["provider_keys"].items()) if kept.get("provider_keys", {}).get(route, key) != key]
+print("routes " + ",".join(spec["routes"]) + (" with a new " + " and ".join(new) + (" key" if len(new) == 1 else " keys") if new else ""))
+'
 }
 
 # models_revert NAME SPEC DIGEST: SPEC failed its check; put the kept settings back and check them.
@@ -968,7 +989,8 @@ client_models() {
 models_revert() {
   local name=$1 spec=$2 digest=$3 d before outcome detail
   d=$(cdir "$name")
-  local why="the smoke test with --models failed on its channels"
+  local why
+  why="the change to $(models_change "$name" "$spec") failed the smoke test with --models on its channels"
   local held="run leaves these settings until they change; reload-models ${name} tries them again"
   if ! before=$(models_before "$name" "$spec"); then
     outcome=revert-failed detail="${why}, and no earlier model settings are kept to put back; ${held}"

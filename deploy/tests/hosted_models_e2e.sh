@@ -213,8 +213,10 @@ grep -q "^INBOX_CORE_MODEL_API_KEY=${key_a}\$" "$state/clients/e2ealpha/service.
 [ "$(gw_status "$key_a" assistant-e2ealpha)" = 200 ] || fail "the key before the change does not answer on alpha's group"
 [ "$(gw_status "$key_a_next" assistant-e2ealpha)" != 200 ] || fail "the refused key still answers"
 [ "$(serving e2ealpha)" = stand-in ] || fail "the routes before the change are not back"
+grep -q 'client e2ealpha: reverted\. the change to routes openrouter with a new gateway key failed' <<<"$(operator)" \
+  || fail "the operator was not told of the refused key, in words apart from the refused routes: $(operator)"
 put inbox-core/hosted/clients/e2ealpha/INBOX_CORE_MODEL_API_KEY "$key_a"
-ok "a new key that fails the gate is put back: the service runs on the key before it, which answers, and the new one does not"
+ok "a new key that fails the gate is put back: the service runs on the key before it, which answers, the new one does not, and the operator is told"
 
 # --- a change whose route classifies passes, and is what is put back later -----------------
 answers model
@@ -233,7 +235,8 @@ answers text
 put inbox-core/hosted/clients/e2ealpha/OPENROUTER_API_KEY "$alpha_openrouter"
 if hostcmd reload-models e2ealpha > "$work/reload-revert-failed.log" 2>&1; then fail "reload-models kept a change that failed its gate"; fi
 [ "$(outcome e2ealpha)" = revert-failed ] || fail "the outcome is not revert-failed: $(cat "$state/clients/e2ealpha/outcome")"
-[[ "$(detail e2ealpha)" == *"routes openrouter, are back but failed the same check"* ]] || fail "the outcome does not say the settings before it failed: $(detail e2ealpha)"
+[[ "$(detail e2ealpha)" == *"routes openrouter with a new openrouter key failed"*"routes openrouter, are back but failed the same check"* ]] \
+  || fail "the outcome does not say which change failed and that the settings before it failed: $(detail e2ealpha)"
 [ "$(provider_key)" = "${host_openrouter: -6}" ] || fail "the settings before the change (the host's OpenRouter key) are not what serves"
 grep -q 'client e2ealpha: revert-failed\.' <<<"$(operator)" || fail "the operator was not told: $(operator)"
 calls=$(provider_calls)

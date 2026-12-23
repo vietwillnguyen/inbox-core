@@ -116,7 +116,7 @@ The key is the client's `INBOX_CORE_MODEL_API_KEY` from Parameter Store, so a cl
   A partial update of a stored model drops its order, which is why a change is a new set of routes and not an edit.
 - **A model change is checked on the client's channels.** Once the old routes are gone, a change to a client's routes or key, by `run` or by `reload-models`, is followed by the smoke test with `--models` for that client alone, which fails a message no model route classified.
   It runs after the old routes are gone because until then they answer behind the new ones, and a route can answer the gateway's call yet classify nothing.
-  If the test fails, the model settings that last passed (routes and key) are put back the same way and checked again: the outcome is `reverted`, or `revert-failed`, which VN Labs hears, when they fail too or none are kept.
+  If the test fails, the model settings that last passed (routes and key) are put back the same way and checked again: the outcome is `reverted`, or `revert-failed` when they fail too or none are kept, and VN Labs hears it with the routes of the refused change and which of its keys were new.
   The cap stays as it is set now, so putting settings back never raises a cap.
   `run` then leaves the refused settings alone until they change; `reload-models` tries them again at once.
   A change to the cap alone is not checked, and a paused client's change waits until it is resumed.
