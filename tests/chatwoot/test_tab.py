@@ -120,7 +120,7 @@ class TestThePage:
     def test_the_settings_entry_may_frame_it_full_page_with_the_same_protection(
         self, draft_stack: Stack
     ) -> None:
-        """The inbox-core settings entry frames /tab?console=1 over Chatwoot's main area."""
+        """The inbox-core entry frames /tab?console=1 over Chatwoot's main area."""
         plain = draft_stack.client.get("/tab")
         framed = draft_stack.client.get("/tab?console=1")
         assert framed.status_code == 200

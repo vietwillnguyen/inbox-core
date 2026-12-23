@@ -1,4 +1,4 @@
-"""The inbox-core settings entry in Chatwoot's Settings list, in a real browser.
+"""The inbox-core entry in Chatwoot's Settings list, in a real browser.
 
 The seed writes Chatwoot's DASHBOARD_SCRIPTS setting with the account's console address
 (``seed_common.rb``, ``DashboardEntry``); the script adds the entry after Agent bots and a click
