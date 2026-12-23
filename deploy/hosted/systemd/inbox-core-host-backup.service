@@ -1,0 +1,16 @@
+[Unit]
+Description=inbox-core hosted: back the shared Chatwoot and each client up off the host
+Documentation=https://github.com/vietwillnguyen/inbox-core/blob/main/docs/hosted.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Every line goes to the journal (journalctl -u inbox-core-host-backup); each outcome
+# is also in `inbox-core-host status` and, when it changes, on VN Labs' webhook.
+ExecStart=/usr/local/sbin/inbox-core-host backup
+# The agent bounds each dump and upload (BACKUP_TIMEOUT); this is the last word.
+TimeoutStartSec=3h
+Nice=10
+IOSchedulingClass=idle

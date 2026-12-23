@@ -13,6 +13,9 @@ JSON report of counts.
 link to the conversation in Chatwoot, and prints a JSON report of counts. Run
 it every few minutes from cron or a scheduler.
 
+``report --since T --until T`` prints, as JSON numbers only, what the client's
+audit file and store show for the window (:mod:`inbox_core.chatwoot.report`).
+
 ``modes`` prints, as JSON, the delivery mode each message would be delivered
 under, and where it was set (:class:`inbox_core.delivery.DeliveryModes`):
 for every channel, for each channel kind, and for each ``--inbox ID:TYPE``
@@ -47,6 +50,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     retention = commands.add_parser("retention", help="delete old transcripts and content")
     retention.add_argument("--days", type=int, required=True)
     commands.add_parser("remind", help="remind about hand-offs and drafts still waiting")
+    report = commands.add_parser("report", help="message counts for a window, numbers only")
+    report.add_argument("--since", required=True, help="ISO 8601 start, inclusive (UTC)")
+    report.add_argument("--until", required=True, help="ISO 8601 end, exclusive (UTC)")
     modes = commands.add_parser("modes", help="the delivery mode of each channel and inbox")
     modes.add_argument(
         "--inbox",
@@ -59,6 +65,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     if args.command == "modes":
         return _modes(args.inbox, parser)
+    if args.command == "report":
+        return _report(args.since, args.until, parser)
 
     from inbox_core.chatwoot.settings import ChatwootSettings
 
@@ -142,6 +150,23 @@ def _modes(inboxes: Sequence[str], parser: argparse.ArgumentParser) -> int:
         ],
     }
     print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+def _report(since: str, until: str, parser: argparse.ArgumentParser) -> int:
+    from pathlib import Path
+
+    from inbox_core.chatwoot.report import parse_moment, window_report
+
+    try:
+        start, end = parse_moment(since), parse_moment(until)
+    except ValueError:
+        parser.error("--since and --until must be ISO 8601 moments")
+    audit = os.environ.get("INBOX_CORE_AUDIT_PATH", "").strip()
+    database = os.environ.get("INBOX_CORE_DATABASE_URL", "").strip()
+    if not audit or not database:
+        parser.error("INBOX_CORE_AUDIT_PATH and INBOX_CORE_DATABASE_URL are not set")
+    print(json.dumps(window_report(Path(audit), database, start, end), sort_keys=True))
     return 0
 
 

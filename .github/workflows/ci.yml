@@ -189,6 +189,8 @@ jobs:
         run: ./deploy/tests/uptime_test.sh
       - name: The release script, against a local remote
         run: ./deploy/tests/release_test.sh
+      - name: The multi-client host's S3 backup command, against a fake aws
+        run: ./deploy/tests/hosted_backup_s3_test.sh
       - name: The multi-client host's bootstrap, in a container
         run: docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 sh -c 'apt-get update -q >/dev/null && apt-get install -y -q git python3 >/dev/null && /src/deploy/tests/hosted_bootstrap_test.sh'
 
@@ -204,6 +206,8 @@ jobs:
         run: docker build -f deploy/chatwoot/Dockerfile --build-arg EXTRAS="--extra chatwoot --extra litellm --extra notify" -t inboxcore/inbox-core:demo .
       - name: Add two clients, remove one, release and roll back
         run: ./deploy/tests/hosted_e2e.sh
+      - name: Back up, restore, check and alert for two clients
+        run: HOSTED_E2E_IMAGE=inboxcore/inbox-core:demo ./deploy/tests/hosted_ops_e2e.sh
 
   tunnel-e2e:
     name: tunnel mode end to end (deploy agent, smoke test through a stand-in edge, rollback)

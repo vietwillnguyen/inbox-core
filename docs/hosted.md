@@ -5,9 +5,10 @@ A client is added, paused or removed while the server runs.
 Nothing about a client is in Terraform, in an image or in the server's user data.
 [`deploy/demo`](../deploy/demo) stays as the copyable single-client reference.
 
-This is the second of four parts.
-It adds the shared model gateway: each client has its own model key, routes and daily cap.
-It does not yet add the per-client smoke and backup checks, or move the public demo and the Vietnam Hearts Portal onto the gateway.
+This is the third of four parts.
+It adds the shared model gateway (each client has its own model key, routes and daily cap) and the backups, checks and alerts of each client.
+The gateway's spend watch sends each client's spend alerts; the host's own spend alerts and the cost in its reports wait for a command (`SPEND_COMMAND`) that nothing sets yet ([Spend and cost](#spend-and-cost)).
+It does not yet move the public demo and the Vietnam Hearts Portal onto the gateway.
 
 ## What runs where
 
@@ -166,16 +167,94 @@ Once the change has passed its gate the earlier administrator leaves the account
 A refused change leaves the earlier administrator untouched.
 A client's account name, administrator and tab host must differ from every other client's: `add` and every change refuse a `hosting.toml` that repeats one.
 
+## Backups, checks and alerts
+
+### Backups
+
+Every six hours a timer runs `inbox-core-host backup`.
+It writes two kinds of archive to the bucket that [`deploy/hosted/aws`](../deploy/hosted/aws) creates, under the `hosted/` prefix:
+
+| Archive | Under | Holds |
+| --- | --- | --- |
+| Chatwoot, whole | `hosted/chatwoot/` | the shared database and the shared files, with their settings |
+| One client | `hosted/clients/<name>/` | its service data, its audit records, its generated secrets and people, its Chatwoot tokens, and its run-time settings (modes, commit, followed branch) |
+
+The bucket keeps the rules of the demo's: the project's Region (`ap-southeast-2`), server-side encryption, TLS only, no delete by the server, and 30 days.
+The host reads the bucket's name from the host setting `BACKUP_BUCKET`, which Terraform writes to Parameter Store.
+A backup is checked as it is written (a manifest with a digest of every member), and an archive that is damaged, from another client or from another kind is refused when it is read.
+`inbox-core-host backups [chatwoot|NAME]` lists what is kept.
+
+### Restoring
+
+`inbox-core-host restore client NAME FILE|KEY|latest [--yes]` puts one client back alone.
+It stops that client, restores its data, secrets and settings, runs its gate, and rolls back to what it held before when the gate fails; the other clients are not restarted.
+It refuses an archive made for another Chatwoot account.
+
+`inbox-core-host restore chatwoot FILE|KEY|latest [--yes]` puts the shared Chatwoot back.
+**This rolls back every client:** every client's conversations, contacts and inboxes return to the moment of the backup, and every service is stopped while it happens.
+A client added after that moment has no account in the restored database.
+The host pauses it, forgets its account id and tells VN Labs; remove it, then add it again (`remove NAME`, then `add NAME`).
+The host also moves the account id counter past every id a client has or had, so a new client never takes an id a paused client held.
+A client removed after that moment has its account brought back by the restore; the host deletes it again.
+After the database is back the host runs Chatwoot's own migrations, so a backup from an older Chatwoot works.
+A backup from a newer Chatwoot than the host's is refused before anything is stopped.
+Each restore first keeps what was there in a file of its own, `before-restore-<time>.tar` (a client's folder) or `before-restore-chatwoot-<time>.tar` (the state folder), never over an earlier one.
+When what is there cannot be kept (a damaged database is the usual reason to restore) the host asks again, and `--yes` answers it; a restore that then fails its gate cannot be undone.
+A restore that fails after the clients were stopped leaves them stopped and tells VN Labs.
+
+Recovery onto a replacement server is not supported yet.
+Both restores put a backup back on the host that made it.
+A new host creates new Chatwoot accounts and new secrets, so `restore client` refuses a backup whose account id is not the client's now, and the shared database and the clients' secrets would have to come back together.
+Until that is built, a lost server means adding the clients again from the list.
+
+### Checks
+
+Each client has a check of its channels every day (07:00 UTC) and after each change to it (a new release, a changed mode, a changed commit, a changed model route, cap or key, or a restore).
+The check is the demo's smoke test, run for that client alone against its own Chatwoot account.
+VN Labs hears an outcome again only when its words change, so the same failure, or the same pass, is told once.
+The other clients are still checked.
+
+### Alerts and reports
+
+| To | What |
+| --- | --- |
+| the client's own webhook, the parameter `clients/<name>/INBOX_CORE_ALERT_URL` | hand-offs and held drafts (sent by the service itself), a daily summary and a monthly report of messages (sent by the host), and spend at 50 and 80 percent of its daily cap, only once `SPEND_COMMAND` is set |
+| the client's `clients/<name>/SPEND_ALERT_URL`, else `host/SPEND_ALERT_URL` | what the gateway's spend watch sends: 50 and 80 percent alerts, its own daily summary with the cost and, on the first day of a month, the month's cost |
+| VN Labs' webhook, the secret parameter `host/ALERT_URL` | each client's deploy, backup, restore and check outcome, and the host's memory or disk above 80 percent, and when it recovers |
+
+Put `host/ALERT_URL` in Parameter Store by hand; it is a secret and Terraform does not write it.
+Both addresses must be Discord webhooks (the address or the `discord://` form); the host posts Discord's JSON to them.
+A client's address of another kind is told to VN Labs once and nothing is sent to it.
+The name `chatwoot` is reserved for the shared Chatwoot and cannot be a client's.
+The daily summary and the monthly report count messages, answered, held, handed off and drafts sent as written, from the client's audit records and its own store, leaving the host's own check messages out, and give the cost as the spend reading gives it.
+An alert carries a fixed phrase, a name and numbers; it never carries message text or a client's knowledge.
+
+### Spend and cost
+
+The host reads spend through `SPEND_COMMAND NAME today|YYYY-MM-DD|YYYY-MM`, which prints US dollars.
+The shared gateway keeps the records, but until a command that reads them into this form is set, a client gets no spend alerts here and its reports say the cost is not available.
+The cost is the spend as the command reads it, so it includes what the host's own checks cost; the message counts leave the checks out.
+The gateway's spend watch already sends each client's 50 and 80 percent alerts, so the host's own spend alerts stay off until one reading of spend serves both and the two do not tell the client twice.
+
+### Uptime
+
+The address of a client's tab is checked by something outside this repository: the repository's Actions logs are public, and an address in one would be too.
+`UPTIME_URLS` and its workflow belong to the demo only.
+Run [`deploy/uptime/check.sh`](../deploy/uptime/check.sh) from a private runner or a hosted checker with the clients' addresses and the VN Labs webhook.
+
 ## What removal leaves behind
 
-`remove` deletes the client's Chatwoot account (conversations, contacts, inboxes), its administrator and its service data.
-The shared Chatwoot database is backed up as a whole, so its conversations stay in the backups for their retention (about 38 days) before they are gone.
-This part does not add those backups; say so to anyone who asks.
+`remove` deletes the client's Chatwoot account (conversations, contacts, inboxes), its administrator and its service data, and it stops being backed up.
+Its earlier archives and the shared database's archives stay in the bucket until the 30 days are over, which the bucket's rule does and the server cannot shorten.
+The shared Chatwoot database is backed up as a whole, so a removed client's conversations stay in the whole backups for their retention (about 38 days, counting the host's schedule) before they are gone.
+Say so to anyone who asks.
 
 ## Tests
 
-- `terraform test` in `deploy/hosted/aws`: fixed user data, no per-client resource, region and role.
-- `tests/hosted`: the `hosting.toml` checks and the gateway's admin module (`gateway.py`) against a fake of LiteLLM's stored-model and key API.
+- `terraform test` in `deploy/hosted/aws`: fixed user data, no per-client resource, region, role and the bucket's rules.
+- `tests/hosted`: the `hosting.toml` checks, the gateway's admin module (`gateway.py`) against a fake of LiteLLM's stored-model and key API, the alert and report decisions, the archives, and that no workflow names a client address.
 - `deploy/tests/hosted_gateway_test.sh`: the real LiteLLM gateway (v1.108.33), Postgres and Redis with a stand-in provider: each client's key limited to its group, a cap per client that fails closed with Redis down, a route and key change with no restart, a refused change that puts the old order back, records by client with a forged tag moving no cost, and no text or key in logs, records or output.
+- `deploy/tests/hosted_backup_s3_test.sh`: the backup command against a fake `aws`.
+- `deploy/tests/hosted_ops_e2e.sh`: real Docker; backups, a client restored alone, Chatwoot restored, checks, alerts, reports and removal.
 - `deploy/tests/hosted_bootstrap_test.sh`: the bootstrap's files.
 - `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; releases, rollbacks, followed and pinned files, a client dropped from the list.

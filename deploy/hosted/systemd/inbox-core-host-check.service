@@ -1,0 +1,14 @@
+[Unit]
+Description=inbox-core hosted: ask each client's question on every channel of what is running
+Documentation=https://github.com/vietwillnguyen/inbox-core/blob/main/docs/hosted.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Every line goes to the journal (journalctl -u inbox-core-host-check); each client's
+# outcome is also in `inbox-core-host status`. A failed check leaves the unit failed.
+ExecStart=/usr/local/sbin/inbox-core-host check
+TimeoutStartSec=3h
+Nice=5

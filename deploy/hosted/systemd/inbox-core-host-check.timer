@@ -1,0 +1,10 @@
+[Unit]
+Description=inbox-core hosted: check every client's channels once a day
+
+[Timer]
+OnCalendar=*-*-* 07:00:00 UTC
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

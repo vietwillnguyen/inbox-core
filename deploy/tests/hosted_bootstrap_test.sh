@@ -23,7 +23,7 @@ git config --global advice.detachedHead false
 root=$work/root
 checkout=$root/srv/checkout # --root puts every path under the root, the checkout too
 mkdir -p "$checkout/deploy/hosted/systemd"
-cp "$src"/deploy/hosted/{inbox-core-host,read-params.sh,bootstrap.sh} "$checkout/deploy/hosted/"
+cp "$src"/deploy/hosted/{inbox-core-host,read-params.sh,backup-s3.sh,bootstrap.sh} "$checkout/deploy/hosted/"
 cp "$src"/deploy/hosted/systemd/* "$checkout/deploy/hosted/systemd/"
 git -C "$checkout" init --quiet
 git -C "$checkout" add -A
@@ -60,6 +60,14 @@ ok "the newest release by version number is checked out"
 [ "$(stat -c %a "$root/var/lib/inbox-core-host")" = 700 ] || fail "the state folder is not private"
 grep -q '^OnUnitInactiveSec=5min' "$root/etc/systemd/system/inbox-core-host.timer" || fail "the timer is not every 5 minutes"
 ok "the agent, its parameter reader and its timer are installed; the state folder is private"
+# Backups every six hours and a check every day, by their own timers.
+lib=$root/etc/systemd/system
+[ -x "$root/usr/local/libexec/inbox-core/backup-s3" ] || fail "the backup command is not installed"
+grep -q '^OnCalendar=\*-\*-\* 00,06,12,18:00:00 UTC' "$lib/inbox-core-host-backup.timer" || fail "the backup timer is not every six hours"
+grep -q '^ExecStart=/usr/local/sbin/inbox-core-host backup$' "$lib/inbox-core-host-backup.service" || fail "the backup service does not run backup"
+grep -q '^OnCalendar=\*-\*-\* 07:00:00 UTC' "$lib/inbox-core-host-check.timer" || fail "the check timer is not daily"
+grep -q '^ExecStart=/usr/local/sbin/inbox-core-host check$' "$lib/inbox-core-host-check.service" || fail "the check service does not run check"
+ok "the backup command, a six-hourly backup timer and a daily check timer are installed"
 # Nothing in the files names a client, a model or a secret.
 if grep -rqiE 'client-name|api_key|token' "$root/etc/inbox-core/host.conf"; then fail "host.conf holds a client or a secret"; fi
 before=$(sha256sum "$conf")
