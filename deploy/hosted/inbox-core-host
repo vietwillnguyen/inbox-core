@@ -1903,7 +1903,7 @@ restore_client() {
 
 restore_chatwoot() {
   local what=${1:-} yes=${2:-} staging current clients=() name before kept
-  # shellcheck disable=SC2034 # the archive's values arrive by eval; a Chatwoot archive names no client or release to read
+  # shellcheck disable=SC2034 # set by eval from the archive; this restore reads only its date and schema version
   local BACKUP_CREATED="" BACKUP_CLIENT="" BACKUP_SCHEMA_VERSION="" BACKUP_RELEASE="" values
   [ -n "$what" ] || usage "restore chatwoot FILE|KEY|latest [--yes]"
   installed || die "the shared stack is not installed yet"
