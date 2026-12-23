@@ -201,7 +201,7 @@ The rate limits and the reset period have sensible defaults, listed in the file.
 ./deploy/demo/demo.sh up
 ```
 
-It generates the secrets into `deploy/demo/.local/`, builds the inbox-core image, starts everything, sets up Chatwoot (the shop's account, your administrator sign-in, named after the organisation, such as `Quillmoor Cycle Works Admin`, the widget inbox, the bot, the labels, the draft tab, the inbox-core settings entry in Chatwoot's Settings list and the service-down rule) and waits until each part answers.
+It generates the secrets into `deploy/demo/.local/`, builds the inbox-core image, starts everything, sets up Chatwoot (the shop's account, your administrator sign-in, named after the organisation, such as `Quillmoor Cycle Works Admin`, the widget inbox, the bot, the labels, the draft tab, the inbox-core entry in Chatwoot's Settings list and the service-down rule) and waits until each part answers.
 The first run takes ten to twenty minutes on a small server, most of it pulling images and building; later runs take a minute or two.
 Running it again is safe: it keeps the data and the secrets.
 It ends by printing everything you can open (see [Everything you can open](#everything-you-can-open)).

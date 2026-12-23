@@ -42,10 +42,10 @@ const labels = (dom) => [...dom.window.document.querySelectorAll("#settings li")
 // 1. the link follows Agent bots, and is not a copy of its destination.
 let dom = open("https://chat.example/app/accounts/3/settings/agent-bots", page(settings()));
 await wait(50);
-check("the link comes after Agent bots, before Macros", JSON.stringify(labels(dom)) === JSON.stringify(["Automation", "Agent bots", "inbox-core settings", "Macros"]));
+check("the link comes after Agent bots, before Macros", JSON.stringify(labels(dom)) === JSON.stringify(["Automation", "Agent bots", "inbox-core", "Macros"]));
 const entry = dom.window.document.getElementById("inbox-core-entry");
 const link = entry.querySelector("a");
-check("it points at #inbox-core with its own title", link.getAttribute("href") === "#inbox-core" && link.title === "inbox-core settings");
+check("it points at #inbox-core with its own title", link.getAttribute("href") === "#inbox-core" && link.title === "inbox-core");
 check("it has its own icon, not the bot's", entry.querySelector("span span").className.includes("i-lucide-inbox") && !entry.innerHTML.includes("i-lucide-bot"));
 check("Agent bots is untouched", dom.window.document.querySelector('a[href$="/agent-bots"]').textContent.trim() === "Agent bots");
 
@@ -98,7 +98,7 @@ dom = open("https://chat.example/app/accounts/3/dashboard#inbox-core", page(""))
 check("no list yet: no link, no frame", !dom.window.document.getElementById("inbox-core-entry"));
 dom.window.document.querySelector("aside").innerHTML = settings();
 await wait(250);
-check("when the list appears, the link and the frame are there", Boolean(dom.window.document.querySelector("main #inbox-core-console")) && labels(dom).includes("inbox-core settings"));
+check("when the list appears, the link and the frame are there", Boolean(dom.window.document.querySelector("main #inbox-core-console")) && labels(dom).includes("inbox-core"));
 dom.window.location.hash = "";
 await wait(20);
 dom.window.dispatchEvent(new dom.window.HashChangeEvent("hashchange"));

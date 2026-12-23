@@ -41,7 +41,7 @@ module DashboardEntry
   ADDRESS = %r{\Ahttps?://[^\s"'<>\\]+\z}
 
   SCRIPT = <<~'JS'.freeze
-    // inbox-core settings: a link to the console in Chatwoot's Settings list, after "Agent bots".
+    // inbox-core: a link to the console in Chatwoot's Settings list, after "Agent bots".
     // No cookie, no token and no Chatwoot API call; it adds the link and a frame, and nothing
     // else, and adds nothing when the account has no console or the list is not on the page.
     (function () {
@@ -107,7 +107,7 @@ module DashboardEntry
           if (frame) frame.remove();
           frame = document.createElement("iframe");
           frame.id = FRAME;
-          frame.title = "inbox-core settings";
+          frame.title = "inbox-core";
           frame.src = where;
           frame.setAttribute("referrerpolicy", "no-referrer");
           frame.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;z-index:20;background:Canvas";
@@ -130,11 +130,11 @@ module DashboardEntry
           item.removeAttribute("style");
           var link = item.querySelector("a");
           link.setAttribute("href", HASH);
-          link.setAttribute("title", "inbox-core settings");
+          link.setAttribute("title", "inbox-core");
           for (var s = 0; s < STATE.length; s++) link.classList.remove(STATE[s]);
           link.removeAttribute("aria-current");
           var label = link.querySelector("div");
-          if (label) label.textContent = "inbox-core settings";
+          if (label) label.textContent = "inbox-core";
           var icons = link.querySelectorAll("span");
           for (var i = 0; i < icons.length; i++) {
             icons[i].className = icons[i].className.replace(/\bi-[\w-]+/g, "i-lucide-inbox");

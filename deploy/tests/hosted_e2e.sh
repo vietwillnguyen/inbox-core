@@ -133,7 +133,7 @@ if python3 -c 'import playwright.sync_api' 2>/dev/null; then
     --chatwoot "http://$chat" --email admin@e2ealpha.example.com --account "$a_account" \
     --console-origin "http://e2ealpha.$domain" --map "$chat=127.0.0.1:$port" --map "e2ealpha.$domain=127.0.0.1:$port" \
     || fail "the browser check of the Settings entry failed"
-  ok "a browser finds the inbox-core settings entry after Agent bots, its frame and the way back"
+  ok "a browser finds the inbox-core entry after Agent bots, its frame and the way back"
 else
   echo "skip: no Playwright for python3 (see tests/browser_entry.py): the Settings entry was not checked in a browser"
 fi

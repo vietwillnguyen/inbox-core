@@ -26,7 +26,7 @@ A proxy (Traefik) reads its routes from a watched folder, so a client's route ap
 Only the client's tab and console page are public; its webhook, `/healthz` and `/metrics` are not.
 One LiteLLM gateway, shared by every client and never published outside the network, serves the models (see [the model gateway](#the-model-gateway)).
 
-Chatwoot's Settings list carries one **inbox-core settings** entry that opens the signed-in account's own console ([the Settings entry](chatwoot.md#the-settings-entry)).
+Chatwoot's Settings list carries one **inbox-core** entry that opens the signed-in account's own console ([the Settings entry](chatwoot.md#the-settings-entry)).
 There is one Chatwoot, so one dashboard script serves every account: each client's seed adds that account's console address (`https://<tab host>/tab?console=1`) to the installation setting `DASHBOARD_SCRIPTS`, keeping the others, and `remove` takes it out.
 An account is matched by its id in the page's address, so a client sees the entry only in its own account, and it opens only its own service; the console's administrator check refuses everyone else.
 A paused client keeps its entry until it is resumed or removed.

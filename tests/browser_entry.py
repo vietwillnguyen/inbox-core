@@ -1,4 +1,4 @@
-"""A real browser on a real Chatwoot: the inbox-core settings entry and its frame.
+"""A real browser on a real Chatwoot: the inbox-core entry in Settings and its frame.
 
 Run after each Chatwoot upgrade (docs/chatwoot.md, "The Settings entry"), by the demo's and the
 host's end-to-end tests, or by hand:
@@ -21,7 +21,7 @@ import os
 import sys
 from typing import Any
 
-ENTRY_LABEL = "inbox-core settings"
+ENTRY_LABEL = "inbox-core"
 
 
 def check_entry(
