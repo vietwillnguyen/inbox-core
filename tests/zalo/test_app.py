@@ -343,4 +343,7 @@ class TestSettings:
     def test_the_settings_build_a_working_relay_with_its_tables(self, tmp_path: Any) -> None:
         env = {**self.ENV, "INBOX_CORE_ZALO_DATABASE_URL": f"sqlite:///{tmp_path / 'r.db'}"}
         relay = ZaloSettings.from_env(env).build(FakeWorld().client())
-        assert relay.store.list_clients() == []
+        try:
+            assert relay.store.list_clients() == []
+        finally:
+            relay.store._engine.dispose()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -42,10 +43,13 @@ def clock() -> Clock:
 
 
 @pytest.fixture
-def store(tmp_path: Path, cipher: FieldCipher, clock: Clock) -> ZaloStore:
+def store(tmp_path: Path, cipher: FieldCipher, clock: Clock) -> Iterator[ZaloStore]:
     engine = create_engine(f"sqlite:///{tmp_path / 'zalo.db'}")
     create_schema(engine)
-    return ZaloStore(engine, cipher, clock)
+    yield ZaloStore(engine, cipher, clock)
+    # Python 3.13 reports a pooled SQLite connection left open as an error under
+    # filterwarnings = error.
+    engine.dispose()
 
 
 @pytest.fixture

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -44,8 +45,8 @@ def test_tokens_and_queued_text_are_unreadable_in_the_database_file(
         refresh="refresh-value",
         expires_at=datetime(2027, 1, 1, tzinfo=UTC).replace(tzinfo=None),
     )
-    db = sqlite3.connect(tmp_path / "zalo.db")
-    rows = [*db.execute("select * from zalo_clients"), *db.execute("select * from zalo_events")]
+    with closing(sqlite3.connect(tmp_path / "zalo.db")) as db:
+        rows = [*db.execute("select * from zalo_clients"), *db.execute("select * from zalo_events")]
     raw = b"".join(str(row).encode() for row in rows)
     for plain in (
         "chatwoot-token-value",
@@ -68,10 +69,10 @@ def test_a_value_moved_to_another_clients_row_does_not_open(
 ) -> None:
     add(store, "alpine")
     add(store, "river")
-    db = sqlite3.connect(tmp_path / "zalo.db")
-    (token,) = db.execute("select bot_token from zalo_clients where name='alpine'").fetchone()
-    db.execute("update zalo_clients set bot_token=? where name='river'", (token,))
-    db.commit()
+    with closing(sqlite3.connect(tmp_path / "zalo.db")) as db:
+        (token,) = db.execute("select bot_token from zalo_clients where name='alpine'").fetchone()
+        db.execute("update zalo_clients set bot_token=? where name='river'", (token,))
+        db.commit()
     with pytest.raises(DecryptionError):
         store.get_client("river")
 
@@ -111,9 +112,8 @@ def test_a_finished_event_leaves_the_queue_and_keeps_no_text(
     assert queued.event.text == SECRET_WORDS
     store.finish_event(queued.id, failed=False)
     assert store.next_event() is None
-    payload = (
-        sqlite3.connect(tmp_path / "zalo.db").execute("select payload from zalo_events").fetchone()
-    )
+    with closing(sqlite3.connect(tmp_path / "zalo.db")) as db:
+        payload = db.execute("select payload from zalo_events").fetchone()
     assert payload == ("",)
 
 
@@ -187,5 +187,8 @@ def test_a_cipher_with_other_keys_cannot_read_the_clients(store: ZaloStore, tmp_
         create_engine(f"sqlite:///{tmp_path / 'zalo.db'}"), parse_keys(generate_key_entry("k2"))
     )
     create_schema(other._engine)
-    with pytest.raises(DecryptionError):
-        other.get_client("alpine")
+    try:
+        with pytest.raises(DecryptionError):
+            other.get_client("alpine")
+    finally:
+        other._engine.dispose()
