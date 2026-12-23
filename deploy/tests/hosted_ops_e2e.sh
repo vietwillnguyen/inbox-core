@@ -173,6 +173,10 @@ open(sys.argv[1], "wb").write(data)
 PY
 if hostcmd restore client e2ealpha "$work/damaged.tar" --yes 2>/dev/null; then fail "a damaged backup was restored"; fi
 [ "$(started e2ealpha)" = "$alpha_started" ] && [ "$(in_client e2ealpha 'cat /data/marker')" = ALPHA-DATA-2 ] || fail "a refused restore changed alpha"
+# Declined (no --yes, no terminal): nothing changes and no opened archive is left behind.
+if hostcmd restore client e2ealpha latest </dev/null 2>/dev/null; then fail "a restore went on without a yes"; fi
+[ -z "$(find "$state" -maxdepth 1 -name 'restore.*')" ] || fail "a declined restore left its opened archive in the state folder"
+[ "$(in_client e2ealpha 'cat /data/marker')" = ALPHA-DATA-2 ] || fail "a declined restore changed alpha"
 ok "another client's backup and a damaged one are refused before anything is stopped"
 hostcmd restore client e2ealpha latest --yes || fail "the restore failed"
 [ "$(in_client e2ealpha 'cat /data/marker')" = ALPHA-DATA-1 ] || fail "alpha's data is not as it was backed up"

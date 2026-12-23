@@ -7,7 +7,7 @@
 # overwrites for a while. Backups expire after backup_retention_days: the
 # lifecycle rule is the only thing that deletes them, since the instance role
 # has no delete permission. The host writes them every six hours, the shared
-# Chatwoot under chatwoot/ and each client under clients/<name>/
+# Chatwoot under hosted/chatwoot/ and each client under hosted/clients/<name>/
 # (docs/hosted.md#backups); this is the bucket and the role's rights to it.
 
 locals {

@@ -1666,6 +1666,7 @@ outcome_category() {
     backed-up|backup-failed) echo backup ;;
     restored|restore-failed) echo restore ;;
     check-passed|check-failed) echo check ;;
+    alert-address-refused) echo alert-address ;;
     *) echo deploy ;;
   esac
 }
@@ -1831,9 +1832,9 @@ fetch_archive() {
 confirm() { # TEXT NAME: --yes, or the name typed
   local answer
   [ "$3" != --yes ] || return 0
-  [ -t 0 ] || die "$1: add --yes"
+  [ -t 0 ] || { log "error: $1: add --yes"; return 1; }
   read -r -p "$1 Type ${2} to confirm: " answer || true
-  [ "$answer" = "$2" ] || die "nothing was restored"
+  [ "$answer" = "$2" ]
 }
 
 # apply_client NAME STAGING: an opened client archive's files in place, and the client running on them.
@@ -1868,7 +1869,8 @@ restore_client() {
     backup_note "$name" restore-failed "the backup is of another Chatwoot account than the client's now"
     die "the backup is of another Chatwoot account than ${name}'s now; nothing was changed"
   fi
-  confirm "Replace ${name}'s data, secrets and settings with the backup taken ${BACKUP_CREATED}?" "$name" "$yes"
+  confirm "Replace ${name}'s data, secrets and settings with the backup taken ${BACKUP_CREATED}?" "$name" "$yes" \
+    || { rm -rf "$staging"; die "nothing was restored"; }
   # A copy of its own name, so restoring a backup never overwrites an earlier copy, and the copy
   # is never the archive being restored. When what is there cannot be sealed (a damaged volume is
   # the usual reason to restore) the person is asked again, and a failed gate cannot roll back.
@@ -1916,7 +1918,8 @@ restore_chatwoot() {
     backup_note chatwoot restore-failed "the backup is from a newer Chatwoot than this release's"
     die "the backup was taken with a newer Chatwoot (migration ${BACKUP_SCHEMA_VERSION}) than this release's (${current}); nothing was changed"
   fi
-  confirm "Restoring Chatwoot puts EVERY client's conversations back to ${BACKUP_CREATED}. Replace the shared Chatwoot?" chatwoot "$yes"
+  confirm "Restoring Chatwoot puts EVERY client's conversations back to ${BACKUP_CREATED}. Replace the shared Chatwoot?" chatwoot "$yes" \
+    || { rm -rf "$staging"; die "nothing was restored"; }
   # Its own name each time, so an earlier copy (or the archive being restored) is never overwritten.
   before=$STATE_DIR/before-restore-chatwoot-$(stamp).tar
   if ! seal_chatwoot "$before"; then
@@ -1935,7 +1938,11 @@ restore_chatwoot() {
   if chatwoot_swap "$staging"; then
     rm -rf "$staging"
     local failed=0 stale
-    stale=$(chatwoot_reconcile_accounts)
+    # Fail closed: when the restored accounts cannot be read, no client is started on an id nobody checked.
+    if ! stale=$(chatwoot_reconcile_accounts); then
+      backup_note chatwoot restore-failed "Chatwoot was restored but its accounts could not be read, so every client is left stopped; run the restore again or start them after checking"
+      return 1
+    fi
     for name in "${clients[@]}"; do
       case " $stale " in *" $name "*) failed=$((failed + 1)); continue ;; esac
       if write_client_env "$name" && client_up "$name"; then
@@ -2001,11 +2008,12 @@ accounts_sequence_past_every_id() {
 # longer theirs, and deletes the accounts of removed clients that the restore brought back.
 # A client added after the backup holds an id the restored database lacks (or, if another
 # account took it, one that is not its own): it is paused with the id forgotten, so no change
-# can reach another client's account, and it is removed and added again.
+# can reach another client's account. A person then removes it and adds it again.
+# Returns 1, printing nothing, when the accounts cannot be read.
 chatwoot_reconcile_accounts() {
   local rows name d id mine other stale="" entry rname
   local names=() ids=()
-  rows=$(shared exec -T postgres psql -U postgres -d chatwoot_production -tAF $'\t' -c 'select id, name from accounts') || return 0
+  rows=$(shared exec -T postgres psql -U postgres -d chatwoot_production -tAF $'\t' -c 'select id, name from accounts') || return 1
   for name in $(client_names); do
     d=$(cdir "$name")
     if enrolled "$name"; then

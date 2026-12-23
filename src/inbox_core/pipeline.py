@@ -264,12 +264,13 @@ class AuditRecord:
     later: a reader must accept records without them.
 
     ``mode`` is the delivery mode the message was handled under and
-    ``check`` is true for a check's own message (:attr:`IncomingMessage.check`), which a
-    report of real traffic leaves out; records written before it was added read as false.
     ``mode_from`` where it was set, as ``<layer> <level>``: ``override`` or
     ``client``, then ``global``, ``channel <kind>`` or ``inbox <id>`` (see
     :class:`inbox_core.delivery.ModeChoice`). ``mode_from`` was added later
     too, so a reader must accept records without it.
+
+    ``check`` is true for a check's own message (:attr:`IncomingMessage.check`), which a
+    report of real traffic leaves out; records written before it was added read as false.
     """
 
     at: str
