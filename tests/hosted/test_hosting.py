@@ -105,6 +105,8 @@ def test_a_tab_host_outside_the_wildcard_is_refused(change: str, expected: str) 
         ('[modes]\ndefault = "loud"', "off, draft or auto"),
         ("[retention]\ndays = 0", "whole number of days"),
         ("[limits]\ndaily_cap_usd = -1", "above 0"),
+        ('[limits]\nroutes = ["assistant"]', "each route once"),
+        ('[limits]\nroutes = ["gemini", "gemini"]', "each route once"),
         ("[surprise]\nx = 1", "unknown section"),
         ("[retention]\nweeks = 1", "unknown key"),
     ],
@@ -112,6 +114,13 @@ def test_a_tab_host_outside_the_wildcard_is_refused(change: str, expected: str) 
 def test_unusable_settings_are_refused(addition: str, message: str) -> None:
     with pytest.raises(hosting.HostingError, match=message):
         hosting.parse(MINIMAL + "\n" + addition, "alpine")
+
+
+def test_a_clients_routes_are_listed_first_route_first_for_the_gateway() -> None:
+    text = MINIMAL + '[limits]\ndaily_cap_usd = 0.5\nroutes = ["openrouter", "gemini"]\n'
+    values = hosting.parse(text, "alpine")
+    assert values["ROUTES"] == "openrouter,gemini"
+    assert values["DAILY_CAP_USD"] == "0.5"
 
 
 def test_a_bad_client_name_and_missing_admin_are_refused() -> None:

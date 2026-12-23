@@ -29,7 +29,7 @@ SITE = re.compile(r"https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?")
 URL = re.compile(r"[A-Za-z0-9._~:/@%+-]+")
 MODES = ("off", "draft", "auto")
 CHANNELS = ("web_widget", "messenger", "instagram", "email")
-ROUTE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]{0,100}")
+ROUTES = ("gemini", "openrouter", "stand-in")
 SECTIONS = {"chatwoot", "tab", "source", "modes", "retention", "limits"}
 KEYS = {
     "chatwoot": {"account_name", "admin_email", "handoff_email", "site_origin"},
@@ -173,10 +173,15 @@ def parse(text: str, name: str, domain: str = "") -> dict[str, str]:
     ):
         raise HostingError("limits.daily_cap_usd must be a number of US dollars above 0")
     routes = limits.get("routes", [])
-    if not isinstance(routes, list) or not all(
-        isinstance(route, str) and ROUTE.fullmatch(route) for route in routes
+    if (
+        not isinstance(routes, list)
+        or not all(route in ROUTES for route in routes)
+        or len(set(routes)) != len(routes)
     ):
-        raise HostingError("limits.routes must be a list of model route names")
+        raise HostingError(
+            "limits.routes must name each route once, first route first: gemini, openrouter "
+            "(billed) or stand-in (tests only)"
+        )
 
     return {
         "ACCOUNT_NAME": account_name,

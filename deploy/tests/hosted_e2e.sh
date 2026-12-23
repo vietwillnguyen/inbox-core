@@ -4,7 +4,8 @@
 # running stack (docs/hosted.md). Real containers, real routes, real Chatwoot
 # accounts; the client list is a local git repository of made-up organisations,
 # the parameters a folder of files, and the release an image tagged by hand.
-# No cloud, no tunnel, no model: nothing leaves this machine.
+# No cloud, no tunnel, no provider: nothing leaves this machine. The shared gateway
+# runs, answering from its stand-in route (deploy/tests/hosted_gateway_test.sh covers it).
 #
 #   ./deploy/tests/hosted_e2e.sh
 #
@@ -134,6 +135,10 @@ put inbox-core/hosted/host/TUNNEL off
 put inbox-core/hosted/host/SUPER_ADMIN_EMAIL owner@example.com
 put inbox-core/hosted/host/PRODUCT_NAME "Example Inbox"
 put inbox-core/hosted/host/LIST_BRANCH main
+# The gateway answers from its stand-in route: no provider key and no network. Live
+# clients may not use it unless the host says so, as a test host does.
+put inbox-core/hosted/host/STAND_IN_ROUTES on
+put inbox-core/hosted/host/DEFAULT_ROUTES stand-in
 cat > "$work/params.sh" <<'SH'
 #!/usr/bin/env bash
 # The test's stand-in for read-params.sh: get NAME (exit 3 when missing), list PATH.
@@ -171,12 +176,15 @@ status() { curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Host: $1" "http://12
 state=$work/state
 
 # --- the stack, and the first client ---------------------------------------------
-put inbox-core/hosted/clients/e2ealpha/INBOX_CORE_MODEL_API_KEY made-up-key-a
-put inbox-core/hosted/clients/e2ebravo/INBOX_CORE_MODEL_API_KEY made-up-key-b
+put inbox-core/hosted/clients/e2ealpha/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-a-00000000000000
+put inbox-core/hosted/clients/e2ebravo/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-b-00000000000000
 echo "--- run: installs the stack, adds the listed clients that have their key"
 hostcmd run || fail "the first run failed"
 [ -f "$state/installation.done" ] || fail "the installation is not recorded"
 ok "the first run installs the shared Chatwoot and adds the two clients that have a model key"
+
+hostcmd install || fail "a second install failed"
+ok "installing again, to apply installation changes, succeeds"
 
 [ "$(status "$chat" /api)" = 200 ] || fail "Chatwoot does not answer through the proxy"
 ok "Chatwoot answers at its own host name"
@@ -189,6 +197,54 @@ ok "each client's tab is its own host name; health and webhook are not public"
 [ ! -e "$state/clients/e2echarlie/enrolled" ] || fail "a client without its model key was added"
 grep -q waiting "$state/clients/e2echarlie/outcome" || fail "the waiting client has no outcome"
 ok "a client whose model key is not set yet waits, and nothing is made for it"
+
+# Each client's own model group and gateway key, on the one shared gateway.
+for name in e2ealpha e2ebravo; do
+  models=$(hostcmd reload-models "$name") || fail "reload-models $name failed"
+  [[ "$models" == *"assistant-$name: stand-in"* && "$models" == *"the gateway serves, first route first:"* ]] \
+    || fail "reload-models $name: $models"
+  [ "$(docker exec "ic-$name" /app/.venv/bin/python -c 'import os; print(os.environ["INBOX_CORE_MODEL"])')" = "litellm_proxy/assistant-$name" ] \
+    || fail "$name's service does not ask for its own model group"
+done
+[ -n "$(docker compose -p "$project" ps -q --status running spend-watch)" ] || fail "the spend watch is not running"
+grep -q 'Model spend' <<<"$(hostcmd spend e2ealpha)" || fail "spend e2ealpha prints no report"
+ok "each client asks for its own model group on the shared gateway, reload-models lists it, and the spend report reads"
+
+# A key change is applied at run time: only that client's service restarts, never the
+# gateway; the old key stops working, the new one answers, and another client's key
+# cannot reach this client's group.
+gw_status() {
+  docker compose -p "$project" exec -T -e K="$1" -e G="$2" litellm python -c '
+import json, os, urllib.error, urllib.request
+body = {"model": os.environ["G"], "messages": [{"role": "user", "content": "ping"}], "max_tokens": 4}
+req = urllib.request.Request("http://127.0.0.1:4000/v1/chat/completions", json.dumps(body).encode(),
+    {"Authorization": "Bearer " + os.environ["K"], "Content-Type": "application/json"})
+try:
+    print(urllib.request.urlopen(req, timeout=60).status)
+except urllib.error.HTTPError as error:
+    print(error.code)
+'
+}
+gateway_started=$(docker inspect -f '{{.State.StartedAt}}' "$project-litellm-1")
+alpha_started=$(started e2ealpha)
+bravo_started=$(started e2ebravo)
+[ "$(gw_status sk-e2e-gateway-key-b-00000000000000 assistant-e2ebravo)" = 200 ] || fail "bravo's key does not answer on its group"
+[ "$(gw_status sk-e2e-gateway-key-b-00000000000000 assistant-e2ealpha)" != 200 ] || fail "bravo's key reached alpha's group"
+put inbox-core/hosted/clients/e2ebravo/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-b-11111111111111
+hostcmd reload-models e2ebravo >/dev/null || fail "reload-models with a new key failed"
+[ "$(gw_status sk-e2e-gateway-key-b-11111111111111 assistant-e2ebravo)" = 200 ] || fail "bravo's new key does not answer"
+[ "$(gw_status sk-e2e-gateway-key-b-00000000000000 assistant-e2ebravo)" != 200 ] || fail "bravo's old key still answers"
+[ "$(docker inspect -f '{{.State.StartedAt}}' "$project-litellm-1")" = "$gateway_started" ] || fail "the gateway restarted for a key change"
+[ "$(started e2ealpha)" = "$alpha_started" ] || fail "alpha's service restarted for bravo's key change"
+[ "$(started e2ebravo)" != "$bravo_started" ] || fail "bravo's service did not take its new key"
+ok "a client's key change is applied at run time: the gateway and the other clients never restart, the old key stops working"
+
+# A change the host refuses (a route live bots may not use) leaves the gateway as it was.
+put inbox-core/hosted/host/STAND_IN_ROUTES off
+hostcmd reload-models e2ebravo >/dev/null 2>&1 && fail "reload-models accepted a route live bots may not use"
+[ "$(gw_status sk-e2e-gateway-key-b-11111111111111 assistant-e2ebravo)" = 200 ] || fail "a refused change broke bravo's routes"
+put inbox-core/hosted/host/STAND_IN_ROUTES on
+ok "a refused change leaves the client's routes and key as they were"
 
 # Each client has its own Chatwoot account and administrator; the token its jobs
 # use is its administrator's, never the installation's.
@@ -228,7 +284,7 @@ ok "an inbox connected after the client was added gets the bot when its seed is 
 
 # --- a client added on the running stack, another removed, the rest keep answering
 echo "--- bravo answers while charlie is added and alpha is removed"
-put inbox-core/hosted/clients/e2echarlie/INBOX_CORE_MODEL_API_KEY made-up-key-c
+put inbox-core/hosted/clients/e2echarlie/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-c-00000000000000
 probe=$work/probe.log
 ( while :; do printf '%s ' "$(status "e2ebravo.$domain" /tab)" >> "$probe"; sleep 0.2; done ) &
 prober=$!
@@ -259,10 +315,15 @@ grep -q '"email":"admin@e2ebravo.example.com"' <<<"$b_profile" || fail "bravo's 
 ok "the other clients' Chatwoot accounts are untouched by a removal"
 
 # --- pause and resume --------------------------------------------------------------
+# A parameter ahead of the gateway (a rotation not yet applied) never reaches the service.
+put inbox-core/hosted/clients/e2ebravo/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-b-22222222222222
 hostcmd pause e2ebravo || fail "pause failed"
 [ "$(status "e2ebravo.$domain" /tab)" != 200 ] || fail "a paused client still answers"
 [ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "pausing one client stopped another"
 hostcmd resume e2ebravo || fail "resume failed"
+grep -q '^INBOX_CORE_MODEL_API_KEY=sk-e2e-gateway-key-b-11111111111111$' "$state/clients/e2ebravo/service.env" \
+  || fail "a resume put a key the gateway does not hold on the service"
+put inbox-core/hosted/clients/e2ebravo/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-b-11111111111111
 [ "$(status "e2ebravo.$domain" /tab)" = 200 ] || fail "a resumed client does not answer"
 ok "a client paused stops answering, the others do not notice, and resume brings it back through the gate"
 
@@ -384,7 +445,7 @@ git add clients/e2edelta
 git commit --quiet -m "delta, copied from charlie"
 git push --quiet "$work/list.git" main
 cd "$src"
-put inbox-core/hosted/clients/e2edelta/INBOX_CORE_MODEL_API_KEY made-up-key-d
+put inbox-core/hosted/clients/e2edelta/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-d-00000000000000
 charlie_started=$(started e2echarlie)
 bravo_started=$(started e2ebravo)
 hostcmd run || fail "a run with a copied client failed"
