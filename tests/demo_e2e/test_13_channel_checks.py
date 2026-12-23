@@ -23,6 +23,7 @@ import os
 import secrets
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
@@ -34,6 +35,7 @@ import pytest
 from tests.demo_e2e.bundle import (
     DEPLOY,
     LOCAL,
+    compose,
     project,
     rails,
     read_env,
@@ -206,14 +208,49 @@ def run_smoke_with(
     )
 
 
+PUBLISH_SMOKE = """
+import json, sys
+from sqlalchemy import create_engine
+from inbox_core.settings_versions import SqlAlchemySettingsVersions
+import os
+versions = SqlAlchemySettingsVersions(create_engine(os.environ["INBOX_CORE_DATABASE_URL"]))
+current = versions.current()
+mapping = dict(current.mapping)
+previous = mapping.get("smoke")
+mapping["smoke"] = json.loads(sys.argv[1])
+versions.save(mapping, base=current.number, author="e2e", note="known questions", source="console")
+print(json.dumps(previous))
+"""
+
+
+def publish_smoke(smoke_table: dict[str, Any]) -> dict[str, Any]:
+    """Save ``smoke_table`` as the service's newest settings version; the table it replaced.
+
+    The channel check asks the questions the running service knows, so a test that
+    wants other questions has to give the service another version of its settings.
+    """
+    out = compose(
+        "exec", "-T", "inbox-core", "python", "-c", PUBLISH_SMOKE, json.dumps(smoke_table)
+    )
+    previous: dict[str, Any] = json.loads(out.strip().splitlines()[-1])
+    return previous
+
+
 def test_every_smoke_question_is_asked_on_every_channel_and_leaves_nothing_behind(
     bundle: dict[str, str], meta_inboxes: dict[str, Any], tmp_path: Path
 ) -> None:
     client = tmp_path / "client.toml"
-    client.write_text((DEPLOY / "client" / "client.toml").read_text() + SECOND_QUESTION)
+    text = (DEPLOY / "client" / "client.toml").read_text() + SECOND_QUESTION
+    client.write_text(text)
     refill_message_limit(bundle)
     before = check_leftovers()
-    done = run_smoke_with(bundle, client, {"FB_APP_SECRET": SECRET, "INSTAGRAM_APP_SECRET": SECRET})
+    previous = publish_smoke(tomllib.loads(text)["smoke"])
+    try:
+        done = run_smoke_with(
+            bundle, client, {"FB_APP_SECRET": SECRET, "INSTAGRAM_APP_SECRET": SECRET}
+        )
+    finally:
+        publish_smoke(previous)
     lines = done.stdout.splitlines()
     assert done.returncode == 0, done.stdout
     assert "     asking the client's 2 questions on each channel" in lines
