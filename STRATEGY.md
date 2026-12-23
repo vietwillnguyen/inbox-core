@@ -160,11 +160,12 @@ Nothing the console does may rebuild an image or replace a server.
 | Website chat | Built | Answers at once in `auto` |
 | Messenger and Instagram | Built; waiting on Meta | Going live needs the operator's business verification and App Review. Messaging is limited to a 24-hour reply window, so a draft approved later cannot be sent |
 | Email through Chatwoot's email inbox (Gmail) | Built | Machine mail is labelled and closed; drafts by default |
-| WhatsApp | Phase 2, through Chatwoot's own WhatsApp Cloud inbox | Chatwoot-native, as preferred. Meta does not allow general-purpose AI assistants on its Business API; inbox-core is business-specific. Since 2026-10-01 Meta charges for every service message, so each client's WhatsApp account needs a payment method on file |
+| WhatsApp | In progress, through Chatwoot's own WhatsApp Cloud inbox; not live | Chatwoot-native, as preferred. Meta does not allow general-purpose AI assistants on its Business API; inbox-core is business-specific. Since 2026-10-01 Meta charges for every service message, so each client's WhatsApp account needs a payment method on file |
 | Zalo | Relay built; waiting on a live test | Chatwoot has no Zalo inbox, so one relay on the shared server carries Zalo into a Chatwoot API inbox (channel kind `zalo`) for every client: the free Zalo Bot Platform first, then a verified Official Account (Growth package, 2,500,000 VND a year). Zalo's rule that data stays on servers in Vietnam is unsettled for the Sydney server. See [docs/zalo.md](docs/zalo.md) |
 
 Chatwoot-native channels are preferred over side bots, so every channel reaches the organisation through one Chatwoot dashboard.
-WhatsApp and Zalo are built now; each goes live when its own steps are done: the number or bot, the hosting answer for Zalo and a verified Official Account.
+The Zalo relay is built and waits on its live test; WhatsApp is in progress and not live.
+Each goes live when its own steps are done: for WhatsApp, the finished channel, a number and a payment method on file; for Zalo, a bot, the hosting answer and a verified Official Account.
 
 ## Model, cost and keys
 
@@ -234,7 +235,7 @@ Decision rules:
 6. A plan for the multi-client hosting stack, which asks before it builds.
 7. Privacy wording, a processing agreement and the filings, drafted for a lawyer.
 
-**Phase 2, after the interviews:** fixed replies before the model; gap suggestions from people's answers; hybrid search, PDF and Office files; the knowledge map; WhatsApp through Chatwoot; staff notes on contacts; an operator view across clients.
+**Phase 2, after the interviews:** fixed replies before the model; gap suggestions from people's answers; hybrid search, PDF and Office files; the knowledge map; staff notes on contacts; an operator view across clients.
 
 **Phase 3, self-serve setup:** a simple console for setting up a client without help; the funnel from a conversation to a booking or a purchase link; comment-to-message; and actions through MCP, under the undo-or-wait rule.
 
