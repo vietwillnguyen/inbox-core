@@ -8,6 +8,9 @@ stale one is refused with what changed; the classifier, handlers,
 notifications and fallback delivery are rebuilt in place; each message reads
 the live version so every worker catches up; a version that fails to build
 changes nothing and alerts the operator; message content is never logged.
+The captain then chose that the golden test cases be kept with each version, so
+an administrator changes a category and its cases together and the optional
+golden-set test runs the draft's own cases.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ import threading
 import tomllib
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -27,6 +30,7 @@ from inbox_core.alerts import OperatorAlerts
 from inbox_core.chatwoot.service import CHANNEL
 from inbox_core.config import ClientConfig, read_config_mapping
 from inbox_core.delivery import InMemorySendCaps
+from inbox_core.evals.golden import read_golden_cases
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.golden_runs import GoldenRuns
 from inbox_core.settings_versions import SqlAlchemySettingsVersions
@@ -41,8 +45,36 @@ CHATTY = "Zinnia-0417 unique words a visitor typed about the quarry gate"
 SETTINGS = "/tab/assistant/settings"
 
 
+GOLDEN_FILE = EXAMPLE_DIR / "golden.toml"
+WITH_GOLDEN = {"INBOX_CORE_GOLDEN": str(GOLDEN_FILE)}
+RESERVATION_CASES = [
+    "reservation-en-cancel",
+    "reservation-en-reserve",
+    "reservation-es-change",
+    "reservation-es-reserve",
+]
+
+
 def example() -> dict[str, Any]:
     return copy.deepcopy(dict(read_config_mapping(EXAMPLE_DIR / "client.toml")))
+
+
+def golden() -> list[dict[str, Any]]:
+    return cast("list[dict[str, Any]]", copy.deepcopy(list(read_golden_cases(GOLDEN_FILE))))
+
+
+def moved() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """``reservation`` answered by the assistant, and its golden cases changed to match."""
+    mapping = example()
+    for category in mapping["triage"]["categories"]:
+        if category["name"] == "reservation":
+            category["auto_answer"] = True
+    cases = golden()
+    for case in cases:
+        if case["expected_category"] == "reservation":
+            case["expected_tier"] = "auto_answer"
+            case["must_mention"] = ["another seven days"]
+    return mapping, cases
 
 
 def get(stack: Stack, path: str, token: str = ADMIN_TOKEN) -> Any:
@@ -475,6 +507,165 @@ class TestPublishLive:
         assert get(live, f"{SETTINGS}/golden/nosuchrun").status_code == 404
         other = get(live, f"{SETTINGS}/golden/nosuchrun", OTHER_AGENT_TOKEN)
         assert other.status_code == 403
+
+
+class TestGoldenCasesWithTheSettings:
+    @pytest.fixture
+    def golden_live(self, tmp_path: Path) -> Iterator[Stack]:
+        stack = build_stack(tmp_path, env=WITH_GOLDEN)
+        yield stack
+        stack.parts.store.close()
+
+    def test_the_golden_set_file_comes_in_with_version_one(self, golden_live: Stack) -> None:
+        view = get(golden_live, SETTINGS).json()
+        assert (view["version"], view["golden_set"]) == (1, True)
+        assert view["golden_cases"] == golden()
+        assert get(golden_live, f"{SETTINGS}/versions/1").json()["golden_cases"] == golden()
+
+    def test_a_check_names_the_cases_a_moved_category_leaves_behind(
+        self, golden_live: Stack
+    ) -> None:
+        mapping, _ = moved()
+        report = post(golden_live, f"{SETTINGS}/check", {"settings": mapping}).json()
+        assert report["passed"] is True
+        fit = report["golden_fit"]
+        assert fit["fits"] is False
+        left = [case for case in fit["cases"] if case["problems"]]
+        assert sorted(case["id"] for case in left) == RESERVATION_CASES
+        assert {case["tier"] for case in left} == {"auto_answer"}
+
+    def test_a_category_and_its_cases_are_published_as_one_version(
+        self, golden_live: Stack
+    ) -> None:
+        mapping, cases = moved()
+        checked = post(
+            golden_live, f"{SETTINGS}/check", {"settings": mapping, "golden_cases": cases}
+        ).json()
+        assert checked["golden_fit"]["fits"] is True
+        response = post(
+            golden_live,
+            f"{SETTINGS}/publish",
+            {"settings": mapping, "golden_cases": cases, "base": 1, "note": "reservations"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["changed"] == [
+            *(f"golden.cases[{name}]" for name in RESERVATION_CASES),
+            "triage.categories[reservation].auto_answer",
+        ]
+        view = get(golden_live, SETTINGS).json()
+        assert view["version"] == 2
+        assert view["golden_cases"] == cases
+        assert "reservation" in golden_live.parts.service._config.triage.auto_answer_categories
+
+    def test_the_golden_test_runs_the_drafts_cases_not_the_running_ones(
+        self, golden_live: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ended = when_golden_runs_end(monkeypatch)
+        mapping, cases = moved()
+
+        def golden_test(body: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+            """The check's digest and the background run's result."""
+            ended.clear()
+            report = post(golden_live, f"{SETTINGS}/check", {**body, "golden": True}).json()
+            run = report["golden_run"]
+            assert run["digest"] == report["digest"]
+            assert ended.wait(timeout=10)
+            done = get(golden_live, f"{SETTINGS}/golden/{run['id']}").json()
+            return report["digest"], cast("dict[str, Any]", done["check"])
+
+        plain_digest, plain = golden_test({"settings": mapping})
+        assert plain["detail"] == "The golden set does not fit the draft."
+        # The example's stand-in classifier has no judge: past that the test needs a model.
+        cases_digest, scored = golden_test({"settings": mapping, "golden_cases": cases})
+        assert scored["detail"] == "This service has no judge to score answers."
+        # The same settings with other cases are another draft under test.
+        assert cases_digest != plain_digest
+
+    def test_a_publish_that_names_no_cases_keeps_them(self, golden_live: Stack) -> None:
+        changed = example()
+        changed["delivery"]["daily_send_cap"] = 12
+        assert publish(golden_live, changed, 1).status_code == 200
+        assert get(golden_live, SETTINGS).json()["golden_cases"] == golden()
+
+    def test_a_restore_brings_back_the_versions_cases(self, golden_live: Stack) -> None:
+        mapping, cases = moved()
+        body = {"settings": mapping, "golden_cases": cases, "base": 1}
+        assert post(golden_live, f"{SETTINGS}/publish", body).status_code == 200
+        response = post(golden_live, f"{SETTINGS}/restore", {"version": 1, "base": 2})
+        assert response.status_code == 200, response.text
+        view = get(golden_live, SETTINGS).json()
+        assert (view["version"], view["settings"], view["golden_cases"]) == (
+            3,
+            example(),
+            golden(),
+        )
+
+    def test_a_restart_with_the_same_golden_file_keeps_the_consoles_cases(
+        self, tmp_path: Path
+    ) -> None:
+        first = build_stack(tmp_path, env=WITH_GOLDEN)
+        try:
+            mapping, cases = moved()
+            body = {"settings": mapping, "golden_cases": cases, "base": 1}
+            assert post(first, f"{SETTINGS}/publish", body).status_code == 200
+        finally:
+            first.parts.store.close()
+        second = build_stack(tmp_path, env=WITH_GOLDEN)
+        try:
+            view = get(second, SETTINGS).json()
+            assert (view["version"], view["golden_cases"]) == (2, cases)
+        finally:
+            second.parts.store.close()
+
+    def test_a_newer_golden_file_is_a_new_version_on_the_next_start(self, tmp_path: Path) -> None:
+        first = build_stack(tmp_path, env=WITH_GOLDEN)
+        first.parts.store.close()
+        text = GOLDEN_FILE.read_text(encoding="utf-8")
+        newer = tmp_path / "golden.toml"
+        newer.write_text(text.replace("seven days", "ten days"), encoding="utf-8")
+        second = build_stack(tmp_path, env={"INBOX_CORE_GOLDEN": str(newer)})
+        try:
+            view = get(second, SETTINGS).json()
+            assert (view["version"], view["source"], view["note"]) == (
+                2,
+                "file",
+                "a newer golden set file",
+            )
+            (loan,) = [case for case in view["golden_cases"] if case["id"] == "faq-en-loan"]
+            assert loan["must_mention"] == ["ten days"]
+        finally:
+            second.parts.store.close()
+
+    def test_an_unreadable_golden_file_is_logged_by_type_and_the_service_starts(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        broken = tmp_path / "golden.toml"
+        broken.write_text('[[cases]]\nid = "Quarry-0417 unclosed\n', encoding="utf-8")
+        with caplog.at_level(logging.WARNING):
+            stack = build_stack(tmp_path, env={"INBOX_CORE_GOLDEN": str(broken)})
+        try:
+            view = get(stack, SETTINGS).json()
+            assert (view["version"], view["golden_cases"]) == (1, [])
+            assert "the golden set file was not imported (TOMLDecodeError)" in caplog.text
+            assert "Quarry" not in caplog.text
+        finally:
+            stack.parts.store.close()
+
+    def test_no_case_text_is_logged_through_an_import_a_check_and_a_publish(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        mapping, cases = moved()
+        cases[0]["text"] = CHATTY
+        with caplog.at_level(logging.DEBUG):
+            stack = build_stack(tmp_path, env=WITH_GOLDEN)
+            try:
+                body = {"settings": mapping, "golden_cases": cases}
+                post(stack, f"{SETTINGS}/check", {**body, "golden": True})
+                post(stack, f"{SETTINGS}/publish", {**body, "base": 1})
+            finally:
+                stack.parts.store.close()
+        assert "Zinnia" not in caplog.text
+        assert "quarry" not in caplog.text
 
 
 class TestEveryWorkerCatchesUp:

@@ -6,12 +6,20 @@ short note, where it came from and the names of the settings it changed. A
 version is never edited: a change is a new version, and a restore is a new
 version holding an older mapping.
 
-**Where versions come from.** ``file`` is the mounted ``client.toml``,
-imported when the service starts: as version 1 on an empty database, and as a
-new version when the file's content differs from the last file imported. A file
-that is unchanged since then adds nothing, so a console change survives a
-restart. ``console`` is an administrator's publish. ``restore`` is an earlier
-version published again.
+**Golden cases.** A version also keeps the client's golden test cases (the
+``cases`` list of a golden set file, :mod:`inbox_core.evals.golden`), saved in
+the same transaction under the same number, so a category and the cases that
+test it change together. A save that does not name the cases keeps the base
+version's. Only their shape is checked here (a list of tables, no secret);
+whether they fit the settings is the optional golden-set test's to say.
+
+**Where versions come from.** ``file`` is the mounted ``client.toml``, with
+the golden set file when the service names one, imported when the service
+starts: as version 1 on an empty database, and as a new version when either
+file's content differs from the last import. Each file is compared on its own:
+a file that is unchanged since then adds nothing and keeps what the console
+saved for it, so a console change survives a restart. ``console`` is an
+administrator's publish. ``restore`` is an earlier version published again.
 
 **Stale publishes.** Every publish names the version it was made from. The
 version number is the table's primary key, so two publishes from one base
@@ -39,9 +47,10 @@ from sqlalchemy import Engine, func, insert, select
 from sqlalchemy.exc import IntegrityError
 
 from inbox_core.store import as_naive_utc
-from inbox_core.store.sqlalchemy import settings_versions
+from inbox_core.store.sqlalchemy import settings_golden, settings_versions
 
 __all__ = [
+    "MAX_GOLDEN_BYTES",
     "MAX_MAPPING_BYTES",
     "MAX_NOTE",
     "SettingsConflict",
@@ -50,6 +59,8 @@ __all__ = [
     "SettingsVersion",
     "SqlAlchemySettingsVersions",
     "changed_keys",
+    "golden_changes",
+    "normalise_golden",
     "normalise_mapping",
     "secret_problems",
     "summarise",
@@ -64,6 +75,9 @@ MAX_NOTE = 400
 
 MAX_MAPPING_BYTES = 262_144
 """The largest a version's mapping may be as JSON: far above any real client's file."""
+
+MAX_GOLDEN_BYTES = 524_288
+"""The largest a version's golden cases may be as JSON: about forty times the demo's 50 cases."""
 
 _SECRET_WORDS = frozenset(
     {"secret", "secrets", "password", "passwd", "passphrase", "token", "apikey", "credential"}
@@ -106,13 +120,15 @@ class SettingsVersion:
     source: SettingsSource
     changed: tuple[str, ...]
     file_digest: str = ""
+    golden: tuple[Mapping[str, Any], ...] = ()
+    golden_digest: str = ""
 
 
 class SettingsConflict(Exception):  # noqa: N818 - the established name for a refused publish
     """A publish named a base that is no longer the newest version.
 
-    ``changed`` holds the names of the settings the versions after ``base``
-    changed, so the author can see what they would overwrite.
+    ``changed`` holds the names of the settings and golden cases the versions
+    after ``base`` changed, so the author can see what they would overwrite.
     """
 
     def __init__(self, base: int, current: int, changed: tuple[str, ...]) -> None:
@@ -156,6 +172,32 @@ def changed_keys(old: Mapping[str, Any], new: Mapping[str, Any]) -> tuple[str, .
             key
             for key in before.keys() | after.keys()
             if before.get(key, missing) != after.get(key, missing)
+        )
+    )
+
+
+def golden_changes(
+    old: Sequence[Mapping[str, Any]], new: Sequence[Mapping[str, Any]]
+) -> tuple[str, ...]:
+    """The golden cases that differ between two versions, as ``golden.cases[<id>]``, sorted.
+
+    A case is matched by its ``id``; cases without one are named together as
+    ``golden.cases``. A change of order alone names nothing.
+    """
+
+    def by_id(cases: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
+        found: dict[str, list[Mapping[str, Any]]] = {}
+        for case in cases:
+            key = case.get("id")
+            found.setdefault(key if isinstance(key, str) else "", []).append(case)
+        return found
+
+    before, after = by_id(old), by_id(new)
+    return tuple(
+        sorted(
+            f"golden.cases[{key}]" if key else "golden.cases"
+            for key in before.keys() | after.keys()
+            if before.get(key) != after.get(key)
         )
     )
 
@@ -227,6 +269,37 @@ def normalise_mapping(mapping: object) -> dict[str, Any]:
     if len(text.encode("utf-8")) > MAX_MAPPING_BYTES:
         raise SettingsRejected([f"the settings are larger than {MAX_MAPPING_BYTES} bytes"])
     return cast("dict[str, Any]", json.loads(text))
+
+
+def normalise_golden(cases: object) -> list[dict[str, Any]]:
+    """Golden cases as plain JSON data, or :class:`SettingsRejected`.
+
+    They must be a list of tables, each made of text, numbers, booleans, lists
+    and tables, :data:`MAX_GOLDEN_BYTES` at most as JSON, and hold no secret.
+    What each case says is not checked here.
+    """
+    if not isinstance(cases, (list, tuple)):
+        raise SettingsRejected(["the golden cases must be a list of cases"])
+    problems = [
+        f"golden case {number} must be a table"
+        for number, case in enumerate(cases, start=1)
+        if not isinstance(case, Mapping)
+    ]
+    if problems:
+        raise SettingsRejected(problems)
+    try:
+        text = json.dumps(list(cases), allow_nan=False)
+    except (TypeError, ValueError):
+        raise SettingsRejected(
+            ["a golden case holds a value that is not text, a number, a boolean, a list or a table"]
+        ) from None
+    if len(text.encode("utf-8")) > MAX_GOLDEN_BYTES:
+        raise SettingsRejected([f"the golden cases are larger than {MAX_GOLDEN_BYTES} bytes"])
+    clean = cast("list[dict[str, Any]]", json.loads(text))
+    secrets = secret_problems({"golden": clean})
+    if secrets:
+        raise SettingsRejected(secrets)
+    return clean
 
 
 # ---- TOML out ------------------------------------------------------------------------
@@ -315,6 +388,22 @@ class SqlAlchemySettingsVersions:
             source=row.source,
             changed=tuple(row.changed),
             file_digest=row.file_digest,
+            # A version saved before golden cases were kept has no row: no cases.
+            golden=tuple(row.golden or ()),
+            golden_digest=row.golden_digest or "",
+        )
+
+    @staticmethod
+    def _select() -> Any:
+        """Each version with its golden cases."""
+        return select(
+            settings_versions,
+            settings_golden.c.cases.label("golden"),
+            settings_golden.c.file_digest.label("golden_digest"),
+        ).select_from(
+            settings_versions.outerjoin(
+                settings_golden, settings_golden.c.version == settings_versions.c.version
+            )
         )
 
     def latest_number(self) -> int:
@@ -327,7 +416,7 @@ class SqlAlchemySettingsVersions:
         """One version, or None."""
         with self._engine.connect() as connection:
             row = connection.execute(
-                select(settings_versions).where(settings_versions.c.version == number)
+                self._select().where(settings_versions.c.version == number)
             ).first()
         return self._row(row) if row is not None else None
 
@@ -335,7 +424,7 @@ class SqlAlchemySettingsVersions:
         """The newest version, or None on an empty database."""
         with self._engine.connect() as connection:
             row = connection.execute(
-                select(settings_versions).order_by(settings_versions.c.version.desc()).limit(1)
+                self._select().order_by(settings_versions.c.version.desc()).limit(1)
             ).first()
         return self._row(row) if row is not None else None
 
@@ -343,7 +432,7 @@ class SqlAlchemySettingsVersions:
         """The newest ``limit`` versions, newest first."""
         with self._engine.connect() as connection:
             rows = connection.execute(
-                select(settings_versions).order_by(settings_versions.c.version.desc()).limit(limit)
+                self._select().order_by(settings_versions.c.version.desc()).limit(limit)
             ).all()
         return tuple(self._row(row) for row in rows)
 
@@ -351,22 +440,26 @@ class SqlAlchemySettingsVersions:
         """The versions after ``base``, oldest first."""
         with self._engine.connect() as connection:
             rows = connection.execute(
-                select(settings_versions)
+                self._select()
                 .where(settings_versions.c.version > base)
                 .order_by(settings_versions.c.version)
             ).all()
         return tuple(self._row(row) for row in rows)
 
-    def last_file_digest(self) -> str:
-        """The digest of the newest file import, empty when there was none."""
+    def last_file_digests(self) -> tuple[str, str] | None:
+        """The client file's and the golden set file's digests at the newest file import.
+
+        None when nothing was imported from a file; a digest is empty for a
+        file that import did not have.
+        """
         with self._engine.connect() as connection:
-            found = connection.execute(
-                select(settings_versions.c.file_digest)
+            row = connection.execute(
+                self._select()
                 .where(settings_versions.c.source == "file")
                 .order_by(settings_versions.c.version.desc())
                 .limit(1)
-            ).scalar()
-        return found or ""
+            ).first()
+        return (row.file_digest, row.golden_digest or "") if row is not None else None
 
     def save(
         self,
@@ -377,23 +470,42 @@ class SqlAlchemySettingsVersions:
         note: str,
         source: SettingsSource,
         file_digest: str = "",
+        golden: Sequence[Mapping[str, Any]] | None = None,
+        golden_digest: str = "",
     ) -> SettingsVersion:
-        """Save ``mapping`` as version ``base + 1``.
+        """Save ``mapping`` and ``golden``, the golden cases, as version ``base + 1``.
 
-        Raises :class:`SettingsRejected` for a mapping that cannot be a version
-        and :class:`SettingsConflict` when ``base`` is not the newest version.
-        The mapping must already have been validated as a whole by the caller.
+        ``golden`` None keeps the base version's cases; an empty list keeps none.
+        Raises :class:`SettingsRejected` for a mapping or cases that cannot be
+        a version and :class:`SettingsConflict` when ``base`` is not the newest
+        version. The mapping must already have been validated as a whole by the
+        caller.
         """
         clean = normalise_mapping(mapping)
         problems = secret_problems(clean)
         if len(note) > MAX_NOTE:
             problems.append(f"the note is longer than {MAX_NOTE} characters")
+        if golden is not None:
+            try:
+                cases = normalise_golden(golden)
+            except SettingsRejected as rejected:
+                problems.extend(rejected.problems)
         if problems:
             raise SettingsRejected(problems)
         previous = self.get(base) if base > 0 else None
         if base > 0 and previous is None:
             raise SettingsRejected([f"there is no version {base} to publish from"])
-        changed = changed_keys(previous.mapping if previous else {}, clean) if previous else ()
+        if golden is None:
+            cases = [dict(case) for case in previous.golden] if previous else []
+        changed = (
+            tuple(
+                sorted(
+                    changed_keys(previous.mapping, clean) + golden_changes(previous.golden, cases)
+                )
+            )
+            if previous
+            else ()
+        )
         number = base + 1
         saved_at = self._clock()
         values = {
@@ -407,8 +519,14 @@ class SqlAlchemySettingsVersions:
             "file_digest": file_digest,
         }
         try:
+            # One transaction: a version is never seen without its cases.
             with self._engine.begin() as connection:
                 connection.execute(insert(settings_versions).values(**values))
+                connection.execute(
+                    insert(settings_golden).values(
+                        version=number, cases=cases, file_digest=golden_digest
+                    )
+                )
         except IntegrityError:
             raise self._conflict(base) from None
         return SettingsVersion(
@@ -420,14 +538,20 @@ class SqlAlchemySettingsVersions:
             source=source,
             changed=changed,
             file_digest=file_digest,
+            golden=tuple(cases),
+            golden_digest=golden_digest,
         )
 
     def _conflict(self, base: int) -> SettingsConflict:
         newer = self.since(base)
         before = self.get(base) if base > 0 else None
         latest = newer[-1] if newer else None
-        keys = changed_keys(before.mapping if before else {}, latest.mapping) if latest else ()
-        return SettingsConflict(base, latest.number if latest else base, keys)
+        if latest is None:
+            return SettingsConflict(base, base, ())
+        keys = changed_keys(before.mapping if before else {}, latest.mapping) + golden_changes(
+            before.golden if before else (), latest.golden
+        )
+        return SettingsConflict(base, latest.number, tuple(sorted(keys)))
 
     def check_base(self, base: int) -> None:
         """Raise :class:`SettingsConflict` unless ``base`` is the newest version."""
@@ -435,25 +559,51 @@ class SqlAlchemySettingsVersions:
             raise self._conflict(base)
 
     def import_file(
-        self, mapping: Mapping[str, Any], digest: str, *, author: str = "client.toml"
+        self,
+        mapping: Mapping[str, Any],
+        digest: str,
+        *,
+        golden: Sequence[Mapping[str, Any]] | None = None,
+        golden_digest: str = "",
+        author: str = "client.toml",
     ) -> SettingsVersion | None:
-        """Import the mounted file: version 1, or a new version when it changed.
+        """Import the mounted files: version 1, or a new version when one changed.
 
-        Returns the version it saved, or None when the file is the one already
-        imported last, so a console change is not undone by a restart.
+        ``mapping`` is the client file's settings and ``golden`` the golden set
+        file's cases, None when the service names no golden set file. Each is
+        compared with the last import by its digest: one that changed comes
+        from its file, one that did not keeps the newest version's, so what
+        the console saved survives a restart. Returns the version it saved, or
+        None when neither file changed.
         """
-        latest = self.latest_number()
-        if latest and digest == self.last_file_digest():
+        latest = self.current()
+        last = self.last_file_digests()
+        settings_new = latest is None or last is None or digest != last[0]
+        golden_new = golden is not None and (
+            latest is None or last is None or golden_digest != last[1]
+        )
+        if not settings_new and not golden_new:
             return None
-        note = "the mounted client file" if latest == 0 else "a newer client file"
+        if latest is None:
+            note = "the mounted client file"
+        elif settings_new and golden_new:
+            note = "a newer client file and golden set file"
+        elif settings_new:
+            note = "a newer client file"
+        else:
+            note = "a newer golden set file"
         try:
             return self.save(
-                mapping,
-                base=latest,
+                mapping if settings_new or latest is None else latest.mapping,
+                base=latest.number if latest else 0,
                 author=author,
                 note=note,
                 source="file",
                 file_digest=digest,
+                golden=golden if golden_new else None,
+                # Without a golden set file the last one's digest stands, so naming
+                # the same file again later adds nothing.
+                golden_digest=golden_digest if golden is not None else (last[1] if last else ""),
             )
         except SettingsConflict:
             # A second worker imported the same file first.

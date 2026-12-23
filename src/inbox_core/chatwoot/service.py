@@ -133,7 +133,7 @@ from inbox_core.chatwoot.console import (
     why_view,
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
-from inbox_core.chatwoot.live import LiveSettings, PublishRefused, file_digest
+from inbox_core.chatwoot.live import LiveSettings, PublishRefused, draft_digest
 from inbox_core.chatwoot.meta import ZALO_CHANNEL, read_message
 from inbox_core.chatwoot.model_console import ModelChangeError, ModelConsole
 from inbox_core.chatwoot.settings import ChatwootSettings
@@ -248,6 +248,11 @@ def thread_submit(work: Callable[[], None]) -> None:
 
 def _problem(status: int, error: str) -> JSONResponse:
     return JSONResponse({"error": error}, status_code=status, headers=SECURITY_HEADERS)
+
+
+def _cases(golden_cases: Any) -> list[dict[str, Any]] | None:
+    """A draft's golden cases as plain tables; None, for a draft that names none, stays None."""
+    return None if golden_cases is None else [dict(case) for case in golden_cases]
 
 
 class _Refused(Exception):  # noqa: N818 - private control flow, not an error type
@@ -924,7 +929,7 @@ class ChatwootService:
             return self._refuse(refused)
 
     async def settings_version(self, request: Request, version: int) -> Any:
-        """One version with its settings."""
+        """One version with its settings and golden cases."""
         try:
             await self._administrator(request)
             found = await run_in_threadpool(self._live_settings().get, int(version))
@@ -933,6 +938,7 @@ class ChatwootService:
             return {
                 "version": found.number,
                 "settings": dict(found.mapping),
+                "golden_cases": [dict(case) for case in found.golden],
                 "author": found.author,
                 "at": found.created_at.isoformat(),
                 "note": found.note,
@@ -966,14 +972,17 @@ class ChatwootService:
             self._origin(request)
             await self._administrator(request)
             live = self._live_settings()
-            report = await run_in_threadpool(live.check, dict(body.settings))
+            cases = _cases(body.golden_cases)
+            report = await run_in_threadpool(
+                lambda: live.check(dict(body.settings), golden_cases=cases)
+            )
             data = report.as_data()
-            data["digest"] = file_digest(body.settings)
+            data["digest"] = draft_digest(body.settings, cases)
             code = next(c for c in data["checks"] if c["name"] == "code")
             if body.golden and code["status"] == "passed":
                 try:
                     data["golden_run"] = await run_in_threadpool(
-                        live.start_golden, dict(body.settings)
+                        lambda: live.start_golden(dict(body.settings), golden_cases=cases)
                     )
                 except PublishRefused as refused:
                     # The checks above were paid for; the refusal carries them beside the run.
@@ -1038,6 +1047,7 @@ class ChatwootService:
                         base=int(body.base),
                         author=session.reviewer,
                         note=body.note or "",
+                        golden_cases=_cases(body.golden_cases),
                     )
                 )
             except PublishRefused as refused:

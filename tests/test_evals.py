@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+from inbox_core.config import ClientConfig, read_config_mapping
 from inbox_core.evals.golden import (
     GoldenCase,
     GoldenSetInvalid,
     answerable_cases,
     as_incoming,
     executive_cases,
+    golden_cases,
+    golden_fit,
     load_golden_set,
+    read_golden_cases,
 )
 from inbox_core.evals.judge import Verdict, judge_prompt, parse_verdict, strip_fences
 from inbox_core.evals.metrics import (
@@ -35,6 +40,7 @@ from inbox_core.evals.runners import (
     sweep_triage_threshold,
     triage_summary,
 )
+from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.handlers import ExtractiveGenerator, GroundedAnswer
 from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry
 from inbox_core.messages import IncomingMessage
@@ -44,6 +50,7 @@ from inbox_core.triage import TriageSignals, TriageUnavailable
 from tests.helpers import bike_config
 
 CONFIG = bike_config()
+EXAMPLE_GOLDEN = EXAMPLE_DIR / "golden.toml"
 
 GOLDEN = """
 [[cases]]
@@ -233,6 +240,90 @@ class TestGoldenSet:
         assert message.sender_address.endswith("@example.com")
         assert message.provider_message_id == "golden-faq-es"
         assert case.expected_signals() == TriageSignals("faq", "es", 1.0, False, False, "golden")
+
+
+def example_cases() -> list[dict[str, Any]]:
+    """The worked example's golden set, as a settings version keeps it."""
+    return cast("list[dict[str, Any]]", copy.deepcopy(list(read_golden_cases(EXAMPLE_GOLDEN))))
+
+
+def example_with(change: str = "") -> ClientConfig:
+    """The worked example's settings, with ``reservation`` answered by the assistant if asked."""
+    mapping = dict(read_config_mapping(EXAMPLE_DIR / "client.toml"))
+    if change == "reservation answered":
+        mapping["triage"] = dict(mapping["triage"])
+        mapping["triage"]["categories"] = [
+            {**category, "auto_answer": True} if category["name"] == "reservation" else category
+            for category in mapping["triage"]["categories"]
+        ]
+    return ClientConfig.from_mapping(mapping)
+
+
+class TestGoldenKeptAsData:
+    """Intent (the captain's pick): a settings version keeps its golden cases as data, and a draft
+    that moves a category is told, case by case and with no model call, which of its
+    cases to change and to what tier."""
+
+    def test_cases_kept_as_data_load_as_the_file_does(self) -> None:
+        config = example_with()
+        assert golden_cases(example_cases(), config) == load_golden_set(EXAMPLE_GOLDEN, config)
+
+    def test_an_empty_list_is_no_golden_set(self) -> None:
+        with pytest.raises(GoldenSetInvalid, match="the draft's set contains no list of cases"):
+            golden_cases([], example_with(), "the draft's set")
+
+    def test_a_moved_category_names_each_case_left_behind_and_the_tier_it_now_gets(
+        self,
+    ) -> None:
+        raw = example_cases()
+        fit = golden_fit(raw, example_with("reservation answered"))
+        assert not fit.fits
+        left = [case for case in fit.cases if case.problems]
+        assert [case.id for case in left] == [
+            "reservation-en-reserve",
+            "reservation-en-cancel",
+            "reservation-es-reserve",
+            "reservation-es-change",
+        ]
+        assert {case.tier for case in left} == {"auto_answer"}
+        assert all(
+            case.problems[0].startswith(f"{case.id}: expected_tier is 'needs_admin'")
+            for case in left
+        )
+        written = {case["id"]: case["expected_tier"] for case in raw}
+        assert all(case.tier == written[case.id] for case in fit.cases if not case.problems)
+
+    def test_the_unchanged_settings_fit_their_own_golden_set(self) -> None:
+        fit = golden_fit(example_cases(), example_with())
+        assert fit.fits
+        assert len(fit.cases) == 43
+        assert fit.uncovered == ()
+
+    def test_a_category_with_no_case_and_a_case_with_no_category_are_both_named(
+        self,
+    ) -> None:
+        kept = [case for case in example_cases() if case["expected_category"] != "press"]
+        kept.append({**kept[0], "id": "lost", "expected_category": "workshops"})
+        fit = golden_fit(kept, example_with())
+        assert fit.uncovered == ("press",)
+        (lost,) = [case for case in fit.cases if case.id == "lost"]
+        assert (lost.category, lost.tier) == ("workshops", None)
+        assert lost.problems == ("lost: unknown category 'workshops'",)
+
+    def test_a_duplicate_id_is_named_on_each_copy(self) -> None:
+        raw = example_cases()
+        raw.append(dict(raw[0]))
+        fit = golden_fit(raw, example_with())
+        copies = [case for case in fit.cases if case.id == raw[0]["id"]]
+        assert [case.problems for case in copies] == [
+            (f"duplicate id {raw[0]['id']!r} (2 times)",),
+        ] * 2
+
+    def test_an_entry_that_is_not_a_table_is_named_by_its_place(self) -> None:
+        fit = golden_fit(["not a case"], example_with())
+        assert [(case.id, case.tier, case.problems) for case in fit.cases] == [
+            ("case #0", None, ("case #0 must be a table",))
+        ]
 
 
 class TestMetrics:

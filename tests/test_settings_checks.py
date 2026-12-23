@@ -6,7 +6,9 @@ client's known questions for every change) and later decided the golden set
 test an administrator may run first, never required to publish. The plan's
 builder notes name what "answers more", which makes the test advised: a looser
 price rule, a new money topic, a lower threshold or minimum score, fewer
-approval categories and whole-knowledge answering.
+approval categories and whole-knowledge answering. The captain then chose that
+the golden cases be kept with each settings version, so the test runs the
+draft's own cases and a draft that moves a category can carry its cases with it.
 """
 
 from __future__ import annotations
@@ -15,15 +17,14 @@ import copy
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from inbox_core.chatwoot.app import default_handlers
 from inbox_core.chatwoot.live import RegistryHandler
 from inbox_core.config import ClientConfig, ConfigError, read_config_mapping
-from inbox_core.evals.golden import GoldenCase, load_golden_set
+from inbox_core.evals.golden import GoldenCase, load_golden_set, read_golden_cases
 from inbox_core.evals.judge import Judge, Verdict
 from inbox_core.examples.demo import (
     EXAMPLE_DIR,
@@ -47,6 +48,19 @@ def example() -> dict[str, Any]:
 
 def config_of(mapping: Mapping[str, Any]) -> ClientConfig:
     return ClientConfig.from_mapping(mapping)
+
+
+def golden() -> list[dict[str, Any]]:
+    """The example's own golden set, as a settings version keeps it."""
+    return cast("list[dict[str, Any]]", copy.deepcopy(list(read_golden_cases(GOLDEN))))
+
+
+RESERVATION_CASES = (
+    "reservation-en-cancel",
+    "reservation-en-reserve",
+    "reservation-es-change",
+    "reservation-es-reserve",
+)
 
 
 class Golden:
@@ -129,6 +143,20 @@ def category_widened() -> dict[str, Any]:
         if category["name"] == "reservation":
             category["auto_answer"] = True
     return mapping
+
+
+def moved_with_its_cases() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """``reservation`` moved to the assistant, and its golden cases changed in the same draft.
+
+    An answered case needs what the answer must mention; the example's
+    knowledge says a loan is renewed once for another seven days.
+    """
+    cases = golden()
+    for case in cases:
+        if case["expected_category"] == "reservation":
+            case["expected_tier"] = "auto_answer"
+            case["must_mention"] = ["another seven days"]
+    return category_widened(), cases
 
 
 def widened() -> dict[str, Any]:
@@ -252,16 +280,15 @@ class TestWhatWidens:
 
 
 class TestOptionalGoldenSet:
-    def run(self, mapping: dict[str, Any], runtime: Runtime, **kwargs: Any) -> Any:
-        return check_draft(mapping, live=config_of(example()), runtime=runtime)
+    def run(self, mapping: dict[str, Any], runtime: Runtime) -> Any:
+        return check_draft(mapping, live=config_of(example()), runtime=runtime, golden=golden())
 
-    def golden(
-        self, mapping: dict[str, Any], runtime: Runtime, golden: Path | None = GOLDEN
-    ) -> Any:
+    def golden(self, mapping: dict[str, Any], runtime: Runtime, cases: Any = None) -> Any:
         """The optional test on its own, as the background run scores it."""
-        config, _ = check_code(mapping, runtime)
+        cases = golden() if cases is None else cases
+        config, _ = check_code(mapping, runtime, cases)
         assert config is not None
-        return check_golden(config, runtime, golden)
+        return check_golden(config, runtime, cases)
 
     def test_a_publish_runs_the_code_and_the_known_questions_but_not_the_golden_set(
         self, runtime: Runtime
@@ -297,23 +324,69 @@ class TestOptionalGoldenSet:
         runtime.judge_passes = False
         assert any("groundedness" in p for p in self.golden(widened(), runtime).problems)
 
-    def test_a_client_with_no_golden_set_is_told_so_when_it_asks(
-        self, runtime: Runtime, tmp_path: Path
-    ) -> None:
-        result = self.golden(widened(), runtime, golden=tmp_path / "missing.toml")
+    def test_a_draft_with_no_golden_cases_is_told_so_when_it_asks(self, runtime: Runtime) -> None:
+        result = self.golden(widened(), runtime, [])
+        assert result.status == "failed"
         assert "no golden set" in result.detail
 
-    def test_a_category_widening_is_tested_only_with_a_golden_set_written_for_it(
+    def test_a_category_moved_without_its_cases_does_not_fit_the_test(
         self, runtime: Runtime
     ) -> None:
         result = self.golden(category_widened(), runtime)
         assert result.detail == "The golden set does not fit the draft."
         assert any("reservation" in problem for problem in result.problems)
 
+    def test_a_category_moved_with_its_cases_in_the_same_draft_is_scored(
+        self, runtime: Runtime
+    ) -> None:
+        mapping, cases = moved_with_its_cases()
+        result = self.golden(mapping, runtime, cases)
+        assert result.status == "passed", result
+        assert result.detail.startswith("43 cases: executive recall 100.0%")
+
+
+class TestGoldenFitInEveryReport:
+    def test_a_publish_is_told_which_cases_a_moved_category_left_behind_and_is_not_refused(
+        self, runtime: Runtime
+    ) -> None:
+        config, report = check_draft(
+            category_widened(), live=config_of(example()), runtime=runtime, golden=golden()
+        )
+        assert config is not None
+        assert report.passed
+        golden_result = report.results[2]
+        assert golden_result.status == "skipped"
+        assert "4 of 43 golden cases do not fit the draft" in golden_result.detail
+        fit = report.as_data()["golden_fit"]
+        assert fit["fits"] is False
+        left = {case["id"]: case for case in fit["cases"] if case["problems"]}
+        assert sorted(left) == list(RESERVATION_CASES)
+        assert {case["tier"] for case in left.values()} == {"auto_answer"}
+
+    def test_a_draft_whose_cases_fit_says_so(self, runtime: Runtime) -> None:
+        mapping, cases = moved_with_its_cases()
+        _, report = check_draft(mapping, live=config_of(example()), runtime=runtime, golden=cases)
+        assert "All 43 golden cases fit the draft." in report.results[2].detail
+        assert report.as_data()["golden_fit"]["fits"] is True
+
+    def test_a_draft_whose_code_checks_fail_reports_no_fit(self, runtime: Runtime) -> None:
+        mapping = example()
+        mapping["surprise"] = 1
+        _, report = check_draft(
+            mapping, live=config_of(example()), runtime=runtime, golden=golden()
+        )
+        assert report.golden_fit is None
+        assert "golden_fit" not in report.as_data()
+
 
 class TestCode:
-    def check(self, mapping: dict[str, Any], runtime: Runtime) -> Any:
-        return check_draft(mapping, live=config_of(example()), runtime=runtime)
+    def check(self, mapping: dict[str, Any], runtime: Runtime, cases: Any = None) -> Any:
+        return check_draft(
+            mapping,
+            live=config_of(example()),
+            runtime=runtime,
+            golden=golden() if cases is None else cases,
+        )
 
     def test_an_invalid_draft_is_refused_with_the_settings_to_fix_and_nothing_else_runs(
         self, runtime: Runtime
@@ -345,6 +418,20 @@ class TestCode:
         runtime.build_error = RuntimeError("provider said: key AIzaSecretSecretSecret")
         _, report = self.check(example(), runtime)
         assert report.results[0].problems == ("build failed (RuntimeError)",)
+
+    def test_golden_cases_that_cannot_be_kept_with_a_version_are_refused_without_echoing(
+        self, runtime: Runtime
+    ) -> None:
+        cases = golden()
+        config, report = self.check(example(), runtime, [*cases, "not a table"])
+        assert config is None
+        assert report.results[0].detail == "The golden cases cannot be saved."
+        assert report.results[0].problems == ("golden case 44 must be a table",)
+        cases[0]["text"] = "my key is sk-" + "b2" * 20
+        config, report = self.check(example(), runtime, cases)
+        assert config is None
+        assert report.results[0].problems[0].startswith("golden[0].text holds what looks like")
+        assert "b2b2" not in " ".join(report.results[0].problems)
 
 
 class TestKnownQuestions:

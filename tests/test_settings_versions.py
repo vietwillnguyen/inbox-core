@@ -5,6 +5,8 @@ service runs, kept as numbered versions of the mapping ClientConfig.from_mapping
 reads, each recording who, when, a note, its source and the changed key names;
 the mounted file is version 1 and a newer file is a new version; a publish names
 its base and a stale one is refused with what changed; secrets never enter one.
+The captain then chose that each version keep its golden test cases with its
+settings, so a category and its cases change together in one version.
 """
 
 from __future__ import annotations
@@ -13,12 +15,13 @@ import copy
 import tomllib
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, insert
 
 from inbox_core.config import ClientConfig, read_config_mapping
+from inbox_core.evals.golden import read_golden_cases
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.settings_versions import (
     SettingsConflict,
@@ -29,13 +32,34 @@ from inbox_core.settings_versions import (
     secret_problems,
     to_toml,
 )
-from inbox_core.store.sqlalchemy import create_schema
+from inbox_core.store import as_naive_utc
+from inbox_core.store.sqlalchemy import create_schema, settings_versions
 
 CLIENT = EXAMPLE_DIR / "client.toml"
 
 
 def example() -> dict[str, Any]:
     return copy.deepcopy(dict(read_config_mapping(CLIENT)))
+
+
+def golden() -> list[dict[str, Any]]:
+    return cast(
+        "list[dict[str, Any]]", copy.deepcopy(list(read_golden_cases(EXAMPLE_DIR / "golden.toml")))
+    )
+
+
+def moved() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """``reservation`` answered by the assistant, with its golden cases changed to match."""
+    mapping = example()
+    for category in mapping["triage"]["categories"]:
+        if category["name"] == "reservation":
+            category["auto_answer"] = True
+    cases = golden()
+    for case in cases:
+        if case["expected_category"] == "reservation":
+            case["expected_tier"] = "auto_answer"
+            case["must_mention"] = ["another seven days"]
+    return mapping, cases
 
 
 class Clock:
@@ -112,6 +136,173 @@ class TestFileImport:
         saved = versions.import_file(newer, "d2")
         assert saved is not None
         assert (saved.number, saved.source, saved.changed) == (2, "file", ("delivery.timezone",))
+
+
+class TestGoldenCasesKeptWithAVersion:
+    def test_a_category_and_its_cases_are_saved_together_and_named_as_one_change(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        mapping, cases = moved()
+        saved = versions.save(
+            mapping,
+            base=1,
+            author="Dana",
+            note="reservations answered",
+            golden=cases,
+            source="console",
+        )
+        assert saved.changed == (
+            "golden.cases[reservation-en-cancel]",
+            "golden.cases[reservation-en-reserve]",
+            "golden.cases[reservation-es-change]",
+            "golden.cases[reservation-es-reserve]",
+            "triage.categories[reservation].auto_answer",
+        )
+        stored = versions.get(2)
+        assert stored is not None
+        assert [dict(case) for case in stored.golden] == cases
+        before = versions.get(1)
+        assert before is not None
+        assert [dict(case) for case in before.golden] == golden()
+
+    def test_a_save_that_names_no_cases_keeps_the_base_versions(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        edited = example()
+        edited["delivery"]["daily_send_cap"] = 12
+        saved = versions.save(edited, base=1, author="Dana", note="", source="console")
+        assert saved.changed == ("delivery.daily_send_cap",)
+        assert [dict(case) for case in saved.golden] == golden()
+
+    def test_an_empty_list_keeps_no_cases(self, versions: SqlAlchemySettingsVersions) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        saved = versions.save(
+            example(), base=1, author="Dana", note="", golden=[], source="console"
+        )
+        assert saved.golden == ()
+        assert len(saved.changed) == 43
+
+    def test_cases_holding_a_secret_or_not_tables_save_nothing(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1")
+        cases = golden()
+        cases[2]["text"] = "the gate code is ghp_" + "c3" * 20
+        with pytest.raises(SettingsRejected) as refused:
+            versions.save(example(), base=1, author="Dana", note="", golden=cases, source="console")
+        assert refused.value.problems[0].startswith("golden[2].text holds what looks like")
+        assert "c3c3" not in str(refused.value)
+        not_tables: Any = [1, 2]
+        with pytest.raises(SettingsRejected):
+            versions.save(
+                example(), base=1, author="Dana", note="", golden=not_tables, source="console"
+            )
+        assert versions.latest_number() == 1
+
+    def test_a_stale_publish_names_the_cases_changed_since_its_base(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        _, cases = moved()
+        versions.save(example(), base=1, author="Dana", note="", golden=cases, source="console")
+        edited = example()
+        edited["delivery"]["daily_send_cap"] = 12
+        with pytest.raises(SettingsConflict) as refused:
+            versions.save(edited, base=1, author="Eli", note="", source="console")
+        assert refused.value.changed == (
+            "golden.cases[reservation-en-cancel]",
+            "golden.cases[reservation-en-reserve]",
+            "golden.cases[reservation-es-change]",
+            "golden.cases[reservation-es-reserve]",
+        )
+
+    def test_a_version_saved_before_cases_were_kept_reads_as_having_none(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        # A version row written by a release that had no golden table: it has no case row.
+        with versions._engine.begin() as connection:
+            connection.execute(
+                insert(settings_versions).values(
+                    version=1,
+                    mapping=example(),
+                    author="client.toml",
+                    created_at=as_naive_utc(datetime(2030, 1, 1, tzinfo=UTC)),
+                    note="the mounted client file",
+                    source="file",
+                    changed=[],
+                    file_digest="d1",
+                )
+            )
+        old = versions.get(1)
+        assert old is not None
+        assert old.golden == ()
+        saved = versions.save(
+            example(), base=1, author="Dana", note="", golden=golden(), source="console"
+        )
+        assert saved.number == 2
+        assert len(saved.golden) == 43
+
+
+class TestGoldenFileImport:
+    def test_the_golden_file_comes_in_with_the_client_file_as_version_one(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        saved = versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        assert saved is not None
+        assert (saved.number, saved.source, len(saved.golden)) == (1, "file", 43)
+
+    def test_both_files_unchanged_add_nothing_and_keep_the_consoles_cases(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        mapping, cases = moved()
+        versions.save(mapping, base=1, author="Dana", note="", golden=cases, source="console")
+        assert versions.import_file(example(), "d1", golden=golden(), golden_digest="g1") is None
+        current = versions.current()
+        assert current is not None
+        assert current.number == 2
+        assert [dict(case) for case in current.golden] == cases
+
+    def test_a_newer_golden_file_alone_keeps_the_consoles_settings(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        edited = example()
+        edited["delivery"]["daily_send_cap"] = 12
+        versions.save(edited, base=1, author="Dana", note="", source="console")
+        newer = golden()[:-1]
+        saved = versions.import_file(example(), "d1", golden=newer, golden_digest="g2")
+        assert saved is not None
+        assert (saved.number, saved.source, saved.note) == (3, "file", "a newer golden set file")
+        assert dict(saved.mapping) == edited
+        assert [dict(case) for case in saved.golden] == newer
+        assert saved.changed == (f"golden.cases[{golden()[-1]['id']}]",)
+
+    def test_a_newer_client_file_alone_keeps_the_consoles_cases(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        _, cases = moved()
+        versions.save(example(), base=1, author="Dana", note="", golden=cases, source="console")
+        newer = example()
+        newer["delivery"]["timezone"] = "UTC"
+        saved = versions.import_file(newer, "d2", golden=golden(), golden_digest="g1")
+        assert saved is not None
+        assert saved.changed == ("delivery.timezone",)
+        assert [dict(case) for case in saved.golden] == cases
+
+    def test_without_a_golden_file_the_cases_stay_and_naming_it_again_adds_nothing(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        newer = example()
+        newer["delivery"]["timezone"] = "UTC"
+        saved = versions.import_file(newer, "d2")
+        assert saved is not None
+        assert len(saved.golden) == 43
+        assert versions.import_file(newer, "d2", golden=golden(), golden_digest="g1") is None
 
 
 class TestPublish:

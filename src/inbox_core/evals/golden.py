@@ -1,17 +1,21 @@
 """Typed loading and validation of a golden set.
 
-A golden set is a TOML (or YAML) file with a ``[[cases]]`` list. Each case is
-validated against the client's configuration, and ``expected_tier`` is never
-trusted as written: it is recomputed from the case's expected signals with the
-real :func:`inbox_core.triage.derive_tier` and must match. A golden set
-therefore cannot drift from the policy it measures, and a policy change shows
-up as a failing validation rather than as a mysteriously better score.
+A golden set is a TOML (or YAML) file with a ``[[cases]]`` list, or the same
+list kept with a settings version (:mod:`inbox_core.settings_versions`). Each
+case is validated against the client's configuration, and ``expected_tier`` is
+never trusted as written: it is recomputed from the case's expected signals
+with the real :func:`inbox_core.triage.derive_tier` and must match. A golden
+set therefore cannot drift from the policy it measures, and a policy change
+shows up as a failing validation rather than as a mysteriously better score.
 
-Every problem in the file is reported at once.
+Every problem in the set is reported at once. :func:`golden_fit` reports them
+case by case, with the tier the configuration gives each case, so a draft that
+moves a category can show which of its cases to change.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -25,12 +29,17 @@ from inbox_core.triage import TriageSignals, derive_tier
 
 __all__ = [
     "GOLDEN_CONFIDENCE",
+    "CaseFit",
     "GoldenCase",
+    "GoldenFit",
     "GoldenSetInvalid",
     "answerable_cases",
     "as_incoming",
     "executive_cases",
+    "golden_cases",
+    "golden_fit",
     "load_golden_set",
+    "read_golden_cases",
 ]
 
 GOLDEN_CONFIDENCE = 1.0
@@ -127,7 +136,36 @@ def load_golden_set(
     any other case is refused.
     """
     source = Path(path)
-    raw = _read(source)
+    return _validated(
+        read_golden_cases(source),
+        config,
+        source.name,
+        require_every_language=require_every_language,
+        answerable_only=answerable_only,
+    )
+
+
+def golden_cases(
+    raw: Sequence[object], config: ClientConfig, source: str = "the golden set"
+) -> tuple[GoldenCase, ...]:
+    """The cases of a golden set kept as data, validated as :func:`load_golden_set` does.
+
+    ``raw`` is the ``cases`` list as parsed. Raises :class:`GoldenSetInvalid`,
+    naming ``source``, with every problem at once; an empty list is refused.
+    """
+    if not raw:
+        raise GoldenSetInvalid(f"{source} contains no list of cases")
+    return _validated(raw, config, source)
+
+
+def _validated(
+    raw: Sequence[object],
+    config: ClientConfig,
+    source: str,
+    *,
+    require_every_language: bool = False,
+    answerable_only: bool = False,
+) -> tuple[GoldenCase, ...]:
     cases: list[GoldenCase] = []
     problems: list[str] = []
     for index, entry in enumerate(raw):
@@ -147,9 +185,125 @@ def load_golden_set(
         problems.extend(_collective(cases, config, require_every_language))
     if problems:
         raise GoldenSetInvalid(
-            f"{len(problems)} problem(s) in {source.name}:\n  - " + "\n  - ".join(problems)
+            f"{len(problems)} problem(s) in {source}:\n  - " + "\n  - ".join(problems)
         )
     return tuple(cases)
+
+
+@dataclass(frozen=True)
+class CaseFit:
+    """How one case fits a configuration.
+
+    ``tier`` is what :func:`~inbox_core.triage.derive_tier` gives the case's
+    expected signals under that configuration, or None when the case names a
+    category or language it does not have. ``problems`` is empty when the case
+    fits; each problem names the case by its id, or by its place without one.
+    """
+
+    id: str
+    category: str
+    tier: str | None
+    problems: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GoldenFit:
+    """How a golden set fits a configuration, case by case.
+
+    ``uncovered`` names the categories with no case, which a golden set must
+    not have.
+    """
+
+    cases: tuple[CaseFit, ...]
+    uncovered: tuple[str, ...]
+
+    @property
+    def fits(self) -> bool:
+        """Whether the set would load: some case, every case fitting, every category covered."""
+        return bool(self.cases) and not self.uncovered and all(not c.problems for c in self.cases)
+
+
+def golden_fit(raw: Sequence[object], config: ClientConfig) -> GoldenFit:
+    """Each raw case's problems against ``config``, and the tier ``config`` gives it.
+
+    The same rules as :func:`golden_cases`, kept apart by case instead of raised
+    together. It calls no model.
+    """
+    fits: list[CaseFit] = []
+    for index, entry in enumerate(raw):
+        data = cast("Mapping[str, Any]", entry) if isinstance(entry, Mapping) else {}
+        category = data.get("expected_category")
+        try:
+            _build(entry, index, config)
+            problems: tuple[str, ...] = ()
+        except GoldenSetInvalid as exc:
+            problems = (str(exc),)
+        fits.append(
+            CaseFit(
+                id=str(data.get("id") or f"case #{index}"),
+                category=category if isinstance(category, str) else "",
+                tier=_tier_under(data, config),
+                problems=problems,
+            )
+        )
+    counts: dict[str, int] = {}
+    for fit in fits:
+        counts[fit.id] = counts.get(fit.id, 0) + 1
+    fits = [
+        dataclasses.replace(
+            fit, problems=(*fit.problems, f"duplicate id {fit.id!r} ({counts[fit.id]} times)")
+        )
+        if counts[fit.id] > 1
+        else fit
+        for fit in fits
+    ]
+    named = {fit.category for fit in fits}
+    uncovered = tuple(rule.name for rule in config.triage.categories if rule.name not in named)
+    return GoldenFit(tuple(fits), uncovered)
+
+
+_FLAGS = (
+    "expected_asks_for_human",
+    "expected_mentions_money",
+    "expected_asks_listed_price",
+    "expected_asks_published_money",
+    "expected_says_unhelpful",
+    "expected_repeats_question",
+)
+"""A case's true-or-false expected signals, named alike in the file and on :class:`GoldenCase`."""
+
+
+def _tier_under(data: Mapping[str, Any], config: ClientConfig) -> str | None:
+    """The tier ``config`` gives a raw case's expected signals, or None if it cannot say."""
+    category, language = data.get("expected_category"), data.get("language")
+    if not isinstance(category, str) or config.triage.category(category) is None:
+        return None
+    if not isinstance(language, str) or (
+        language not in config.triage.languages and language != "other"
+    ):
+        return None
+    flags = {name: data.get(name, False) for name in _FLAGS}
+    if not all(isinstance(value, bool) for value in flags.values()):
+        return None
+    case = GoldenCase(
+        id="",
+        language=language,
+        subject="",
+        text="",
+        expected_category=category,
+        expected_tier="",
+        **flags,
+    )
+    return derive_tier(case.expected_signals(), config.triage)
+
+
+def read_golden_cases(path: str | Path) -> Sequence[object]:
+    """The ``cases`` list of a golden set file, as parsed and not yet validated.
+
+    Raises :class:`GoldenSetInvalid` for a missing file, an unsupported type, a
+    file that does not parse, or one with no list of cases.
+    """
+    return _read(Path(path))
 
 
 def _read(source: Path) -> Sequence[object]:

@@ -687,8 +687,8 @@ paths:
       summary: The settings the service runs now, and which version they are
       description: >-
         For Chatwoot administrators only. The whole client configuration as the
-        numbered version it was saved as. It holds no secret: a secret is a
-        ${VARIABLE} placeholder.
+        numbered version it was saved as, with the golden test cases kept in
+        that version. It holds no secret: a secret is a ${VARIABLE} placeholder.
       security:
         - tabSession: []
       responses:
@@ -743,7 +743,7 @@ paths:
     get:
       operationId: settings_version
       tags: [console]
-      summary: One saved version with its settings
+      summary: One saved version with its settings and golden cases
       description: >-
         For Chatwoot administrators only.
       security:
@@ -812,11 +812,12 @@ paths:
       summary: Run the checks on a draft, saving nothing
       description: >-
         For Chatwoot administrators only, from the tab's own origin. Validates the
-        draft whole and asks the client's known questions of it. With golden
-        true it also starts the client's golden set as a test in the
-        background, an optional test that a publish never requires, and returns
-        its run id in golden_run; poll the golden run for the result. One test
-        runs at a time. The model calls are real.
+        draft whole, asks the client's known questions of it, and says how each
+        of its golden cases fits it, without a model call. With golden true it
+        also starts scoring the draft's golden cases in the background, an
+        optional test that a publish never requires, and returns its run id in
+        golden_run; poll the golden run for the result. One test runs at a
+        time. The model calls are real.
       security:
         - tabSession: []
       requestBody:
@@ -938,7 +939,9 @@ paths:
         For Chatwoot administrators only, from the tab's own origin. The draft
         names the version it was made from. It is refused when a newer version
         exists, with the names of the settings that changed, and when a check
-        fails. A saved version runs from the next message, with no restart.
+        fails. Its golden cases are saved in the same version; how they fit the
+        draft never refuses it. A saved version runs from the next message,
+        with no restart.
       security:
         - tabSession: []
       requestBody:
@@ -978,8 +981,9 @@ paths:
       tags: [console]
       summary: Publish an earlier version again as a new version
       description: >-
-        For Chatwoot administrators only, from the tab's own origin. Takes the
-        same checks and the same base rule as a publish.
+        For Chatwoot administrators only, from the tab's own origin. Brings back
+        the version's settings and its golden cases. Takes the same checks and
+        the same base rule as a publish.
       security:
         - tabSession: []
       requestBody:
@@ -1500,16 +1504,27 @@ components:
         reviewer: {type: string}
     SettingsLive:
       type: object
-      required: [version, newest, settings, checks, golden_set]
+      required: [version, newest, settings, golden_cases, golden_set]
       properties:
         version: {type: integer}
         newest: {type: integer}
         settings: {type: object, additionalProperties: true}
+        golden_cases:
+          type: array
+          items: {type: object, additionalProperties: true}
+          description: >-
+            The golden test cases kept with this version, each a table as a
+            golden set file's [[cases]] holds it: id, language, text,
+            expected_category and expected_tier, and optionally the expected
+            signals such as expected_asks_for_human, subject, history,
+            must_mention, must_not_answer and note
         author: {type: string}
         at: {type: string}
         note: {type: string}
         source: {type: string}
-        golden_set: {type: boolean}
+        golden_set:
+          type: boolean
+          description: Whether the running version has golden cases
     SettingsVersionSummary:
       type: object
       required: [version, author, at, note, source, changed]
@@ -1531,10 +1546,14 @@ components:
           items: {$ref: "#/components/schemas/SettingsVersionSummary"}
     SettingsVersionView:
       type: object
-      required: [version, settings, author, at, note, source, changed]
+      required: [version, settings, golden_cases, author, at, note, source, changed]
       properties:
         version: {type: integer}
         settings: {type: object, additionalProperties: true}
+        golden_cases:
+          type: array
+          items: {type: object, additionalProperties: true}
+          description: The golden test cases kept with this version
         author: {type: string}
         at: {type: string}
         note: {type: string}
@@ -1552,6 +1571,12 @@ components:
           type: object
           additionalProperties: true
           description: The whole client configuration, as ClientConfig.from_mapping reads it
+        golden_cases:
+          type: array
+          items: {type: object, additionalProperties: true}
+          description: >-
+            The draft's golden test cases, each as a golden set file's [[cases]]
+            holds it; when left out, the running version's
         golden:
           type: boolean
           default: false
@@ -1577,6 +1602,13 @@ components:
           type: integer
           minimum: 0
           description: The version the draft was made from
+        golden_cases:
+          type: array
+          items: {type: object, additionalProperties: true}
+          description: >-
+            The golden test cases saved in the same version, each as a golden
+            set file's [[cases]] holds it; when left out, the base version's
+            are kept
         note:
           type: string
           maxLength: 400
@@ -1599,6 +1631,40 @@ components:
         problems:
           type: array
           items: {type: string}
+    GoldenCaseFit:
+      type: object
+      required: [id, category, problems]
+      properties:
+        id: {type: string}
+        category: {type: string}
+        tier:
+          type: string
+          nullable: true
+          description: >-
+            The tier the draft gives the case's expected signals, decided in
+            code; null when the draft has no such category or language
+        problems:
+          type: array
+          items: {type: string}
+          description: Empty when the case fits the draft
+    GoldenFit:
+      type: object
+      description: >-
+        How each golden case fits a draft, worked out in code with no model
+        call; a report holds null in its place when the draft's code checks
+        failed
+      required: [fits, cases, uncovered]
+      properties:
+        fits:
+          type: boolean
+          description: Whether the golden set test could run on the draft's cases
+        cases:
+          type: array
+          items: {$ref: "#/components/schemas/GoldenCaseFit"}
+        uncovered:
+          type: array
+          items: {type: string}
+          description: The draft's categories with no golden case
     SettingsReport:
       type: object
       required: [passed, widened, golden_advised, checks]
@@ -1616,6 +1682,10 @@ components:
         checks:
           type: array
           items: {$ref: "#/components/schemas/SettingsCheck"}
+        golden_fit:
+          allOf: [{$ref: "#/components/schemas/GoldenFit"}]
+          nullable: true
+          description: Null unless the draft's code checks passed
         golden_run:
           description: The background golden-set test this check started, when asked for
           allOf:
@@ -1673,3 +1743,7 @@ components:
         checks:
           type: array
           items: {$ref: "#/components/schemas/SettingsCheck"}
+        golden_fit:
+          allOf: [{$ref: "#/components/schemas/GoldenFit"}]
+          nullable: true
+          description: Null unless the draft's code checks passed

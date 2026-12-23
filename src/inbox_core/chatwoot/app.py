@@ -86,6 +86,7 @@ from inbox_core.delivery import (
     parse_mode,
     parse_mode_list,
 )
+from inbox_core.evals.golden import read_golden_cases
 from inbox_core.evals.judge import Judge
 from inbox_core.golden_runs import GoldenRuns
 from inbox_core.guards import default_guards
@@ -107,7 +108,11 @@ from inbox_core.pipeline import (
     LoggingAuditSink,
     Pipeline,
 )
-from inbox_core.settings_versions import SettingsRejected, SqlAlchemySettingsVersions
+from inbox_core.settings_versions import (
+    SettingsRejected,
+    SqlAlchemySettingsVersions,
+    normalise_golden,
+)
 from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
 from inbox_core.triage import TriageClassifier
 
@@ -120,6 +125,7 @@ __all__ = [
     "chatwoot_notifications",
     "default_handlers",
     "delivery_modes",
+    "golden_file_cases",
     "golden_path",
     "judge_for",
     "mode_overrides",
@@ -342,9 +348,33 @@ GOLDEN_SETTING = "INBOX_CORE_GOLDEN"
 
 
 def golden_path(env: Mapping[str, str]) -> Path | None:
-    """The client's golden set, from ``INBOX_CORE_GOLDEN``, or None when it has none."""
+    """The client's golden set file, from ``INBOX_CORE_GOLDEN``, or None when it has none."""
     raw = env.get(GOLDEN_SETTING, "").strip()
     return Path(raw) if raw else None
+
+
+def golden_file_cases(env: Mapping[str, str]) -> tuple[list[dict[str, Any]] | None, str]:
+    """The golden set file's cases to import with the client file, and their digest.
+
+    ``(None, "")`` when ``INBOX_CORE_GOLDEN`` names no file, or names one that
+    cannot be read or cannot be kept with a version: the golden set is an
+    optional test, so a bad file is logged and the versions keep the cases
+    they have.
+    """
+    path = golden_path(env)
+    if path is None:
+        return None, ""
+    try:
+        raw = read_golden_cases(path)
+        cases = normalise_golden(raw)
+    except SettingsRejected as exc:
+        logger.warning("the golden set file was not imported (%d problems)", len(exc.problems))
+        return None, ""
+    except Exception as exc:
+        # Only the type: a parser's message can quote the file's text.
+        logger.warning("the golden set file was not imported (%s)", type(exc).__name__)
+        return None, ""
+    return cases, file_digest({"cases": cases})
 
 
 def judge_for(
@@ -629,11 +659,15 @@ def build_service(
 
         running = 0
         if file_config is not None:
-            # The file is version 1, or a new version when its settings changed
-            # since the last import; a console change survives a restart that
-            # finds the file as it was.
+            # The files are version 1, or a new version when the client file's
+            # settings or the golden set file's cases changed since the last
+            # import; a console change survives a restart that finds them as
+            # they were.
+            golden, golden_digest = golden_file_cases(source)
             try:
-                versions.import_file(settings_mapping, digest)
+                versions.import_file(
+                    settings_mapping, digest, golden=golden, golden_digest=golden_digest
+                )
             except SettingsRejected as exc:
                 # The file is valid or it would not have loaded; a screen that
                 # refuses it must not stop the service.
@@ -705,7 +739,6 @@ def build_service(
                 apply_to_service=apply_to_service,
                 judge=lambda cfg: judge_for(cfg, source, kind, model_name, api_base),
                 knowledge={entry.id: entry for entry in entries},
-                golden=golden_path(source),
                 golden_runs=GoldenRuns(engine, clock=now),
                 running=running,
                 failed=versions.latest_number() if running != versions.latest_number() else 0,
