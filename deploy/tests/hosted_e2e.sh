@@ -38,8 +38,13 @@ port=${HOSTED_E2E_PORT:-18080}
 chat=chat.example.test
 domain=clients.example.test
 
+prober=
+# The script's only EXIT trap, so it also stops what a section starts. A trap that runs
+# a command before calling cleanup leaves $? holding that command's status, and a run
+# that failed would exit 0.
 cleanup() {
   local rc=$?
+  if [ -n "$prober" ]; then kill "$prober" 2>/dev/null || true; fi
   if [ -n "${HOSTED_E2E_KEEP:-}" ]; then echo "kept: $work (HOSTED_E2E_KEEP)" >&2; exit "$rc"; fi
   if [ "$rc" -ne 0 ]; then
     # What the containers said, for whoever reads the failure (no message text is in these logs).
@@ -54,7 +59,7 @@ cleanup() {
   docker rm -f ic-e2ealpha ic-e2ealpha-retention ic-e2ebravo ic-e2ebravo-retention ic-e2echarlie ic-e2echarlie-retention >/dev/null 2>&1 || true
   docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
-  docker rmi "${image_repo}:hosted-v0.0.1" "${image_repo}:hosted-v0.0.2" >/dev/null 2>&1 || true
+  docker rmi "${image_repo}:hosted-v0.0.1" "${image_repo}:hosted-v0.0.2" "${image_repo}:hosted-v0.0.3" >/dev/null 2>&1 || true
   rm -rf "$work"
   exit "$rc"
 }
@@ -288,13 +293,12 @@ put inbox-core/hosted/clients/e2echarlie/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway
 probe=$work/probe.log
 ( while :; do printf '%s ' "$(status "e2ebravo.$domain" /tab)" >> "$probe"; sleep 0.2; done ) &
 prober=$!
-trap 'kill "$prober" 2>/dev/null || true; cleanup' EXIT
 hostcmd run || fail "the run adding charlie failed"
 [ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "charlie's tab does not answer"
 ok "a client added on the running stack answers on its own host name"
 hostcmd remove e2ealpha --yes || fail "removing alpha failed"
 sleep 1
-kill "$prober"; trap cleanup EXIT
+kill "$prober"; prober=
 [ "$(status "e2ealpha.$domain" /tab)" != 200 ] || fail "alpha still answers after its removal"
 [ -z "$(docker ps -aq --filter name=ic-e2ealpha)" ] || fail "alpha's containers are still there"
 [ -z "$(docker volume ls -q --filter name=ic-e2ealpha)" ] || fail "alpha's volume is still there"
@@ -344,7 +348,6 @@ tag_release hosted-v0.0.2
 docker tag "$base_image" "${image_repo}:hosted-v0.0.2"
 tag_release hosted-v0.0.3
 docker tag busybox:1.37 "${image_repo}:hosted-v0.0.3"
-trap 'docker rmi "${image_repo}:hosted-v0.0.3" >/dev/null 2>&1 || true; cleanup' EXIT
 
 hostcmd release hosted-v0.0.2 || fail "releasing hosted-v0.0.2 failed"
 for name in e2ebravo e2echarlie; do
