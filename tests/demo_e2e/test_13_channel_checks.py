@@ -407,6 +407,7 @@ def test_a_whatsapp_check_message_is_answered_in_chatwoot_without_a_word_to_meta
         "WhatsApp",
         whatsapp_inbox["phone_number_id"],
         phone_number=WHATSAPP_NUMBER,
+        app_secret=SECRET,
     )
     path, body = smoke.whatsapp_webhook(inbox, sender, name, "What are your opening hours?")
     response = httpx.post(

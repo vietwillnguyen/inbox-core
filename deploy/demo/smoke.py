@@ -65,8 +65,8 @@ auto-assignment, so Chatwoot sends no assignment notification. The app secret
 comes from the environment, chosen as the seed configures Chatwoot
 (FB_APP_SECRET for Messenger; for Instagram, INSTAGRAM_UNIFIED_APP_SECRET or
 else FB_APP_SECRET with INSTAGRAM_CONFIGURATION_ID set, INSTAGRAM_APP_SECRET
-without it; WHATSAPP_APP_SECRET for WhatsApp, the app secret the inbox was
-set up with), as does the dashboard's administrator token (CHATWOOT_ADMIN_TOKEN):
+without it; a WhatsApp inbox's own, which Chatwoot's inbox listing gives the
+administrator), as does the dashboard's administrator token (CHATWOOT_ADMIN_TOKEN):
 never an argument, which other processes can read.
 
 An inbox that Chatwoot needs reconnected to Meta, or whose app secret is not
@@ -532,6 +532,7 @@ class Inbox:
     meta_id: str = ""
     reauthorization_required: bool = False
     phone_number: str = ""
+    app_secret: str = ""
 
     @property
     def channel_type(self) -> str:
@@ -588,6 +589,9 @@ class Owner:
                         str(meta_id or ""),
                         bool(inbox.get("reauthorization_required")),
                         str(inbox.get("phone_number") or ""),
+                        str((config or {}).get("app_secret") or "")
+                        if channel == "WhatsApp" and isinstance(config, dict)
+                        else "",
                     )
                 )
         return found
@@ -850,12 +854,11 @@ def meta_secret(channel: str) -> tuple[str, str]:
 
     The one deploy/chatwoot/seed_installation.rb gives Chatwoot: for Instagram, Unified
     Login's when INSTAGRAM_CONFIGURATION_ID is set, else Instagram Login's. A WhatsApp
-    inbox keeps its own app secret in Chatwoot, so the operator gives the same one here.
+    inbox keeps its own app secret in Chatwoot and the administrator's inbox listing
+    returns it, so it has no setting (see ``Inbox.app_secret``).
     """
     if channel == "Messenger":
         names: tuple[str, ...] = ("FB_APP_SECRET",)
-    elif channel == "WhatsApp":
-        names = ("WHATSAPP_APP_SECRET",)
     elif os.environ.get("INSTAGRAM_CONFIGURATION_ID"):
         names = ("INSTAGRAM_UNIFIED_APP_SECRET", "FB_APP_SECRET")
     else:
@@ -933,12 +936,15 @@ def meta(run: Run, inbox: Inbox) -> None:
             )
         )
         return
-    secret, setting = meta_secret(inbox.channel)
+    if inbox.channel == "WhatsApp":
+        secret, setting = inbox.app_secret, "app secret in the inbox's settings in Chatwoot"
+    else:
+        secret, setting = meta_secret(inbox.channel)
     if not secret:
         run.results.append(
             warn(
                 f"{channel}: a message can be sent the way Meta does",
-                f"no {setting} in the settings",
+                f"no {setting}" if inbox.channel == "WhatsApp" else f"no {setting} in the settings",
                 strict,
             )
         )

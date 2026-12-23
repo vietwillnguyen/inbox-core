@@ -253,13 +253,17 @@ def test_a_whatsapp_webhook_is_what_the_cloud_api_posts_and_chatwoot_reads() -> 
 def test_every_whatsapp_check_comes_from_a_number_reserved_for_fiction(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("WHATSAPP_APP_SECRET", "wa")
     edge = Edge()
     try:
         args = argparse.Namespace(chat=f"{edge.origin}/chat", timeout=1, strict=False)
         owner = smoke.Owner(f"{edge.origin}/chat", 1, "token")
         run = smoke.Run(args, HOURS_Q, owner, questions=(HOURS_Q, EVENTS_Q))
-        smoke.meta(run, smoke.Inbox(5, "Line", "WhatsApp", "104005", phone_number="+61255501234"))
+        smoke.meta(
+            run,
+            smoke.Inbox(
+                5, "Line", "WhatsApp", "104005", phone_number="+61255501234", app_secret="wa"
+            ),
+        )
     finally:
         edge.close()
     out = capsys.readouterr().out.splitlines()
@@ -273,13 +277,18 @@ def test_every_whatsapp_check_comes_from_a_number_reserved_for_fiction(
     assert all(re.fullmatch(r"120255501\d\d", n) for n in numbers)
 
 
-def test_whatsapp_signs_with_the_secret_the_inbox_was_set_up_with(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("strict", "result", "start"), [(False, True, "warn"), (True, False, "FAIL")]
+)
+def test_a_whatsapp_inbox_with_no_app_secret_in_chatwoot_warns_and_fails_only_when_strict(
+    capsys: pytest.CaptureFixture[str], strict: bool, result: bool, start: str
 ) -> None:
-    monkeypatch.delenv("WHATSAPP_APP_SECRET", raising=False)
-    assert smoke.meta_secret("WhatsApp") == ("", "WHATSAPP_APP_SECRET")
-    monkeypatch.setenv("WHATSAPP_APP_SECRET", "wa")
-    assert smoke.meta_secret("WhatsApp") == ("wa", "WHATSAPP_APP_SECRET")
+    run = meta_run(strict=strict)
+    smoke.meta(run, smoke.Inbox(5, "Line", "WhatsApp", "104005", phone_number="+61255501234"))
+    assert run.results == [result]
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith(f"{start} WhatsApp (Line): ")
+    assert "no app secret in the inbox's settings in Chatwoot" in line
 
 
 def test_only_a_whatsapp_cloud_inbox_is_checked(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -287,7 +296,7 @@ def test_only_a_whatsapp_cloud_inbox_is_checked(monkeypatch: pytest.MonkeyPatch)
         "payload": [
             {"id": 1, "name": "Cloud", "channel_type": "Channel::Whatsapp",
              "provider": "whatsapp_cloud", "phone_number": "+61255501234",
-             "provider_config": {"phone_number_id": "104005"}},
+             "provider_config": {"phone_number_id": "104005", "app_secret": "wa-secret"}},
             {"id": 2, "name": "Other", "channel_type": "Channel::Whatsapp",
              "provider": "default", "phone_number": "+61255505678"},
         ]
@@ -295,11 +304,12 @@ def test_only_a_whatsapp_cloud_inbox_is_checked(monkeypatch: pytest.MonkeyPatch)
     owner = smoke.Owner("http://127.0.0.1:9", 1, "token")
     monkeypatch.setattr(owner, "call", lambda *a, **k: smoke.Reply(200, listing, {}))
     (found,) = owner.inboxes()
-    assert (found.id, found.channel, found.meta_id, found.phone_number) == (
+    assert (found.id, found.channel, found.meta_id, found.phone_number, found.app_secret) == (
         1,
         "WhatsApp",
         "104005",
         "+61255501234",
+        "wa-secret",
     )
 
 

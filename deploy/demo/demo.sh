@@ -1258,7 +1258,7 @@ case "${1:-help}" in
     # never on a command line other processes can read.
     CHATWOOT_ADMIN_TOKEN=$CHATWOOT_ADMIN_TOKEN FB_APP_SECRET=${FB_APP_SECRET:-} \
       INSTAGRAM_APP_SECRET=${INSTAGRAM_APP_SECRET:-} INSTAGRAM_UNIFIED_APP_SECRET=${INSTAGRAM_UNIFIED_APP_SECRET:-} \
-      INSTAGRAM_CONFIGURATION_ID=${INSTAGRAM_CONFIGURATION_ID:-} WHATSAPP_APP_SECRET=${WHATSAPP_APP_SECRET:-} \
+      INSTAGRAM_CONFIGURATION_ID=${INSTAGRAM_CONFIGURATION_ID:-}\
       python3 smoke.py --page "$PAGE_ORIGIN" --chat "$CHAT_ORIGIN" --bot "$BOT_ORIGIN" \
       --website-token "$CHATWOOT_WEBSITE_TOKEN" --mode "$smoke_mode" --client-toml "$smoke_toml" \
       --account-id "$CHATWOOT_ACCOUNT_ID" --inbox-id "$CHATWOOT_INBOX_ID" \

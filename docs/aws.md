@@ -482,7 +482,7 @@ The smoke test, on every deploy and whenever asked, asks each of the client's kn
 - **The website chat**: as a new visitor, through the widget's own API on the public chat host, Cloudflare and the tunnel included.
 - **Messenger and Instagram**: for each inbox connected in Chatwoot, a message posted to Chatwoot's own webhook (`/bot`, `/webhooks/instagram`) on the public chat host, in Meta's format and signed with the Meta app secret from Parameter Store, as Meta sends one.
   So it checks that Chatwoot has the right app secret and routes the page or account to its inbox, and that the bot answers there.
-- **WhatsApp**: for each WhatsApp Cloud inbox, a message posted to Chatwoot's webhook (`/webhooks/whatsapp/<number>`) in WhatsApp's format, signed with the app secret the inbox was set up with (`WHATSAPP_APP_SECRET` in the settings), from a number in the range reserved for fiction.
+- **WhatsApp**: for each WhatsApp Cloud inbox, a message posted to Chatwoot's webhook (`/webhooks/whatsapp/<number>`) in WhatsApp's format, signed with the inbox's own app secret, read from Chatwoot (no setting), from a number in the range reserved for fiction.
 
 On each channel it waits for the service's audit record, checks the answer (it must contain each phrase the client expects, name no knowledge source, and keep its sources in the record; in `draft` mode, be held for a person), and checks through Chatwoot's API that the conversation is in the right inbox with the question and the reply.
 Then it deletes the conversation and its contact, so no check is left in the owner's dashboard; a deletion that fails fails the check.

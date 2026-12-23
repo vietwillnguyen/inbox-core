@@ -146,13 +146,13 @@ It never touches the number or the token.
 Then run the smoke check ([demo.md](demo.md)):
 
 ```sh
-WHATSAPP_APP_SECRET=... ./deploy/demo/demo.sh smoke
+./deploy/demo/demo.sh smoke
 ```
 
-It posts a WhatsApp message to Chatwoot, signed with the app secret the way Meta signs it, from a number in the range reserved for fiction (+1 202 555 0100 to 0199).
+It posts a WhatsApp message to Chatwoot, signed the way Meta signs it with the inbox's own app secret (read from the inbox in Chatwoot, so there is nothing to set), from a number in the range reserved for fiction (+1 202 555 0100 to 0199).
 Chatwoot sends nothing to Meta for it, and no customer is involved.
 It waits for the bot's decision, checks the conversation and reply in Chatwoot, and deletes both.
-Without `WHATSAPP_APP_SECRET` the check warns and passes, and fails with `--strict`.
+If the inbox has no app secret in Chatwoot the check warns and passes, and fails with `--strict`.
 
 ## 5. Publish the app
 
