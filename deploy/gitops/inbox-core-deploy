@@ -40,7 +40,8 @@
 #                                  models parameter and the model keys in Parameter
 #                                  Store) and apply the model routes, their order and
 #                                  keys with a restart of the LiteLLM gateway alone,
-#                                  the smoke test as the gate; no new host, no redeploy
+#                                  the smoke test with --models as the gate; no new
+#                                  host, no redeploy
 #   inbox-core-deploy apply-settings
 #                                  apply a model change the console asked for: if
 #                                  SETTINGS_COMMAND reports a request not applied yet,
@@ -121,10 +122,15 @@
 #
 # reload-models writes the bundle's settings file again, as a deploy does, and
 # runs demo.sh reload-models, which restarts the gateway alone with the routes
-# DEMO_MODELS names (docs/demo.md, "The model"), then the smoke test. If that
-# fails, the settings file before it is put back and applied the same way
-# (outcome reverted). The other services keep running throughout; whatever
-# else changed in the settings or secrets waits for the next deploy.
+# DEMO_MODELS names (docs/demo.md, "The model"), then the smoke test with
+# --models: every channel's message must have been classified by a model
+# route, since a client with no [smoke] table otherwise passes with every
+# message handed to a person, as when a new key is wrong. If that fails, the
+# settings file before it is put back and applied the same way, under the same
+# test (outcome reverted). The other services keep running throughout; whatever
+# else changed in the settings or secrets waits for the next deploy. A deploy's
+# gate and check run the smoke test without --models, so a model outage does
+# not roll back a release.
 #
 # apply-settings is reload-models for a change the inbox-core console made
 # (docs/aws.md, "Change the model from the console"). The console writes the
@@ -622,10 +628,11 @@ write_env() {
 
 demo() { (cd "$CHECKOUT_DIR" && DEMO_ENV_FILE="$ENV_FILE" ./deploy/demo/demo.sh "$@"); }
 
-# smoke [--strict]: the smoke test, tried SMOKE_ATTEMPTS times. As a deploy's
-# gate (no --strict), a Messenger or Instagram inbox to reconnect, or with no
-# app secret, is not the deployed code's doing: demo.sh smoke prints a "warn"
-# line for it and passes, and the warnings are announced once while they last.
+# smoke [--strict] [--models]: the smoke test, tried SMOKE_ATTEMPTS times. As a
+# deploy's gate (no --strict), a Messenger or Instagram inbox to reconnect, or
+# with no app secret, is not the deployed code's doing: demo.sh smoke prints a
+# "warn" line for it and passes, and the warnings are announced once while they
+# last. --models is a model change's gate (reload_models).
 smoke() {
   local attempt output warnings
   for attempt in $(seq "$SMOKE_ATTEMPTS"); do
@@ -817,7 +824,7 @@ reload_models() {
     return 1
   fi
   log "reloading the models: $(written_models)"
-  if demo reload-models && smoke; then
+  if demo reload-models && smoke --models; then
     rm -f "$before"
     record reconfigured "$tag" "$tag" "reload-models $(written_models): the gateway restarted and the smoke test passed"
     RELOAD_OUTCOME=reconfigured
@@ -826,7 +833,7 @@ reload_models() {
   log "putting the models back after reload-models"
   cp -p "$before" "$ENV_FILE"
   rm -f "$before"
-  if demo reload-models && smoke; then
+  if demo reload-models && smoke --models; then
     record reverted "$tag" "$tag" "reload-models failed the smoke test; the models before it, $(written_models), are back up and passed"
     RELOAD_OUTCOME=reverted
   else

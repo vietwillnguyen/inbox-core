@@ -518,6 +518,8 @@ Each more question costs one more conversation per channel: one model call, and 
 When a channel is broken, each of its conversations waits at most the smoke test's timeout (60 seconds) for each step: about a minute on the website chat and up to three on a Messenger or Instagram inbox, for each of the deploy's three attempts.
 The limit of three keeps a deploy's gate, or a check, within the 90 minutes its service is given.
 A client without the table is asked "What does your organisation do?", and each channel need only get a reply exactly when the audit record says one was sent.
+That passes a hand-off made because no model route answered, which is what a deploy's gate and the daily check should do: a model out of credit is no reason to roll a release back.
+A model change's gate is stricter ([Switch or reorder the model](#switch-or-reorder-the-model)).
 A tag from before this change refuses the table as an unknown key, so add it to the client only once a tag with this change is deployed; a client commit with it on an older tag is reverted like any commit that fails the smoke test.
 Likewise, a tag from before more questions refuses `[[smoke.questions]]` as an unknown key, so add a question only once a tag that takes it is deployed.
 
@@ -629,7 +631,11 @@ The parameter is not in the user data, so changing it never replaces the instanc
    ```
 
 `reload-models` takes the deploy lock, writes the bundle's settings again from Parameter Store (the routes, and any new or changed model key), restarts the LiteLLM gateway's container and runs the smoke test as the gate.
-Its outcome is `reconfigured`; or `reverted`, when the smoke test fails: the settings before it are put back and the gateway restarted with them, and the tag is not marked failed; or `failed`, when Parameter Store cannot be read, and nothing changes.
+As the gate of a model change, the smoke test also needs each channel's message to have been classified by a model route (`demo.sh smoke --models`), whatever the client's `[smoke]` table says.
+A key that is wrong, or an order whose every route fails, then fails the gate even for a client without the table, instead of handing every message to a person from then on.
+A route passed over for the next one still passes, since the next one answered.
+Its outcome is `reconfigured`; or `reverted`, when the smoke test fails: the settings before it are put back and the gateway restarted with them, and the tag is not marked failed; or `revert-failed`, when the settings before it fail the same test, as when the old key is out of credit too, or the daily cap is spent, which no route gets past; or `failed`, when Parameter Store cannot be read, and nothing changes.
+The agent passes `--models` to the tag's `demo.sh`, so a tag from before it fails every model change's gate; rolled back on purpose to such a tag, change the model by redeploying instead (`sudo inbox-core-deploy redeploy` reads the parameter too).
 Without `reload-models`, the next deploy (a new tag, or `redeploy`) picks the parameter up anyway.
 A new model key is applied the same way: put it into Parameter Store, then `reload-models`.
 
@@ -654,7 +660,7 @@ A small broker on the host (`deploy/aws/files/ssm-settings.py`, a systemd servic
 The service reaches the broker over a Unix socket and never receives a key: the broker answers a read with whether each key is set, its last four characters and what OpenRouter says about its credit.
 A key is entered once in a masked field and is written, encrypted, to its parameter; it is never shown again.
 The tiers (free or billed), the change request, its result and the values from before the change are small files in `/var/lib/inbox-core/settings`, readable by root only.
-Then `inbox-core-deploy apply-settings`, run every minute by a timer, finds the request, runs `reload-models` (the gateway restarts alone, every channel is checked) and, when a check fails, puts the old order or key back, as `reload-models` does; the console shows the outcome.
+Then `inbox-core-deploy apply-settings`, run every minute by a timer, finds the request, runs `reload-models` (the gateway restarts alone, every channel is checked, and a model route must have classified each check's message) and, when a check fails, puts the old order or key back, as `reload-models` does; the console shows the outcome.
 A change takes about a minute to apply.
 
 To turn it on, on a running instance (no replacement; the user data stays the same):
@@ -665,8 +671,8 @@ To turn it on, on a running instance (no replacement; the user data stays the sa
    It installs the broker and its configuration (the parameter names come from Terraform's variables), the broker's service, the apply timer and `SETTINGS_COMMAND`, then redeploys so the service gets its socket.
 4. Open **Model and cost**: it shows the order, each key's last four characters and a form for each change.
 
-The install copies the broker from the deployed release once, and later releases do not replace it.
-After a release that changes `deploy/aws/files/ssm-settings.py`, run what `terraform output -raw settings_setup` prints again: it replaces what it wrote and restarts the broker.
+The install copies the broker and the deploy agent from the deployed release once, and later releases do not replace them.
+After a release that changes `deploy/aws/files/ssm-settings.py` or `deploy/gitops/inbox-core-deploy`, run what `terraform output -raw settings_setup` prints again: it replaces what it wrote and restarts the broker.
 
 Without the broker the view still shows the spend and says it has no secret store to change; the commands under [Switch or reorder the model](#switch-or-reorder-the-model) work as before.
 
@@ -1278,6 +1284,7 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and tried again on the next runs, and given up on with an alert after three reverts (a newer commit starts the count again), a revert that fails records nothing against the commit, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, `CLIENT_BRANCH` in `deploy.conf` follows from the first run, and `set-client default` goes to its newest commit in one redeploy, or to the commit when the branch cannot be read or its newest commit fails the smoke test.
   An optional parameter is used when it exists and skipped when it does not.
   `reload-models` applies the routes read again with the gateway alone and the smoke test as the gate, puts the settings before it back when that fails, and changes nothing without its secrets or beside a deploy.
+  A console change whose routes no model answers on fails that gate and is reverted, with the secret store's values put back.
   `check` runs the smoke test alone on the tag running, waits for a deploy, alerts once while it fails and once when it passes again, and never changes the deploy's status, tag or failed tags.
   A gate's smoke test that warns about an inbox to reconnect deploys and alerts once while the warning lasts, and `check` fails on it.
 - `deploy/tests/backup_agent_test.sh`: the agent's `backup`, `backups` and `restore` against stand-ins: a backup's archive reaches the backup command under a dated name and nothing is left on the host; a failed or hung backup, or a failed upload, is reported and alerted once, and the recovery once; a backup waits for a deploy and never runs beside one; a restore needs `--yes` without a terminal, fetches the backup, backs the demo up as it is before changing anything (and refuses if that fails), is gated on the smoke test, and deletes `before-restore.tar` whatever the outcome.

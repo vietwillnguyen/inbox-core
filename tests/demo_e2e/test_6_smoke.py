@@ -22,3 +22,16 @@ def test_the_smoke_test_passes_and_checks_the_answer_and_its_sources_in_the_audi
     assert "ok   website: the answer says what the client's [smoke] table expects" in lines
     assert "ok   website: the audit record keeps the answer's sources" in lines
     assert "ok   website: the check's conversation and contact are deleted" in lines
+
+
+def test_a_model_changes_gate_passes_while_a_model_route_answers(
+    bundle: dict[str, str],
+) -> None:
+    # The gate of a model change (inbox-core-deploy reload-models, and the
+    # console's changes): a change whose routes answer must pass it.
+    refill_message_limit(bundle)
+    try:
+        lines = demo("smoke", "--models").splitlines()
+    except subprocess.CalledProcessError as failed:
+        raise AssertionError(f"the model change's gate failed:\n{failed.stdout}") from None
+    assert "ok   website: a model route classified the message" in lines

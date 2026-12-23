@@ -21,6 +21,8 @@ from typing import Any
 
 import pytest
 
+from inbox_core.pipeline import IDENTITY, UNAVAILABLE
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -37,10 +39,26 @@ def _load() -> ModuleType:
 
 smoke = _load()
 
-HELD = {"decision": "answer_held", "delivery": "held", "sources": ["QCW-hours"]}
-ANSWERED = {"decision": "answered", "delivery": "sent", "sources": ["QCW-01"]}
-# The classifier could not be reached: the visitor gets the holding message.
-HANDED_OFF = {"decision": "handed_off", "delivery": "sent", "sources": []}
+MODEL = "litellm:litellm_proxy/assistant"
+"""The classifier the demo's audit records name when a model route answered."""
+
+HELD = {
+    "decision": "answer_held",
+    "classifier": MODEL,
+    "delivery": "held",
+    "sources": ["QCW-hours"],
+}
+ANSWERED = {"decision": "answered", "classifier": MODEL, "delivery": "sent", "sources": ["QCW-01"]}
+# No model route answered (a made-up key, say): the classifier was unavailable,
+# and the visitor gets the holding message.
+HANDED_OFF = {
+    "decision": "handed_off",
+    "category": "human_other",
+    "tier": "needs_admin",
+    "classifier": UNAVAILABLE,
+    "delivery": "sent",
+    "sources": [],
+}
 HOLDING = ["Thanks for your message. A person will get back to you soon."]
 HOURS = "We are open Tuesday to Friday, 8am to 6pm, and on Saturdays from 9am to 4pm."
 
@@ -94,6 +112,41 @@ def test_off_mode_and_a_client_with_no_smoke_question_accept_a_hand_off() -> Non
 
 def test_a_hand_off_whose_holding_message_never_arrived_fails_even_when_lenient() -> None:
     assert not all(smoke.judge_decision(HANDED_OFF, [], NO_SMOKE))
+
+
+# The gate of a model change (smoke.py --models): a console key replace or a
+# reorder that leaves no model route answering must fail its check, so the
+# change is reverted, even for a client with no [smoke] table.
+GATE_NO_SMOKE = smoke.Expect(smoke.OTHER_QUESTION, (), "auto", models=True)
+IDENTITY_ANSWER = {
+    "decision": "answered",
+    "category": IDENTITY,
+    "classifier": IDENTITY,
+    "delivery": "sent",
+    "sources": [],
+}
+# A guard handed it to a person before any model was asked.
+GUARDED = {**HANDED_OFF, "classifier": "", "guard": "injection"}
+
+
+@pytest.mark.parametrize(
+    ("record", "replies", "why"),
+    [
+        (HANDED_OFF, HOLDING, "no model route answered: the classifier was unavailable"),
+        (IDENTITY_ANSWER, ["I am an automated assistant."], "no model was asked"),
+        (GUARDED, HOLDING, "no model was asked"),
+    ],
+)
+def test_a_model_changes_gate_fails_a_message_no_model_route_classified(
+    capsys: pytest.CaptureFixture[str], record: dict[str, Any], replies: list[str], why: str
+) -> None:
+    assert not all(smoke.judge_decision(record, replies, GATE_NO_SMOKE))
+    out = capsys.readouterr().out.splitlines()
+    assert f"FAIL website: a model route classified the message ({why})" in out
+
+
+def test_a_model_changes_gate_passes_a_hand_off_a_model_route_decided() -> None:
+    assert all(smoke.judge_decision({**HANDED_OFF, "classifier": MODEL}, HOLDING, GATE_NO_SMOKE))
 
 
 def test_a_reply_that_names_a_source_fails() -> None:
@@ -480,6 +533,42 @@ def test_a_failed_question_says_which_when_the_client_names_several(
     assert "     asking the client's 2 questions on each channel" in lines
     for n in (1, 2):
         assert f"FAIL website, question {n}: a visitor's question is taken (HTTP 404)" in lines
+
+
+class HoldingVisitor:
+    """A visitor whose question is taken and who is sent the holding message."""
+
+    def __init__(self, chat: str, token: str) -> None:
+        self.refused = ""
+
+    def ask(self, question: str) -> int:
+        return 41
+
+    def replies(self) -> list[str]:
+        return HOLDING
+
+
+@pytest.mark.parametrize(("flags", "judged"), [(("--models",), True), ((), False)])
+def test_only_a_model_changes_gate_asks_that_a_model_route_classified_each_message(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: tuple[str, ...],
+    judged: bool,
+) -> None:
+    monkeypatch.delenv("CHATWOOT_ADMIN_TOKEN", raising=False)
+    monkeypatch.setattr(smoke, "Visitor", HoldingVisitor)
+    monkeypatch.setattr(smoke, "service_modes", lambda *_: None)
+    monkeypatch.setattr(smoke, "audit_records", lambda *_: [HANDED_OFF])
+    lines = run_smoke(Edge(), monkeypatch, capsys, *flags)
+    asked = [line for line in lines if "a model route classified the message" in line]
+    assert asked == (
+        [
+            "FAIL website: a model route classified the message"
+            " (no model route answered: the classifier was unavailable)"
+        ]
+        if judged
+        else []
+    )
 
 
 MODES_REPORT = {

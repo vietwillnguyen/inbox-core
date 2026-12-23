@@ -70,7 +70,9 @@ case "$1" in
   smoke) [ ! -f "$here/SMOKE_FAILS" ] && [ ! -f "$TEST_BREAK_ALL" ] && ! grep -qx "$(cat "$TEST_MODE_SEEN")" "$TEST_BAD_MODES" \
     && ! grep -qxF "$(cat "$TEST_MODES_SEEN" 2>/dev/null)" "$TEST_BAD_MODES" \
     && ! grep -q BREAKS_SMOKE "$TEST_CLIENT_SEEN" \
-    && ! { [ -s "$TEST_MODELS_SEEN" ] && grep -qxF "$(cat "$TEST_MODELS_SEEN")" "$TEST_BAD_MODELS"; } ;;
+    && ! { [ -s "$TEST_MODELS_SEEN" ] && grep -qxF "$(cat "$TEST_MODELS_SEEN")" "$TEST_BAD_MODELS"; } \
+    && ! { [[ " $* " == *" --models "* ]] && [ -s "$TEST_MODELS_SEEN" ] \
+      && grep -qxF "$(cat "$TEST_MODELS_SEEN")" "$TEST_DEAD_MODELS"; } ;;
 esac
 STUB
 chmod +x "$work/dev/deploy/demo/demo.sh"
@@ -121,9 +123,14 @@ export TEST_BAD_MODES=$work/bad-modes TEST_ALERT_URL=$work/alert-url
 # The model routes the secrets carry, those reload-models applied, and those
 # whose smoke test fails.
 export TEST_MODELS=$work/models TEST_MODELS_SEEN=$work/models-seen TEST_BAD_MODELS=$work/bad-models
+# And routes on which no model answers: the service hands each check's message
+# to a person, which smoke.py passes for a client with no [smoke] table unless
+# it is given --models.
+export TEST_DEAD_MODELS=$work/dead-models
 : > "$TEST_MODELS"
 : > "$TEST_MODELS_SEEN"
 : > "$TEST_BAD_MODELS"
+: > "$TEST_DEAD_MODELS"
 : > "$TEST_BAD_MODES"
 : > "$TEST_MODE_SEEN"
 : > "$TEST_ALERT_URL"
@@ -716,6 +723,30 @@ expect_eq "$calls" "" "a reverted request is not retried every minute"
 : > "$TEST_BAD_MODELS"
 : > "$TEST_MODELS"
 ok "a console change that fails the smoke test is reverted, the store restored, and not retried"
+
+: > "$TEST_SETTINGS_CALLS"
+echo openrouter > "$TEST_MODELS"
+echo openrouter > "$TEST_DEAD_MODELS"
+echo req-no-route > "$TEST_REQUEST_ID"
+run_agent apply-settings
+expect_eq "$status" 1 "apply-settings whose routes no model answers on"
+expect_eq "$calls" "${tag} reload-models,${tag} smoke,${tag} smoke,${tag} reload-models,${tag} smoke" "a change no route answers is reverted"
+expect_eq "$(cat "$TEST_SETTINGS_CALLS")" "restore
+result req-no-route reverted" "the console's old key or order is put back in the secret store and it is told"
+expect_eq "$(field outcome)" reverted "status after a console change no route answers"
+expect_eq "$(cat "$TEST_MODELS_SEEN")" openrouter,gemini "the routes brought back"
+: > "$TEST_SETTINGS_CALLS"
+printf '%s\n' openrouter openrouter,gemini > "$TEST_DEAD_MODELS"
+echo req-no-route-back > "$TEST_REQUEST_ID"
+run_agent apply-settings
+expect_eq "$status" 1 "apply-settings whose routes, old and new, no model answers on"
+expect_eq "$calls" "${tag} reload-models,${tag} smoke,${tag} smoke,${tag} reload-models,${tag} smoke,${tag} smoke" "the old routes are brought back and checked too"
+expect_eq "$(cat "$TEST_SETTINGS_CALLS")" "restore
+result req-no-route-back revert-failed" "the console is told the old routes failed the gate as well"
+expect_eq "$(field outcome)" revert-failed "status when no model answers on the old routes either"
+: > "$TEST_DEAD_MODELS"
+: > "$TEST_MODELS"
+ok "a console change that leaves no model route answering fails its gate and is reverted, the store restored; revert-failed when the old routes fail it too"
 
 : > "$TEST_SETTINGS_CALLS"
 echo req-3 > "$TEST_REQUEST_ID"

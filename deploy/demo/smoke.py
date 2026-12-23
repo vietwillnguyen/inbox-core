@@ -31,6 +31,17 @@ message of a hand-off), naming no source. With more than one question, each
 check names the channel and the question's number, such as "website,
 question 2".
 
+A hand-off passes that way even when no model route answered, as when every
+route's key is wrong: the service hands every message to a person, so nobody
+gets a wrong answer. ``--models``, the gate of a model change
+(``inbox-core-deploy reload-models`` and the console's changes), also needs
+each channel's audit record to name the model that classified the message.
+The service records ``unavailable`` when every route failed, and no model at
+all for a message a guard or the identity answer took first; either fails.
+Without it, as in a deploy's gate and the daily check, a model outage fails
+only a client whose [smoke] table needs an answer, so it never rolls a deploy
+back.
+
 The mode is each inbox's own: the delivery mode may differ by channel and by
 inbox (DEMO_MODE, DEMO_MODE_CHANNELS and DEMO_MODE_INBOXES, then the
 client's [delivery]), so the running service is asked what it gives each
@@ -92,6 +103,10 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 OTHER_QUESTION = "What does your organisation do?"
 """Asked when the client's configuration names no [smoke] question."""
+UNAVAILABLE = "unavailable"
+"""An audit record's classifier when no model route answered (inbox_core.pipeline)."""
+NO_MODEL = ("", "identity")
+"""An audit record's classifier when no model was asked: a guard's hand-off, the identity answer."""
 USER_AGENT = "inbox-core-smoke/1.0 (+https://github.com/vietwillnguyen/inbox-core)"
 """Sent on every request in place of Python's default, which Cloudflare refuses."""
 CHECK_SENDER_PREFIX = "inbox-core-check-"
@@ -219,6 +234,8 @@ class Expect:
     mode: str = "off"
     label: str = ""
     """What a check's line adds after the channel, such as ", question 2"; empty for one."""
+    models: bool = False
+    """True in a model change's gate (--models): a model route must have classified it."""
 
     @property
     def strict(self) -> bool:
@@ -282,6 +299,17 @@ def judge_decision(
         f"delivery {delivery or 'none'}, sources {len(sources)}"
     )
     results: list[bool] = []
+    if expect.models:
+        classifier = str(record.get("classifier", ""))
+        results.append(
+            check(
+                f"{channel}: a model route classified the message",
+                classifier not in (UNAVAILABLE, *NO_MODEL),
+                "no model route answered: the classifier was unavailable"
+                if classifier == UNAVAILABLE
+                else "no model was asked",
+            )
+        )
     held = expect.strict and expect.mode == "draft"
     answered = expect.strict and expect.mode == "auto"
     if held:
@@ -911,6 +939,11 @@ def main() -> int:
         help="fail, rather than warn, on an inbox to reconnect or with no app secret",
     )
     parser.add_argument(
+        "--models",
+        action="store_true",
+        help="the gate of a model change: also fail a message no model route classified",
+    )
+    parser.add_argument(
         "--show-modes",
         action="store_true",
         help="print each channel's and inbox's delivery mode, and check nothing",
@@ -935,7 +968,9 @@ def main() -> int:
     results.append(route("Chatwoot's super admin is not public", f"{args.chat}/super_admin", 404))
 
     owner = owner_of(args)
-    questions = expectations(args.client_toml, args.mode)
+    questions = [
+        replace(expect, models=args.models) for expect in expectations(args.client_toml, args.mode)
+    ]
     run = Run(args, questions[0], owner, questions=tuple(questions))
     inboxes = owner.inboxes() if owner is not None else []
     run.ask_modes(
