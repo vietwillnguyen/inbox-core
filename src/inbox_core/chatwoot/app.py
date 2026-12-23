@@ -106,8 +106,7 @@ from inbox_core.pipeline import (
     LoggingAuditSink,
     Pipeline,
 )
-from inbox_core.settings_checks import PUBLISH_CHECKS, PublishChecks
-from inbox_core.settings_versions import SqlAlchemySettingsVersions
+from inbox_core.settings_versions import SettingsRejected, SqlAlchemySettingsVersions
 from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
 from inbox_core.triage import TriageClassifier
 
@@ -118,7 +117,6 @@ __all__ = [
     "build_service",
     "chatwoot_link",
     "chatwoot_notifications",
-    "checks_setting",
     "default_handlers",
     "delivery_modes",
     "golden_path",
@@ -126,6 +124,8 @@ __all__ = [
     "mode_overrides",
     "operator_alert_env",
     "operator_alerts",
+    "running_config",
+    "settings_to_run",
 ]
 
 logger = logging.getLogger("inbox_core.chatwoot")
@@ -336,17 +336,7 @@ def identity_requests_for(path: str, config: ClientConfig) -> IdentityRequests |
     return IdentityRequests(Path(path), config=config) if path else None
 
 
-PUBLISH_CHECKS_SETTING = "INBOX_CORE_PUBLISH_CHECKS"
 GOLDEN_SETTING = "INBOX_CORE_GOLDEN"
-
-
-def checks_setting(env: Mapping[str, str]) -> PublishChecks:
-    """Which checks run before a publish: ``by_risk`` unless the operator chose another."""
-    raw = env.get(PUBLISH_CHECKS_SETTING, "").strip() or "by_risk"
-    for choice in PUBLISH_CHECKS:
-        if raw == choice:
-            return choice
-    raise SettingsError(f"{PUBLISH_CHECKS_SETTING} must be one of {', '.join(PUBLISH_CHECKS)}")
 
 
 def golden_path(env: Mapping[str, str]) -> Path | None:
@@ -358,14 +348,21 @@ def golden_path(env: Mapping[str, str]) -> Path | None:
 def judge_for(
     config: ClientConfig, env: Mapping[str, str], kind: str, model: str, api_base: str
 ) -> Judge | None:
-    """The groundedness judge for the golden set's dry run, or None without a real model."""
+    """The groundedness judge for the golden set's dry run, or None without a real model.
+
+    It calls the model the way the service does, with its key and gateway. Behind
+    a gateway, which serves only the client's own model group, the judge is that
+    model unless ``INBOX_CORE_JUDGE_MODEL`` names another.
+    """
     if kind != "litellm":
         return None
     from inbox_core.evals.cli import DEFAULT_JUDGE_MODEL
     from inbox_core.evals.judge import LiteLLMJudge
 
-    chosen = env.get("INBOX_CORE_JUDGE_MODEL", "").strip() or DEFAULT_JUDGE_MODEL
-    return LiteLLMJudge(config, model=chosen, api_base=api_base or None)
+    named = env.get("INBOX_CORE_JUDGE_MODEL", "").strip()
+    chosen = named or (model if api_base else DEFAULT_JUDGE_MODEL)
+    key = env.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None
+    return LiteLLMJudge(config, model=chosen, api_base=api_base or None, api_key=key)
 
 
 def model_console_from_env(
@@ -384,6 +381,56 @@ def model_console_from_env(
         store = BrokerParameterStore(path)
     snapshot = env.get("INBOX_CORE_SPEND_SNAPSHOT", "").strip()
     return ModelConsole(store, Path(snapshot) if snapshot else None)
+
+
+def settings_to_run(
+    versions: SqlAlchemySettingsVersions, file_config: ClientConfig
+) -> tuple[ClientConfig, int]:
+    """The settings the service runs, and their version number (0 for the file).
+
+    The newest saved version, or the client file when there is none or the
+    newest no longer validates (a newer release can reject an older version).
+    The service, ``remind`` and ``modes`` all read settings through this, so
+    they agree.
+    """
+    newest = versions.current()
+    if newest is None:
+        return file_config, 0
+    try:
+        return (
+            ClientConfig.from_mapping(newest.mapping, f"settings version {newest.number}"),
+            newest.number,
+        )
+    except ConfigError as exc:
+        logger.warning(
+            "settings version %d no longer validates (%d problems); using the file",
+            newest.number,
+            len(exc.problems),
+        )
+        return file_config, 0
+
+
+def running_config(path: Path, database_url: str) -> ClientConfig:
+    """The settings the service runs for a command that reads them: ``remind`` and ``modes``."""
+    file_config = load_config(path)
+    if not database_url:
+        return file_config
+    engine = create_engine(database_url)
+    try:
+        create_schema(engine)
+        return settings_to_run(SqlAlchemySettingsVersions(engine), file_config)[0]
+    finally:
+        engine.dispose()
+
+
+def tell_operator_of(version: int, alerts: OperatorAlerts | None) -> None:
+    """Tell the operator that ``version`` could not be built, once; a failed alert is logged."""
+    if alerts is None:
+        return
+    try:
+        alerts.settings_failed(version, 0)
+    except Exception as exc:
+        logger.warning("settings alert failed (%s)", type(exc).__name__)
 
 
 def build_service(
@@ -433,7 +480,7 @@ def build_service(
                 file_config = load_config(path)
                 config = file_config
                 settings_mapping = read_config_mapping(path)
-                digest = file_digest(path.read_bytes())
+                digest = file_digest(settings_mapping)
             if knowledge_path:
                 entries = load_markdown_knowledge(Path(knowledge_path))
                 retriever = InMemoryRetriever(entries)
@@ -557,27 +604,37 @@ def build_service(
 
         running = 0
         if file_config is not None:
-            # The file is version 1, or a new version when it changed since the
-            # last import; a console change survives a restart that finds the
-            # file as it was.
-            versions.import_file(settings_mapping, digest)
-            newest = versions.current()
-            if newest is not None:
-                try:
-                    config = ClientConfig.from_mapping(
-                        newest.mapping, f"settings version {newest.number}"
-                    )
-                    running = newest.number
-                except ConfigError as exc:
-                    # A newer release can reject an older version: run the file
-                    # and leave the version for an operator to restore or replace.
-                    logger.warning(
-                        "settings version %d no longer validates (%d problems); using the file",
-                        newest.number,
-                        len(exc.problems),
-                    )
-        built = assemble(config)
-        pipeline = make_pipeline(config, built, audit)
+            # The file is version 1, or a new version when its settings changed
+            # since the last import; a console change survives a restart that
+            # finds the file as it was.
+            try:
+                versions.import_file(settings_mapping, digest)
+            except SettingsRejected as exc:
+                # The file is valid or it would not have loaded; a screen that
+                # refuses it must not stop the service.
+                logger.warning("the client file was not imported (%s)", "; ".join(exc.problems))
+            config, running = settings_to_run(versions, file_config)
+        fallback_caps.retune(config.delivery)
+        try:
+            built = assemble(config)
+            pipeline = make_pipeline(config, built, audit)
+        except Exception as exc:
+            if running == 0 or file_config is None:
+                raise
+            # A version that validates but does not build here (a token this
+            # host lacks, a handler that no longer fits) changes nothing: run
+            # the file, tell the operator once, and leave the version to be
+            # restored or replaced.
+            logger.warning(
+                "settings version %d could not be built (%s); using the file",
+                running,
+                type(exc).__name__,
+            )
+            tell_operator_of(running, operator_alerts(file_config, source, store))
+            config, running = file_config, 0
+            fallback_caps.retune(config.delivery)
+            built = assemble(config)
+            pipeline = make_pipeline(config, built, audit)
         modes = pipeline.modes
         service = ChatwootService(
             settings=settings,
@@ -618,7 +675,6 @@ def build_service(
                 apply_to_service=apply_to_service,
                 judge=lambda cfg: judge_for(cfg, source, kind, model_name, api_base),
                 knowledge={entry.id: entry for entry in entries},
-                checks=checks_setting(source),
                 golden=golden_path(source),
                 running=running,
                 failed=versions.latest_number() if running != versions.latest_number() else 0,

@@ -1,13 +1,9 @@
 """The checks a draft of a client's settings passes before it can be published.
 
-Which checks run is the operator's ``publish_checks`` choice:
-
-- ``by_risk`` (the default): the code checks and the client's known questions
-  for every change, and the client's golden set as a dry run before a change
-  that lets the assistant answer more on its own (:func:`widened_by`). A client
-  with no golden set cannot make such a change.
-- ``code_only``: the code checks and the known questions.
-- ``golden_every``: the golden set before every change.
+Checks grow with risk: the code checks and the client's known questions run
+for every change, and the client's golden set runs as a dry run before a change
+that lets the assistant answer more on its own (:func:`widened_by`). A client
+with no golden set cannot make such a change.
 
 **The code checks** build the whole draft: it must be a mapping
 :meth:`inbox_core.config.ClientConfig.from_mapping` accepts, hold no secret
@@ -48,21 +44,14 @@ from inbox_core.trial import Trial
 
 __all__ = [
     "GROUNDEDNESS_GATE",
-    "PUBLISH_CHECKS",
     "CheckReport",
     "CheckResult",
     "DraftBuilder",
     "DraftRuntime",
-    "PublishChecks",
     "check_code",
     "check_draft",
     "widened_by",
 ]
-
-PublishChecks = Literal["by_risk", "code_only", "golden_every"]
-"""Which checks run before a publish."""
-
-PUBLISH_CHECKS: tuple[PublishChecks, ...] = ("by_risk", "code_only", "golden_every")
 
 GROUNDEDNESS_GATE = 0.9
 """The share of answerable golden cases that must be answered and judged grounded."""
@@ -84,7 +73,6 @@ class CheckResult:
 class CheckReport:
     """Every check run on a draft, and why the golden set was or was not required."""
 
-    policy: PublishChecks
     results: tuple[CheckResult, ...]
     widened: tuple[str, ...] = ()
     golden_required: bool = False
@@ -98,7 +86,6 @@ class CheckReport:
         """The report as plain data for the console."""
         return {
             "passed": self.passed,
-            "policy": self.policy,
             "widened": list(self.widened),
             "golden_required": self.golden_required,
             "checks": [
@@ -150,18 +137,50 @@ def _threshold_lowered(old: TriagePolicy, new: TriagePolicy) -> bool:
     )
 
 
+def _effective(policy: DeliveryPolicy, channel: str, inbox: str) -> DeliveryMode:
+    """The mode a message on ``channel`` in ``inbox`` gets: inbox, then channel, then ``mode``."""
+    if inbox in policy.inboxes:
+        return policy.inboxes[inbox]
+    return policy.channels.get(channel, policy.mode)
+
+
 def _mode_raised(old: DeliveryPolicy, new: DeliveryPolicy) -> list[str]:
+    """Where a message now sends more than before, judged on what it actually gets.
+
+    Comparing every channel against every inbox, plus a message with neither,
+    catches a raised ``mode``, a raised override, and an override removed so
+    that the (higher) general mode applies.
+    """
+    channels = {"", *old.channels, *new.channels}
+    inboxes = {"", *old.inboxes, *new.inboxes}
     reasons = []
     if _RANK[new.mode] > _RANK[old.mode]:
         reasons.append("delivery.mode sends more on its own")
-    for table, before, after in (
-        ("channels", old.channels, new.channels),
-        ("inboxes", old.inboxes, new.inboxes),
-    ):
-        for name, mode in after.items():
-            floor = before.get(name, old.mode)
-            if _RANK[mode] > _RANK[floor]:
-                reasons.append(f"delivery.{table}.{name} sends more on its own")
+    for inbox in sorted(inboxes - {""}):
+        if any(
+            _RANK[_effective(new, channel, inbox)] > _RANK[_effective(old, channel, inbox)]
+            for channel in channels
+        ):
+            reasons.append(f"delivery.inboxes.{inbox} sends more on its own")
+    for channel in sorted(channels - {""}):
+        if _RANK[_effective(new, channel, "")] > _RANK[_effective(old, channel, "")]:
+            reasons.append(f"delivery.channels.{channel} sends more on its own")
+    return reasons
+
+
+_PRICE_RANK = {"always_hand_off": 0, "draft_for_approval": 1, "published_prices_only": 2}
+_SERVICE_MIN_SCORE = 2.0
+"""What the service uses when ``knowledge.min_score`` is unset (see ``KnowledgePolicy``)."""
+
+
+def _knowledge_widened(old: ClientConfig, new: ClientConfig) -> list[str]:
+    reasons = []
+    if new.knowledge.answering == "whole" and old.knowledge.answering != "whole":
+        reasons.append("knowledge.answering")
+    before = _SERVICE_MIN_SCORE if old.knowledge.min_score is None else old.knowledge.min_score
+    after = _SERVICE_MIN_SCORE if new.knowledge.min_score is None else new.knowledge.min_score
+    if after < before:
+        reasons.append("knowledge.min_score")
     return reasons
 
 
@@ -170,9 +189,11 @@ def widened_by(old: ClientConfig | None, new: ClientConfig) -> tuple[str, ...]:
 
     A change widens when more messages can be answered without a person, or
     when what is answered goes out with less review: a category that may be
-    answered, a lower confidence threshold, a price or published-money rule
-    that answers, a category no longer held for approval, a mode that sends
-    instead of drafting, a language sent without review, or a higher cap. With
+    answered, a lower confidence threshold, a looser price rule, a new
+    published-money topic, a lower knowledge ``min_score``, whole-knowledge
+    answering, a category no longer held for approval, a mode that sends
+    instead of drafting (including by removing an override), a language sent
+    without review, or a higher cap. With
     no earlier settings, nothing is widened.
     """
     if old is None:
@@ -182,10 +203,11 @@ def widened_by(old: ClientConfig | None, new: ClientConfig) -> tuple[str, ...]:
         reasons.append(f"triage.categories[{name}].auto_answer")
     if _threshold_lowered(old.triage, new.triage):
         reasons.append("triage.confidence_threshold")
-    if new.triage.answers_prices and not old.triage.answers_prices:
+    if _PRICE_RANK[new.triage.prices] > _PRICE_RANK[old.triage.prices]:
         reasons.append("triage.prices")
-    if new.triage.answers_published_money and not old.triage.answers_published_money:
+    if set(new.triage.published_money_topics) - set(old.triage.published_money_topics):
         reasons.append("triage.published_money_topics")
+    reasons.extend(_knowledge_widened(old, new))
     for name in sorted(old.delivery.approval_categories - new.delivery.approval_categories):
         reasons.append(f"delivery.approval_categories[{name}]")
     for language in sorted(new.delivery.auto_languages - old.delivery.auto_languages):
@@ -335,11 +357,10 @@ def check_draft(
     mapping: Mapping[str, Any],
     *,
     live: ClientConfig | None,
-    policy: PublishChecks,
     runtime: DraftRuntime,
     golden: Path | None,
 ) -> tuple[ClientConfig | None, CheckReport]:
-    """Run the checks ``policy`` asks for on a draft, against the settings now live.
+    """Run the checks a draft needs, against the settings now live.
 
     Returns the draft as a :class:`~inbox_core.config.ClientConfig` (None when
     the code checks failed) and the report. Later checks do not run on a draft
@@ -351,25 +372,18 @@ def check_draft(
             CheckResult("known_questions", "skipped", "The code checks failed."),
             CheckResult("golden_set", "skipped", "The code checks failed."),
         )
-        return None, CheckReport(policy, (code, *skipped))
+        return None, CheckReport((code, *skipped))
     widened = widened_by(live, config)
-    if policy == "golden_every":
-        required, why = True, "changes the assistant"
-    elif policy == "by_risk":
-        required, why = bool(widened), "lets the assistant answer more on its own"
-    else:
-        required, why = False, ""
+    required = bool(widened)
     known = _known_questions(config, runtime)
     if required:
-        golden_result = _golden(config, runtime, golden, why=why)
+        golden_result = _golden(
+            config, runtime, golden, why="lets the assistant answer more on its own"
+        )
     else:
         golden_result = CheckResult(
-            "golden_set",
-            "skipped",
-            "No change lets the assistant answer more on its own."
-            if policy == "by_risk"
-            else "This service runs the code checks and known questions only.",
+            "golden_set", "skipped", "No change lets the assistant answer more on its own."
         )
     return config, CheckReport(
-        policy, (code, known, golden_result), widened=widened, golden_required=required
+        (code, known, golden_result), widened=widened, golden_required=required
     )

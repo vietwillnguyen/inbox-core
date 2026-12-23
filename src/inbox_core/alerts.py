@@ -175,11 +175,12 @@ class OperatorAlerts:
         if not self._claim(key):
             return False
         title = f"{self._organisation}: settings version {version} could not be built"
+        running = f"version {live}" if live else "the settings file"
         body = (
             f"Alert: settings_failed\nSettings version {version} was saved, but the service "
-            f"could not build it. It is still running on version {live}, and nothing it was "
-            "doing has changed. Open the settings console, restore version "
-            f"{live} or publish a fixed version."
+            f"could not build it. It is still running on {running}, and nothing it was "
+            "doing has changed. Open the settings console, restore "
+            f"{running if live else 'an earlier version'} or publish a fixed version."
         )
         try:
             self._transport.notify_staff(title, body)

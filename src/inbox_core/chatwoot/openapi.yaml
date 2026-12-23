@@ -1465,7 +1465,6 @@ components:
         at: {type: string}
         note: {type: string}
         source: {type: string}
-        checks: {type: string, enum: [by_risk, code_only, golden_every]}
         golden_set: {type: boolean}
     SettingsVersionSummary:
       type: object
@@ -1554,10 +1553,9 @@ components:
           items: {type: string}
     SettingsReport:
       type: object
-      required: [passed, policy, widened, golden_required, checks]
+      required: [passed, widened, golden_required, checks]
       properties:
         passed: {type: boolean}
-        policy: {type: string, enum: [by_risk, code_only, golden_every]}
         widened:
           type: array
           items: {type: string}

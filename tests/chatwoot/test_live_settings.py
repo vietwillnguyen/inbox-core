@@ -25,11 +25,13 @@ import pytest
 from inbox_core.alerts import OperatorAlerts
 from inbox_core.chatwoot.service import CHANNEL
 from inbox_core.config import ClientConfig, read_config_mapping
+from inbox_core.delivery import InMemorySendCaps
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.settings_versions import SqlAlchemySettingsVersions
 from tests.chatwoot.conftest import PUBLIC_ORIGIN, Stack, build_stack
 from tests.chatwoot.fake import ADMIN_TOKEN, OTHER_AGENT_TOKEN
 from tests.chatwoot.test_tab import bearer, session_of
+from tests.test_notify import RECEIVED
 
 HOURS = "What are your opening hours?"
 JOIN = "How do I join the library as a member?"
@@ -99,7 +101,6 @@ class TestStart:
         assert view["version"] == 1
         assert view["source"] == "file"
         assert view["settings"] == example()
-        assert view["checks"] == "by_risk"
         (only,) = get(live, f"{SETTINGS}/versions").json()["versions"]
         assert only["version"] == 1
         assert only["changed"] == []
@@ -137,6 +138,87 @@ class TestStart:
         finally:
             second.parts.store.close()
 
+    def test_a_client_file_with_an_ordinary_slug_still_starts_and_is_version_one(
+        self, tmp_path: Path
+    ) -> None:
+        text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+        slug = "see help-desk-frequently-asked-questions and ask-a-question-about-volunteering"
+        path = tmp_path / "slugs.toml"
+        path.write_text(text.replace("a made-up,", f"{slug}, a made-up,", 1), encoding="utf-8")
+        stack = build_stack(tmp_path, env={"INBOX_CORE_CONFIG": str(path)})
+        try:
+            assert get(stack, SETTINGS).json()["version"] == 1
+        finally:
+            stack.parts.store.close()
+
+    def test_a_comment_only_change_to_the_file_does_not_undo_a_console_change(
+        self, tmp_path: Path
+    ) -> None:
+        first = build_stack(tmp_path)
+        try:
+            changed = example()
+            changed["delivery"]["daily_send_cap"] = 12
+            assert publish(first, changed, 1).status_code == 200
+        finally:
+            first.parts.store.close()
+        text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+        commented = tmp_path / "commented.toml"
+        commented.write_text("# a note added later\n" + text, encoding="utf-8")
+        second = build_stack(tmp_path, env={"INBOX_CORE_CONFIG": str(commented)})
+        try:
+            assert get(second, SETTINGS).json()["version"] == 2
+            assert second.parts.service._config.delivery.daily_send_cap == 12
+        finally:
+            second.parts.store.close()
+
+    def test_a_newest_version_that_validates_but_does_not_build_starts_on_the_file(
+        self, tmp_path: Path
+    ) -> None:
+        first = build_stack(tmp_path)
+        try:
+            broken = example()
+            broken["history"] = {"turns": 4}
+            broken["delivery"]["daily_send_cap"] = 5
+            SqlAlchemySettingsVersions(first.parts.store._engine).save(
+                broken, base=1, author="Dana", note="", source="console"
+            )
+        finally:
+            first.parts.store.close()
+        RECEIVED.clear()
+        second = build_stack(tmp_path, env={"INBOX_CORE_ALERT_URL": "inboxcoretest://staff/"})
+        try:
+            (alert,) = RECEIVED
+            assert (
+                alert["title"] == "Brambleford Tool Library: settings version 2 could not be built"
+            )
+            assert "running on the settings file" in alert["body"]
+            view = get(second, SETTINGS).json()
+            assert view["version"] == 0
+            assert view["newest"] == 2
+            assert second.parts.service._config.delivery.daily_send_cap == 40
+            second.visitor_says(50, 750, JOIN)
+            assert "Thank you for your interest" in " ".join(second.chatwoot.public_messages(50))
+        finally:
+            second.parts.store.close()
+
+    def test_the_holding_message_caps_follow_the_version_the_service_starts_on(
+        self, tmp_path: Path
+    ) -> None:
+        first = build_stack(tmp_path)
+        try:
+            changed = example()
+            changed["delivery"]["daily_send_cap"] = 1
+            assert publish(first, changed, 1).status_code == 200
+        finally:
+            first.parts.store.close()
+        second = build_stack(tmp_path)
+        try:
+            caps = second.parts.service._fallback.caps
+            assert isinstance(caps, InMemorySendCaps)
+            assert caps.daily_cap == 1
+        finally:
+            second.parts.store.close()
+
 
 class TestPublishLive:
     def test_a_template_change_answers_the_very_next_message(self, live: Stack) -> None:
@@ -154,18 +236,19 @@ class TestPublishLive:
         assert "Membership is free this month." in " ".join(live.chatwoot.public_messages(31))
 
     def test_a_delivery_mode_change_takes_effect_with_no_restart(self, tmp_path: Path) -> None:
-        # code_only: the point here is the swap; the golden set's gate is tested apart.
-        stack = build_stack(tmp_path, mode="", env={"INBOX_CORE_PUBLISH_CHECKS": "code_only"})
+        text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+        automatic = tmp_path / "automatic.toml"
+        automatic.write_text(text.replace('mode = "draft"', 'mode = "auto"', 1), encoding="utf-8")
+        stack = build_stack(tmp_path, mode="", env={"INBOX_CORE_CONFIG": str(automatic)})
         try:
-            assert get(stack, SETTINGS).json()["checks"] == "code_only"
             stack.visitor_says(32, 602, HOURS)
-            assert stack.chatwoot.public_messages(32) == []
-            changed = example()
-            changed["delivery"]["mode"] = "auto"
-            assert publish(stack, changed, 1, "go automatic").status_code == 200
+            assert len(stack.chatwoot.public_messages(32)) == 1
+            changed = copy.deepcopy(dict(read_config_mapping(automatic)))
+            changed["delivery"]["mode"] = "off"
+            assert publish(stack, changed, 1, "stop sending").status_code == 200
             stack.visitor_says(33, 603, HOURS)
-            assert len(stack.chatwoot.public_messages(33)) == 1
-            assert stack.chatwoot.public_messages(32) == []
+            assert stack.chatwoot.public_messages(33) == []
+            assert len(stack.chatwoot.public_messages(32)) == 1
         finally:
             stack.parts.store.close()
 
@@ -436,3 +519,53 @@ class TestWithoutVersions:
             assert publish(stack, example(), 1).status_code == 503
         finally:
             stack.parts.store.close()
+
+
+class TestTheGoldenSetJudge:
+    """Behind a gateway the judge is the service's own model, called with the service's key."""
+
+    def judge(self, env: dict[str, str], api_base: str, monkeypatch: pytest.MonkeyPatch) -> Any:
+        from inbox_core.adapters import litellm as adapter
+        from inbox_core.chatwoot.app import judge_for
+
+        monkeypatch.setattr(adapter, "load_completion", lambda: None)
+        monkeypatch.setattr(adapter, "model_supports_temperature", lambda _: False)
+        return judge_for(
+            ClientConfig.from_mapping(example()),
+            env,
+            "litellm",
+            "litellm_proxy/assistant",
+            api_base,
+        )
+
+    def test_behind_a_gateway_it_uses_the_services_model_and_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        judge = self.judge(
+            {"INBOX_CORE_MODEL_API_KEY": "made-up-gateway-key"},
+            "http://gateway.example",
+            monkeypatch,
+        )
+        assert judge.model == "litellm_proxy/assistant"
+        assert judge._api_key == "made-up-gateway-key"
+        assert judge._api_base == "http://gateway.example"
+
+    def test_a_named_judge_model_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        judge = self.judge(
+            {"INBOX_CORE_JUDGE_MODEL": "litellm_proxy/judge"}, "http://gateway.example", monkeypatch
+        )
+        assert judge.model == "litellm_proxy/judge"
+
+    def test_without_a_gateway_it_is_the_evaluations_default_judge(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from inbox_core.evals.cli import DEFAULT_JUDGE_MODEL
+
+        assert self.judge({}, "", monkeypatch).model == DEFAULT_JUDGE_MODEL
+
+    def test_a_service_with_no_real_model_has_no_judge(self) -> None:
+        from inbox_core.chatwoot.app import judge_for
+
+        assert (
+            judge_for(ClientConfig.from_mapping(example()), {}, "example-keywords", "", "") is None
+        )

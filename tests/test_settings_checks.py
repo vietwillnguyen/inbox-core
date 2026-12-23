@@ -4,8 +4,9 @@ Intent: the captain chose ``publish_checks`` = by_risk: code checks always, the
 client's known questions for every change, and the golden set as a dry run
 (executive recall 100 percent, groundedness 90 percent or more) before any
 change that lets the assistant answer more on its own; a client with no golden
-set cannot widen. ``code_only`` and ``golden_every`` are the two other settings
-the same plan names.
+set cannot widen. The plan's builder notes name what "answers more": a looser
+price rule, a new money topic, a lower threshold or minimum score, fewer
+approval categories and whole-knowledge answering.
 """
 
 from __future__ import annotations
@@ -175,13 +176,86 @@ class TestWhatWidens:
             "delivery.approval_categories[faq]",
         )
 
+    def test_a_second_money_topic_when_one_already_exists(self) -> None:
+        before = example()
+        before["triage"]["published_money_topics"] = ["how to give from abroad"]
+        after = copy.deepcopy(before)
+        after["triage"]["published_money_topics"].append("what a donation covers")
+        assert widened_by(config_of(before), config_of(after)) == ("triage.published_money_topics",)
+        assert widened_by(config_of(after), config_of(before)) == ()
+
+    def test_a_looser_price_rule_in_every_direction_that_answers_more(self) -> None:
+        def priced(rule: str) -> ClientConfig:
+            mapping = example()
+            mapping["triage"]["prices"] = rule
+            return config_of(mapping)
+
+        both = ("triage.prices",)
+        assert widened_by(priced("always_hand_off"), priced("draft_for_approval")) == both
+        assert widened_by(priced("draft_for_approval"), priced("published_prices_only")) == both
+        assert widened_by(priced("published_prices_only"), priced("draft_for_approval")) == ()
+        assert widened_by(priced("draft_for_approval"), priced("always_hand_off")) == ()
+
+    def test_a_lower_minimum_score_against_the_services_own_default_when_unset(self) -> None:
+        def scored(value: float | None) -> ClientConfig:
+            mapping = example()
+            if value is not None:
+                mapping["knowledge"] = {"min_score": value}
+            return config_of(mapping)
+
+        assert widened_by(scored(3.0), scored(1.0)) == ("knowledge.min_score",)
+        assert widened_by(scored(None), scored(1.0)) == ("knowledge.min_score",)
+        assert widened_by(scored(1.0), scored(None)) == ()
+        assert widened_by(scored(1.0), scored(3.0)) == ()
+
+    def test_whole_knowledge_answering(self) -> None:
+        whole = example()
+        whole["knowledge"] = {"answering": "whole"}
+        assert widened_by(config_of(example()), config_of(whole)) == ("knowledge.answering",)
+        assert widened_by(config_of(whole), config_of(example())) == ()
+
+    def test_removing_an_override_so_that_a_higher_mode_applies(self) -> None:
+        before = example()
+        before["delivery"]["mode"] = "auto"
+        before["delivery"]["inboxes"] = {"12": "off"}
+        before["delivery"]["channels"] = {"email": "draft"}
+        without_inbox = copy.deepcopy(before)
+        del without_inbox["delivery"]["inboxes"]
+        without_channel = copy.deepcopy(before)
+        del without_channel["delivery"]["channels"]
+        assert widened_by(config_of(before), config_of(without_inbox)) == (
+            "delivery.inboxes.12 sends more on its own",
+        )
+        assert widened_by(config_of(before), config_of(without_channel)) == (
+            "delivery.channels.email sends more on its own",
+        )
+
+    def test_a_new_inbox_override_is_judged_against_its_own_channel_not_the_general_mode(
+        self,
+    ) -> None:
+        before = example()
+        before["delivery"]["mode"] = "auto"
+        before["delivery"]["channels"] = {"email": "off"}
+        after = copy.deepcopy(before)
+        after["delivery"]["inboxes"] = {"3": "draft"}
+        # Draft is below the general mode (auto) but above what email had (off).
+        assert widened_by(config_of(before), config_of(after)) == (
+            "delivery.inboxes.3 sends more on its own",
+        )
+
+    def test_an_inbox_override_below_every_channel_it_could_be_in_widens_nothing(self) -> None:
+        before = example()
+        before["delivery"]["mode"] = "draft"
+        after = copy.deepcopy(before)
+        after["delivery"]["inboxes"] = {"3": "off"}
+        assert widened_by(config_of(before), config_of(after)) == ()
+
 
 class TestByRisk:
-    def run(self, mapping: dict[str, Any], runtime: Runtime, policy: str = "by_risk") -> Any:
+    def run(self, mapping: dict[str, Any], runtime: Runtime) -> Any:
         return check_draft(
             mapping,
             live=config_of(example()),
-            policy=policy,  # type: ignore[arg-type]
             runtime=runtime,
             golden=GOLDEN,
         )
@@ -227,7 +301,6 @@ class TestByRisk:
         _, report = check_draft(
             widened(),
             live=config_of(example()),
-            policy="by_risk",
             runtime=runtime,
             golden=tmp_path / "missing.toml",
         )
@@ -240,7 +313,6 @@ class TestByRisk:
         _, report = check_draft(
             narrowed(),
             live=config_of(example()),
-            policy="by_risk",
             runtime=runtime,
             golden=None,
         )
@@ -253,42 +325,9 @@ class TestByRisk:
         assert any("reservation" in problem for problem in report.results[2].problems)
 
 
-class TestOtherPolicies:
-    def test_code_only_never_scores_the_golden_set_even_when_widening(
-        self, runtime: Runtime
-    ) -> None:
-        _, report = check_draft(
-            widened(), live=config_of(example()), policy="code_only", runtime=runtime, golden=None
-        )
-        assert report.passed
-        assert report.results[2].status == "skipped"
-        assert report.widened == ("triage.confidence_threshold",)
-
-    def test_golden_every_scores_it_even_for_a_narrowing_change(self, runtime: Runtime) -> None:
-        _, report = check_draft(
-            narrowed(),
-            live=config_of(example()),
-            policy="golden_every",
-            runtime=runtime,
-            golden=GOLDEN,
-        )
-        assert report.golden_required
-        assert report.results[2].status == "passed"
-        _, report = check_draft(
-            narrowed(),
-            live=config_of(example()),
-            policy="golden_every",
-            runtime=runtime,
-            golden=None,
-        )
-        assert not report.passed
-
-
 class TestCode:
     def check(self, mapping: dict[str, Any], runtime: Runtime) -> Any:
-        return check_draft(
-            mapping, live=config_of(example()), policy="by_risk", runtime=runtime, golden=GOLDEN
-        )
+        return check_draft(mapping, live=config_of(example()), runtime=runtime, golden=GOLDEN)
 
     def test_an_invalid_draft_is_refused_with_the_settings_to_fix_and_nothing_else_runs(
         self, runtime: Runtime
@@ -327,7 +366,6 @@ class TestKnownQuestions:
         return check_draft(
             with_question(narrowed()),
             live=config_of(example()),
-            policy="code_only",
             runtime=runtime,
             golden=None,
         )[1].results[1]

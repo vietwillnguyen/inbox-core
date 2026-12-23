@@ -69,12 +69,16 @@ _SECRET_WORDS = frozenset(
     {"secret", "secrets", "password", "passwd", "passphrase", "token", "apikey", "credential"}
 )
 _SECRET_PAIRS = frozenset({("api", "key"), ("private", "key"), ("access", "key"), ("auth", "key")})
+# A provider's prefix counts only at the start of a word: "sk-" also ends "desk-" and
+# "ask-", so an unanchored match refuses ordinary slugs and category names.
 _SECRET_VALUE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:"
     r"AKIA[0-9A-Z]{16}"
     r"|sk-[A-Za-z0-9_-]{20,}"
     r"|AIza[0-9A-Za-z_-]{30,}"
     r"|gh[pousr]_[A-Za-z0-9]{30,}"
     r"|xox[abprs]-[A-Za-z0-9-]{10,}"
+    r")"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
     r"|[A-Za-z][A-Za-z0-9+.-]*://[^/@\s:]+:[^/@\s]+@"
 )

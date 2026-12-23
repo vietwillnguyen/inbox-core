@@ -614,6 +614,31 @@ def test_the_litellm_judge(api_base: str | None) -> None:
     assert calls[0]["temperature"] == 0
 
 
+def test_the_litellm_judge_sends_its_key_to_the_gateway() -> None:
+    from inbox_core.evals.judge import LiteLLMJudge
+
+    calls: list[dict[str, Any]] = []
+
+    def completion(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        content = '{"mentions": {}, "grounded": true, "violations": []}'
+        return {"choices": [{"message": {"content": content}}]}
+
+    keyed = LiteLLMJudge(
+        CONFIG,
+        model="litellm_proxy/assistant",
+        completion=completion,
+        api_base="http://gateway.example",
+        api_key="made-up-gateway-key",
+        supports_temperature=bool,
+    )
+    keyed(question="q", answer="a", context="c", must_mention=(), must_not_answer=())
+    assert calls[0]["api_key"] == "made-up-gateway-key"
+    unkeyed = LiteLLMJudge(CONFIG, model="gemini/judge", completion=completion)
+    unkeyed(question="q", answer="a", context="c", must_mention=(), must_not_answer=())
+    assert "api_key" not in calls[1]
+
+
 @pytest.mark.parametrize(
     ("model", "tagged"), [("litellm_proxy/assistant", True), ("gemini/judge", False)]
 )

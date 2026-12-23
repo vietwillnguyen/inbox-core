@@ -528,6 +528,8 @@ class _Parts:
     notifications: Notifications | None
     alerts: OperatorAlerts | None
     history: HistoryReader | None
+    modes: DeliveryModes
+    delivery: Delivery
 
 
 class Pipeline:
@@ -602,17 +604,6 @@ class Pipeline:
         policy = config.delivery
         self._attempts = classifier_attempts
         self._backoff = backoff
-        self._live = _Parts(
-            config=config,
-            classifier=classifier,
-            retrying=RetryingClassifier(
-                classifier, attempts=classifier_attempts, backoff=backoff, sleep=sleep
-            ),
-            handlers=handlers,
-            notifications=notifications,
-            alerts=alerts,
-            history=history,
-        )
         # A message keeps the parts it started under, so a settings change
         # mid-message cannot give it a classifier from one version and a
         # handler from another.
@@ -635,16 +626,28 @@ class Pipeline:
             if isinstance(mode_override, DeliveryMode)
             else mode_override or ModeSettings()
         )
-        self._modes = DeliveryModes(client=policy.modes, override=override)
+        modes = DeliveryModes(client=policy.modes, override=override)
         self._sink = sink
         self._own_caps = caps is None
-        self._delivery = Delivery(
-            sink,
-            # For a delivery with no message to choose by; each message's own
-            # mode is given to every delivery made for it.
-            mode=self._modes.resolve().mode,
-            auto_languages=policy.auto_languages,
-            caps=caps if caps is not None else self._store_caps(policy),
+        self._live = _Parts(
+            config=config,
+            classifier=classifier,
+            retrying=RetryingClassifier(
+                classifier, attempts=classifier_attempts, backoff=backoff, sleep=sleep
+            ),
+            handlers=handlers,
+            notifications=notifications,
+            alerts=alerts,
+            history=history,
+            modes=modes,
+            delivery=Delivery(
+                sink,
+                # For a delivery with no message to choose by; each message's own
+                # mode is given to every delivery made for it.
+                mode=modes.resolve().mode,
+                auto_languages=policy.auto_languages,
+                caps=caps if caps is not None else self._store_caps(policy),
+            ),
         )
 
     def _store_caps(self, policy: DeliveryPolicy) -> StoreSendCaps:
@@ -689,6 +692,14 @@ class Pipeline:
         return self._active.history
 
     @property
+    def _modes(self) -> DeliveryModes:
+        return self._active.modes
+
+    @property
+    def _delivery(self) -> Delivery:
+        return self._active.delivery
+
+    @property
     def config(self) -> ClientConfig:
         """The settings this pipeline is running under now."""
         return self._live.config
@@ -719,8 +730,8 @@ class Pipeline:
                 ["history.turns is set, but this channel gave the pipeline no history reader"]
             )
         policy = config.delivery
-        modes = DeliveryModes(client=policy.modes, override=self._modes.override)
-        caps = self._delivery.caps
+        modes = DeliveryModes(client=policy.modes, override=self._live.modes.override)
+        caps = self._live.delivery.caps
         if self._own_caps:
             caps = self._store_caps(policy)
         elif isinstance(caps, InMemorySendCaps):
@@ -735,15 +746,14 @@ class Pipeline:
             notifications=notifications,
             alerts=alerts,
             history=history,
+            modes=modes,
+            delivery=Delivery(
+                self._sink,
+                mode=modes.resolve().mode,
+                auto_languages=policy.auto_languages,
+                caps=caps,
+            ),
         )
-        delivery = Delivery(
-            self._sink,
-            mode=modes.resolve().mode,
-            auto_languages=policy.auto_languages,
-            caps=caps,
-        )
-        self._modes = modes
-        self._delivery = delivery
         self._live = parts
 
     @property

@@ -827,12 +827,16 @@ class ChatwootService:
 
     # ---- the console ------------------------------------------------------
 
-    def _administrator(self, request: Request) -> SessionClaims:
-        """The session, if Chatwoot said at sign-in that this agent administers the account."""
+    async def _administrator(self, request: Request) -> SessionClaims:
+        """The session, if Chatwoot said at sign-in that this agent administers the account.
+
+        A console read shows the settings this worker runs, so it first catches up
+        to the newest version; a rebuild is blocking work, so it runs in the pool.
+        """
         session = self._session(request)
         if not session.administrator:
             raise _Refused(403, "only administrators may open this", "not an administrator")
-        self._catch_up()
+        await run_in_threadpool(self._catch_up)
         return session
 
     def _now(self) -> datetime:
@@ -858,7 +862,7 @@ class ChatwootService:
     async def assistant_overview(self, request: Request) -> Any:
         """Channels with their delivery mode, and the last seven days' figures."""
         try:
-            session = self._administrator(request)
+            session = await self._administrator(request)
             return await run_in_threadpool(
                 overview_view,
                 self._audit_reader,
@@ -874,7 +878,7 @@ class ChatwootService:
     async def assistant_knowledge(self, request: Request) -> Any:
         """Each knowledge source with its last sync, and the sources requested but not added yet."""
         try:
-            self._administrator(request)
+            await self._administrator(request)
             return await run_in_threadpool(
                 knowledge_view,
                 self._config.knowledge.sources,
@@ -904,7 +908,7 @@ class ChatwootService:
     async def settings_live(self, request: Request) -> Any:
         """The settings the service runs now, and which version they are."""
         try:
-            self._administrator(request)
+            await self._administrator(request)
             return await run_in_threadpool(self._live_settings().view)
         except _Refused as refused:
             return self._refuse(refused)
@@ -912,7 +916,7 @@ class ChatwootService:
     async def settings_versions(self, request: Request) -> Any:
         """Every saved version: who, when, the note, where from and the settings it changed."""
         try:
-            self._administrator(request)
+            await self._administrator(request)
             live = self._live_settings()
             return {"versions": await run_in_threadpool(live.versions)}
         except _Refused as refused:
@@ -921,7 +925,7 @@ class ChatwootService:
     async def settings_version(self, request: Request, version: int) -> Any:
         """One version with its settings."""
         try:
-            self._administrator(request)
+            await self._administrator(request)
             found = await run_in_threadpool(self._live_settings().get, int(version))
             if found is None:
                 raise _Refused(404, "There is no such version", "no such version")
@@ -940,7 +944,7 @@ class ChatwootService:
     async def settings_export(self, request: Request, version: int) -> Any:
         """One version as a TOML document, the form the client file is written in."""
         try:
-            self._administrator(request)
+            await self._administrator(request)
             found = await run_in_threadpool(self._live_settings().get, int(version))
             if found is None:
                 raise _Refused(404, "There is no such version", "no such version")
@@ -959,7 +963,7 @@ class ChatwootService:
         """Run the checks on a draft, saving nothing."""
         try:
             self._origin(request)
-            self._administrator(request)
+            await self._administrator(request)
             report = await run_in_threadpool(self._live_settings().check, dict(body.settings))
             return report.as_data()
         except _Refused as refused:
@@ -969,7 +973,7 @@ class ChatwootService:
         """Run a typed message through a draft as a dry run, sending and keeping nothing."""
         try:
             self._origin(request)
-            session = self._administrator(request)
+            session = await self._administrator(request)
             text = str(body.text)
             if not text.strip():
                 raise _Refused(400, "Type a message to try", "empty trial")
@@ -998,7 +1002,7 @@ class ChatwootService:
         """Check a draft and, if it passes, save it as the next version and run it now."""
         try:
             self._origin(request)
-            session = self._administrator(request)
+            session = await self._administrator(request)
             live = self._live_settings()
             try:
                 saved, report, running = await run_in_threadpool(
@@ -1019,7 +1023,7 @@ class ChatwootService:
         """Publish an earlier version's settings again as a new version."""
         try:
             self._origin(request)
-            session = self._administrator(request)
+            session = await self._administrator(request)
             live = self._live_settings()
             try:
                 saved, report, running = await run_in_threadpool(
@@ -1049,7 +1053,7 @@ class ChatwootService:
     async def assistant_models(self, request: Request) -> Any:
         """The model routes in order, spend against the cap and each key's tier."""
         try:
-            self._administrator(request)
+            await self._administrator(request)
             return await run_in_threadpool(self._models.view, self._now())
         except _Refused as refused:
             return self._refuse(refused)
@@ -1058,7 +1062,7 @@ class ChatwootService:
         """Write a new route order to the secret store; the host applies it."""
         try:
             self._origin(request)
-            session = self._administrator(request)
+            session = await self._administrator(request)
             return await run_in_threadpool(
                 self._model_change,
                 self._models.reorder,
@@ -1073,7 +1077,7 @@ class ChatwootService:
         """Write one route's key to the secret store once; only its last four are returned."""
         try:
             self._origin(request)
-            session = self._administrator(request)
+            session = await self._administrator(request)
             return await run_in_threadpool(
                 self._model_change,
                 self._models.replace_key,
@@ -1107,7 +1111,7 @@ class ChatwootService:
         """Record a link an administrator wants added as a source; nothing is fetched."""
         try:
             self._origin(request)
-            session = self._administrator(request)
+            session = await self._administrator(request)
             if self._source_requests is None:
                 raise _Refused(503, "this service keeps no list of requested sources", "no queue")
             try:
@@ -1127,7 +1131,7 @@ class ChatwootService:
     async def assistant_responses(self, request: Request) -> Any:
         """Who answers what, the money rules, tone, fixed replies and disclosure: read-only."""
         try:
-            self._administrator(request)
+            await self._administrator(request)
             return await run_in_threadpool(responses_view, self._config)
         except _Refused as refused:
             return self._refuse(refused)
@@ -1147,7 +1151,7 @@ class ChatwootService:
         """Run a typed message through the pipeline as a dry run, sending and keeping nothing."""
         try:
             self._origin(request)
-            session = self._administrator(request)
+            session = await self._administrator(request)
             text = str(body.text)
             if not text.strip():
                 raise _Refused(400, "Type a message to try", "empty trial")
@@ -1173,7 +1177,7 @@ class ChatwootService:
     async def assistant_identity(self, request: Request) -> Any:
         """The assistant's name and icon, and the changes waiting for review."""
         try:
-            self._administrator(request)
+            await self._administrator(request)
             return await run_in_threadpool(identity_view, self._config, self._identity_requests)
         except _Refused as refused:
             return self._refuse(refused)
@@ -1190,7 +1194,7 @@ class ChatwootService:
         """Record a new name or icon for the operator to apply as a reviewed change."""
         try:
             self._origin(request)
-            session = self._administrator(request)
+            session = await self._administrator(request)
             if self._identity_requests is None:
                 raise _Refused(503, "this service keeps no list of requested changes", "no queue")
             try:

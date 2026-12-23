@@ -360,7 +360,6 @@ class SettingsLive(BaseModel):
     at: Optional[str] = None
     note: Optional[str] = None
     source: Optional[str] = None
-    checks: Literal["by_risk", "code_only", "golden_every"]
     golden_set: bool
 
 
@@ -421,7 +420,6 @@ class SettingsCheck(BaseModel):
 
 class SettingsReport(BaseModel):
     passed: bool
-    policy: Literal["by_risk", "code_only", "golden_every"]
     widened: List[str]
     golden_required: bool
     checks: List[SettingsCheck]

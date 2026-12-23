@@ -29,6 +29,7 @@ Nothing here logs a setting's value or a message. Errors are logged by type.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import threading
 from collections.abc import Callable, Mapping
@@ -45,7 +46,7 @@ from inbox_core.history import HistoryReader
 from inbox_core.knowledge import KnowledgeEntry
 from inbox_core.notify import Notifications
 from inbox_core.pipeline import Pipeline
-from inbox_core.settings_checks import CheckReport, PublishChecks, check_code, check_draft
+from inbox_core.settings_checks import CheckReport, check_code, check_draft
 from inbox_core.settings_versions import (
     SettingsConflict,
     SettingsRejected,
@@ -62,9 +63,14 @@ __all__ = ["Assembled", "LiveSettings", "PublishRefused", "RegistryHandler", "fi
 logger = logging.getLogger("inbox_core.chatwoot")
 
 
-def file_digest(text: bytes) -> str:
-    """The digest that says whether a client file is the one already imported."""
-    return hashlib.sha256(text).hexdigest()
+def file_digest(mapping: Mapping[str, Any]) -> str:
+    """The digest that says whether a client file's settings are the ones already imported.
+
+    It is taken over the parsed settings, not the file's bytes, so a comment or
+    a change of layout is not a new version that would undo console changes.
+    """
+    text = json.dumps(mapping, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -115,7 +121,6 @@ class LiveSettings:
         apply_to_service: Callable[[ClientConfig, Assembled], None],
         judge: Callable[[ClientConfig], Judge | None],
         knowledge: Mapping[str, KnowledgeEntry],
-        checks: PublishChecks = "by_risk",
         golden: Path | None = None,
         running: int = 0,
         failed: int = 0,
@@ -127,7 +132,6 @@ class LiveSettings:
         self._apply_to_service = apply_to_service
         self._judge = judge
         self._knowledge = knowledge
-        self.checks: PublishChecks = checks
         self._golden = golden
         self._running = running
         self._failed = failed
@@ -214,7 +218,7 @@ class LiveSettings:
     # ---- reading -----------------------------------------------------------------------
 
     def view(self) -> dict[str, Any]:
-        """The running version with its settings, and how the checks are set."""
+        """The running version with its settings."""
         self.catch_up()
         current = self._versions.get(self._running) if self._running else None
         return {
@@ -225,7 +229,6 @@ class LiveSettings:
             "at": current.created_at.isoformat() if current else "",
             "note": current.note if current else "",
             "source": current.source if current else "",
-            "checks": self.checks,
             "golden_set": self._golden is not None and self._golden.is_file(),
         }
 
@@ -271,9 +274,7 @@ class LiveSettings:
     def check(self, mapping: Mapping[str, Any]) -> CheckReport:
         """Run the checks on a draft against the running settings. Saves nothing."""
         self.catch_up()
-        _, report = check_draft(
-            mapping, live=self.config, policy=self.checks, runtime=self, golden=self._golden
-        )
+        _, report = check_draft(mapping, live=self.config, runtime=self, golden=self._golden)
         return report
 
     def try_message(
@@ -288,7 +289,7 @@ class LiveSettings:
             raise PublishRefused(
                 422,
                 "The draft does not pass its code checks",
-                CheckReport("code_only", (code,)).as_data(),
+                CheckReport((code,)).as_data(),
             )
         pipeline = self._draft_pipeline(config, self._assemble(config))
         trial = pipeline.try_message(text, channel_kind=channel_kind, inbox=inbox)
@@ -314,9 +315,7 @@ class LiveSettings:
             self._versions.check_base(base)
         except SettingsConflict as conflict:
             raise _stale(conflict) from None
-        config, report = check_draft(
-            mapping, live=self.config, policy=self.checks, runtime=self, golden=self._golden
-        )
+        config, report = check_draft(mapping, live=self.config, runtime=self, golden=self._golden)
         if config is None or not report.passed:
             raise PublishRefused(422, "The draft did not pass its checks", report.as_data())
         try:

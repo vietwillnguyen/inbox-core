@@ -269,6 +269,31 @@ class TestTheRemindCommand:
         assert "Tier: needs_executive" in sent["body"]
         assert f"{CHATWOOT_ORIGIN}/app/accounts/1/conversations/42" in sent["body"]
 
+    def test_it_follows_a_console_change_to_the_reminders_in_the_same_database(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The mounted file has no reminder event; the newest saved version does."""
+        from sqlalchemy import create_engine
+
+        from inbox_core.config import read_config_mapping
+        from inbox_core.settings_versions import SqlAlchemySettingsVersions
+        from inbox_core.store.sqlalchemy import create_schema
+
+        # Both calls write one path, so the reminding settings are read first.
+        reminding = dict(read_config_mapping(notifying(tmp_path, reminders=True)))
+        values = env(tmp_path, INBOX_CORE_CONFIG=str(notifying(tmp_path)), CW_NOTIFY="staff")
+        for key, value in values.items():
+            monkeypatch.setenv(key, value)
+        engine = create_engine(values["INBOX_CORE_DATABASE_URL"])
+        create_schema(engine)
+        SqlAlchemySettingsVersions(engine).save(
+            reminding, base=0, author="Dana", note="", source="console"
+        )
+        engine.dispose()
+
+        assert command.main(["remind"]) == 0
+        assert json.loads(capsys.readouterr().out)["sent"] == 0
+
     def test_it_refuses_a_config_without_reminders(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

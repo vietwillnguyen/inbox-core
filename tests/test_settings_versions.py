@@ -165,6 +165,16 @@ class TestWhatAVersionMayHold:
         assert all("plain-text-key" not in line and "a1a1" not in line for line in found)
         assert any(line.startswith("notifications.api_key") for line in found)
 
+    def test_ordinary_slugs_that_end_in_a_key_prefix_are_not_secrets(self) -> None:
+        mapping = example()
+        mapping["organisation"]["summary"] = (
+            "https://example.org/help-desk-frequently-asked-questions "
+            "kiosk-registration-questions ask-a-question-about-volunteering"
+        )
+        assert secret_problems(mapping) == []
+        mapping["organisation"]["summary"] = "https://example.org/sk-" + "a1" * 20
+        assert secret_problems(mapping)
+
     def test_a_placeholder_is_not_a_secret(self) -> None:
         mapping = example()
         mapping["notifications"] = {"api_key": "${NOTIFY_KEY}", "urls": ["${ALERT_URL}"]}

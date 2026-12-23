@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 
 from inbox_core.config import ConfigError
-from inbox_core.delivery import DeliveryMode
 from inbox_core.handlers import HandlerRegistry, Template
 from inbox_core.messages import IncomingMessage
 from inbox_core.testing.fakes import FakeClassifier, signals
@@ -55,14 +54,20 @@ class TestReload:
         h.pipeline.process(message(QUESTION, message_id="m2", thread="t2"))
         assert h.sink.sent[-1].text == "Fresh words."
 
-    def test_the_delivery_mode_and_caps_follow_the_new_settings(self) -> None:
+    def test_the_delivery_mode_follows_the_new_settings(self) -> None:
         h = harness(client=config("draft"))
-        assert h.pipeline.modes.resolve().mode is DeliveryMode.DRAFT
-        reload(h, config=config("auto", daily_send_cap=7, per_sender_daily_cap=1))
-        assert h.pipeline.modes.resolve().mode is DeliveryMode.AUTO
-        assert h.pipeline.config.delivery.daily_send_cap == 7
-        record = h.pipeline.process(message(QUESTION, message_id="m1"))
+        assert h.pipeline.process(message(QUESTION, message_id="m0")).delivery != "sent"
+        reload(h, config=config("auto"))
+        record = h.pipeline.process(message(QUESTION, message_id="m1", thread="t1"))
         assert record.delivery == "sent"
+
+    def test_a_lowered_per_sender_cap_refuses_the_second_conversation_from_one_sender(self) -> None:
+        h = harness(client=config("auto", per_sender_daily_cap=2))
+        reload(h, config=config("auto", per_sender_daily_cap=1))
+        first = message(QUESTION, message_id="m1", address="a@example.com", thread="t1")
+        second = message(QUESTION, message_id="m2", address="a@example.com", thread="t2")
+        assert h.pipeline.process(first).delivery == "sent"
+        assert h.pipeline.process(second).delivery != "sent"
 
     def test_the_store_the_guards_and_the_counts_are_the_ones_already_running(self) -> None:
         h = harness(client=config("auto", per_sender_daily_cap=1))
@@ -95,6 +100,27 @@ class TestReload:
         assert "Tuesday to Saturday" in h.sink.sent[-1].text
         h.pipeline.process(message(QUESTION, message_id="m2", thread="t2"))
         assert h.sink.sent[-1].text == "Fresh words."
+
+    def test_a_message_in_flight_is_delivered_under_the_languages_it_began_with(self) -> None:
+        h = harness(client=config("auto"))
+
+        class Swapping:
+            name = "swapping"
+
+            def classify(self, message: IncomingMessage) -> TriageSignals:
+                # English stops being sent without review while this message is classified.
+                reload(
+                    h,
+                    classifier=h.classifier,
+                    config=config("auto", auto_languages=frozenset()),
+                )
+                return signals("faq")
+
+        reload(h, classifier=Swapping())
+        assert h.pipeline.process(message(QUESTION, message_id="m1")).delivery == "sent"
+        assert h.pipeline.process(message(QUESTION, message_id="m2", thread="t2")).delivery != (
+            "sent"
+        )
 
     def test_parts_that_do_not_fit_the_settings_change_nothing(self) -> None:
         h = harness()
