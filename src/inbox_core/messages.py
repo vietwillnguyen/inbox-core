@@ -38,7 +38,14 @@ __all__ = [
 ]
 
 
-CHANNEL_KINDS: tuple[str, ...] = ("web_widget", "messenger", "instagram", "whatsapp", "email", "zalo")
+CHANNEL_KINDS: tuple[str, ...] = (
+    "web_widget",
+    "messenger",
+    "instagram",
+    "whatsapp",
+    "email",
+    "zalo",
+)
 """The kinds of channel a client may set a delivery mode for, by name.
 
 The website chat, Messenger, Instagram, WhatsApp, email and Zalo. A message's
