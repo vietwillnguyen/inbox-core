@@ -1,8 +1,9 @@
 """A SQLAlchemy :class:`inbox_core.store.ConversationStore`. Needs ``inbox-core[sqlalchemy]``.
 
-Four tables, ``inbox_conversations``, ``inbox_messages``,
-``inbox_reminders`` (which reminders were sent) and ``inbox_settings_versions``
-(the client's settings, one numbered mapping per version), created with
+Five tables, ``inbox_conversations``, ``inbox_messages``,
+``inbox_reminders`` (which reminders were sent), ``inbox_settings_versions``
+(the client's settings, one numbered mapping per version) and
+``inbox_settings_golden`` (each version's golden test cases), created with
 :func:`create_schema` or by your own migrations from :data:`metadata`. Every
 method runs in its own transaction and commits before it returns, which is
 what makes "record the inbound row, then act" safe across a crash.
@@ -62,6 +63,7 @@ __all__ = [
     "create_schema",
     "golden_runs",
     "metadata",
+    "settings_golden",
     "settings_versions",
 ]
 
@@ -156,11 +158,28 @@ golden_runs = Table(
 )
 
 
+settings_golden = Table(
+    "inbox_settings_golden",
+    metadata,
+    # A table of its own, not a column on the versions: create_schema adds a
+    # missing table to a database that already has versions, never a column.
+    Column(
+        "version",
+        Integer,
+        ForeignKey("inbox_settings_versions.version"),
+        primary_key=True,
+        autoincrement=False,
+    ),
+    Column("cases", JSON, nullable=False),
+    Column("file_digest", String(64), nullable=False, default=""),
+)
+
+
 def create_schema(engine: Engine) -> None:
     """Create the tables that do not exist yet.
 
-    An older database gains ``inbox_reminders``, ``inbox_settings_versions`` and
-    ``inbox_golden_runs``.
+    An older database gains ``inbox_reminders``, ``inbox_settings_versions``,
+    ``inbox_golden_runs`` and ``inbox_settings_golden``.
 
     Safe when several processes open one new database at once, as the service
     and a scheduled job do when they start together: ``create_all`` checks

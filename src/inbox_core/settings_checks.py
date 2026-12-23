@@ -15,10 +15,14 @@ classifier, handlers, notifications and a history reader that fit it.
 throwaway pipeline built from the draft, as a trial: nothing is sent or stored,
 and each reply must contain every phrase the check names.
 
-**The golden set** is scored with the evaluation runners against the draft: the
-classifier must reach 100 percent recall on ``needs_executive`` with no case
-left unclassified, and at least :data:`GROUNDEDNESS_GATE` of the answerable
-cases must be answered and judged grounded.
+**The golden set** is the draft's own golden cases, kept with its settings in
+the same version (:mod:`inbox_core.settings_versions`), so a draft that moves a
+category carries the cases changed with it. It is scored with the evaluation
+runners against the draft: the classifier must reach 100 percent recall on
+``needs_executive`` with no case left unclassified, and at least
+:data:`GROUNDEDNESS_GATE` of the answerable cases must be answered and judged
+grounded. Every report, whether the test ran or not, says how each case fits
+the draft (:func:`inbox_core.evals.golden.golden_fit`), which calls no model.
 
 A check's detail names counts, case ids and setting names. It never quotes a
 visitor's message or a model's reply.
@@ -26,20 +30,24 @@ visitor's message or a model's reply.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from inbox_core.config import ClientConfig, ConfigError, DeliveryPolicy, TriagePolicy
 from inbox_core.delivery import DeliveryMode
-from inbox_core.evals.golden import GoldenSetInvalid, load_golden_set
+from inbox_core.evals.golden import GoldenFit, GoldenSetInvalid, golden_cases, golden_fit
 from inbox_core.evals.judge import Judge
 from inbox_core.evals.metrics import percentage
 from inbox_core.evals.runners import evaluate_groundedness, evaluate_triage
 from inbox_core.handlers import Handler
 from inbox_core.knowledge import KnowledgeEntry, fold
-from inbox_core.settings_versions import SettingsRejected, normalise_mapping, secret_problems
+from inbox_core.settings_versions import (
+    SettingsRejected,
+    normalise_golden,
+    normalise_mapping,
+    secret_problems,
+)
 from inbox_core.triage import TriageClassifier
 from inbox_core.trial import Trial
 
@@ -73,11 +81,15 @@ class CheckResult:
 
 @dataclass(frozen=True)
 class CheckReport:
-    """Every check run on a draft, and why the golden set was or was not required."""
+    """Every check run on a draft, why the golden set is advised, and how its cases fit.
+
+    ``golden_fit`` is None when the code checks failed.
+    """
 
     results: tuple[CheckResult, ...]
     widened: tuple[str, ...] = ()
     golden_advised: bool = False
+    golden_fit: GoldenFit | None = None
 
     @property
     def passed(self) -> bool:
@@ -86,7 +98,7 @@ class CheckReport:
 
     def as_data(self) -> dict[str, Any]:
         """The report as plain data for the console."""
-        return {
+        data: dict[str, Any] = {
             "passed": self.passed,
             "widened": list(self.widened),
             "golden_advised": self.golden_advised,
@@ -100,6 +112,21 @@ class CheckReport:
                 for result in self.results
             ],
         }
+        if self.golden_fit is not None:
+            data["golden_fit"] = {
+                "fits": self.golden_fit.fits,
+                "cases": [
+                    {
+                        "id": case.id,
+                        "category": case.category,
+                        "tier": case.tier,
+                        "problems": list(case.problems),
+                    }
+                    for case in self.golden_fit.cases
+                ],
+                "uncovered": list(self.golden_fit.uncovered),
+            }
+        return data
 
 
 class DraftBuilder(Protocol):
@@ -228,13 +255,21 @@ def widened_by(old: ClientConfig | None, new: ClientConfig) -> tuple[str, ...]:
 
 
 def check_code(
-    mapping: Mapping[str, Any], runtime: DraftBuilder
+    mapping: Mapping[str, Any],
+    runtime: DraftBuilder,
+    golden: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[ClientConfig | None, CheckResult]:
-    """The code checks: the draft saves, holds no secret, validates whole and builds."""
+    """The code checks: the draft and its golden cases save, hold no secret, and it builds."""
     try:
         clean = normalise_mapping(mapping)
     except SettingsRejected as exc:
         return None, CheckResult("code", "failed", "The settings cannot be saved.", exc.problems)
+    try:
+        normalise_golden(golden)
+    except SettingsRejected as exc:
+        return None, CheckResult(
+            "code", "failed", "The golden cases cannot be saved.", exc.problems
+        )
     secrets = secret_problems(clean)
     if secrets:
         return None, CheckResult(
@@ -304,16 +339,18 @@ def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult
     )
 
 
-def check_golden(config: ClientConfig, runtime: DraftRuntime, golden: Path | None) -> CheckResult:
-    """Score the golden set against a draft: the optional test, with real model calls."""
-    if golden is None or not golden.is_file():
+def check_golden(
+    config: ClientConfig, runtime: DraftRuntime, golden: Sequence[Mapping[str, Any]]
+) -> CheckResult:
+    """Score a draft's golden cases against it: the optional test, with real model calls."""
+    if not golden:
         return CheckResult(
             "golden_set",
             "failed",
-            "This client has no golden set to test against.",
+            "The draft has no golden set to test against.",
         )
     try:
-        cases = load_golden_set(golden, config)
+        cases = golden_cases(golden, config, "the draft's golden set")
     except GoldenSetInvalid as exc:
         return CheckResult(
             "golden_set",
@@ -354,23 +391,41 @@ def check_golden(config: ClientConfig, runtime: DraftRuntime, golden: Path | Non
     return CheckResult("golden_set", "passed", detail)
 
 
+def _fit_sentence(fit: GoldenFit) -> str:
+    """What a skipped golden set would find before calling a model, as one sentence."""
+    if not fit.cases:
+        return " The draft has no golden cases."
+    misfits = sum(1 for case in fit.cases if case.problems)
+    if fit.fits:
+        return f" All {len(fit.cases)} golden cases fit the draft."
+    parts = []
+    if misfits:
+        parts.append(f"{misfits} of {len(fit.cases)} golden cases do not fit the draft")
+    if fit.uncovered:
+        parts.append(f"{len(fit.uncovered)} categories have no case")
+    return " " + "; ".join(parts) + "."
+
+
 def check_draft(
     mapping: Mapping[str, Any],
     *,
     live: ClientConfig | None,
     runtime: DraftRuntime,
+    golden: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[ClientConfig | None, CheckReport]:
     """Run the checks a draft needs, against the settings now live.
 
-    The code checks and the known questions always run. The golden set is an
-    optional test that :func:`check_golden` runs apart from this report, in the
-    background; a publish never requires it, whatever the draft widens.
+    ``golden`` is the draft's golden cases. The code checks and the known
+    questions always run, and the report says how each golden case fits the
+    draft. The golden set is an optional test that :func:`check_golden` runs
+    apart from this report, in the background; a publish never requires it,
+    whatever the draft widens or however its cases fit.
 
     Returns the draft as a :class:`~inbox_core.config.ClientConfig` (None when
     the code checks failed) and the report. Later checks do not run on a draft
     whose code checks failed.
     """
-    config, code = check_code(mapping, runtime)
+    config, code = check_code(mapping, runtime, golden)
     if config is None:
         skipped = (
             CheckResult("known_questions", "skipped", "The code checks failed."),
@@ -379,17 +434,23 @@ def check_draft(
         return None, CheckReport((code, *skipped))
     widened = widened_by(live, config)
     known = _known_questions(config, runtime)
+    fit = golden_fit(golden, config)
     if widened:
         golden_result = CheckResult(
             "golden_set",
             "skipped",
             "This change lets the assistant answer more on its own; testing it against the "
-            "golden set first is advised, not required.",
+            "golden set first is advised, not required." + _fit_sentence(fit),
         )
     else:
         golden_result = CheckResult(
-            "golden_set", "skipped", "The golden set is an optional test; it was not run."
+            "golden_set",
+            "skipped",
+            "The golden set is an optional test; it was not run." + _fit_sentence(fit),
         )
     return config, CheckReport(
-        (code, known, golden_result), widened=widened, golden_advised=bool(widened)
+        (code, known, golden_result),
+        widened=widened,
+        golden_advised=bool(widened),
+        golden_fit=fit,
     )

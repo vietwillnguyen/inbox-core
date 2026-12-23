@@ -356,11 +356,15 @@ class SettingsLive(BaseModel):
     version: int
     newest: int
     settings: Dict[str, Any]
+    golden_cases: List[Dict[str, Any]] = Field(
+        ...,
+        description="The golden test cases kept with this version, each a table as a golden set file's [[cases]] holds it: id, language, text, expected_category and expected_tier, and optionally the expected signals such as expected_asks_for_human, subject, history, must_mention, must_not_answer and note",
+    )
     author: Optional[str] = None
     at: Optional[str] = None
     note: Optional[str] = None
     source: Optional[str] = None
-    golden_set: bool
+    golden_set: bool = Field(..., description="Whether the running version has golden cases")
 
 
 class SettingsVersionSummary(BaseModel):
@@ -379,6 +383,9 @@ class SettingsVersions(BaseModel):
 class SettingsVersionView(BaseModel):
     version: int
     settings: Dict[str, Any]
+    golden_cases: List[Dict[str, Any]] = Field(
+        ..., description="The golden test cases kept with this version"
+    )
     author: str
     at: str
     note: str
@@ -390,6 +397,10 @@ class SettingsDraft(BaseModel):
     settings: Dict[str, Any] = Field(
         ...,
         description="The whole client configuration, as ClientConfig.from_mapping reads it",
+    )
+    golden_cases: Optional[List[Dict[str, Any]]] = Field(
+        None,
+        description="The draft's golden test cases, each as a golden set file's [[cases]] holds it; when left out, the running version's",
     )
     golden: Optional[bool] = Field(
         False, description="Also run the golden set, the optional test before a publish"
@@ -405,6 +416,10 @@ class SettingsTry(BaseModel):
 class SettingsPublish(BaseModel):
     settings: Dict[str, Any]
     base: conint(ge=0) = Field(..., description="The version the draft was made from")
+    golden_cases: Optional[List[Dict[str, Any]]] = Field(
+        None,
+        description="The golden test cases saved in the same version, each as a golden set file's [[cases]] holds it; when left out, the base version's are kept",
+    )
     note: Optional[constr(max_length=400)] = None
 
 
@@ -419,6 +434,24 @@ class SettingsCheck(BaseModel):
     status: Literal["passed", "failed", "skipped"]
     detail: str
     problems: List[str]
+
+
+class GoldenCaseFit(BaseModel):
+    id: str
+    category: str
+    tier: Optional[str] = Field(
+        None,
+        description="The tier the draft gives the case's expected signals, decided in code; null when the draft has no such category or language",
+    )
+    problems: List[str] = Field(..., description="Empty when the case fits the draft")
+
+
+class GoldenFit(BaseModel):
+    fits: bool = Field(
+        ..., description="Whether the golden set test could run on the draft's cases"
+    )
+    cases: List[GoldenCaseFit]
+    uncovered: List[str] = Field(..., description="The draft's categories with no golden case")
 
 
 class GoldenRun(BaseModel):
@@ -445,6 +478,7 @@ class SettingsRefusal(BaseModel):
     passed: Optional[bool] = None
     digest: Optional[str] = None
     checks: Optional[List[SettingsCheck]] = None
+    golden_fit: Optional[GoldenFit] = None
 
 
 class Asset(StrEnum):
@@ -461,6 +495,7 @@ class SettingsReport(BaseModel):
         description="Identifies the draft checked; a golden run with the same digest tests this draft. Present on a check, not on a publish report.",
     )
     checks: List[SettingsCheck]
+    golden_fit: Optional[GoldenFit] = None
     golden_run: Optional[GoldenRun] = Field(
         None,
         description="The background golden-set test this check started, when asked for",

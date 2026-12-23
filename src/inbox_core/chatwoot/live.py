@@ -21,7 +21,9 @@ It does four things:
   version again until a newer one exists.
 - **Check before saving.** A draft is validated whole, checked
   (:mod:`inbox_core.settings_checks`), and only then saved as the next version
-  from the base the author named.
+  from the base the author named, with its golden cases. A draft that names
+  no golden cases is checked and saved with the cases of the version it
+  replaces, so an editor that never shows them cannot drop them.
 
 Nothing here logs a setting's value or a message. Errors are logged by type.
 """
@@ -32,9 +34,8 @@ import hashlib
 import json
 import logging
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from inbox_core.alerts import OperatorAlerts
@@ -70,6 +71,7 @@ __all__ = [
     "LiveSettings",
     "PublishRefused",
     "RegistryHandler",
+    "draft_digest",
     "file_digest",
 ]
 
@@ -83,6 +85,22 @@ def file_digest(mapping: Mapping[str, Any]) -> str:
     a change of layout is not a new version that would undo console changes.
     """
     text = json.dumps(mapping, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def draft_digest(
+    mapping: Mapping[str, Any], golden_cases: Sequence[Mapping[str, Any]] | None = None
+) -> str:
+    """The digest that identifies a draft: its settings, and its golden cases when it names them.
+
+    A draft that names no cases is tested against the running version's, and its
+    digest is its settings' :func:`file_digest`.
+    """
+    if golden_cases is None:
+        return file_digest(mapping)
+    text = json.dumps(
+        [mapping, list(golden_cases)], sort_keys=True, default=str, ensure_ascii=False
+    )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -134,7 +152,6 @@ class LiveSettings:
         apply_to_service: Callable[[ClientConfig, Assembled], None],
         judge: Callable[[ClientConfig], Judge | None],
         knowledge: Mapping[str, KnowledgeEntry],
-        golden: Path | None = None,
         golden_runs: GoldenRuns | None = None,
         running: int = 0,
         failed: int = 0,
@@ -146,7 +163,6 @@ class LiveSettings:
         self._apply_to_service = apply_to_service
         self._judge = judge
         self._knowledge = knowledge
-        self._golden = golden
         self._running = running
         self._failed = failed
         self._alerts: OperatorAlerts | None = None
@@ -233,19 +249,26 @@ class LiveSettings:
     # ---- reading -----------------------------------------------------------------------
 
     def view(self) -> dict[str, Any]:
-        """The running version with its settings."""
+        """The running version with its settings and golden cases."""
         self.catch_up()
         current = self._versions.get(self._running) if self._running else None
+        golden = [dict(case) for case in current.golden] if current else []
         return {
             "version": self._running,
             "newest": self._versions.latest_number(),
             "settings": dict(current.mapping) if current else {},
+            "golden_cases": golden,
             "author": current.author if current else "",
             "at": current.created_at.isoformat() if current else "",
             "note": current.note if current else "",
             "source": current.source if current else "",
-            "golden_set": self._golden is not None and self._golden.is_file(),
+            "golden_set": bool(golden),
         }
+
+    def _golden_of(self, number: int) -> tuple[Mapping[str, Any], ...]:
+        """The golden cases of version ``number``; none for the unversioned file."""
+        version = self._versions.get(number) if number else None
+        return version.golden if version else ()
 
     def versions(self, limit: int = 200) -> list[dict[str, Any]]:
         """The versions newest first, without their settings."""
@@ -286,13 +309,27 @@ class LiveSettings:
 
     # ---- changing -------------------------------------------------------------------------
 
-    def check(self, mapping: Mapping[str, Any]) -> CheckReport:
-        """Run the code checks and known questions on a draft. Saves nothing."""
+    def check(
+        self,
+        mapping: Mapping[str, Any],
+        *,
+        golden_cases: Sequence[Mapping[str, Any]] | None = None,
+    ) -> CheckReport:
+        """Run the code checks and known questions on a draft, and fit its golden cases.
+
+        ``golden_cases`` are the draft's, None for the running version's. Saves nothing.
+        """
         self.catch_up()
-        _, report = check_draft(mapping, live=self.config, runtime=self)
+        cases = self._golden_of(self._running) if golden_cases is None else golden_cases
+        _, report = check_draft(mapping, live=self.config, runtime=self, golden=cases)
         return report
 
-    def start_golden(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
+    def start_golden(
+        self,
+        mapping: Mapping[str, Any],
+        *,
+        golden_cases: Sequence[Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """Start the optional golden-set test on a draft in the background; one at a time.
 
         The test takes minutes and a tunnel in front of the service ends a
@@ -300,9 +337,11 @@ class LiveSettings:
         :meth:`golden_run`. The record is in the database, so any worker answers
         the poll; one test goes at a time for the whole client. The run carries
         the digest of the draft it tests and its start time, so another tab can
-        tell whether it is the draft on screen.
+        tell whether it is the draft on screen. ``golden_cases`` are the draft's,
+        None for the running version's.
         """
-        config, code = check_code(mapping, self)
+        cases = tuple(self._golden_of(self._running) if golden_cases is None else golden_cases)
+        config, code = check_code(mapping, self, cases)
         if config is None:
             raise PublishRefused(
                 422, "The draft does not pass its code checks", CheckReport((code,)).as_data()
@@ -311,22 +350,28 @@ class LiveSettings:
         if runs is None:
             raise PublishRefused(404, "This service keeps no golden-set test runs")
         try:
-            started = runs.start(file_digest(mapping))
+            started = runs.start(draft_digest(mapping, golden_cases))
         except GoldenBusy as busy:
             raise PublishRefused(
                 409, "A golden-set test is already running", {"golden_run": busy.run}
             ) from None
         threading.Thread(
             target=self._run_golden,
-            args=(runs, started["id"], config),
+            args=(runs, started["id"], config, cases),
             name="golden-test",
             daemon=True,
         ).start()
         return started
 
-    def _run_golden(self, runs: GoldenRuns, run_id: str, config: ClientConfig) -> None:
+    def _run_golden(
+        self,
+        runs: GoldenRuns,
+        run_id: str,
+        config: ClientConfig,
+        cases: Sequence[Mapping[str, Any]],
+    ) -> None:
         try:
-            result = check_golden(config, self, self._golden)
+            result = check_golden(config, self, cases)
         except Exception as exc:  # the run must end, or the next test is refused until it expires
             logger.warning("golden-set test stopped (%s)", type(exc).__name__)
             result = CheckResult("golden_set", "failed", "The golden-set test stopped.")
@@ -370,23 +415,29 @@ class LiveSettings:
         author: str,
         note: str,
         source: SettingsSource = "console",
+        golden_cases: Sequence[Mapping[str, Any]] | None = None,
     ) -> tuple[SettingsVersion, CheckReport, bool]:
         """Check a draft and, if it passes, save and run it as version ``base + 1``.
 
+        ``golden_cases`` are saved with it; None keeps the base version's.
         Returns the version, the report and whether this process now runs it.
         Raises :class:`PublishRefused` for a stale base (409), a draft that
-        cannot be saved or a check that failed (422).
+        cannot be saved or a check that failed (422). How the golden cases fit
+        the draft never refuses it.
         """
         self.catch_up()
         try:
             self._versions.check_base(base)
         except SettingsConflict as conflict:
             raise _stale(conflict) from None
-        config, report = check_draft(mapping, live=self.config, runtime=self)
+        cases = self._golden_of(base) if golden_cases is None else golden_cases
+        config, report = check_draft(mapping, live=self.config, runtime=self, golden=cases)
         if config is None or not report.passed:
             raise PublishRefused(422, "The draft did not pass its checks", report.as_data())
         try:
-            saved = self._versions.save(mapping, base=base, author=author, note=note, source=source)
+            saved = self._versions.save(
+                mapping, base=base, author=author, note=note, source=source, golden=cases
+            )
         except SettingsConflict as conflict:
             raise _stale(conflict) from None
         except SettingsRejected as rejected:
@@ -400,7 +451,7 @@ class LiveSettings:
     def restore(
         self, number: int, *, base: int, author: str, note: str
     ) -> tuple[SettingsVersion, CheckReport, bool]:
-        """Publish an earlier version's settings again as a new version."""
+        """Publish an earlier version's settings and golden cases again as a new version."""
         old = self._versions.get(number)
         if old is None:
             raise PublishRefused(404, "There is no such version")
@@ -410,6 +461,7 @@ class LiveSettings:
             author=author,
             note=note or f"restored version {number}",
             source="restore",
+            golden_cases=old.golden,
         )
 
 

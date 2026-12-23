@@ -232,7 +232,7 @@ class ServiceApi(Protocol):
         request: Request,
         version: conint(ge=1),
     ) -> Response | Any:
-        """One saved version with its settings"""
+        """One saved version with its settings and golden cases"""
         ...
 
     async def settings_export(
@@ -697,7 +697,7 @@ def build_router(api: ServiceApi) -> APIRouter:
     @router.get(
         "/tab/assistant/settings/versions/{version}",
         operation_id="settings_version",
-        summary="One saved version with its settings",
+        summary="One saved version with its settings and golden cases",
         response_model=SettingsVersionView,
         responses={
             404: {"model": Problem},
