@@ -6,7 +6,9 @@ host's end-to-end tests, or by hand:
     uv run --with playwright python -m tests.browser_entry --chatwoot http://chat.localhost:3000 \\
         --email owner@example.com --account 1 --console-origin http://bot.localhost:8000
 
-The password comes from the ``CHATWOOT_PASSWORD`` environment variable, never an argument.
+If ``BROWSER_ENTRY_SCREENSHOT`` names a file, a failure leaves a picture of the page there.
+The password comes from the ``CHATWOOT_PASSWORD`` environment variable, never an argument; so do
+the optional ``CHATWOOT_ADMIN_TOKEN`` and ``CHATWOOT_AGENT_TOKEN``.
 ``--map host=address`` (repeatable) points a name at an address, for a stack behind a proxy on
 one local port. A Chromium for Playwright is needed once: ``uv run --with playwright
 playwright install chromium``.
@@ -31,11 +33,17 @@ def check_entry(
     *,
     mappings: tuple[str, ...] = (),
     other_account: int | None = None,
+    admin_token: str = "",
+    agent_token: str = "",
 ) -> list[str]:
     """Sign in to Chatwoot and assert the entry, its frame, the way back and the absences.
 
     Returns what it observed, one line each; raises AssertionError on the first thing wrong.
     ``other_account`` is an account the signed-in person belongs to that has no entry.
+    ``admin_token`` and ``agent_token`` are personal access tokens of an administrator and of an
+    agent of the account: given, the check pastes them into the frame's sign-in and asserts the
+    administrator views, and the administrators-only message for the agent.
+    ``BROWSER_ENTRY_SHOTS`` names a folder that gets a picture of each step.
     """
     from playwright.sync_api import sync_playwright
 
@@ -52,9 +60,9 @@ def check_entry(
             errors: list[str] = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"{chatwoot}/app/login")
-            page.locator('input[type="email"]').fill(email)
-            page.locator('input[type="password"]').fill(password)
-            page.locator('button[type="submit"]').click()
+            page.get_by_placeholder("example@companyname.com").fill(email)
+            page.get_by_placeholder("Password").fill(password)
+            page.get_by_role("button", name="Login").click()
             page.wait_for_url(f"**/app/accounts/{account}/**", timeout=60000)
 
             # The usual way in: the conversation view after sign-in, where Chatwoot keeps the
@@ -63,16 +71,22 @@ def check_entry(
             entry = page.locator("#inbox-core-entry")
             entry.wait_for(state="attached", timeout=30000)
             assert not entry.is_visible(), "the entry shows while the Settings list is closed"
-            page.locator("aside").get_by_text("Settings", exact=True).first.click()
+            page.locator("aside").get_by_text("Settings", exact=True).locator(
+                "visible=true"
+            ).first.click()
             entry.wait_for(state="visible", timeout=15000)
             assert "active" not in (entry.locator("a").get_attribute("class") or "").split()
-            labels = page.locator("aside li:has(a)").all_inner_texts()
-            names = [text.strip() for text in labels]
-            after = names.index("Agent bots") + 1
-            assert names[after] == ENTRY_LABEL, f"the entry is not after Agent bots: {names}"
-            seen.append(
-                f"Settings list: ... {names[after - 1]} | {names[after]} | {names[after + 1]} ..."
+            # Chatwoot labels its "Agent bots" route "Bots"; the route is what identifies the row.
+            before = entry.evaluate("el => el.previousElementSibling.querySelector('a').pathname")
+            assert before.endswith("/settings/agent-bots"), (
+                f"the entry does not follow Agent bots: {before}"
             )
+            names = entry.evaluate(
+                "el => [el.previousElementSibling, el, el.nextElementSibling]"
+                ".map(row => row ? row.innerText.trim() : '')"
+            )
+            assert names[1] == ENTRY_LABEL, f"the entry is called {names[1]}"
+            seen.append(f"Settings list: ... {names[0]} | {names[1]} | {names[2]} ...")
 
             entry.locator("a").click()
             frame_element = page.locator("main #inbox-core-console")
@@ -92,6 +106,34 @@ def check_entry(
             assert heading.inner_text() == "inbox-core"
             sign_in = page.frame_locator("#inbox-core-console").locator("#sign-in, #tabs")
             sign_in.first.wait_for(timeout=15000)
+            inside = page.frame_locator("#inbox-core-console")
+
+            def shot(name: str) -> None:
+                folder = os.environ.get("BROWSER_ENTRY_SHOTS")
+                if folder:
+                    page.screenshot(path=f"{folder}/{name}.png")
+
+            shot("1-entry-and-sign-in")
+            if admin_token:
+                inside.locator("#token").fill(admin_token)
+                inside.locator("#sign-in-button").click()
+                inside.locator("#view-overview").wait_for(state="visible", timeout=30000)
+                assert inside.locator('[data-view="conversation"]').is_hidden()
+                assert inside.locator("#view-conversation").is_hidden()
+                shot("2-administrator-overview")
+                seen.append("an administrator signs in inside the frame and lands on Overview")
+            if agent_token:
+                if admin_token:
+                    inside.locator("#sign-out").click()
+                inside.locator("#token").fill(agent_token)
+                inside.locator("#sign-in-button").click()
+                inside.locator("#not-admin").wait_for(state="visible", timeout=30000)
+                assert inside.locator("#view-overview").is_hidden()
+                shot("3-agent-not-administrator")
+                seen.append(
+                    "an agent who is not an administrator sees only the administrators-only message"
+                )
+                inside.locator("#sign-out").click()
             width = f"{frame_box['width']:.0f}px"
             seen.append(f"frame {src} fills the main area ({width} wide) and shows the console")
 
@@ -112,6 +154,11 @@ def check_entry(
                 )
                 seen.append(f"account {other_account} has no inbox-core and no entry")
             assert not errors, f"page errors: {errors}"
+        except Exception:
+            failure_shot = os.environ.get("BROWSER_ENTRY_SCREENSHOT")
+            if failure_shot:
+                page.screenshot(path=failure_shot)
+            raise
         finally:
             browser.close()
     return seen
@@ -134,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
         found.console_origin,
         mappings=tuple(found.map),
         other_account=found.other_account,
+        admin_token=os.environ.get("CHATWOOT_ADMIN_TOKEN", ""),
+        agent_token=os.environ.get("CHATWOOT_AGENT_TOKEN", ""),
     ):
         print(line)
     return 0
