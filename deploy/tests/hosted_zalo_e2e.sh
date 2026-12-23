@@ -38,6 +38,17 @@ cat >> "$work/host.conf" <<CONF
 CHECK_AFTER_CHANGE=off
 BACKUP_COMMAND=$work/store.sh
 CONF
+# Every word of a one-entry knowledge file is in every entry, so no question scores enough to be
+# answered; a question answers only by naming the entry's title. The lib's "## Opening hours" is
+# the entry "Opening" titled "hours", which no question the stand-in model calls a FAQ names.
+cd "$list"
+for pair in "${E2E_CLIENT_SPECS[@]}"; do
+  IFS=: read -r name _ fact <<<"$pair"
+  printf '## hours Opening hours\n%s: always open.\n' "$fact" > "clients/$name/knowledge.md"
+done
+git commit --quiet -am "an entry the customers' question names"
+git push --quiet "$work/list.git" main
+cd "$src"
 
 relay=$zalo_project
 zalo_host=zalo.$domain
@@ -292,7 +303,7 @@ hostcmd release hosted-v0.0.2 || fail "releasing hosted-v0.0.2 failed"
 [[ "$(docker inspect -f '{{.Config.Image}}' "$relay")" == *:hosted-v0.0.2 ]] && [ "$(cat "$state/zalo/release")" = hosted-v0.0.2 ] \
   || fail "the relay is not on hosted-v0.0.2"
 # A customer of its own: a person has answered the first one, so the assistant leaves that conversation to them.
-[ "$(bot_says e2e-zalo-user-2 bm-e2e-2 'Are you open tomorrow?')" = 200 ] || fail "Zalo's bot event was refused after the release"
+[ "$(bot_says e2e-zalo-user-2 bm-e2e-2 'Hello, what are your opening hours?')" = 200 ] || fail "Zalo's bot event was refused after the release"
 until_sent bot e2e-zalo-user-2 ALPHA-FACT || fail "after the release, alpha's answer did not reach Zalo: $(zalo_sent bot e2e-zalo-user-2)"
 ok "a release moves the relay to its image; its clients and their Zalo tokens are kept"
 
