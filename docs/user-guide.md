@@ -14,7 +14,8 @@ How to run and deploy the stack is in [demo.md](demo.md) and [aws.md](aws.md); t
 | The owner dashboard (Chatwoot) | https://inbox-core-chat.vnlabs.dev | Read every conversation, on the website chat, Messenger, Instagram and email; take over; approve drafts |
 | Reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview | Count conversations, response and resolution times |
 | Bot reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/bot | See how many conversations the assistant resolved or handed to a person |
-| The draft tab | The `inbox-core drafts` tab inside a conversation in the dashboard (served from https://inbox-core-bot.vnlabs.dev/tab) | Send, edit or discard a reply the assistant is holding |
+| The draft tab | The `inbox-core settings` tab inside a conversation in the dashboard (served from https://inbox-core-bot.vnlabs.dev/tab) | Send, edit or discard a reply the assistant is holding |
+| The console | **inbox-core settings** in Chatwoot's Settings list, after Agent bots (administrators; the same views are in the conversation's inbox-core settings tab) | Open the overview, knowledge, responses, identity and model views without opening a conversation |
 | The changelog | https://inbox-core.vnlabs.dev/changelog/ | See what changed in each deploy, in plain sentences |
 | The model in use | `sudo inbox-core-deploy models` in a shell on the server ([below](#the-model-which-one-answers-and-fallback)) | See which model answers first and which takes over when it fails |
 | Google AI Studio keys | https://aistudio.google.com/apikey | See the Gemini key the demo calls first, and its project |
@@ -116,7 +117,7 @@ Once you reply in a conversation, the assistant stays silent there until the con
 
 ### Approving drafts
 
-When the assistant holds a reply (label `draft-pending`), open the conversation and its **inbox-core drafts** tab, beside Messages.
+When the assistant holds a reply (label `draft-pending`), open the conversation and its **inbox-core settings** tab, beside Messages.
 It shows the draft with its sources and why it was held; send it as it is, edit and send, or discard it.
 A note in the conversation records who did what.
 A draft nobody approves is never sent.

@@ -23,7 +23,7 @@ The server runs one Chatwoot Community Edition with an account per client.
 Each client's inbox-core service is its own Docker Compose project (`ic-<name>`) on the shared network `inbox-core-hosted`, with its own data volume, keys, settings and Chatwoot account.
 All of them use one image per release.
 A proxy (Traefik) reads its routes from a watched folder, so a client's route appears and disappears without a restart.
-Only the client's draft tab is public; its webhook, `/healthz` and `/metrics` are not.
+Only the client's tab and console page are public; its webhook, `/healthz` and `/metrics` are not.
 One LiteLLM gateway, shared by every client and never published outside the network, serves the models (see [the model gateway](#the-model-gateway)).
 
 ## Terraform
@@ -265,4 +265,5 @@ Say so to anyone who asks.
 - `deploy/tests/hosted_ops_e2e.sh`: real Docker; backups, a client restored alone, Chatwoot restored, checks, alerts, reports and removal.
 - `deploy/tests/hosted_bootstrap_test.sh`: the bootstrap's files.
 - `deploy/tests/hosted_models_e2e.sh`: real Docker and a stand-in for OpenRouter; a model change that answers the gateway but classifies nothing is put back, held by `run` and tried again by `reload-models`, a new key put back, a change that classifies kept, and `revert-failed`.
-- `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; releases, rollbacks, followed and pinned files, a client dropped from the list.
+- `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; releases, rollbacks, followed and pinned files, a client dropped from the list; the dashboard script holding each client's own console address and, in a browser when Playwright is installed, the Settings entry and its frame.
+- `deploy/tests/dashboard_entry_test.sh`: the dashboard script's text as the seed merges accounts into it (a stand-in for Chatwoot's settings table in a Ruby container), and the script in a DOM built from Chatwoot v4.20.3's sidebar markup.

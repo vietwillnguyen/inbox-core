@@ -3,6 +3,8 @@
 #   ACCOUNT_ID   the account's id, as the account seed printed it
 # A super admin is never deleted, and neither is a person of another account.
 # Prints ACCOUNT_DESTROYED=true when it is done.
+# seed_common.rb comes first (DashboardEntry): the account's console entry goes with it.
+DashboardEntry.set(ENV.fetch('ACCOUNT_ID'), nil)
 account = Account.find_by(id: ENV.fetch('ACCOUNT_ID'))
 if account
   users = account.users.to_a

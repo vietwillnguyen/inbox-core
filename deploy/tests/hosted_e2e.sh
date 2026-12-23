@@ -120,6 +120,24 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $chat" -H "api_access_to
 [ "$code" = 401 ] || [ "$code" = 403 ] || fail "alpha's administrator reached bravo's account ($code)"
 ok "one client's administrator is refused on another client's account"
 
+# The Settings entry (seed_common.rb, DashboardEntry): one script holding each account's console address.
+entries() {
+  rails "puts JSON.parse(InstallationConfig.find_by(name: 'DASHBOARD_SCRIPTS').value[%r{/\*inbox-core-entries\*/(.*?)/\*end}m, 1]).sort.map { |k, v| k + '=' + v }.join(' ')"
+}
+[ "$(entries)" = "$a_account=http://e2ealpha.$domain/tab?console=1 $b_account=http://e2ebravo.$domain/tab?console=1" ] \
+  || fail "Chatwoot's DASHBOARD_SCRIPTS does not hold each client's own console address: $(entries)"
+ok "the installation's dashboard script holds each client's own console address, and no other"
+# The sidebar is Chatwoot's, not ours: a real browser reads the entry and its frame, after each Chatwoot upgrade.
+if python3 -c 'import playwright.sync_api' 2>/dev/null; then
+  CHATWOOT_PASSWORD=$(sed -n "s/^ACCOUNT_ADMIN_PASSWORD=//p" "$state/clients/e2ealpha/people.env") python3 -m tests.browser_entry \
+    --chatwoot "http://$chat" --email admin@e2ealpha.example.com --account "$a_account" \
+    --console-origin "http://e2ealpha.$domain" --map "$chat=127.0.0.1:$port" --map "e2ealpha.$domain=127.0.0.1:$port" \
+    || fail "the browser check of the Settings entry failed"
+  ok "a browser finds the inbox-core settings entry after Agent bots, its frame and the way back"
+else
+  echo "skip: no Playwright for python3 (see tests/browser_entry.py): the Settings entry was not checked in a browser"
+fi
+
 cp "$state/clients/e2ebravo/tokens.env" "$work/bravo-tokens.before"
 hostcmd seed e2ebravo || fail "seed failed"
 cmp -s "$work/bravo-tokens.before" "$state/clients/e2ebravo/tokens.env" || fail "a second seed changed the client's tokens"
@@ -153,6 +171,8 @@ for _ in $(seq 30); do [ "$(rails "puts Account.exists?($a_account)")" = false ]
 [ "$(rails "puts SuperAdmin.exists?(email: 'owner@example.com')")" = true ] || fail "the installation's super admin went with alpha's account"
 [ -f "$state/clients/e2ealpha/removed" ] || fail "no removed marker"
 ok "a removed client's service, volume, route and Chatwoot account are gone"
+[ "$(entries)" = "$b_account=http://e2ebravo.$domain/tab?console=1" ] || fail "a removed client's console address is still in the dashboard script: $(entries)"
+ok "a removed client's entry is out of the dashboard script, and the others stay"
 codes=$(tr ' ' '\n' < "$probe" | sort | uniq -c | tr '\n' ' ')
 [ "$(tr ' ' '\n' < "$probe" | grep -v '^$' | grep -cv '^200$' || true)" = 0 ] || fail "bravo stopped answering during the change: $codes"
 [ "$(tr ' ' '\n' < "$probe" | grep -c '^200$')" -ge 10 ] || fail "bravo was not probed often enough"

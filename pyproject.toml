@@ -115,6 +115,11 @@ warn_unreachable = true
 module = ["inbox_core.chatwoot._chatwoot_api.*", "inbox_core.chatwoot._service_api.*"]
 ignore_errors = true
 
+[[tool.mypy.overrides]]
+# Installed on demand for the browser check (tests/browser_entry.py), not a dependency.
+module = ["playwright.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config -m 'not e2e and not demo_e2e'"

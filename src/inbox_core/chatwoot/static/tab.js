@@ -5,6 +5,11 @@
 // are for Chatwoot administrators: the server refuses them to anyone else, so hiding their
 // buttons is only a courtesy. No view shows message text a person did not open.
 //
+// The same page also opens from the "inbox-core" entry in Chatwoot's Settings list
+// (deploy/chatwoot/dashboard_entry.js), framed over the main area with ?console=1. It then
+// opens on the administrator views, has no conversation to show, and tells anyone who is not
+// an administrator that the console is for administrators; the server refuses them either way.
+//
 // Chatwoot posts this frame the conversation and the "current agent", unsigned
 // and to any origin. The conversation id is used only to choose what to ask
 // for; the server decides what this signed-in agent may see and do. The
@@ -17,6 +22,7 @@
   const SESSION_KEY = "inbox-core-tab-session";
   const $ = (id) => document.getElementById(id);
   let conversationId = null;
+  const CONSOLE = new URLSearchParams(window.location.search).get("console") === "1";
 
   const storage = {
     get() {
@@ -54,16 +60,17 @@
     screen = id;
     $("outside").hidden = id !== "outside";
     $("sign-in").hidden = id !== "sign-in";
+    $("not-admin").hidden = id !== "not-admin";
     const inApp = id === "drafts" || id === "empty";
     $("tabs").hidden = !inApp;
     for (const name of VIEWS) $("view-" + name).hidden = !inApp || name !== view;
     $("drafts").hidden = id !== "drafts";
-    $("empty").hidden = id !== "empty";
+    $("empty").hidden = id !== "empty" || CONSOLE;
     // The conversation's delivery mode belongs with its drafts, or with having none.
     $("mode").hidden = !inApp || !$("mode").textContent;
     const admin = Boolean(session() && session().administrator);
     for (const button of document.querySelectorAll(".tab-button")) {
-      button.hidden = button.hasAttribute("data-admin") && !admin;
+      button.hidden = (button.hasAttribute("data-admin") && !admin) || (CONSOLE && button.dataset.view === "conversation");
       if (button.dataset.view === view) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
@@ -78,7 +85,7 @@
   function signOut(message) {
     storage.clear();
     memorySession = null;
-    view = "conversation";
+    view = CONSOLE ? "overview" : "conversation";
     showWho();
     show("sign-in");
     status(message || "", message ? "error" : "");
@@ -193,6 +200,16 @@
       return;
     }
     render(result.data);
+  }
+
+  // The console opened from Chatwoot's Settings: administrator views only.
+  async function enterConsole() {
+    showWho();
+    if (!session()) { show("sign-in"); return; }
+    if (!session().administrator) { show("not-admin"); return; }
+    if (view === "conversation") view = "overview";
+    show("empty");
+    await loadActive();
   }
 
   function el(tag, className, text) {
@@ -764,7 +781,8 @@
     memorySession = current;
     storage.set(current);
     status("");
-    await loadActive();
+    if (CONSOLE) await enterConsole();
+    else await loadActive();
   });
 
   $("sign-out").addEventListener("click", () => signOut(""));
@@ -787,6 +805,9 @@
 
   if (window.parent === window) {
     show("outside");
+  } else if (CONSOLE) {
+    view = "overview";
+    enterConsole();
   } else {
     show(session() ? "drafts" : "sign-in");
     showWho();

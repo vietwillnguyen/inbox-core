@@ -352,7 +352,7 @@ When history is on and the conversation cannot be read (the token is refused, Ch
 
 ## The draft tab
 
-The seed registers a Dashboard App called `inbox-core drafts`, which Chatwoot shows as a tab beside Messages in every conversation.
+The seed registers a Dashboard App called `inbox-core settings` (an app seeded as `inbox-core drafts` is renamed), which Chatwoot shows as a tab beside Messages in every conversation.
 It lists the conversation's held drafts with their sources, category, tier, confidence and why they were held, lets the agent edit the text, and has Send and Discard.
 The sources are shown beside the draft, not in its text, so what the agent sends never names them.
 With `delivery.show_sources = true` the draft's text already ends with the public link line, so the agent sees, and may edit, exactly what will be sent.
@@ -383,8 +383,8 @@ What remains: anyone holding an agent's Chatwoot access token can sign in as tha
 ## The console
 
 The same tab grows into the client's console.
-It is inbox-core's own page, shown by Chatwoot's Dashboard Apps feature, so Chatwoot is unmodified and staff keep one sign-in and one dashboard.
-Chatwoot shows a Dashboard App only inside a conversation, so every view opens from any conversation's inbox-core tab.
+It is inbox-core's own page, shown by Chatwoot's Dashboard Apps feature and by an entry in Chatwoot's Settings list, so Chatwoot is unmodified and staff keep one sign-in and one dashboard.
+Chatwoot shows a Dashboard App only inside a conversation, so every view opens from any conversation's inbox-core settings tab, and the administrator views also open from the [Settings entry](#the-settings-entry).
 Everything below is read when the page asks, from files the service keeps: nothing rebuilds an image or replaces a server, and no view shows message text a person did not open.
 
 - **This conversation** (every agent who may see it): the held draft, then *Why this reply* for the conversation's newest messages, from the audit record: the guard, the model's triage, the tier decided in code, the history read, the knowledge entries looked at and which were used, the checks run in code, the delivery mode and result, and the cost.
@@ -444,6 +444,34 @@ A restore takes the same required checks as a publish (code checks and known que
 Endpoints, all behind the tab's administrator check (writes also from the tab's own origin): `GET /tab/assistant/settings` (the running version), `POST /tab/assistant/settings/check` (a draft's checks, saving nothing), `POST /tab/assistant/settings/try` (a typed message through a draft as a dry run), `POST /tab/assistant/settings/publish`, `GET /tab/assistant/settings/versions`, `GET /tab/assistant/settings/versions/{version}`, `POST /tab/assistant/settings/restore` and `GET /tab/assistant/settings/versions/{version}/export` (the version as TOML, written by the service without a TOML package, so comments in a file are not kept).
 Tier rules, reply checks and prompt wording stay in code; secrets stay in the secret store; the host's mode switch (`INBOX_CORE_MODE`) stays an operator override.
 A service started with a configuration object rather than a file keeps no versions and answers these endpoints with `503`.
+
+### The Settings entry
+
+Chatwoot lists Settings in its sidebar, and a Dashboard App cannot add to that list.
+The seed adds one entry there, **inbox-core settings**, directly after Agent bots (beside Automation and Macros), without changing Chatwoot's image.
+A click shows the console in a frame over the dashboard's main area, to the right of the sidebar, and the address ends `#inbox-core`, so a reload comes back to it.
+Any other sidebar item closes it.
+The frame is the same page as the tab, opened with `?console=1`: it opens on the administrator views (Overview first), has no *This conversation* button, and tells an agent who is not an administrator that the console is for administrators.
+*This conversation*, with the held drafts, stays in the conversation's tab.
+Sign-in is the same one pasted access token, kept in the browser tab's session storage, so the entry and the conversation tab share it.
+
+How it works:
+
+- Chatwoot's installation setting `DASHBOARD_SCRIPTS` holds HTML that Chatwoot adds to every dashboard page except password reset (`app/views/layouts/vueapp.html.erb`; read by Community Edition v4.20.3).
+  Its Super Admin page does not list the setting, so the seed writes it with `rails runner` (`DashboardEntry` in `deploy/chatwoot/seed_common.rb`) and clears Chatwoot's settings cache, as `seed_common.rb` does for the other installation settings.
+  Nothing in Chatwoot's content security policy blocks it.
+- The script holds one console address for each account that has inbox-core, found by the account id in the page's address.
+  An account without one gets no entry.
+  Each account's seed adds its own address and leaves the others; removing a client takes its address out; none left, the setting is empty.
+- The script calls no Chatwoot API and reads no cookie or token.
+  It catches its own errors, adds nothing when the Settings list is not on the page (the sign-in page, a page of another account) and adds the link again when Chatwoot redraws its sidebar.
+  The frame's page keeps the tab's protection: it can be framed only by the Chatwoot origin, and its administrator check refuses everyone else whatever the frame shows.
+- It finds the list by the Agent bots link (`aside a[href$="/settings/agent-bots"]`) and copies that row's markup, and it puts the frame in `<main>`.
+  Chatwoot's sidebar changes often, so **after each Chatwoot upgrade** run the browser check: `tests/browser_entry.py` signs in with a real browser and asserts the entry after Agent bots, its frame and the way back.
+  The demo's end-to-end suite (`tests/demo_e2e/test_17_settings_entry.py`) and `deploy/tests/hosted_e2e.sh` run it when Playwright and its Chromium are installed (`uv run --with playwright playwright install chromium`), and skip it otherwise.
+  `deploy/tests/dashboard_entry_test.sh` checks the setting's text and the script in a DOM built from the v4.20.3 sidebar's markup, with no Chatwoot.
+  If a change breaks the script, the entry disappears and the conversation tab keeps working; fix the script in `seed_common.rb` and run the seed again.
+- A client whose service is paused keeps its entry, which then frames an error until it is resumed.
 
 ## When the service is down
 
