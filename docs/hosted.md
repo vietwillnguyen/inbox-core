@@ -26,6 +26,17 @@ A proxy (Traefik) reads its routes from a watched folder, so a client's route ap
 Only the client's tab and console page are public; its webhook, `/healthz` and `/metrics` are not.
 One LiteLLM gateway, shared by every client and never published outside the network, serves the models (see [the model gateway](#the-model-gateway)).
 
+Chatwoot's Settings list carries one **inbox-core settings** entry that opens the signed-in account's own console ([the Settings entry](chatwoot.md#the-settings-entry)).
+There is one Chatwoot, so one dashboard script serves every account: each client's seed adds that account's console address (`https://<tab host>/tab?console=1`) to the installation setting `DASHBOARD_SCRIPTS`, keeping the others, and `remove` takes it out.
+An account is matched by its id in the page's address, so a client sees the entry only in its own account, and it opens only its own service; the console's administrator check refuses everyone else.
+A paused client keeps its entry until it is resumed or removed.
+After a Chatwoot upgrade, run the browser check (`tests/browser_entry.py`; `deploy/tests/hosted_e2e.sh` runs it when Playwright is installed).
+
+**The list is public.** Chatwoot serves the dashboard script on every page, the public sign-in page included, so anyone who opens the shared Chatwoot can read each hosted client's console host beside its Chatwoot account id.
+The hosts are one label per client under the wildcard domain, which neither DNS nor the wildcard certificate otherwise lists, so this reveals which clients the host serves.
+The hosts carry no credential, and each console still needs that account's administrator sign-in.
+Keeping the list private would need one console host routed by account id; that is not built.
+
 ## Terraform
 
 `deploy/hosted/aws` is a root configuration for the project's one Region, `ap-southeast-2`.

@@ -471,6 +471,8 @@ How it works:
   The demo's end-to-end suite (`tests/demo_e2e/test_17_settings_entry.py`) and `deploy/tests/hosted_e2e.sh` run it when Playwright and its Chromium are installed (`uv run --with playwright playwright install chromium`), and skip it otherwise.
   `deploy/tests/dashboard_entry_test.sh` checks the setting's text and the script in a DOM built from the v4.20.3 sidebar's markup, with no Chatwoot.
   If a change breaks the script, the entry disappears and the conversation tab keeps working; fix the script in `seed_common.rb` and run the seed again.
+- The script is public: Chatwoot serves it on every page, the sign-in page included, so it lists each account's console address.
+  With one client that is its own address; on the multi-client host it lists every client's, as [hosted.md](hosted.md#what-runs-where) says.
 - A client whose service is paused keeps its entry, which then frames an error until it is resumed.
 
 ## When the service is down
