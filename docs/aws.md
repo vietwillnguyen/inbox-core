@@ -1101,7 +1101,7 @@ With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-
 | The model spend of the day before: calls, failures, fallbacks and cost by route, channel and purpose | The spend watch | Once a UTC day |
 | A deploy `failed`, was `rolled-back`, `rollback-failed`, `reverted` or `revert-failed` | The deploy agent, on the host | Once for each outcome, also while the timer repeats it; and once more when a deploy succeeds again |
 | A check of every channel failed (`check-failed`), or passes again | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the daily check, or `inbox-core-deploy check`, keeps failing; once more when one passes |
-| A deploy's smoke test passed with a warning (`smoke-warned`): a Messenger or Instagram inbox to reconnect, or with no app secret | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the same warning lasts |
+| A deploy's smoke test passed with a warning (`smoke-warned`): a Messenger, Instagram or WhatsApp inbox to reconnect, or with no app secret | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the same warning lasts |
 | An address is down, or back up | The uptime workflow on GitHub | When the state changes between two checks |
 
 The service's alerts carry fixed phrases, category and tier names and the link; never what a visitor wrote, their name or their address.

@@ -40,7 +40,7 @@ no public reply by a person there (``first_reply_created_at``), none of the
 hand-off labels, and never paused, handed off, left for a person or answered
 with a draft a person sent, as the store recorded it. Best effort: a failure
 is logged and counted, and the message stays handled. The website chat,
-Messenger and Instagram keep the rule above.
+Messenger, Instagram and WhatsApp keep the rule above.
 
 **Back in the bot's queue means the bot's again.** Every pause is recorded
 after the conversation left ``pending``: a hand-off opens it before pausing,

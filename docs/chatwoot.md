@@ -127,7 +127,7 @@ So a message left for a person (who replied or was handed it) in a `pending` con
 A person's reply opens it before the pause is recorded; if Chatwoot will not open it, the reply is retried and the pause is not recorded.
 An automated or dropped message, which needs no reply, changes no status, so the indicator stays until the visitor writes again.
 Snoozing would put the conversation in agents' queues when the visitor writes again (`Message#reopen_conversation` opens a snoozed conversation), and resolving would show the visitor a finished conversation and, in an inbox with a satisfaction survey, send one.
-That holds for the website chat, Messenger and Instagram; an email inbox has no typing indicator and nobody watching, so machine mail there is labelled `automated` and resolved instead ([Machine mail](#machine-mail-is-closed)).
+That holds for the website chat, Messenger, Instagram and WhatsApp; an email inbox has no typing indicator and nobody watching, so machine mail there is labelled `automated` and resolved instead ([Machine mail](#machine-mail-is-closed)).
 
 Every conversation the service processes gets the label `inbox-core`.
 An answer the bot sends is the answer alone: the visitor never sees a source id or title.
@@ -196,7 +196,7 @@ An out-of-office reply to a person's answer therefore stays where it is, for tha
 Resolving sends nothing to the sender: Chatwoot sends a satisfaction survey only in an inbox with `csat_survey_enabled` (`CsatSurveyListener`), which an inbox starts with off, and the seed keeps it off on every email inbox on each run, since a survey there would be emailed to whatever sent the machine mail.
 Chatwoot's `conversation_resolved` webhook then reaches the service, which finds nothing to resume.
 
-The website chat, Messenger and Instagram keep their rule: a skipped or dropped message changes no status there.
+The website chat, Messenger, Instagram and WhatsApp keep their rule: a skipped or dropped message changes no status there.
 
 Email has no reply window and no length limit: a reply goes out as one message whenever it is sent.
 Private notes (sources, hand-off notes) are never emailed.

@@ -221,7 +221,7 @@ Decision rules:
 
 - Go toward a hosted pilot when 3 or more of the 5 interviews end in a commitment.
 - Rethink when most say what they use now is good enough and name no cost of a wrong answer in the last 3 months.
-- Put WhatsApp or Zalo first by where their messages actually arrive, from question 1.
+- Question 1 shows where each client's messages actually arrive; WhatsApp is built and Zalo is planned next either way.
 - The first segment is the kind of organisation with the most commitments.
 
 ## Roadmap
