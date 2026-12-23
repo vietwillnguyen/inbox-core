@@ -735,9 +735,18 @@ expect_eq "$(cat "$TEST_SETTINGS_CALLS")" "restore
 result req-no-route reverted" "the console's old key or order is put back in the secret store and it is told"
 expect_eq "$(field outcome)" reverted "status after a console change no route answers"
 expect_eq "$(cat "$TEST_MODELS_SEEN")" openrouter,gemini "the routes brought back"
+: > "$TEST_SETTINGS_CALLS"
+printf '%s\n' openrouter openrouter,gemini > "$TEST_DEAD_MODELS"
+echo req-no-route-back > "$TEST_REQUEST_ID"
+run_agent apply-settings
+expect_eq "$status" 1 "apply-settings whose routes, old and new, no model answers on"
+expect_eq "$calls" "${tag} reload-models,${tag} smoke,${tag} smoke,${tag} reload-models,${tag} smoke,${tag} smoke" "the old routes are brought back and checked too"
+expect_eq "$(cat "$TEST_SETTINGS_CALLS")" "restore
+result req-no-route-back revert-failed" "the console is told the old routes failed the gate as well"
+expect_eq "$(field outcome)" revert-failed "status when no model answers on the old routes either"
 : > "$TEST_DEAD_MODELS"
 : > "$TEST_MODELS"
-ok "a console change that leaves no model route answering fails its gate and is reverted, the store restored"
+ok "a console change that leaves no model route answering fails its gate and is reverted, the store restored; revert-failed when the old routes fail it too"
 
 : > "$TEST_SETTINGS_CALLS"
 echo req-3 > "$TEST_REQUEST_ID"
