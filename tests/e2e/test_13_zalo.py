@@ -29,10 +29,18 @@ from sqlalchemy import create_engine
 
 from inbox_core.crypto import generate_key_entry, parse_keys
 from inbox_core.zalo.app import create_app
-from inbox_core.zalo.relay import Relay
+from inbox_core.zalo.relay import OaApp, Relay
 from inbox_core.zalo.store import ZaloStore, create_schema
 from tests.e2e.stack import CHATWOOT, PROJECT, Agent, audit_for, stack, until
-from tests.zalo.fakes import BOT_TOKEN, FakeWorld
+from tests.zalo.fakes import (
+    APP_ID,
+    APP_SECRET,
+    BOT_TOKEN,
+    OA_ID,
+    OA_SECRET,
+    FakeWorld,
+    oa_signature,
+)
 
 MODE = "auto"
 pytestmark = pytest.mark.usefixtures("mode")
@@ -49,10 +57,14 @@ class Hybrid(httpx.BaseTransport):
         self._real = httpx.HTTPTransport()
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        if request.url.host in (
-            "bot-api.zaloplatforms.com",
-            "openapi.zalo.me",
-            "oauth.zaloapp.com",
+        if (
+            request.url.host
+            in (
+                "bot-api.zaloplatforms.com",
+                "openapi.zalo.me",
+                "oauth.zaloapp.com",
+            )
+            or str(request.url) in self._world.files
         ):
             return self._world.handle(request)
         return self._real.handle_request(request)
@@ -109,6 +121,7 @@ def relay(
         chatwoot_url=CHATWOOT,
         public_origin=f"http://{gateway()}:{port}",
         http=httpx.Client(transport=Hybrid(world)),
+        oa_app=OaApp(APP_ID, APP_SECRET, OA_SECRET),
     )
     server = uvicorn.Server(
         uvicorn.Config(create_app(made, ADMIN), host="0.0.0.0", port=port, log_level="warning")  # noqa: S104
@@ -138,15 +151,25 @@ def bot_secret(relay: Relay, world: FakeWorld, tokens: dict[str, str], account: 
     return world.bot.webhook["secret_token"]
 
 
-def customer_says(relay: Relay, secret: str, user: str, mid: str, text: str) -> None:
+def customer_says(
+    relay: Relay,
+    secret: str,
+    user: str,
+    mid: str,
+    text: str,
+    *,
+    event: str = "message.text.received",
+    **extra: str,
+) -> None:
     body: dict[str, Any] = {
-        "event_name": "message.text.received",
+        "event_name": event,
         "message": {
             "message_id": mid,
             "date": 1,
             "from": {"id": user, "display_name": "Example Customer", "is_bot": False},
             "chat": {"id": user, "chat_type": "PRIVATE"},
             "text": text,
+            **extra,
         },
     }
     response = httpx.post(
@@ -165,10 +188,10 @@ def local_address(url: str) -> str:
     return parts._replace(scheme="http", netloc=f"127.0.0.1:{parts.port}").geturl()
 
 
-def conversation_of(admin: Agent, user: str) -> int:
+def conversation_of(admin: Agent, user: str, client: str = "brambleford") -> int:
     def found() -> int | None:
         for item in admin.call("GET", "/conversations?status=all").json()["data"]["payload"]:
-            if item["meta"]["sender"].get("identifier") == f"zalo:brambleford:{user}":
+            if item["meta"]["sender"].get("identifier") == f"zalo:{client}:{user}":
                 return int(item["id"])
         return None
 
@@ -261,3 +284,111 @@ def test_a_client_can_set_the_delivery_mode_of_the_zalo_kind_alone(
         assert [t for chat, t in world.bot.sent if chat == user] == []
     finally:
         stack("mode", "auto")
+
+
+def test_a_photo_reaches_a_person_and_the_assistant_does_not_answer_its_placeholder(
+    relay: Relay, world: FakeWorld, bot_secret: str, admin: Agent
+) -> None:
+    user = f"u-500-{RUN}"
+    url = f"https://f1.zdn.vn/e2e/{RUN}/photo.jpg"
+    world.files[url] = (b"\xff\xd8jpeg", "image/jpeg")
+    customer_says(
+        relay, bot_secret, user, f"m-500-{RUN}", "", event="message.image.received", photo_url=url
+    )
+    conversation_id = conversation_of(admin, user)
+    record = until(lambda: audit_for(conversation_id), timeout=45)[-1]
+    # An unmarked "[Image]" placeholder would be read as a question and answered.
+    assert (record["decision"], record["reason"]) == ("handed_off", "attachment with no text")
+    assert not any("Wednesdays" in t for chat, t in world.bot.sent if chat == user)
+    attached = [m for m in admin.messages(conversation_id) if m.get("attachments")]
+    assert attached, "the photo itself is in the conversation for the person"
+
+
+def signed_oa_event(relay: Relay, name: str, user: str, mid: str, text: str) -> None:
+    import json
+    import time
+
+    stamp = str(int(time.time() * 1000))
+    body = {
+        "app_id": APP_ID,
+        "event_name": name,
+        "timestamp": stamp,
+        "sender": {"id": user if name.startswith("user_") else OA_ID},
+        "recipient": {"id": OA_ID if name.startswith("user_") else user},
+        "message": {"msg_id": mid, "text": text},
+    }
+    raw = json.dumps(body)
+    origin = local_address(relay.bot_webhook_url("x")).rsplit("/zalo/", 1)[0]
+    httpx.post(
+        f"{origin}/zalo/oa/webhook",
+        content=raw,
+        headers={
+            "X-ZEvent-Signature": oa_signature(raw, stamp),
+            "Content-Type": "application/json",
+        },
+        timeout=10,
+    ).raise_for_status()
+
+
+@pytest.fixture(scope="module")
+def oa_ready(relay: Relay, world: FakeWorld, tokens: dict[str, str], account: int) -> None:
+    from urllib.parse import parse_qs
+
+    bots = httpx.get(
+        f"{CHATWOOT}/api/v1/accounts/{account}/agent_bots",
+        headers={"api_access_token": tokens["CHATWOOT_ADMIN_TOKEN"]},
+        timeout=20,
+    ).json()
+    url = relay.start_oa_client(
+        "riverside",
+        account_id=account,
+        chatwoot_token=tokens["CHATWOOT_ADMIN_TOKEN"],
+        agent_bot_id=bots[0]["id"],
+    )
+    query = parse_qs(urlsplit(url).query)
+    world.openapi.challenges["riverside"] = query["code_challenge"][0]
+    relay.finish_oa("good-code", query["state"][0])
+
+
+def test_the_official_account_route_answers_once_and_a_reply_typed_in_the_zalo_app_is_not_sent_back(
+    relay: Relay, world: FakeWorld, oa_ready: None, admin: Agent
+) -> None:
+    user = f"o-600-{RUN}"
+    signed_oa_event(relay, "user_send_text", user, f"om-600-{RUN}", "What are your opening hours?")
+    conversation_id = conversation_of(admin, user, "riverside")
+
+    def to_user() -> list[str]:
+        return [t for _, u, t in world.openapi.sent if u == user]
+
+    until(lambda: to_user() or None, timeout=45)
+    admin.reply(conversation_id, "Yes please, bring it on Wednesday.")
+    until(lambda: "Yes please, bring it on Wednesday." in to_user() or None, timeout=20)
+    # Zalo echoes both the relay's own reply and a reply typed in the Zalo app.
+    sent_id = f"om{len(world.openapi.sent)}"
+    signed_oa_event(relay, "oa_send_text", user, sent_id, "Yes please, bring it on Wednesday.")
+    signed_oa_event(relay, "oa_send_text", user, f"typed-{RUN}", "Typed in the Zalo app")
+    until(
+        lambda: (
+            any(m["content"] == "Typed in the Zalo app" for m in admin.messages(conversation_id))
+            or None
+        ),
+        timeout=30,
+    )
+    until(lambda: audit_for(conversation_id) or None, timeout=10)
+    answers = to_user()
+    # The typed reply is in Chatwoot for staff but is never sent back, and the relay's own
+    # reply is not posted a second time.
+    assert answers.count("Yes please, bring it on Wednesday.") == 1
+    assert "Typed in the Zalo app" not in answers
+    assert [m["content"] for m in admin.messages(conversation_id)].count(
+        "Yes please, bring it on Wednesday."
+    ) == 1
+    before = len(to_user())
+    audited = len(audit_for(conversation_id))
+    signed_oa_event(relay, "user_send_text", user, f"om-601-{RUN}", "And a saw?")
+    records = until(
+        lambda: audit_for(conversation_id) if len(audit_for(conversation_id)) > audited else None,
+        timeout=45,
+    )
+    assert records[-1]["decision"] != "answered"
+    assert len(to_user()) == before
