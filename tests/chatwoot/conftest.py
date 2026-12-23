@@ -109,6 +109,7 @@ class Stack:
                 text,
                 inbox=found["inbox_id"],
                 channel=found["channel"],
+                attributes=found.get("additional_attributes"),
             )
         )
 
@@ -126,6 +127,7 @@ def message_payload(
     attachments: int = 0,
     inbox: int = 1,
     channel: str = "Channel::WebWidget",
+    attributes: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     sender: dict[str, Any] = {"id": 50, "name": "Visitor"}
     if sender_type is not None:
@@ -143,6 +145,8 @@ def message_payload(
             "inbox_id": inbox,
             "channel": channel,
             "status": "pending",
+            # Conversation#webhook_data carries the conversation's attributes.
+            "additional_attributes": attributes or {},
         },
         "sender": sender,
     }

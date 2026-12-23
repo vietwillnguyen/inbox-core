@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from inbox_core.chatwoot.meta import RELAY_ATTRIBUTE
 from inbox_core.chatwoot.webhook import classify_event
 from inbox_core.zalo.chatwoot import RELAY_MARK
 from inbox_core.zalo.relay import Relay, RelayError
@@ -123,6 +124,14 @@ class TestACustomerWritesOnTheBotRoute:
         (message,) = world.chatwoot.messages
         assert (message["content"], message["message_type"]) == ("Xin chào", "incoming")
         assert message["content_attributes"] == {RELAY_MARK: True}
+
+    def test_the_conversation_is_marked_as_the_relays_so_only_it_reads_as_zalo(
+        self, relay: Relay, world: FakeWorld
+    ) -> None:
+        join_bot(relay)
+        receive(relay, world)
+        (conversation,) = world.chatwoot.conversations.values()
+        assert conversation["additional_attributes"] == {RELAY_ATTRIBUTE: "zalo"}
 
     def test_a_second_message_joins_the_same_conversation(
         self, relay: Relay, world: FakeWorld

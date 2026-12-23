@@ -99,8 +99,10 @@ The answer holds `approval_url`. The OA's administrator opens it and approves th
 
 ## Delivery mode
 
-An API inbox is read as channel kind `zalo`, so a client sets its mode like any channel: `[delivery.channels] zalo = "draft"`, or by the inbox's id.
-inbox-core makes an API inbox only for this relay, so every API inbox in an account is read as Zalo.
+A conversation the relay opened is read as channel kind `zalo`, so a client sets its mode like any channel: `[delivery.channels] zalo = "draft"`, or by the inbox's id.
+The relay marks each conversation it opens with the attribute `inbox_core_channel` set to `zalo`, and only a marked conversation has that kind.
+Any other API inbox in the account has no kind and takes its own inbox's mode, else the mode for every channel.
+The draft tab's "try a message" box reads an inbox's kind from the inbox alone, so it does not apply the Zalo mode; real conversations do.
 The assistant replies only as its mode allows; the relay carries whatever reaches the inbox.
 
 ## Tests

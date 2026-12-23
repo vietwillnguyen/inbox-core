@@ -40,7 +40,10 @@ from collections.abc import Callable, Mapping
 
 __all__ = [
     "CHATWOOT_WORDS",
+    "RELAY_ATTRIBUTE",
     "REPLY_LIMITS",
+    "ZALO_CHANNEL",
+    "channel_of",
     "fits_every_channel",
     "read_message",
     "split_reply",
@@ -73,6 +76,24 @@ REPLY_LIMITS: Mapping[str, Fits] = {
 def fits_every_channel(text: str) -> bool:
     """True when ``text`` fits in one message on every channel with a limit."""
     return all(fits(text) for fits in REPLY_LIMITS.values())
+
+
+RELAY_ATTRIBUTE = "inbox_core_channel"
+"""The conversation attribute (``additional_attributes``) a relay sets on conversations it opens."""
+
+ZALO_CHANNEL = "Channel::Api:zalo"
+"""The channel type of an API inbox's conversation that the Zalo relay opened.
+
+An API inbox is any program's: only a conversation carrying the relay's mark
+is Zalo's, so another API inbox keeps no channel kind and no Zalo mode.
+"""
+
+
+def channel_of(channel_type: str, attributes: Mapping[str, object] | None) -> str:
+    """Chatwoot's channel type, or :data:`ZALO_CHANNEL` for a conversation the Zalo relay opened."""
+    if channel_type == "Channel::Api" and (attributes or {}).get(RELAY_ATTRIBUTE) == "zalo":
+        return ZALO_CHANNEL
+    return channel_type
 
 
 def read_message(

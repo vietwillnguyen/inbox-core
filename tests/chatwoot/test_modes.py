@@ -10,6 +10,7 @@ import pytest
 
 from inbox_core.chatwoot.__main__ import main
 from inbox_core.chatwoot.app import mode_overrides
+from inbox_core.chatwoot.meta import RELAY_ATTRIBUTE, ZALO_CHANNEL, channel_of
 from inbox_core.chatwoot.service import CHANNEL_KINDS_BY_TYPE, channel_kind
 from inbox_core.chatwoot.settings import SettingsError
 from inbox_core.delivery import CHANNEL_KINDS, DeliveryMode, ModeSettings
@@ -25,8 +26,18 @@ MAIL = 30
 MAIL_INBOX = 2
 
 
-def ask(stack: Stack, conversation_id: int, message_id: int, *, channel: str, inbox: int) -> Any:
-    stack.chatwoot.conversation(conversation_id, channel=channel, inbox=inbox)
+def ask(
+    stack: Stack,
+    conversation_id: int,
+    message_id: int,
+    *,
+    channel: str,
+    inbox: int,
+    attributes: dict[str, Any] | None = None,
+) -> Any:
+    stack.chatwoot.conversation(
+        conversation_id, channel=channel, inbox=inbox, attributes=attributes
+    )
     stack.visitor_says(conversation_id, message_id, QUESTION)
     return stack.audit.records[-1]
 
@@ -65,6 +76,33 @@ class TestOneDeployment:
             assert stack.chatwoot.notes(WEB)[-1].endswith(
                 "Delivery mode: auto, the runtime setting for every channel."
             )
+        finally:
+            stack.parts.store.close()
+
+    def test_a_zalo_mode_reaches_only_conversations_the_relay_opened(self, tmp_path: Path) -> None:
+        stack = build_stack(tmp_path, mode="auto", env={"INBOX_CORE_MODE_CHANNELS": "zalo=draft"})
+        try:
+            relayed = ask(
+                stack,
+                50,
+                500,
+                channel="Channel::Api",
+                inbox=5,
+                attributes={RELAY_ATTRIBUTE: "zalo"},
+            )
+            other = ask(stack, 51, 510, channel="Channel::Api", inbox=6)
+            assert (relayed.decision, relayed.mode, relayed.mode_from) == (
+                "answer_held",
+                "draft",
+                "override channel zalo",
+            )
+            assert (other.decision, other.mode, other.mode_from) == (
+                "answered",
+                "auto",
+                "override global",
+            )
+            assert stack.chatwoot.public_messages(50) == []
+            assert len(stack.chatwoot.public_messages(51)) == 1
         finally:
             stack.parts.store.close()
 
@@ -244,8 +282,15 @@ class TestRuntimeSettings:
 
     def test_every_chatwoot_type_maps_to_a_kind_a_mode_can_name(self) -> None:
         assert set(CHANNEL_KINDS_BY_TYPE.values()) == set(CHANNEL_KINDS)
-        assert channel_kind("Channel::Api") == "zalo"  # the Zalo relay's inbox
+        assert channel_kind(ZALO_CHANNEL) == "zalo"  # a conversation the Zalo relay opened
+        assert channel_kind("Channel::Api") == ""  # any other API inbox has no kind
         assert channel_kind("Channel::Sms") == ""
+
+    def test_only_a_conversation_with_the_relays_mark_is_read_as_zalos(self) -> None:
+        assert channel_of("Channel::Api", {RELAY_ATTRIBUTE: "zalo"}) == ZALO_CHANNEL
+        assert channel_of("Channel::Api", {RELAY_ATTRIBUTE: "other"}) == "Channel::Api"
+        assert channel_of("Channel::Api", {}) == "Channel::Api"
+        assert channel_of("Channel::Email", {RELAY_ATTRIBUTE: "zalo"}) == "Channel::Email"
 
 
 class TestTheModesCommand:

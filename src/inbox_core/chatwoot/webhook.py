@@ -53,7 +53,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from inbox_core.chatwoot.meta import read_message
+from inbox_core.chatwoot.meta import channel_of, read_message
 
 __all__ = [
     "MAX_SKEW_SECONDS",
@@ -196,7 +196,9 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
     inbox_id = _int(conversation.get("inbox_id"))
     if inbox_id is None:
         inbox_id = _int(_mapping(payload.get("inbox")).get("id"))
-    channel_type = _text(conversation.get("channel"))
+    channel_type = channel_of(
+        _text(conversation.get("channel")), _mapping(conversation.get("additional_attributes"))
+    )
     # A message payload's "conversation" is Chatwoot's webhook form, whose
     # "id" is the display id the API and the dashboard use.
     conversation_id = _int(conversation.get("id"))

@@ -14,6 +14,8 @@ from typing import Any
 
 import httpx
 
+from inbox_core.chatwoot.meta import RELAY_ATTRIBUTE
+
 __all__ = ["RELAY_MARK", "ChatwootInbox", "ChatwootInboxError"]
 
 RELAY_MARK = "zalo_relay"
@@ -121,7 +123,14 @@ class ChatwootInbox:
             "create conversation",
             "POST",
             "/conversations",
-            json={"source_id": source_id, "inbox_id": inbox_id, "contact_id": contact_id},
+            json={
+                "source_id": source_id,
+                "inbox_id": inbox_id,
+                "contact_id": contact_id,
+                # How the service knows this conversation is Zalo's and not any other
+                # API inbox's (inbox_core.chatwoot.meta.channel_of).
+                "additional_attributes": {RELAY_ATTRIBUTE: "zalo"},
+            },
         )
         conversation_id = conversation.get("id")
         if not isinstance(conversation_id, int):
