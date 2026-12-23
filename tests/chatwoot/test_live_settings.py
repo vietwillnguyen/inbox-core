@@ -351,7 +351,7 @@ class TestPublishLive:
     def test_the_hosts_mode_override_is_shown_beside_the_version_and_survives_a_publish(
         self, tmp_path: Path
     ) -> None:
-        # INC-102: set-mode and hosting.toml [modes] stay the host's, read-only in the console.
+        # set-mode and hosting.toml [modes] stay the host's override, over every version.
         stack = build_stack(
             tmp_path,
             mode="draft",

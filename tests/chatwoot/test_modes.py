@@ -368,7 +368,7 @@ class TestTheModesCommand:
 
 
 class TestTheQuestionsCommand:
-    """INC-102: the deploy gate asks the questions the running service holds, not the file's."""
+    """The deploy gate asks the questions the running service holds, not the file's."""
 
     def test_prints_the_questions_of_the_newest_saved_version_not_the_mounted_file(
         self,

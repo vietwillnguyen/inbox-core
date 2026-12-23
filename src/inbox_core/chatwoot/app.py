@@ -456,7 +456,7 @@ def settings_candidates(
 def settings_to_run(
     versions: SqlAlchemySettingsVersions, file_config: ClientConfig
 ) -> tuple[ClientConfig, int]:
-    """The first of :func:`settings_candidates`: what ``remind`` and ``modes`` read.
+    """The first of :func:`settings_candidates`: what ``remind``, ``modes`` and ``questions`` read.
 
     Those commands build nothing, so they cannot know a version fails to build
     on this host; the service skips such a version and these may differ from it
@@ -466,7 +466,7 @@ def settings_to_run(
 
 
 def running_config(path: Path, database_url: str) -> ClientConfig:
-    """The settings the service runs for a command that reads them: ``remind`` and ``modes``."""
+    """The settings a command that reads them runs on: ``remind``, ``modes``, ``questions``."""
     file_config = load_config(path)
     if not database_url:
         return file_config

@@ -101,8 +101,9 @@ daily_cap_usd = 5                           # this client's own daily model cap,
 routes = ["gemini", "openrouter"]           # first route first; gemini and openrouter are billed
 ```
 
-`[modes]` and `set-mode` are the host's override: they apply over the live version of the client's settings, whoever last changed it, and the console shows them read-only beside it (the `overrides` of its settings view).
-Dropping one (`set-mode NAME default`, or removing the entry) hands that channel or inbox back to the live version's `[delivery]`.
+`[modes]` and `set-mode` are the host's override: they apply over the live version of the client's settings, whoever last changed it.
+The service returns the override as `overrides` in its settings view; no console view shows it yet.
+`set-mode NAME default` drops only what `set-mode` set, and a mode that `hosting.toml` `[modes]` names still applies until it is removed from the list.
 
 A client's files (`client.toml` and its knowledge) are read at a full commit id, fetched by that id so git checks every object, and checked with the same check as the demo's `client_info.py check` before the service is touched.
 A branch is followed only when `source.branch` or `follow-client` says so.
@@ -224,7 +225,8 @@ A restore that fails after the clients were stopped leaves them stopped and tell
 Recovery onto a replacement server is not supported yet.
 Both restores put a backup back on the host that made it.
 A new host creates new Chatwoot accounts and new secrets, so `restore client` refuses a backup whose account id is not the client's now, and the shared database and the clients' secrets would have to come back together.
-Until that is built, a lost server means adding the clients again from the list.
+Until that is built, a lost server means adding the clients again from the list, and every settings version saved in the console is lost with it, since each lives only on its client's data volume.
+Before a planned move, export each version you need from History as TOML (`GET /tab/assistant/settings/versions/N/export`) into the client's repository and name that commit in the list.
 
 ### Checks
 

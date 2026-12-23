@@ -433,9 +433,9 @@ def service_questions(project: str, env_file: str) -> list[dict[str, Any]] | Non
     """The known questions of the settings the running service runs, or None when it cannot say.
 
     Read through ``python -m inbox_core.chatwoot questions`` in its container,
-    so a question changed in the console is the one asked, and a file the
-    deploy brought that the service has not taken up (a version that does not
-    build) is not.
+    so a question changed in the console is the one asked. The command reads
+    the newest version that validates without building it, so for a version the
+    service skipped for not building, these are that version's questions.
     """
     try:
         done = compose_exec(

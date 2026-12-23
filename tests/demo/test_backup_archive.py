@@ -309,7 +309,7 @@ def test_pack_and_unpack_stream_through_pipes(tmp_path: Path) -> None:
 def test_a_backup_carries_every_settings_version_and_a_restore_brings_them_back(
     tmp_path: Path,
 ) -> None:
-    """INC-102 and INC-32: the versions live in the service's database, so a backup holds them."""
+    """The versions live in the service's database, so a backup holds them."""
     from sqlalchemy import create_engine
 
     from inbox_core.settings_versions import SqlAlchemySettingsVersions

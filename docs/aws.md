@@ -499,7 +499,8 @@ question = "What are your opening hours?"
 answer_contains = ["Tuesday", "Saturday"]
 ```
 
-The smoke test reads these questions from the running service, not from the file the deploy brought (`python -m inbox_core.chatwoot questions` in its container), so a question an administrator changed in the console is the one asked, and a new file whose version the service could not build is not.
+The smoke test reads these questions from the running service, not from the file the deploy brought (`python -m inbox_core.chatwoot questions` in its container), so a question an administrator changed in the console is the one asked.
+It reads the newest version that validates, as `modes` does, without building it: in the rare case that the service skipped that version because it could not build it on this host, the gate asks that version's questions while the service runs an earlier one.
 If the service cannot say, the check `the service says its known questions` fails and the file's questions are asked instead.
 
 Pick phrases any correct wording keeps, such as the days rather than how the hours are written; case, accents and spacing are ignored.
@@ -597,7 +598,9 @@ So any `set-mode` for every channel replaces the client file's channel and inbox
 `status` ends with the mode each channel and inbox is delivered under now, as the running service says, each with where it was set (`modes_inbox_12=draft (the runtime setting for inbox 12); Support email, email`); `./deploy/demo/demo.sh modes` prints the same.
 The smoke test that gates each change expects every inbox it checks to be handled in that inbox's own mode.
 
-`set-mode` and the user data's `DEMO_MODE`, `DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` are the host's override: they apply over the settings an administrator changes in the console, and the console shows them read-only beside the live version (the `overrides` of `GET /tab/assistant/settings`), so a delivery mode changed there takes effect for the channels and inboxes the host does not name, and for the rest only after `set-mode default`.
+`set-mode` and the user data's `DEMO_MODE`, `DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` are the host's override: they apply over the settings an administrator changes in the console, and the console shows them read-only beside the live version (the `overrides` of `GET /tab/assistant/settings`), so a delivery mode changed there takes effect for the channels and inboxes the host does not name.
+The service returns the override as `overrides` in `GET /tab/assistant/settings`; no console view shows it yet.
+`set-mode default` drops only what `set-mode` set: a mode the user data names (`DEMO_MODE`, `DEMO_MODE_CHANNELS`, `DEMO_MODE_INBOXES`) still applies over the live version until it is removed from the user data.
 
 ### Settings an administrator changed in the console
 
@@ -607,7 +610,8 @@ What a deploy, a restart or a restore does to them:
 - **A deploy never replaces the live version.** `demo.sh up` recreates the containers and keeps the data volume, so the newest version, whoever saved it, is the one the new service starts on.
 - **A new commit to the client's file is a new version.** After `set-client`, a followed branch or `redeploy` takes `client.toml` from its commit, the service imports it at start as the next version, from `file`, when its settings differ from the file it imported last; History shows it as from file, and a comment or layout change adds nothing.
   The console's own changes since the last file stay in the version before it, to be restored from History.
-- **A version that does not build.** A newest version the service cannot build changes nothing: the service starts on the newest earlier one that builds and tells the operator once, so the deploy's gate still runs against settings that work.
+- **A version that does not build.** A newest version the service cannot build changes nothing for visitors: the service runs the newest earlier one that builds and tells the operator once.
+  The smoke test's question list and `status`'s modes read the newest version that validates without building it, so for that one version they can differ from what the service runs, until it is restored or replaced.
 - **A backup carries them.** The versions are rows of the service's SQLite database, which every backup copies through SQLite's backup API, so each backup holds the whole history, who saved each version, when and from where.
   A restore brings that history back with the rest of the volume; the mounted file is then imported on the next start as a new version only if it differs from the last file the restored history imported.
   A restore never drops a version a backup held.
@@ -954,6 +958,8 @@ Before any `terraform apply` whose `plan` says `must be replaced`, carry it into
 3. Host settings added by hand, such as `INSTAGRAM_CONFIGURATION_ID` and `DEMO_LITELLM_UI`: into `demo_extra_settings` (`sudo cat /etc/inbox-core/demo.settings` shows them, and holds no secret).
 4. `initial_tag`: the `current` tag in the status, so the new instance starts at a tag that passes the smoke test ([step 7](#7-the-first-release-tag)).
 5. Export the audit records ([Audit records](#audit-records)) and any conversation you need.
+6. The settings versions saved in the console: they live only on the service's data volume, so a replacement without a restore loses every one and starts again from the client's file.
+   Back up first and restore ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)), or export each version you need from History as TOML (`GET /tab/assistant/settings/versions/N/export`) into the client's repository and name that commit in `demo_client`.
 
 The model routes need nothing: they are in the `models` parameter, which a replacement keeps.
 
