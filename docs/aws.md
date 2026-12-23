@@ -581,7 +581,7 @@ sudo inbox-core-deploy status              # set_mode and set_client say what is
 The mode may also differ by kind of channel or by inbox, so the website chat can answer on its own while email waits in the draft tab:
 
 ```sh
-sudo inbox-core-deploy set-mode auto --channel web_widget  # or messenger, instagram, email, zalo
+sudo inbox-core-deploy set-mode auto --channel web_widget  # or messenger, instagram, whatsapp, email, zalo
 sudo inbox-core-deploy set-mode draft --inbox 12           # a Chatwoot inbox, by the number in its settings page's address
 sudo inbox-core-deploy set-mode draft --channel email      # before connecting a Gmail inbox, while the rest runs auto
 sudo inbox-core-deploy set-mode default --channel web_widget  # drop that setting: back to the user data's, else the rest of the order

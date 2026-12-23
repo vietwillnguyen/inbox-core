@@ -1,9 +1,10 @@
-# DRAFT: Vietnam Hearts privacy policy (Messenger and Instagram)
+# DRAFT: Vietnam Hearts privacy policy (Messenger, Instagram and WhatsApp)
 
 **This is a draft for Vietnam Hearts to review. It is not published, and it is not legal advice.**
 
-Meta requires a privacy policy, with a way to ask for deletion, before a Messenger or Instagram app can go Live ([messenger.md](messenger.md#before-you-start), [instagram.md](instagram.md#before-you-start)).
-One policy covers both, since they share one Meta app.
+Meta requires a privacy policy, with a way to ask for deletion, before a Messenger, Instagram or WhatsApp app can go Live ([messenger.md](messenger.md#before-you-start), [instagram.md](instagram.md#before-you-start), [whatsapp.md](whatsapp.md#before-you-start)).
+One policy covers all three, whether they share one Meta app or not.
+Delete the WhatsApp wording, marked by `[WHATSAPP]`, if the organisation does not use WhatsApp.
 Below the line is a template written from what this setup actually stores: Chatwoot, the inbox-core assistant, and the AI model provider.
 Before publishing it:
 
@@ -41,20 +42,22 @@ To erase one person's data when they ask, follow [erase-one-person.md](erase-one
 
 Last updated: [DATE]
 
-This policy explains what happens to your information when you send a message to the **Vietnam Hearts** Facebook Page on Messenger, or a direct message to the **Vietnam Hearts** Instagram account.
-Vietnam Hearts ("we", "us") is [ONE-LINE DESCRIPTION, e.g. "a volunteer organisation in ..."], and you can reach us at [CONTACT EMAIL] or by messaging our Page or Instagram account.
+This policy explains what happens to your information when you send a message to the **Vietnam Hearts** Facebook Page on Messenger, or a direct message to the **Vietnam Hearts** Instagram account, or a WhatsApp message to the **Vietnam Hearts** number.
+Vietnam Hearts ("we", "us") is [ONE-LINE DESCRIPTION, e.g. "a volunteer organisation in ..."], and you can reach us at [CONTACT EMAIL] or by messaging our Page, Instagram account or WhatsApp number.
 
 ## What we collect
 
-When you message us on Messenger or Instagram, Meta passes us:
+When you message us on Messenger, Instagram or WhatsApp, Meta passes us:
 
 - **Your messages**, and any photos, voice notes, stickers or files you send.
 - **Your public Facebook name and profile picture**, or on Instagram **your name, username and profile picture**.
 - **An ID that Meta creates for you for our Page or our Instagram account only** (a "Page-scoped" or "Instagram-scoped" ID), which lets us reply to you.
   It is not your Facebook or Instagram profile ID.
 - **On Instagram, a link to your story or a shared post** if you mention us in your story or share a post or story with us.
+- **[WHATSAPP] On WhatsApp, your phone number and your WhatsApp profile name**, which Meta passes to us with every message, and a location or a contact card if you share one.
 
-We do not ask for, and do not collect, your phone number, email address, location or anything else from your Facebook or Instagram account.
+We do not ask for, and do not collect, your email address, your location (unless you share it on WhatsApp) or anything else from your Facebook, Instagram or WhatsApp account.
+On Messenger and Instagram we do not collect your phone number either.
 
 ## How we use it
 
@@ -62,7 +65,7 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
 
 - **An automated assistant answers common questions.**
   Our assistant (built with the open-source inbox-core software) reads your message, decides whether it is a common question it can answer from information we have written, and if so replies with that information.
-  Anything it is not sure about, anything sensitive, and any photo or file without text goes to a person on our team instead, and you get a message saying a person will reply.
+  Anything it is not sure about, anything sensitive, and any photo, file, shared location or contact card without text goes to a person on our team instead, and you get a message saying a person will reply.
 - **To read your message, the assistant sends its text to an AI model provider**, [PROVIDER, e.g. "Google's Gemini model, reached through OpenRouter"].
   [EDITOR NOTE: keep the Google variant that matches the key the deployment really uses and delete the other; if the deployment also uses OpenRouter, keep that paragraph too and name both recipients above. Delete this note. See "Which wording fits your model key" in the checklist section.]
   Photos and files are never sent to the AI provider.
@@ -86,13 +89,14 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
 ## Where it is stored
 
 - **Our message system.**
-  Your messages, attachments, name, username, profile picture and Meta ID are stored in our own installation of Chatwoot, open-source customer messaging software, on a server we run at [HOSTING PROVIDER AND REGION, e.g. "Amazon Web Services in Sydney, Australia"].
+  Your messages, attachments, name, username, phone number (on WhatsApp), profile picture and Meta ID are stored in our own installation of Chatwoot, open-source customer messaging software, on a server we run at [HOSTING PROVIDER AND REGION, e.g. "Amazon Web Services in Sydney, Australia"].
 - **The assistant's records.**
   The assistant keeps an encrypted copy of your message text while it may be needed for our team to review a reply, and a record of what it decided (for example "answered" or "passed to a person") and when.
   That record holds no message text and no name: it identifies the conversation only by a number and a one-way code.
   The assistant also keeps, encrypted, any question-and-answer entry it suggested from a reply of our team, until our team approves or rejects it.
 - **Meta.**
-  Messenger and Instagram keep their own copy of the conversation, under [Meta's Privacy Policy](https://www.facebook.com/privacy/policy/).
+  Messenger, Instagram and WhatsApp keep their own copy of the conversation, under [Meta's Privacy Policy](https://www.facebook.com/privacy/policy/).
+  [WHATSAPP] For WhatsApp, Meta's own [WhatsApp Business terms and privacy notice](https://www.whatsapp.com/legal/business-terms/) apply too, and Meta handles the message as it passes between your phone and ours.
   Deleting our copy does not delete Meta's.
 - **Logs.**
   Our system logs record when messages arrive and what was done with them, not what they say.
@@ -111,14 +115,14 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
 
 You can ask us at any time to delete everything we hold about you.
 
-1. Send a message to the Vietnam Hearts Page or Instagram account saying **"Please delete my data"**, or email **[CONTACT EMAIL]** with the name on your Facebook account or your Instagram username.
-2. Within **[NUMBER] days** we delete your conversations, attachments, name, username, picture and Meta ID from our message system, and tell you when it is done (where you asked: on Messenger, on Instagram, or by email).
+1. Send a message to the Vietnam Hearts Page, Instagram account or WhatsApp number saying **"Please delete my data"**, or email **[CONTACT EMAIL]** with the name on your Facebook account, your Instagram username or your WhatsApp phone number.
+2. Within **[NUMBER] days** we delete your conversations, attachments, name, username, phone number, picture and Meta ID from our message system, and tell you when it is done (where you asked: on Messenger, on Instagram, on WhatsApp, or by email).
 3. The assistant's encrypted copy of your messages is deleted automatically within [N] days of your last message.
 4. Copies in our encrypted backups are deleted automatically within about **[38] days**.
    If we restore a backup after a failure in that time, we delete your data from it again.
 
-We cannot delete the copy Meta keeps in Messenger or Instagram.
-You can delete the conversation from your own Messenger or Instagram, and manage what Meta holds about you in your Facebook or Instagram settings.
+We cannot delete the copy Meta keeps in Messenger, Instagram or WhatsApp.
+You can delete the conversation from your own Messenger, Instagram or WhatsApp, and manage what Meta holds about you in your Facebook, Instagram or WhatsApp settings.
 
 You can also ask us what we hold about you, or to correct it, the same way.
 

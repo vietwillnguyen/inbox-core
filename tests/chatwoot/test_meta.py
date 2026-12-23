@@ -44,6 +44,31 @@ class TestReadMessage:
         assert read_message("[Image] Ảnh", {"zalo_media": kind}, 2) == ("", 2)
         assert read_message("[Image] Ảnh", {}, 0) == ("[Image] Ảnh", 0)
 
+    @pytest.mark.parametrize(
+        ("text", "attributes"),
+        [
+            ("This message is unavailable.", {"is_unsupported": True}),
+            ("Submitted a flow response", {"whatsapp_flow_response": {"name": "intake"}}),
+        ],
+    )
+    def test_whatsapps_placeholders_are_not_the_customers_words(
+        self, text: str, attributes: dict[str, object]
+    ) -> None:
+        # Chatwoot v4.20.3: Whatsapp::IncomingMessageBaseService writes the text itself.
+        assert read_message(text, attributes, 0, "Channel::Whatsapp") == ("", 1)
+
+    def test_a_whatsapp_flow_reply_is_not_text_whatever_language_chatwoot_writes_it_in(
+        self,
+    ) -> None:
+        reply = {"whatsapp_flow_response": {"body": "x"}}
+        assert read_message("Đã gửi phản hồi Flow", reply, 0, "Channel::Whatsapp") == ("", 1)
+
+    def test_a_whatsapp_customers_own_text_is_kept(self) -> None:
+        assert read_message("Hello", {}, 0, "Channel::Whatsapp") == ("Hello", 0)
+
+    def test_the_flow_mark_means_nothing_on_another_channel(self) -> None:
+        assert read_message("Hello", {"whatsapp_flow_response": {}}, 0) == ("Hello", 0)
+
     def test_content_that_is_not_text_is_no_text(self) -> None:
         assert read_message(None, {}, 0) == ("", 0)
         assert read_message(42, {}, 2) == ("", 2)
@@ -157,6 +182,32 @@ def reply(text: str) -> OutboundReply:
 
 
 LONG = "\n\n".join(["Chào bạn, thư viện mở cửa từ thứ Ba đến thứ Bảy." * 6] * 4)
+
+
+class TestAWhatsAppReply:
+    """Chatwoot sends a bot's text to WhatsApp unsplit and Meta refuses past 4,096 characters."""
+
+    def test_up_to_4096_characters_is_one_message(self) -> None:
+        api = FakeApi(channel="Channel::Whatsapp")
+        sink = ChatwootReplySink(api)  # type: ignore[arg-type]
+        text = "x" * 4096
+        sink.send_to_public(reply(text))
+        assert api.posted == [text]
+
+    def test_longer_goes_in_parts_of_at_most_4096_characters_with_nothing_lost(self) -> None:
+        api = FakeApi(channel="Channel::Whatsapp", reads=0)
+        sink = ChatwootReplySink(api, sleep=lambda _: None)  # type: ignore[arg-type]
+        text = " ".join(["Opening hours are Tuesday to Saturday."] * 120)
+        assert len(text) > 4096
+        sink.send_to_public(reply(text))
+        assert len(api.posted) == 2
+        assert all(len(part) <= 4096 for part in api.posted)
+        assert " ".join(api.posted) == text
+
+    def test_the_limit_is_in_characters_not_bytes(self) -> None:
+        text = "ệ" * 4096
+        assert REPLY_LIMITS["Channel::Whatsapp"](text)
+        assert not REPLY_LIMITS["Channel::Whatsapp"](text + "ệ")
 
 
 class TestSendingInParts:

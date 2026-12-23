@@ -81,7 +81,7 @@ timezone = "Europe/London"
 # each entry it used that names one in knowledge.md ("More: https://..."),
 # never an entry's id or title.
 # show_sources = true
-# A mode for one kind of channel (web_widget, messenger, instagram, email, zalo) or one
+# A mode for one kind of channel (web_widget, messenger, instagram, whatsapp, email, zalo) or one
 # Chatwoot inbox, by its id, instead of mode above. The inbox's wins, then the
 # channel's, then mode. A runtime setting (INBOX_CORE_MODE and its _CHANNELS and
 # _INBOXES lists) comes before all three.

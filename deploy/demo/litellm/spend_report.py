@@ -90,7 +90,7 @@ THRESHOLDS = (50, 80)
 DAYS = 7
 """The report's longer period: today and the six UTC days before it."""
 
-CHANNELS = ("web_widget", "messenger", "instagram", "email", "zalo")
+CHANNELS = ("web_widget", "messenger", "instagram", "whatsapp", "email", "zalo")
 PURPOSES = ("triage", "answer", "judge")
 ROUTE_PREFIX = "assistant-"
 _PLAIN = re.compile(r"[A-Za-z0-9._:/-]{1,60}")

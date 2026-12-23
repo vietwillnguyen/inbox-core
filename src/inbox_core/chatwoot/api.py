@@ -228,7 +228,7 @@ def _sender_name(message: Message) -> str:
     return _str(sender.additional_properties.get("name"))
 
 
-def _message_facts(message: Message) -> MessageFacts | None:
+def _message_facts(message: Message, channel_type: str = "") -> MessageFacts | None:
     found = _int(message.id)
     if found is None:
         return None
@@ -244,7 +244,7 @@ def _message_facts(message: Message) -> MessageFacts | None:
     if email is not None and email.text is not None:
         text = email.text
     content, attachments = read_message(
-        text, attributes, len(files) if isinstance(files, list) else 0
+        text, attributes, len(files) if isinstance(files, list) else 0, channel_type, files
     )
     return MessageFacts(
         id=found,
@@ -446,7 +446,7 @@ class ChatwootApi:
             status=_str(parsed.status),
             labels=labels,
             contact_id=contact,
-            latest=_message_facts(latest) if isinstance(latest, Message) else None,
+            latest=_message_facts(latest, channel) if isinstance(latest, Message) else None,
             channel=channel,
             contact_name=contact_name,
             # Only an explicit false closes the window: an older Chatwoot that

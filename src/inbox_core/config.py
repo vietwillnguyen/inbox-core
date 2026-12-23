@@ -539,7 +539,7 @@ class DeliveryPolicy:
     and a person handing it back.
 
     ``mode`` is the mode for every channel. ``channels`` sets it for one kind
-    of channel (``web_widget``, ``messenger``, ``instagram``, ``email`` or ``zalo``) and
+    of channel (``web_widget``, ``messenger``, ``instagram``, ``whatsapp``, ``email`` or ``zalo``) and
     ``inboxes`` for one Chatwoot inbox, by its id; the most specific wins
     (the inbox, then the channel, then ``mode``), and a runtime override comes
     before all three (:class:`inbox_core.delivery.DeliveryModes`). A channel

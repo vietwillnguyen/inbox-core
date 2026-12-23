@@ -10,6 +10,12 @@
 # conversation without being sent. Everything else, from the webhook's
 # signature check to the bot's answer, runs as Chatwoot's own code.
 #
+# A WhatsApp check comes from a phone number in the range reserved for fiction
+# (+1 202 555 0100 to 0199), whose profile name starts with the same prefix. Such a
+# number is no customer's, and the bot's replies to it are kept in Chatwoot,
+# unsent, as the Reply patch below does; a customer who only gives themselves
+# such a profile name is still sent every reply.
+#
 # Every check's contact, on the website chat too, is named with that prefix.
 # Chatwoot assigns no such conversation to anyone: not by an automation rule
 # (the seed's hand-off rule), and not by the inbox's auto-assignment to an
@@ -55,11 +61,20 @@ module InboxCoreCheckTraffic
     end
   end
 
-  # SendReplyJob sends every reply on Messenger and Instagram.
+  WHATSAPP_CHECK_NUMBER = /\A\+?120255501\d\d\z/
+
+  # A WhatsApp check's number: in the fictional range, and named as a check.
+  def self.whatsapp_check?(conversation)
+    source_id = conversation&.contact_inbox&.source_id.to_s
+    conversation?(conversation) && source_id.match?(WHATSAPP_CHECK_NUMBER)
+  end
+
+  # SendReplyJob sends every reply on Messenger, Instagram and WhatsApp.
   module Reply
     def perform(message_id)
-      source_id = Message.find_by(id: message_id)&.conversation&.contact_inbox&.source_id
-      return super unless InboxCoreCheckTraffic.sender?(source_id)
+      conversation = Message.find_by(id: message_id)&.conversation
+      source_id = conversation&.contact_inbox&.source_id
+      return super unless InboxCoreCheckTraffic.sender?(source_id) || InboxCoreCheckTraffic.whatsapp_check?(conversation)
 
       Rails.logger.info("inbox-core channel check: message #{message_id} kept in Chatwoot, not sent to Meta")
     end

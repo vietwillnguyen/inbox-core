@@ -139,6 +139,17 @@ class TestOneDeployment:
         finally:
             stack.parts.store.close()
 
+    def test_a_whatsapp_inbox_takes_the_mode_set_for_the_whatsapp_channel(
+        self, tmp_path: Path
+    ) -> None:
+        config = client_file(tmp_path, '[delivery.channels]\nwhatsapp = "draft"\n')
+        stack = build_stack(tmp_path, mode="", env={"INBOX_CORE_CONFIG": config})
+        try:
+            record = ask(stack, 13, 130, channel="Channel::Whatsapp", inbox=6)
+            assert (record.decision, record.mode_from) == ("answer_held", "client channel whatsapp")
+        finally:
+            stack.parts.store.close()
+
     def test_a_persons_reply_is_recorded_under_its_inboxs_mode(self, tmp_path: Path) -> None:
         stack = build_stack(tmp_path, mode="auto", env={"INBOX_CORE_MODE_INBOXES": "2=draft"})
         try:

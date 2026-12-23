@@ -208,6 +208,8 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
         payload.get("content"),
         _mapping(payload.get("content_attributes")),
         len(files) if isinstance(files, list) else 0,
+        channel_type,
+        files,
     )
 
     def made(kind: EventKind, why: str = "") -> WebhookEvent:

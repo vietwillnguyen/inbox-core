@@ -53,7 +53,7 @@
 #                           alternative to the service's INBOX_CORE_ASSIGNEE_ID;
 #                           when both are set, the service's assignee wins.
 #                           The seed makes this person a member of the website
-#                           inbox and every Messenger, Instagram and email inbox, since Chatwoot only
+#                           inbox and every Messenger, Instagram, WhatsApp and email inbox, since Chatwoot only
 #                           assigns a member of the conversation's inbox.
 #                           They also get the folder "With the assistant"
 #                           (below), as every person the seed makes does.
@@ -67,7 +67,7 @@
 #                           them with nobody online, when a person will be back.
 #
 # BOT_ON_EVERY_INBOX=true attaches the bot to every inbox of the account, not
-# only the website, Messenger, Instagram and email ones; off unless set.
+# only the website, Messenger, Instagram, WhatsApp and email ones; off unless set.
 #
 # Reading the conversation so far (docs/chatwoot.md); off unless set:
 #   HISTORY_READER          true when the client's [history] reads the
@@ -242,14 +242,16 @@ if ENV.key?('CLIENT_LOGO_PATH')
   end
 end
 
-# Every Messenger, Instagram and email inbox the owner has connected is
+# Every Messenger, Instagram, WhatsApp and email inbox the owner has connected is
 # answered by the bot too. Chatwoot creates one through Facebook Login, Unified
-# Login or Instagram Login, or Google sign-in, in the dashboard, so this takes
+# Login or Instagram Login, the WhatsApp Cloud manual setup, or Google sign-in, in the dashboard, so this takes
 # effect on the first seed run after that.
 page_inboxes = account.inboxes.where(channel_type: 'Channel::FacebookPage').to_a
 instagram_inboxes = account.inboxes.where(channel_type: 'Channel::Instagram').to_a
 email_inboxes = account.inboxes.where(channel_type: 'Channel::Email').to_a
-(page_inboxes + instagram_inboxes + email_inboxes).each do |channel_inbox|
+# Chatwoot's WhatsApp Cloud channel; its other providers (360dialog, Twilio) are not this one.
+whatsapp_inboxes = account.inboxes.where(channel_type: 'Channel::Whatsapp').to_a
+(page_inboxes + instagram_inboxes + whatsapp_inboxes + email_inboxes).each do |channel_inbox|
   AgentBotInbox.find_or_initialize_by(inbox: channel_inbox).update!(account: account, agent_bot: bot, status: :active)
 end
 # On the multi-client host the bot answers in every inbox the account has, of
@@ -362,7 +364,7 @@ on_call = User.find_by!(email: handoff_assignee_email) unless handoff_assignee_e
 if on_call.nil?
   handoff_rule.destroy if handoff_rule.persisted?
 else
-  ([inbox] + page_inboxes + instagram_inboxes + email_inboxes).each do |member_of|
+  ([inbox] + page_inboxes + instagram_inboxes + whatsapp_inboxes + email_inboxes).each do |member_of|
     InboxMember.find_or_create_by!(user: on_call, inbox: member_of)
   end
   handoff_rule.update!(
@@ -452,6 +454,7 @@ puts "CHATWOOT_OTHER_INBOX_ID=#{other.id}" if test_fixtures
 puts "CHATWOOT_WEBSITE_TOKEN=#{inbox.channel.website_token}"
 puts "CHATWOOT_MESSENGER_INBOX_IDS=#{page_inboxes.map(&:id).join(',')}"
 puts "CHATWOOT_INSTAGRAM_INBOX_IDS=#{instagram_inboxes.map(&:id).join(',')}"
+puts "CHATWOOT_WHATSAPP_INBOX_IDS=#{whatsapp_inboxes.map(&:id).join(',')}"
 puts "CHATWOOT_EMAIL_INBOX_IDS=#{email_inboxes.map(&:id).join(',')}"
 puts "CHATWOOT_BOT_TOKEN=#{bot.access_token.token}"
 puts "CHATWOOT_BOT_SECRET=#{bot.secret}"

@@ -244,6 +244,7 @@ Webhooks are checked against Chatwoot's signature, held drafts are reviewed in a
 [`docs/chatwoot.md`](docs/chatwoot.md) has the details and the residual risks.
 [`docs/messenger.md`](docs/messenger.md) puts it on a Facebook Page's Messenger through Chatwoot.
 [`docs/instagram.md`](docs/instagram.md) puts it on an Instagram professional account's direct messages the same way.
+[`docs/whatsapp.md`](docs/whatsapp.md) puts it on a WhatsApp Business number through Chatwoot's WhatsApp Cloud inbox.
 
 ## The public demo
 

@@ -34,7 +34,7 @@ source to keep it that way.
 **A mode per channel and per inbox.** The mode need not be one for every
 channel. :class:`DeliveryModes` decides it per message, from where the message
 came in: its channel kind (one of :data:`CHANNEL_KINDS`: the website chat,
-Messenger, Instagram, email) and its inbox (a Chatwoot inbox id). It has two
+Messenger, Instagram, WhatsApp, email) and its inbox (a Chatwoot inbox id). It has two
 layers, each a :class:`ModeSettings` with an optional mode for every channel,
 modes by channel kind and modes by inbox:
 
@@ -135,6 +135,7 @@ CHANNEL_NAMES: Mapping[str, str] = MappingProxyType(
         "web_widget": "the website chat",
         "messenger": "Messenger",
         "instagram": "Instagram",
+        "whatsapp": "WhatsApp",
         "email": "email",
         "zalo": "Zalo",
     }
