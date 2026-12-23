@@ -223,6 +223,26 @@ class TestGroundedAnswer:
         result = grounded(generator).handle(request("opening hours"))
         assert result.reason == "generator recording failed (TimeoutError)"
 
+    def test_a_gateway_402_is_named_as_the_provider_being_out_of_credit(self) -> None:
+        # INC-117: OpenRouter's 402 reached the hand-off note as APIConnectionError only.
+        class APIConnectionError(Exception):
+            pass
+
+        body = '{"error": {"message": "Insufficient credits. Add more using ...", "code": 402}}'
+        generator = RecordingGenerator(error=APIConnectionError(f"OpenrouterException - {body}"))
+        result = grounded(generator).handle(request("opening hours"))
+        assert result.reason == (
+            "generator recording failed: the model provider is out of credit (APIConnectionError)"
+        )
+
+    def test_a_connection_error_that_is_not_a_402_keeps_the_type_only_note(self) -> None:
+        class APIConnectionError(Exception):
+            pass
+
+        generator = RecordingGenerator(error=APIConnectionError("Connection refused"))
+        result = grounded(generator).handle(request("opening hours"))
+        assert result.reason == "generator recording failed (APIConnectionError)"
+
     def test_a_retriever_failure_hands_off(self) -> None:
         class Broken:
             def search(self, query: str, *, limit: int) -> list[Passage]:

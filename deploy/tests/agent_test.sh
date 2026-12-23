@@ -1144,6 +1144,26 @@ run_agent status
 [[ "$out" == *"check_outcome=check-passed"* ]] || fail "status does not show the last check: $out"
 ok "a failing check is announced once and changes nothing else; so is the next check that passes"
 
+# INC-117: a model out of credit hands every message to a person, which a client
+# with no [smoke] table passes without --models. The check must fail on it and
+# alert, and (unlike a model change) roll nothing back.
+echo openrouter > "$TEST_MODELS_SEEN"
+echo openrouter > "$TEST_DEAD_MODELS"
+before=$(alerts)
+run_agent check
+expect_eq "$status" 1 "a check on which no model route answers"
+expect_eq "$calls" "demo-v0.16.0 smoke,demo-v0.16.0 smoke" "a check with no model answer takes the smoke test's attempts and puts nothing back"
+expect_eq "$(check_field outcome)" check-failed "the check's outcome when no model route answers"
+expect_eq "$(alerts)" "$((before + 1))" "an alert when no model route answers"
+[[ "$(check_field detail)" == *"no model route answered"* ]] || fail "the check's detail: $(check_field detail)"
+expect_eq "$(field outcome)" deployed "no model answer leaves the deploy's outcome"
+expect_eq "$(head_tag)" demo-v0.16.0 "no model answer leaves the tag"
+: > "$TEST_MODELS_SEEN"
+: > "$TEST_DEAD_MODELS"
+run_agent check
+expect_eq "$(check_field outcome)" check-passed "the check once a model route answers again"
+ok "a check fails and alerts when no model route answers, and rolls nothing back"
+
 (
   exec 9>"$STATE/lock"
   flock -n 9
