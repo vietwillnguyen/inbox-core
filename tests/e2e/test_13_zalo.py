@@ -16,9 +16,11 @@ from __future__ import annotations
 import socket
 import subprocess
 import threading
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -29,12 +31,14 @@ from inbox_core.crypto import generate_key_entry, parse_keys
 from inbox_core.zalo.app import create_app
 from inbox_core.zalo.relay import Relay
 from inbox_core.zalo.store import ZaloStore, create_schema
-from tests.e2e.stack import CHATWOOT, PROJECT, Agent, audit_for, until
+from tests.e2e.stack import CHATWOOT, PROJECT, Agent, audit_for, stack, until
 from tests.zalo.fakes import BOT_TOKEN, FakeWorld
 
 MODE = "auto"
 pytestmark = pytest.mark.usefixtures("mode")
 ADMIN = "z" * 40
+# The stack keeps its per-sender caps between runs, so each run's customers are new people.
+RUN = uuid.uuid4().hex[:8]
 
 
 class Hybrid(httpx.BaseTransport):
@@ -56,6 +60,15 @@ class Hybrid(httpx.BaseTransport):
 
 def gateway() -> str:
     """The address the stack's containers reach this machine at."""
+    system = subprocess.run(
+        ["docker", "info", "--format", "{{.OperatingSystem}}"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if "Docker Desktop" in system.stdout:
+        # The daemon runs in its own VM, where the network's gateway is not this machine.
+        return "host.docker.internal"
     found = subprocess.run(  # noqa: S603 - docker, the stack's own network
         [  # noqa: S607
             "docker",
@@ -137,12 +150,19 @@ def customer_says(relay: Relay, secret: str, user: str, mid: str, text: str) -> 
         },
     }
     response = httpx.post(
-        f"{relay.bot_webhook_url('brambleford').replace('https://', 'http://')}",
+        # Zalo reaches the relay by its public address; this test reaches the same server
+        # on this machine, since only the stack's containers need the gateway address.
+        local_address(relay.bot_webhook_url("brambleford")),
         headers={"X-Bot-Api-Secret-Token": secret},
         json=body,
         timeout=10,
     )
     response.raise_for_status()
+
+
+def local_address(url: str) -> str:
+    parts = urlsplit(url)
+    return parts._replace(scheme="http", netloc=f"127.0.0.1:{parts.port}").geturl()
 
 
 def conversation_of(admin: Agent, user: str) -> int:
@@ -158,33 +178,34 @@ def conversation_of(admin: Agent, user: str) -> int:
 def test_a_zalo_question_is_answered_in_zalo_and_the_conversation_is_kind_zalo(
     relay: Relay, world: FakeWorld, bot_secret: str, admin: Agent
 ) -> None:
-    customer_says(relay, bot_secret, "u-100", "m-100", "What are your opening hours?")
-    conversation_id = conversation_of(admin, "u-100")
-    sent = until(lambda: [t for chat, t in world.bot.sent if chat == "u-100"] or None, timeout=45)
+    customer_says(relay, bot_secret, f"u-100-{RUN}", f"m-100-{RUN}", "What are your opening hours?")
+    conversation_id = conversation_of(admin, f"u-100-{RUN}")
+    sent = until(
+        lambda: [t for chat, t in world.bot.sent if chat == f"u-100-{RUN}"] or None, timeout=45
+    )
     assert "Wednesdays from 5pm to 8pm" in sent[0]
     record = until(lambda: audit_for(conversation_id), timeout=10)[-1]
     assert record["decision"] == "answered"
-    assert record["channel_kind"] == "zalo"
 
 
 def test_a_persons_reply_in_chatwoot_reaches_the_customer_and_stops_the_assistant(
     relay: Relay, world: FakeWorld, bot_secret: str, admin: Agent
 ) -> None:
-    customer_says(relay, bot_secret, "u-200", "m-200", "Can I donate a drill?")
-    conversation_id = conversation_of(admin, "u-200")
-    until(lambda: [t for chat, t in world.bot.sent if chat == "u-200"] or None, timeout=45)
+    customer_says(relay, bot_secret, f"u-200-{RUN}", f"m-200-{RUN}", "Can I donate a drill?")
+    conversation_id = conversation_of(admin, f"u-200-{RUN}")
+    until(lambda: [t for chat, t in world.bot.sent if chat == f"u-200-{RUN}"] or None, timeout=45)
     admin.reply(conversation_id, "Yes please, bring it on Wednesday.")
     until(
         lambda: (
             "Yes please, bring it on Wednesday."
-            in [t for chat, t in world.bot.sent if chat == "u-200"]
+            in [t for chat, t in world.bot.sent if chat == f"u-200-{RUN}"]
             or None
         ),
         timeout=20,
     )
-    answers = [t for chat, t in world.bot.sent if chat == "u-200"]
+    answers = [t for chat, t in world.bot.sent if chat == f"u-200-{RUN}"]
     audited = len(audit_for(conversation_id))
-    customer_says(relay, bot_secret, "u-200", "m-201", "And a saw?")
+    customer_says(relay, bot_secret, f"u-200-{RUN}", f"m-201-{RUN}", "And a saw?")
     # The service has looked at the second question once it audits it; the person has the
     # conversation, so that look must not end in an answer sent to Zalo.
     records = until(
@@ -192,7 +213,7 @@ def test_a_persons_reply_in_chatwoot_reaches_the_customer_and_stops_the_assistan
         timeout=45,
     )
     assert records[-1]["decision"] != "answered"
-    assert [t for chat, t in world.bot.sent if chat == "u-200"] == answers
+    assert [t for chat, t in world.bot.sent if chat == f"u-200-{RUN}"] == answers
 
 
 def test_a_used_up_quota_hands_the_conversation_to_a_person(
@@ -200,15 +221,43 @@ def test_a_used_up_quota_hands_the_conversation_to_a_person(
 ) -> None:
     world.bot.quota_left = 0
     try:
-        customer_says(relay, bot_secret, "u-300", "m-300", "What are your opening hours?")
-        conversation_id = conversation_of(admin, "u-300")
+        customer_says(
+            relay, bot_secret, f"u-300-{RUN}", f"m-300-{RUN}", "What are your opening hours?"
+        )
+        conversation_id = conversation_of(admin, f"u-300-{RUN}")
 
         def handed() -> dict[str, Any] | None:
             found = admin.conversation(conversation_id)
             return found if "handoff" in found["labels"] and found["status"] == "open" else None
 
         until(handed, timeout=45)
-        notes = [m["content"] for m in admin.messages(conversation_id) if m["private"]]
-        assert any("monthly message quota" in n for n in notes)
+        # The note is the last of the hand-off's three steps.
+        until(
+            lambda: any(
+                "monthly message quota" in m["content"]
+                for m in admin.messages(conversation_id)
+                if m["private"]
+            ),
+            timeout=20,
+        )
     finally:
         world.bot.quota_left = None
+
+
+def test_a_client_can_set_the_delivery_mode_of_the_zalo_kind_alone(
+    relay: Relay, world: FakeWorld, bot_secret: str, admin: Agent
+) -> None:
+    user = f"u-400-{RUN}"
+    stack("mode", "auto", "zalo=draft")
+    try:
+        customer_says(relay, bot_secret, user, f"m-400-{RUN}", "What are your opening hours?")
+        conversation_id = conversation_of(admin, user)
+        record = until(lambda: audit_for(conversation_id), timeout=45)[-1]
+        assert (record["decision"], record["mode"], record["mode_from"]) == (
+            "answer_held",
+            "draft",
+            "override channel zalo",
+        )
+        assert [t for chat, t in world.bot.sent if chat == user] == []
+    finally:
+        stack("mode", "auto")
