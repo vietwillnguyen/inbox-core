@@ -40,6 +40,15 @@
     ["published_prices_only", "Answer published prices only"],
     ["draft_for_approval", "Draft an answer for a person to approve"],
   ];
+  // The signals a case expects; with the category and language they decide its tier in code.
+  const FLAGS = [
+    ["expected_asks_for_human", "asks for a person"],
+    ["expected_mentions_money", "mentions money or a commitment"],
+    ["expected_asks_listed_price", "asks a listed price"],
+    ["expected_asks_published_money", "asks about a published money topic"],
+    ["expected_says_unhelpful", "says the last answer did not help"],
+    ["expected_repeats_question", "repeats an earlier question"],
+  ];
   const TIERS = ["auto_answer", "needs_admin", "needs_executive", "skip"];
   const SOURCE_FIELDS = {
     website: ["url", "include", "exclude", "exclude_sections", "link_to_source"],
@@ -116,18 +125,20 @@
 
   // Setting an empty value removes the key, so the service's own default applies, and an
   // emptied table goes with it: an empty [notifications.quiet_hours] would be refused.
-  function put(path, value) {
+  // ``keep`` stores an empty list as it is: the service defaults for events and regions would
+  // otherwise apply while the screen shows none.
+  function put(path, value, keep) {
     const chain = [S.draft];
     for (const key of path.slice(0, -1)) {
       const next = chain[chain.length - 1][key];
       if (next === null || typeof next !== "object") {
-        if (blank(value)) return;
+        if (blank(value) && !keep) return;
         chain[chain.length - 1][key] = {};
       }
       chain.push(chain[chain.length - 1][key]);
     }
     const last = path[path.length - 1];
-    if (blank(value)) delete chain[chain.length - 1][last];
+    if (blank(value) && !keep) delete chain[chain.length - 1][last];
     else chain[chain.length - 1][last] = value;
     for (let i = path.length - 1; i >= 2; i -= 1) {
       const holder = chain[i];
@@ -144,7 +155,7 @@
     const slices = {
       organisation: [["organisation"]],
       assistant: [["agent"]],
-      categories: [["triage", "categories"], ["templates"]],
+      categories: [["triage", "categories"]],
       languages: [
         ["triage", "languages"], ["triage", "confidence_threshold"], ["triage", "fallback_category"],
         ["delivery", "auto_languages"], ["delivery", "approval_categories"],
@@ -152,6 +163,7 @@
       money: [["triage", "prices"], ["triage", "published_money_topics"]],
       tone: [["voice"]],
       fixed: [
+        ["templates"],
         ["delivery", "holding"], ["delivery", "still_waiting"], ["delivery", "identity"],
         ["delivery", "disclosure"], ["delivery", "disclosure_after_hours"], ["delivery", "links_label"],
         ["delivery", "show_sources"], ["delivery", "reengage_after_hours"],
@@ -219,7 +231,7 @@
       "select",
       {
         id,
-        on: { change: (event) => { put(path, event.target.value); touched(); } },
+        on: { change: (event) => { put(path, event.target.value); touched(Boolean(options.redraw)); } },
       },
       options.blank ? h("option", { value: "", selected: current === undefined }, options.blank) : null,
       choices.map(([value, name]) => h("option", { value, selected: current === value }, name)),
@@ -242,14 +254,14 @@
   }
 
   // A list of strings, one per line.
-  function listField(path, text, hint) {
+  function listField(path, text, hint, keep) {
     const id = uid();
     const current = get(path);
     const control = h("textarea", {
       id, rows: 3, spellcheck: "false",
       on: {
         input: (event) => {
-          put(path, event.target.value.split("\n").map((line) => line.trim()).filter(Boolean));
+          put(path, event.target.value.split("\n").map((line) => line.trim()).filter(Boolean), keep);
           touched();
         },
       },
@@ -358,6 +370,12 @@
       field(`${id}-x`, "A message a visitor might send", h("textarea", {
         id: `${id}-x`, rows: 2, maxlength: 2000, on: { input: (event) => edit(() => { entry.text = event.target.value; }) },
       }, entry.text || "")),
+      h("fieldset", { class: "group" },
+        h("legend", null, "What the message does"),
+        FLAGS.map(([key, text]) => h("label", { class: "choice" }, h("input", {
+          type: "checkbox", checked: Boolean(entry[key]),
+          on: { change: (event) => edit(() => { if (event.target.checked) entry[key] = true; else delete entry[key]; }) },
+        }), text))),
       lists("must_mention", "The answer must mention"),
       lists("must_not_answer", "The answer must not say"),
     );
@@ -460,6 +478,17 @@
     ];
   }
 
+  // Every setting that is keyed by a language goes with it, or the next check refuses the draft.
+  function removeLanguage(code) {
+    put(["triage", "languages", code], "");
+    const auto = get(["delivery", "auto_languages"]);
+    if (Array.isArray(auto)) put(["delivery", "auto_languages"], auto.filter((c) => c !== code));
+    for (const name of ["holding", "still_waiting", "identity", "disclosure", "links_label"]) put(["delivery", name, code], "");
+    put(["voice", "languages", code], "");
+    for (const category of Object.keys(get(["templates"]) || {})) put(["templates", category, code], "");
+    touched(true);
+  }
+
   function languagesSection() {
     const codes = languages();
     const table = get(["triage", "languages"]) || {};
@@ -485,7 +514,7 @@
           type: "checkbox", checked: auto.includes(code),
           on: { change: (event) => toggle(["delivery", "auto_languages"], auto, code, event.target.checked) },
         }), "answers on its own"),
-        h("button", { type: "button", class: "link", disabled: codes.length === 1, "aria-label": `Remove language ${code}`, on: { click: () => { delete table[code]; touched(true); } } }, "Remove"))),
+        h("button", { type: "button", class: "link", disabled: codes.length === 1, "aria-label": `Remove language ${code}`, on: { click: () => removeLanguage(code) } }, "Remove"))),
       ),
       h("form", {
         class: "row", on: {
@@ -575,7 +604,12 @@
             const category = event.target.elements.category.value;
             const language = event.target.elements.language.value;
             if (!category || !language) return;
-            if (get(["templates", category, language]) === undefined) put(["templates", category, language], "Edit this answer");
+            if (get(["templates", category, language]) === undefined) {
+              // Empty on purpose: the code check refuses it until it is written, so no placeholder reaches a visitor.
+              if (!isTable(S.draft.templates)) S.draft.templates = {};
+              if (!isTable(S.draft.templates[category])) S.draft.templates[category] = {};
+              S.draft.templates[category][language] = "";
+            }
             touched(true);
           },
         },
@@ -650,14 +684,14 @@
       h("ul", { class: "rows" }, CHANNEL_KINDS.map(([kind, name]) => {
         const [mode, from] = effective(kind, "");
         return h("li", { class: "rows__item" }, h("span", { class: "rows__main" }, h("span", null, name), h("span", { class: "muted" }, `Now ${mode}, from ${from}`)),
-          selectField(["delivery", "channels", kind], `Mode for ${name}`, MODES.map((m) => [m, m]), { blank: "Use the global mode" }));
+          selectField(["delivery", "channels", kind], `Mode for ${name}`, MODES.map((m) => [m, m]), { blank: "Use the global mode", redraw: true }));
       })),
       h("h3", null, "By inbox"),
       h("ul", { class: "rows" }, Object.keys(inboxes).map((id) => {
         const host = hostOverrides().inboxes[id];
         return h("li", { class: "rows__item" },
           h("span", { class: "rows__main" }, h("span", { class: "mono" }, `Inbox ${id}`), host ? h("span", { class: "muted" }, `The host sets this inbox to ${host}, which wins`) : null),
-          selectField(["delivery", "inboxes", id], `Mode for inbox ${id}`, MODES.map((m) => [m, m])),
+          selectField(["delivery", "inboxes", id], `Mode for inbox ${id}`, MODES.map((m) => [m, m]), { redraw: true }),
           h("button", { type: "button", class: "link", "aria-label": `Remove the mode for inbox ${id}`, on: { click: () => { put(["delivery", "inboxes", id], ""); touched(true); } } }, "Remove"));
       })),
       h("form", {
@@ -713,7 +747,7 @@
     };
     return [
       h("h2", null, "Knowledge"),
-      h("p", { class: "hint" }, "Where answers are written from. Sources are listed for the knowledge sync; entries themselves still arrive through the reviewed sync."),
+      h("p", { class: "hint" }, "Where answers are written from. These settings are saved and checked with each version. The knowledge sync and the daily check still read the client file mounted on the host, so a source added here is not fetched until the host's file has it too."),
       h("ul", { class: "rows rows--cards" }, sources.map(card)),
       h("div", { class: "row" }, h("button", {
         type: "button",
@@ -723,7 +757,7 @@
         selectField(["knowledge", "answering"], "Answers are written from", [["retrieval", "the best matching entries"], ["whole", "the whole knowledge base"]], { blank: "Service default" }),
         numberField(["knowledge", "min_score"], "Least match score", { min: 0, max: 1, step: 0.05 }),
         numberField(["knowledge", "whole_max_tokens"], "Largest whole knowledge base, in tokens", { min: 1 })),
-      listField(["knowledge", "phone_regions"], "Phone number regions", "Two-letter region codes, one per line."),
+      listField(["knowledge", "phone_regions"], "Phone number regions", "Two-letter region codes, one per line.", true),
       listField(["knowledge", "allow"], "Allow", "Patterns an entry's answer may contain, one per line."),
       listField(["knowledge", "deny"], "Deny", "Patterns an answer may never contain, one per line."),
     ];
@@ -752,7 +786,7 @@
             change: (event) => {
               const set = new Set(get(["notifications", "events"]) || ["hand_off", "draft_held"]);
               if (event.target.checked) set.add(name); else set.delete(name);
-              put(["notifications", "events"], EVENTS.map(([n]) => n).filter((n) => set.has(n)));
+              put(["notifications", "events"], EVENTS.map(([n]) => n).filter((n) => set.has(n)), true);
               touched();
             },
           },
@@ -786,7 +820,7 @@
     const edit = (index, change) => { const list = smokeQuestions().map(clone); change(list[index]); writeQuestions(list); touched(); };
     return [
       h("h2", null, "Known questions"),
-      h("p", { class: "hint" }, `Asked on every channel by the daily check; each answer must contain the words you list. Up to ${MAX_QUESTIONS}.`),
+      h("p", { class: "hint" }, `Each is asked, and its answer must contain the words you list, when a version is checked or published. The host's daily check still reads the mounted client file. Up to ${MAX_QUESTIONS}.`),
       h("ul", { class: "rows rows--cards" }, questions.map((entry, index) => {
         const id = uid();
         return h("li", { class: "category" },
@@ -861,7 +895,7 @@
       h("strong", null, r.error),
       r.changed && r.changed.length ? h("p", null, `Changed meanwhile: ${r.changed.join(", ")}.`) : null,
       problemsList(r.problems),
-      r.stale ? h("button", { type: "button", on: { click: () => { S.refusal = null; load(false); } } }, "Discard my changes and load the newest") : null);
+      r.stale ? h("button", { type: "button", on: { click: () => { S.refusal = null; load(); } } }, "Discard my changes and load the newest") : null);
   }
 
   function renderReview() {
@@ -968,6 +1002,7 @@
       const result = await S.api.call("GET", `/tab/assistant/settings/golden/${encodeURIComponent(S.golden.id)}`);
       if (ticket !== S.poll) return;
       if (result.status === 401) { S.api.signOut("Your session ended. Sign in again."); return; }
+      if (result.status === 404) { S.golden = null; renderReview(); renderBar(); return; }
       if (result.ok) {
         S.golden = result.data;
         renderReview();
@@ -998,7 +1033,7 @@
       S.note = "";
       S.report = null;
       S.golden = null;
-      await load(true);
+      await load();
       S.api.status(`Version ${result.data.version} is ${verb} and ${result.data.running ? "running now" : "will run from the next message"}.`, "ok");
       return;
     }
@@ -1061,7 +1096,7 @@
     renderBar();
   }
 
-  async function load(keepSection) {
+  async function load() {
     const result = await S.api.call("GET", "/tab/assistant/settings");
     if (result.status === 401) { S.api.signOut("Your session ended. Sign in again."); return; }
     if (!result.ok) {
@@ -1074,13 +1109,16 @@
     S.added = new Set();
     S.report = null;
     S.refusal = null;
-    if (!keepSection) S.section = S.section || "organisation";
     if (S.showHistory) await loadVersions();
     draw();
   }
 
   // Opened each time the Settings tab is chosen: a draft in progress is kept only while the
   // running version is the one it was made from.
+  function resumeGolden() {
+    if (S.golden && S.golden.status === "running") pollGolden();
+  }
+
   async function open(api) {
     S.api = api;
     S.root = api.root;
@@ -1090,10 +1128,18 @@
       if (result.ok && result.data.version === S.live.version) {
         S.live = result.data;
         draw();
+        resumeGolden();
+        return;
+      }
+      if (result.ok) {
+        await load();
+        api.status(`Version ${result.data.version} went live while you were away, so your unpublished changes were dropped.`, "error");
+        resumeGolden();
         return;
       }
     }
-    await load(true);
+    await load();
+    resumeGolden();
   }
 
   window.InboxSettings = { open };

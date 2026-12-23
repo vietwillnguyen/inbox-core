@@ -518,7 +518,7 @@ Everything below is read when the page asks, from files the service keeps: nothi
   Without the socket the view reads and changes nothing.
 - **Identity** (administrators only): the assistant's name and icon (`[agent] name` and `icon`; the icons are `heart`, `star`, `leaf` and `sun`) and the name Chatwoot's bot has.
   *Ask for a change* records a new name or icon in the file `INBOX_CORE_IDENTITY_REQUESTS` names and tells the operator through `INBOX_CORE_ALERT_URL` (the request's id only).
-  Nothing changes until the operator applies it as a reviewed change to `[agent]` and runs the seed, which sets the name and the icon's image as the avatar of Chatwoot's agent bot (`BOT_NAME` and `BOT_AVATAR_PATH`; `demo.sh` reads both from the client's configuration), so staff and visitors see the same one.
+  The name and icon are changed in Settings (the `[agent]` section of a version); Chatwoot's agent bot follows when the operator runs the seed, which sets the name and the icon's image as the avatar of Chatwoot's agent bot (`BOT_NAME` and `BOT_AVATAR_PATH`; `demo.sh` reads both from the client's configuration), so staff and visitors see the same one.
   The disclosure line may use the name: with `agent.name = "Mai"`, `delivery.disclosure.en = "Hi, I'm {agent}, the Brambleford assistant, an AI."` is sent as "Hi, I'm Mai, the Brambleford assistant, an AI."
   A disclosure that uses `{agent}` without `agent.name` is a configuration error.
 
