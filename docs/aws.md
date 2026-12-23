@@ -488,7 +488,7 @@ Then it deletes the conversation and its contact, so no check is left in the own
 A failure on any channel stops a deploy like any other smoke failure: the tag is rolled back.
 A Messenger or Instagram inbox that Chatwoot needs reconnected to Meta, or whose app secret is not in the settings, is not the deployed code's doing.
 In a deploy's gate (a deploy, a rollback, `set-mode`, `set-client` or a restore) it is a warning, and the deploy goes on; the warning reaches Discord ([Alerts and uptime](#alerts-and-uptime)) once while it lasts.
-The daily check and `inbox-core-deploy check` (which runs `demo.sh smoke --strict`) fail on it, and say so.
+The daily check and `inbox-core-deploy check` (which runs `demo.sh smoke --strict --models`) fail on it, and say so.
 For Instagram, the secret is the one the seed gives Chatwoot: `INSTAGRAM_UNIFIED_APP_SECRET`, or else `FB_APP_SECRET`, with `INSTAGRAM_CONFIGURATION_ID` set; `INSTAGRAM_APP_SECRET` without it.
 
 The questions and what each answer must say are the client's own, in the `[smoke]` table of its `client.toml` (the shop's asks its opening hours and expects both days it names):
@@ -518,7 +518,8 @@ Each more question costs one more conversation per channel: one model call, and 
 When a channel is broken, each of its conversations waits at most the smoke test's timeout (60 seconds) for each step: about a minute on the website chat and up to three on a Messenger or Instagram inbox, for each of the deploy's three attempts.
 The limit of three keeps a deploy's gate, or a check, within the 90 minutes its service is given.
 A client without the table is asked "What does your organisation do?", and each channel need only get a reply exactly when the audit record says one was sent.
-That passes a hand-off made because no model route answered, which is what a deploy's gate and the daily check should do: a model out of credit is no reason to roll a release back.
+That passes a hand-off made because no model route answered, which is what a deploy's gate should do: a model out of credit is no reason to roll a release back.
+The daily check and `inbox-core-deploy check` run with `--models` as well, so they fail, and alert, when no model route classified a message; they still roll nothing back.
 A model change's gate is stricter ([Switch or reorder the model](#switch-or-reorder-the-model)).
 A tag from before this change refuses the table as an unknown key, so add it to the client only once a tag with this change is deployed; a client commit with it on an older tag is reverted like any commit that fails the smoke test.
 Likewise, a tag from before more questions refuses `[[smoke.questions]]` as an unknown key, so add a question only once a tag that takes it is deployed.

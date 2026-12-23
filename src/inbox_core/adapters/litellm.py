@@ -48,6 +48,7 @@ __all__ = [
     "first_content",
     "gateway_metadata",
     "gateway_tags",
+    "is_billing_error",
     "load_completion",
     "model_supports_temperature",
     "provider_error_body",
@@ -179,6 +180,24 @@ def provider_error_body(text: str) -> dict[str, Any] | None:
             return error
         start = text.find("{", start + 1)
     return None
+
+
+# Gemini: "Your prepayment credits are depleted"; OpenRouter: "Insufficient credits".
+# Not "billing": Gemini's free-tier 429 says "check your plan and billing details".
+_NO_CREDITS = re.compile(
+    r"credits? (?:are |is |have been |has been )?(?:depleted|exhausted|used up)"
+    r"|insufficient (?:credits?|balance|funds)",
+    re.IGNORECASE,
+)
+
+
+def is_billing_error(exc: BaseException) -> bool:
+    """A 402, or a provider error body whose message says the credits ran out."""
+    body = provider_error_body(str(exc)) or {}
+    if getattr(exc, "status_code", None) == 402 or body.get("code") == 402:
+        return True
+    message = body.get("message")
+    return isinstance(message, str) and bool(_NO_CREDITS.search(message))
 
 
 def _scrub(text: str, redact: Iterable[str]) -> str | None:

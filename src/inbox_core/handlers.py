@@ -375,6 +375,22 @@ def _last_start(pattern: re.Pattern[str], line: str) -> int | None:
     return starts[-1] if starts else None
 
 
+def _generator_failure(name: str, exc: Exception) -> str:
+    """The hand-off note for a failed generator: the type only, never the error's text.
+
+    A provider out of credit answers 402, which LiteLLM reports as a connection
+    error, so the type alone sends someone looking at the network. The adapter
+    is imported here because it imports this module.
+    """
+    from inbox_core.adapters.litellm import is_billing_error
+
+    if is_billing_error(exc):
+        return (
+            f"generator {name} failed: the model provider is out of credit ({type(exc).__name__})"
+        )
+    return f"generator {name} failed ({type(exc).__name__})"
+
+
 class GroundedAnswer:
     """Answers from the client's knowledge, and says which entries it used.
 
@@ -541,9 +557,7 @@ class GroundedAnswer:
                 "generator failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
             return HandlerResult.hand_off(
-                self.name,
-                f"generator {self._generator.name} failed ({type(exc).__name__})",
-                retrieved=retrieved,
+                self.name, _generator_failure(self._generator.name, exc), retrieved=retrieved
             )
         if self._picks:
             text, passages = take_citations(text, passages)

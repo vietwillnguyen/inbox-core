@@ -994,11 +994,14 @@ run_check() {
     return 0
   fi
   log "checking ${tag}"
-  if smoke --strict; then
-    record_check check-passed "every channel answered and the smoke test passed"
+  # --models: a model out of credit hands every check's message to a person, which
+  # a client with no [smoke] table passes without it. The check only alerts; unlike
+  # a deploy's gate or a model change it rolls nothing back.
+  if smoke --strict --models; then
+    record_check check-passed "every channel answered, a model route classified each message, and the smoke test passed"
     return 0
   fi
-  record_check check-failed "the smoke test failed ${SMOKE_ATTEMPTS} times; see journalctl -u inbox-core-check"
+  record_check check-failed "the smoke test failed ${SMOKE_ATTEMPTS} times, or no model route answered; see journalctl -u inbox-core-check"
   return 1
 }
 
