@@ -7,7 +7,15 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel, constr
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    conint,
+    constr,
+)
 
 
 class Problem(BaseModel):
@@ -342,6 +350,99 @@ class ReviewOutcome(BaseModel):
     draft_id: int
     outcome: Literal["sent_as_written", "sent_edited", "discarded"]
     reviewer: str
+
+
+class SettingsLive(BaseModel):
+    version: int
+    newest: int
+    settings: Dict[str, Any]
+    author: Optional[str] = None
+    at: Optional[str] = None
+    note: Optional[str] = None
+    source: Optional[str] = None
+    checks: Literal["by_risk", "code_only", "golden_every"]
+    golden_set: bool
+
+
+class SettingsVersionSummary(BaseModel):
+    version: int
+    author: str
+    at: str
+    note: str
+    source: Literal["console", "file", "restore"]
+    changed: List[str]
+
+
+class SettingsVersions(BaseModel):
+    versions: List[SettingsVersionSummary]
+
+
+class SettingsVersionView(BaseModel):
+    version: int
+    settings: Dict[str, Any]
+    author: str
+    at: str
+    note: str
+    source: str
+    changed: List[str]
+
+
+class SettingsDraft(BaseModel):
+    settings: Dict[str, Any] = Field(
+        ...,
+        description="The whole client configuration, as ClientConfig.from_mapping reads it",
+    )
+
+
+class SettingsTry(BaseModel):
+    settings: Dict[str, Any]
+    text: constr(min_length=1, max_length=2000)
+    inbox_id: Optional[int] = None
+
+
+class SettingsPublish(BaseModel):
+    settings: Dict[str, Any]
+    base: conint(ge=0) = Field(..., description="The version the draft was made from")
+    note: Optional[constr(max_length=400)] = None
+
+
+class SettingsRestore(BaseModel):
+    version: conint(ge=1)
+    base: conint(ge=0)
+    note: Optional[constr(max_length=400)] = None
+
+
+class SettingsCheck(BaseModel):
+    name: str
+    status: Literal["passed", "failed", "skipped"]
+    detail: str
+    problems: List[str]
+
+
+class SettingsReport(BaseModel):
+    passed: bool
+    policy: Literal["by_risk", "code_only", "golden_every"]
+    widened: List[str]
+    golden_required: bool
+    checks: List[SettingsCheck]
+
+
+class SettingsPublished(BaseModel):
+    version: int
+    running: bool = Field(..., description="Whether this worker runs the saved version now")
+    changed: List[str]
+    source: str
+    report: SettingsReport
+
+
+class SettingsRefusal(BaseModel):
+    error: str
+    base: Optional[int] = None
+    current: Optional[int] = None
+    changed: Optional[List[str]] = None
+    problems: Optional[List[str]] = None
+    passed: Optional[bool] = None
+    checks: Optional[List[SettingsCheck]] = None
 
 
 class Asset(StrEnum):

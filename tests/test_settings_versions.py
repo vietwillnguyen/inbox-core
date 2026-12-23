@@ -1,0 +1,215 @@
+"""Settings versions: numbered, never edited, never holding a secret.
+
+Intent: the captain asked that every client.toml setting change while the
+service runs, kept as numbered versions of the mapping ClientConfig.from_mapping
+reads, each recording who, when, a note, its source and the changed key names;
+the mounted file is version 1 and a newer file is a new version; a publish names
+its base and a stale one is refused with what changed; secrets never enter one.
+"""
+
+from __future__ import annotations
+
+import copy
+import tomllib
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy import create_engine
+
+from inbox_core.config import ClientConfig, read_config_mapping
+from inbox_core.examples.demo import EXAMPLE_DIR
+from inbox_core.settings_versions import (
+    SettingsConflict,
+    SettingsRejected,
+    SqlAlchemySettingsVersions,
+    changed_keys,
+    normalise_mapping,
+    secret_problems,
+    to_toml,
+)
+from inbox_core.store.sqlalchemy import create_schema
+
+CLIENT = EXAMPLE_DIR / "client.toml"
+
+
+def example() -> dict[str, Any]:
+    return copy.deepcopy(dict(read_config_mapping(CLIENT)))
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = datetime(2030, 1, 5, 9, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        self.now += timedelta(minutes=1)
+        return self.now
+
+
+@pytest.fixture
+def versions() -> Iterator[SqlAlchemySettingsVersions]:
+    engine = create_engine("sqlite://")
+    create_schema(engine)
+    yield SqlAlchemySettingsVersions(engine, clock=Clock())
+    engine.dispose()
+
+
+class TestChangedKeys:
+    def test_a_category_is_named_down_to_the_setting(self) -> None:
+        old, new = example(), example()
+        new["triage"]["categories"][0]["auto_answer"] = False
+        assert changed_keys(old, new) == ("triage.categories[faq].auto_answer",)
+
+    def test_added_and_removed_settings_are_named(self) -> None:
+        old, new = example(), example()
+        del new["delivery"]["timezone"]
+        new["delivery"]["daily_send_cap"] = 12
+        new["agent"] = {"name": "Bram"}
+        assert changed_keys(old, new) == (
+            "agent.name",
+            "delivery.daily_send_cap",
+            "delivery.timezone",
+        )
+
+    def test_no_change_names_nothing_and_no_value_is_named(self) -> None:
+        assert changed_keys(example(), example()) == ()
+        new = example()
+        new["organisation"]["name"] = "Zebra Library"
+        assert "Zebra" not in " ".join(changed_keys(example(), new))
+
+
+class TestFileImport:
+    def test_the_file_is_version_one(self, versions: SqlAlchemySettingsVersions) -> None:
+        saved = versions.import_file(example(), "d1")
+        assert saved is not None
+        assert (saved.number, saved.source, saved.changed) == (1, "file", ())
+        assert versions.latest_number() == 1
+
+    def test_the_same_file_again_adds_nothing(self, versions: SqlAlchemySettingsVersions) -> None:
+        versions.import_file(example(), "d1")
+        assert versions.import_file(example(), "d1") is None
+        assert versions.latest_number() == 1
+
+    def test_a_console_change_survives_a_restart_that_finds_the_file_as_it_was(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1")
+        edited = example()
+        edited["delivery"]["daily_send_cap"] = 12
+        versions.save(edited, base=1, author="Dana", note="lower the cap", source="console")
+        assert versions.import_file(example(), "d1") is None
+        current = versions.current()
+        assert current is not None
+        assert current.number == 2
+
+    def test_a_newer_file_is_a_new_version_with_its_changed_names(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1")
+        newer = example()
+        newer["delivery"]["timezone"] = "UTC"
+        saved = versions.import_file(newer, "d2")
+        assert saved is not None
+        assert (saved.number, saved.source, saved.changed) == (2, "file", ("delivery.timezone",))
+
+
+class TestPublish:
+    def test_a_version_records_who_when_why_and_what_changed(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1")
+        edited = example()
+        edited["organisation"]["summary"] = "a made-up library"
+        saved = versions.save(
+            edited, base=1, author="Dana", note="shorter summary", source="console"
+        )
+        assert saved.number == 2
+        assert (saved.author, saved.note, saved.source) == ("Dana", "shorter summary", "console")
+        assert saved.changed == ("organisation.summary",)
+        stored = versions.get(2)
+        assert stored is not None
+        assert stored.created_at == saved.created_at
+        assert dict(stored.mapping) == edited
+        assert [v.number for v in versions.history()] == [2, 1]
+
+    def test_a_stale_publish_is_refused_with_what_changed(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1")
+        first = example()
+        first["delivery"]["daily_send_cap"] = 12
+        versions.save(first, base=1, author="Dana", note="", source="console")
+        second = example()
+        second["agent"] = {"name": "Bram"}
+        with pytest.raises(SettingsConflict) as refused:
+            versions.save(second, base=1, author="Eli", note="", source="console")
+        assert refused.value.current == 2
+        assert refused.value.changed == ("delivery.daily_send_cap",)
+        assert versions.latest_number() == 2
+
+    def test_publishing_from_a_version_that_does_not_exist_is_refused(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        with pytest.raises(SettingsRejected):
+            versions.save(example(), base=5, author="Dana", note="", source="console")
+
+
+class TestWhatAVersionMayHold:
+    def test_a_secret_is_named_by_place_and_never_by_value(self) -> None:
+        mapping = example()
+        mapping["notifications"] = {"api_key": "plain-text-key-1234"}
+        mapping["organisation"]["summary"] = "see sk-" + "a1" * 20
+        found = secret_problems(mapping)
+        assert len(found) == 2
+        assert all("plain-text-key" not in line and "a1a1" not in line for line in found)
+        assert any(line.startswith("notifications.api_key") for line in found)
+
+    def test_a_placeholder_is_not_a_secret(self) -> None:
+        mapping = example()
+        mapping["notifications"] = {"api_key": "${NOTIFY_KEY}", "urls": ["${ALERT_URL}"]}
+        assert secret_problems(mapping) == []
+
+    def test_a_setting_that_only_contains_the_word_tokens_is_not_a_secret(self) -> None:
+        mapping = example()
+        mapping["knowledge"] = {"whole_max_tokens": 9000}
+        assert secret_problems(mapping) == []
+
+    def test_a_url_with_a_password_is_refused(self) -> None:
+        mapping = example()
+        mapping["organisation"]["summary"] = "https://user:hunter2@example.com/x"
+        assert secret_problems(mapping)
+
+    def test_a_publish_with_a_secret_saves_nothing(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1")
+        bad = example()
+        bad["notifications"] = {"token": "plain-text"}
+        with pytest.raises(SettingsRejected):
+            versions.save(bad, base=1, author="Dana", note="", source="console")
+        assert versions.latest_number() == 1
+
+    def test_values_that_would_change_on_the_next_read_are_refused(self) -> None:
+        with pytest.raises(SettingsRejected):
+            normalise_mapping({"when": datetime(2030, 1, 1, tzinfo=UTC)})
+        with pytest.raises(SettingsRejected):
+            normalise_mapping({"n": float("nan")})
+        with pytest.raises(SettingsRejected):
+            normalise_mapping(["not", "a", "table"])
+
+
+class TestToml:
+    def test_the_example_file_survives_a_round_trip(self) -> None:
+        mapping = example()
+        again = tomllib.loads(to_toml(mapping))
+        assert again == mapping
+        assert ClientConfig.from_mapping(again) == ClientConfig.from_mapping(mapping)
+
+    def test_text_that_needs_quoting_survives(self) -> None:
+        mapping = {
+            "a": {"quote": 'say "hi"\nthen\tgo', "list": [1, 2.5, True], "empty": {}},
+            "b": [{"name": "x y", "tags": ["é"]}, {"name": "z"}],
+            "odd key": {"inner.dot": 1},
+        }
+        assert tomllib.loads(to_toml(mapping)) == mapping

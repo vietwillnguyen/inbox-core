@@ -133,6 +133,7 @@ from inbox_core.chatwoot.console import (
     why_view,
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
+from inbox_core.chatwoot.live import LiveSettings, PublishRefused
 from inbox_core.chatwoot.meta import ZALO_CHANNEL, read_message
 from inbox_core.chatwoot.model_console import ModelChangeError, ModelConsole
 from inbox_core.chatwoot.settings import ChatwootSettings
@@ -162,6 +163,7 @@ from inbox_core.review import (
     DraftSendFailedError,
     HeldDraft,
 )
+from inbox_core.settings_versions import to_toml
 from inbox_core.store import ConversationStore
 
 __all__ = [
@@ -293,6 +295,7 @@ class ChatwootService:
         self._identity_requests = identity_requests
         self._trials: deque[float] = deque()
         self._models = model_console or ModelConsole(None, None)
+        self._live: LiveSettings | None = None
         self._submit = submit
         self._sleep = sleep
         self._clock = clock
@@ -308,6 +311,35 @@ class ChatwootService:
             "tab_rejected": Counter(),
             "processed": Counter(),
         }
+
+    def reload(
+        self,
+        config: ClientConfig,
+        fallback: Delivery,
+        *,
+        source_requests: SourceRequests | None,
+        identity_requests: IdentityRequests | None,
+        operator_alerts: OperatorAlerts | None,
+    ) -> None:
+        """Run under new settings: the fallback delivery, and the lists checked against them.
+
+        Everything else the service holds (its store, its limits, what it has
+        already told Chatwoot) is kept. Called by :class:`LiveSettings` only.
+        """
+        self._config = config
+        self._fallback = fallback
+        self._operator_alerts = operator_alerts
+        self._source_requests = source_requests
+        self._identity_requests = identity_requests
+
+    def use_live_settings(self, live: LiveSettings) -> None:
+        """Take the settings versions that every message and console read catches up to."""
+        self._live = live
+
+    def _catch_up(self) -> None:
+        """Run the newest settings version, if this worker is behind it."""
+        if self._live is not None:
+            self._live.catch_up()
 
     def _count(self, kind: str, reason: str) -> None:
         with self._lock:
@@ -384,6 +416,7 @@ class ChatwootService:
     # ---- the worker -------------------------------------------------------
 
     def _handle(self, event: WebhookEvent, text: str, email: EmailMessage | None = None) -> None:
+        self._catch_up()
         if event.kind == "conversation_resolved":
             self._resolved(event)
             return
@@ -799,6 +832,7 @@ class ChatwootService:
         session = self._session(request)
         if not session.administrator:
             raise _Refused(403, "only administrators may open this", "not an administrator")
+        self._catch_up()
         return session
 
     def _now(self) -> datetime:
@@ -851,6 +885,166 @@ class ChatwootService:
             )
         except _Refused as refused:
             return self._refuse(refused)
+
+    # ---- settings, changed while the service runs -------------------------------------
+
+    def _live_settings(self) -> LiveSettings:
+        if self._live is None:
+            raise _Refused(503, "this service keeps no settings versions", "no versions")
+        return self._live
+
+    @staticmethod
+    def _settings_refusal(refused: PublishRefused) -> JSONResponse:
+        return JSONResponse(
+            {"error": refused.error, **refused.data},
+            status_code=refused.status,
+            headers=SECURITY_HEADERS,
+        )
+
+    async def settings_live(self, request: Request) -> Any:
+        """The settings the service runs now, and which version they are."""
+        try:
+            self._administrator(request)
+            return await run_in_threadpool(self._live_settings().view)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def settings_versions(self, request: Request) -> Any:
+        """Every saved version: who, when, the note, where from and the settings it changed."""
+        try:
+            self._administrator(request)
+            live = self._live_settings()
+            return {"versions": await run_in_threadpool(live.versions)}
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def settings_version(self, request: Request, version: int) -> Any:
+        """One version with its settings."""
+        try:
+            self._administrator(request)
+            found = await run_in_threadpool(self._live_settings().get, int(version))
+            if found is None:
+                raise _Refused(404, "There is no such version", "no such version")
+            return {
+                "version": found.number,
+                "settings": dict(found.mapping),
+                "author": found.author,
+                "at": found.created_at.isoformat(),
+                "note": found.note,
+                "source": found.source,
+                "changed": list(found.changed),
+            }
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def settings_export(self, request: Request, version: int) -> Any:
+        """One version as a TOML document, the form the client file is written in."""
+        try:
+            self._administrator(request)
+            found = await run_in_threadpool(self._live_settings().get, int(version))
+            if found is None:
+                raise _Refused(404, "There is no such version", "no such version")
+            return Response(
+                to_toml(found.mapping),
+                media_type="application/toml",
+                headers={
+                    **SECURITY_HEADERS,
+                    "Content-Disposition": f'attachment; filename="client-v{found.number}.toml"',
+                },
+            )
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def check_settings(self, request: Request, body: Any) -> Any:
+        """Run the checks on a draft, saving nothing."""
+        try:
+            self._origin(request)
+            self._administrator(request)
+            report = await run_in_threadpool(self._live_settings().check, dict(body.settings))
+            return report.as_data()
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def try_settings(self, request: Request, body: Any) -> Any:
+        """Run a typed message through a draft as a dry run, sending and keeping nothing."""
+        try:
+            self._origin(request)
+            session = self._administrator(request)
+            text = str(body.text)
+            if not text.strip():
+                raise _Refused(400, "Type a message to try", "empty trial")
+            kind, inbox = "", ""
+            if body.inbox_id is not None:
+                listed = {i: channel_type for i, channel_type, _ in session.inbox_info}
+                if int(body.inbox_id) not in listed:
+                    raise _Refused(400, "That is not one of your inboxes", "trial inbox")
+                kind, inbox = channel_kind(listed[int(body.inbox_id)]), str(int(body.inbox_id))
+            if not self._trial_allowed():
+                raise _Refused(429, "Too many trials this minute; wait a little", "trial rate")
+            live = self._live_settings()
+            try:
+                trial, origin = await run_in_threadpool(
+                    lambda: live.try_message(
+                        dict(body.settings), text, channel_kind=kind, inbox=inbox
+                    )
+                )
+            except PublishRefused as refused:
+                return self._settings_refusal(refused)
+            return trial_view(trial, titles=self._titles, mode_origin_text=origin)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def save_settings(self, request: Request, body: Any) -> Any:
+        """Check a draft and, if it passes, save it as the next version and run it now."""
+        try:
+            self._origin(request)
+            session = self._administrator(request)
+            live = self._live_settings()
+            try:
+                saved, report, running = await run_in_threadpool(
+                    lambda: live.save(
+                        dict(body.settings),
+                        base=int(body.base),
+                        author=session.reviewer,
+                        note=body.note or "",
+                    )
+                )
+            except PublishRefused as refused:
+                return self._settings_refusal(refused)
+            return self._published(saved, report.as_data(), running)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def restore_settings(self, request: Request, body: Any) -> Any:
+        """Publish an earlier version's settings again as a new version."""
+        try:
+            self._origin(request)
+            session = self._administrator(request)
+            live = self._live_settings()
+            try:
+                saved, report, running = await run_in_threadpool(
+                    lambda: live.restore(
+                        int(body.version),
+                        base=int(body.base),
+                        author=session.reviewer,
+                        note=body.note or "",
+                    )
+                )
+            except PublishRefused as refused:
+                return self._settings_refusal(refused)
+            return self._published(saved, report.as_data(), running)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    @staticmethod
+    def _published(saved: Any, report: Mapping[str, Any], running: bool) -> dict[str, Any]:
+        return {
+            "version": saved.number,
+            "running": running,
+            "changed": list(saved.changed),
+            "source": saved.source,
+            "report": dict(report),
+        }
 
     async def assistant_models(self, request: Request) -> Any:
         """The model routes in order, spend against the cap and each key's tier."""

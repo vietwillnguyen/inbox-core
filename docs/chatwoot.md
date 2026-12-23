@@ -55,6 +55,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 | `INBOX_CORE_MODE` | Optional runtime override of the delivery mode for every channel; anything unknown reads as `off` |
 | `INBOX_CORE_MODE_CHANNELS`, `INBOX_CORE_MODE_INBOXES` | Optional runtime overrides for a kind of channel and for an inbox, as `web_widget=auto,email=draft` and `12=off` (see [Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)); an entry that is not a channel kind or inbox id with `off`, `draft` or `auto` stops the service at start-up |
 | `INBOX_CORE_CLASSIFIER`, `INBOX_CORE_CONFIG`, `INBOX_CORE_KNOWLEDGE`, `INBOX_CORE_AUDIT_PATH` | See above |
+| `INBOX_CORE_PUBLISH_CHECKS`, `INBOX_CORE_GOLDEN` | Optional: which checks run before an administrator's settings change is saved (`by_risk`, the default, `code_only` or `golden_every`) and the client's golden set, a file path (see [Settings you can change while it runs](#settings-you-can-change-while-it-runs)). `INBOX_CORE_JUDGE_MODEL` names the groundedness judge for the golden set's dry run |
 | `INBOX_CORE_KNOWLEDGE_STATUS`, `INBOX_CORE_SOURCE_REQUESTS`, `INBOX_CORE_IDENTITY_REQUESTS` | Optional files for the tab's console (see [The console](#the-console)): the JSON that `python -m inbox_core.knowledge sync --status` writes, and the lines of JSON where links an administrator adds, and name or icon changes they ask for, are kept until a person acts on them |
 | `INBOX_CORE_MODEL` | With `litellm`, the model both the classifier and the grounded answer call; default Gemini Flash-Lite (`gemini/gemini-3.5-flash-lite`) |
 | Whatever `[notifications]` names | With a `[notifications]` section in the client config, the service announces hand-offs and held drafts through Apprise; each `${VARIABLE}` in its URLs is read from the environment (see [Telling a person](#telling-a-person)) |
@@ -419,6 +420,34 @@ Everything below is read when the page asks, from files the service keeps: nothi
 
 Chatwoot says whether an agent is an administrator when they sign in (`role` in their profile), and the session carries it, signed, with the administrator's inbox list (id, channel type, name) for the Overview and for choosing which inbox's mode Try a message runs under.
 The service refuses every administrator view, Try a message, and the requests to add a source or change the identity, to everyone else, whatever the page shows.
+
+## Settings you can change while it runs
+
+Every `client.toml` setting (tone, triage categories, templates, delivery, notifications, knowledge sources) can be created, changed and removed by an administrator while the service runs, live in seconds and with no restart.
+The service keeps the settings as numbered versions in its own database (`inbox_settings_versions`): the mapping `ClientConfig.from_mapping` reads, validated whole before it is saved, with who saved it, when, a short note, where it came from and the names of the settings it changed.
+Where a version came from is `console` (an administrator's publish), `file` or `restore`.
+
+- **The file.** At start-up the mounted `client.toml` is imported as version 1. A file whose content differs from the last file imported becomes a new version with source `file`; a file that has not changed adds nothing, so a console change survives a restart.
+- **A publish names its base.** It is refused with `409` and the names of the settings that changed since the base when a newer version exists. The version number is the table's primary key, so two publishes from one base cannot both succeed.
+- **Swapped in place.** The classifier and its prompt, the handlers, the notifications, the operator alerts, the history reader and the fallback delivery are rebuilt and replaced together. The store, guards, conversation leases, send caps' counts and hand-off actions are the ones already running. A message being handled finishes under the version it began with.
+- **Every worker catches up.** Each message, and each console read, compares the database's newest version number with the one the process runs and rebuilds when it is behind.
+- **A version that fails to build changes nothing.** The service keeps the version it runs, tells the operator once for that version through `INBOX_CORE_ALERT_URL`, and tries again only when a newer version exists.
+- **No secrets.** A version holds `${VARIABLE}` placeholders; a setting named like a secret, or text shaped like a key or a password in a URL, is refused, and the refusal names the place and never the value.
+
+Checks before a publish or a restore (`INBOX_CORE_PUBLISH_CHECKS`):
+
+| Setting | Runs |
+| --- | --- |
+| `by_risk` (default) | The code checks and the client's known questions (`smoke_checks`) always. The client's golden set (`INBOX_CORE_GOLDEN`) as a dry run, with executive recall 100% and groundedness 90% or more, before a change that lets the assistant answer more on its own: a category it may answer, a lower confidence threshold, a price or published-money rule that answers, a category no longer held for approval, a mode that sends instead of drafting, a language sent without review, a higher cap. A client with no golden set cannot make such a change. |
+| `code_only` | The code checks and the known questions. |
+| `golden_every` | The golden set before every change. |
+
+The golden set is validated against the draft, so a change to a category's `auto_answer` needs a golden set already written for the new table.
+A restore takes the same checks as a publish, so restoring a version that lets the assistant answer more than the running one needs the golden set too.
+
+Endpoints, all behind the tab's administrator check (writes also from the tab's own origin): `GET /tab/assistant/settings` (the running version), `POST /tab/assistant/settings/check` (a draft's checks, saving nothing), `POST /tab/assistant/settings/try` (a typed message through a draft as a dry run), `POST /tab/assistant/settings/publish`, `GET /tab/assistant/settings/versions`, `GET /tab/assistant/settings/versions/{version}`, `POST /tab/assistant/settings/restore` and `GET /tab/assistant/settings/versions/{version}/export` (the version as TOML, written by the service without a TOML package, so comments in a file are not kept).
+Tier rules, reply checks and prompt wording stay in code; secrets stay in the secret store; the host's mode switch (`INBOX_CORE_MODE`) stays an operator override.
+A service started with a configuration object rather than a file keeps no versions and answers these endpoints with `503`.
 
 ## When the service is down
 

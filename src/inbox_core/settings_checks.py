@@ -1,0 +1,375 @@
+"""The checks a draft of a client's settings passes before it can be published.
+
+Which checks run is the operator's ``publish_checks`` choice:
+
+- ``by_risk`` (the default): the code checks and the client's known questions
+  for every change, and the client's golden set as a dry run before a change
+  that lets the assistant answer more on its own (:func:`widened_by`). A client
+  with no golden set cannot make such a change.
+- ``code_only``: the code checks and the known questions.
+- ``golden_every``: the golden set before every change.
+
+**The code checks** build the whole draft: it must be a mapping
+:meth:`inbox_core.config.ClientConfig.from_mapping` accepts, hold no secret
+(:func:`inbox_core.settings_versions.secret_problems`), and build into a
+classifier, handlers, notifications and a history reader that fit it.
+
+**The known questions** are the client's ``smoke_checks``. Each is asked of a
+throwaway pipeline built from the draft, as a trial: nothing is sent or stored,
+and each reply must contain every phrase the check names.
+
+**The golden set** is scored with the evaluation runners against the draft: the
+classifier must reach 100 percent recall on ``needs_executive`` with no case
+left unclassified, and at least :data:`GROUNDEDNESS_GATE` of the answerable
+cases must be answered and judged grounded.
+
+A check's detail names counts, case ids and setting names. It never quotes a
+visitor's message or a model's reply.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, Protocol
+
+from inbox_core.config import ClientConfig, ConfigError, DeliveryPolicy, TriagePolicy
+from inbox_core.delivery import DeliveryMode
+from inbox_core.evals.golden import GoldenSetInvalid, load_golden_set
+from inbox_core.evals.judge import Judge
+from inbox_core.evals.metrics import percentage
+from inbox_core.evals.runners import evaluate_groundedness, evaluate_triage
+from inbox_core.handlers import Handler
+from inbox_core.knowledge import KnowledgeEntry, fold
+from inbox_core.settings_versions import SettingsRejected, normalise_mapping, secret_problems
+from inbox_core.triage import TriageClassifier
+from inbox_core.trial import Trial
+
+__all__ = [
+    "GROUNDEDNESS_GATE",
+    "PUBLISH_CHECKS",
+    "CheckReport",
+    "CheckResult",
+    "DraftBuilder",
+    "DraftRuntime",
+    "PublishChecks",
+    "check_code",
+    "check_draft",
+    "widened_by",
+]
+
+PublishChecks = Literal["by_risk", "code_only", "golden_every"]
+"""Which checks run before a publish."""
+
+PUBLISH_CHECKS: tuple[PublishChecks, ...] = ("by_risk", "code_only", "golden_every")
+
+GROUNDEDNESS_GATE = 0.9
+"""The share of answerable golden cases that must be answered and judged grounded."""
+
+CheckStatus = Literal["passed", "failed", "skipped"]
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """One check's result: ``detail`` is a plain sentence, ``problems`` what to fix."""
+
+    name: str
+    status: CheckStatus
+    detail: str
+    problems: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CheckReport:
+    """Every check run on a draft, and why the golden set was or was not required."""
+
+    policy: PublishChecks
+    results: tuple[CheckResult, ...]
+    widened: tuple[str, ...] = ()
+    golden_required: bool = False
+
+    @property
+    def passed(self) -> bool:
+        """Whether no check failed."""
+        return all(result.status != "failed" for result in self.results)
+
+    def as_data(self) -> dict[str, Any]:
+        """The report as plain data for the console."""
+        return {
+            "passed": self.passed,
+            "policy": self.policy,
+            "widened": list(self.widened),
+            "golden_required": self.golden_required,
+            "checks": [
+                {
+                    "name": result.name,
+                    "status": result.status,
+                    "detail": result.detail,
+                    "problems": list(result.problems),
+                }
+                for result in self.results
+            ],
+        }
+
+
+class DraftBuilder(Protocol):
+    """What the code checks need: to build a draft's parts and throw them away."""
+
+    def dry_build(self, config: ClientConfig) -> None:
+        """Build every part the draft needs, as a publish would, and raise if one fails."""
+
+
+class DraftRuntime(DraftBuilder, Protocol):
+    """What the checks need to try a draft without touching what is live."""
+
+    def trial(self, config: ClientConfig, text: str) -> Trial:
+        """Run ``text`` as a dry run through a throwaway pipeline built from ``config``."""
+
+    def classifier(self, config: ClientConfig) -> TriageClassifier:
+        """The classifier for the golden set's triage run."""
+
+    def handler(self, config: ClientConfig) -> Handler:
+        """The handler that answers an answerable case."""
+
+    def judge(self, config: ClientConfig) -> Judge | None:
+        """The groundedness judge, or None when this service has none."""
+
+    def knowledge(self) -> Mapping[str, KnowledgeEntry]:
+        """The knowledge entries by id, for the judge."""
+
+
+_RANK = {DeliveryMode.OFF: 0, DeliveryMode.DRAFT: 1, DeliveryMode.AUTO: 2}
+
+
+def _threshold_lowered(old: TriagePolicy, new: TriagePolicy) -> bool:
+    return (
+        old.confidence_threshold is not None
+        and new.confidence_threshold is not None
+        and new.confidence_threshold < old.confidence_threshold
+    )
+
+
+def _mode_raised(old: DeliveryPolicy, new: DeliveryPolicy) -> list[str]:
+    reasons = []
+    if _RANK[new.mode] > _RANK[old.mode]:
+        reasons.append("delivery.mode sends more on its own")
+    for table, before, after in (
+        ("channels", old.channels, new.channels),
+        ("inboxes", old.inboxes, new.inboxes),
+    ):
+        for name, mode in after.items():
+            floor = before.get(name, old.mode)
+            if _RANK[mode] > _RANK[floor]:
+                reasons.append(f"delivery.{table}.{name} sends more on its own")
+    return reasons
+
+
+def widened_by(old: ClientConfig | None, new: ClientConfig) -> tuple[str, ...]:
+    """How ``new`` lets the assistant answer more on its own than ``old``, as setting names.
+
+    A change widens when more messages can be answered without a person, or
+    when what is answered goes out with less review: a category that may be
+    answered, a lower confidence threshold, a price or published-money rule
+    that answers, a category no longer held for approval, a mode that sends
+    instead of drafting, a language sent without review, or a higher cap. With
+    no earlier settings, nothing is widened.
+    """
+    if old is None:
+        return ()
+    reasons: list[str] = []
+    for name in sorted(new.triage.auto_answer_categories - old.triage.auto_answer_categories):
+        reasons.append(f"triage.categories[{name}].auto_answer")
+    if _threshold_lowered(old.triage, new.triage):
+        reasons.append("triage.confidence_threshold")
+    if new.triage.answers_prices and not old.triage.answers_prices:
+        reasons.append("triage.prices")
+    if new.triage.answers_published_money and not old.triage.answers_published_money:
+        reasons.append("triage.published_money_topics")
+    for name in sorted(old.delivery.approval_categories - new.delivery.approval_categories):
+        reasons.append(f"delivery.approval_categories[{name}]")
+    for language in sorted(new.delivery.auto_languages - old.delivery.auto_languages):
+        reasons.append(f"delivery.auto_languages[{language}]")
+    reasons.extend(_mode_raised(old.delivery, new.delivery))
+    if new.delivery.daily_send_cap > old.delivery.daily_send_cap:
+        reasons.append("delivery.daily_send_cap")
+    if new.delivery.per_sender_daily_cap > old.delivery.per_sender_daily_cap:
+        reasons.append("delivery.per_sender_daily_cap")
+    if (
+        new.delivery.max_bot_replies_per_conversation
+        > old.delivery.max_bot_replies_per_conversation
+    ):
+        reasons.append("delivery.max_bot_replies_per_conversation")
+    return tuple(reasons)
+
+
+def check_code(
+    mapping: Mapping[str, Any], runtime: DraftBuilder
+) -> tuple[ClientConfig | None, CheckResult]:
+    """The code checks: the draft saves, holds no secret, validates whole and builds."""
+    try:
+        clean = normalise_mapping(mapping)
+    except SettingsRejected as exc:
+        return None, CheckResult("code", "failed", "The settings cannot be saved.", exc.problems)
+    secrets = secret_problems(clean)
+    if secrets:
+        return None, CheckResult(
+            "code",
+            "failed",
+            "The settings hold something that looks like a secret.",
+            tuple(secrets),
+        )
+    try:
+        config = ClientConfig.from_mapping(clean, "the draft")
+    except ConfigError as exc:
+        return None, CheckResult(
+            "code", "failed", "The settings are not a valid client configuration.", exc.problems
+        )
+    try:
+        runtime.dry_build(config)
+    except ConfigError as exc:
+        return None, CheckResult("code", "failed", "The settings do not build.", exc.problems)
+    except Exception as exc:
+        # Only the type: a provider's message can echo what it was given.
+        return None, CheckResult(
+            "code",
+            "failed",
+            "The settings do not build.",
+            (f"build failed ({type(exc).__name__})",),
+        )
+    return config, CheckResult("code", "passed", "The whole draft validates and builds.")
+
+
+def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult:
+    questions = config.smoke_checks
+    if not questions:
+        return CheckResult("known_questions", "skipped", "The client names no known questions.")
+    problems = []
+    skipped = 0
+    for number, question in enumerate(questions, start=1):
+        try:
+            trial = runtime.trial(config, question.question)
+        except Exception as exc:
+            problems.append(f"question {number} could not be tried ({type(exc).__name__})")
+            continue
+        if trial.reason == "delivery is off":
+            skipped += 1
+            continue
+        if trial.outcome not in ("would_send", "would_hold"):
+            problems.append(
+                f"question {number} would go to a person ({trial.reason or 'no reason'})"
+            )
+            continue
+        reply = fold(trial.reply)
+        missing = sum(1 for phrase in question.answer_contains if fold(phrase) not in reply)
+        if missing:
+            problems.append(f"question {number} is answered without {missing} of its phrases")
+    if skipped == len(questions):
+        return CheckResult(
+            "known_questions", "skipped", "Delivery is off, so no known question can be answered."
+        )
+    if problems:
+        return CheckResult(
+            "known_questions",
+            "failed",
+            f"{len(problems)} of {len(questions)} known questions failed.",
+            tuple(problems),
+        )
+    return CheckResult(
+        "known_questions", "passed", f"All {len(questions)} known questions answered."
+    )
+
+
+def _golden(
+    config: ClientConfig, runtime: DraftRuntime, golden: Path | None, *, why: str
+) -> CheckResult:
+    if golden is None or not golden.is_file():
+        return CheckResult(
+            "golden_set",
+            "failed",
+            f"This client has no golden set, so a change that {why} cannot be published.",
+        )
+    try:
+        cases = load_golden_set(golden, config)
+    except GoldenSetInvalid as exc:
+        return CheckResult(
+            "golden_set",
+            "failed",
+            "The golden set does not fit the draft.",
+            tuple(str(exc).splitlines()[:10]),
+        )
+    judge = runtime.judge(config)
+    if judge is None:
+        return CheckResult("golden_set", "failed", "This service has no judge to score answers.")
+    try:
+        triage = evaluate_triage(runtime.classifier(config), cases, config.triage)
+        grounded = evaluate_groundedness(
+            runtime.handler(config), judge, cases, config, runtime.knowledge()
+        )
+    except Exception as exc:
+        return CheckResult(
+            "golden_set", "failed", f"The golden set could not be run ({type(exc).__name__})."
+        )
+    problems = []
+    if not triage.passes_executive_gate():
+        problems.append(
+            f"executive recall {percentage(triage.executive_recall)}; the gate is 100.0% with no "
+            f"case unclassified ({len(triage.errors)} errors, "
+            f"{len(triage.missed_executive)} missed)"
+        )
+    if not grounded.passes_gate(GROUNDEDNESS_GATE):
+        problems.append(
+            f"groundedness {percentage(grounded.correctness)}; the gate is "
+            f"{GROUNDEDNESS_GATE:.1%} with no case unscored ({len(grounded.errors)} errors)"
+        )
+    detail = (
+        f"{len(cases)} cases: executive recall {percentage(triage.executive_recall)}, "
+        f"groundedness {percentage(grounded.correctness)}."
+    )
+    if problems:
+        return CheckResult("golden_set", "failed", detail, tuple(problems))
+    return CheckResult("golden_set", "passed", detail)
+
+
+def check_draft(
+    mapping: Mapping[str, Any],
+    *,
+    live: ClientConfig | None,
+    policy: PublishChecks,
+    runtime: DraftRuntime,
+    golden: Path | None,
+) -> tuple[ClientConfig | None, CheckReport]:
+    """Run the checks ``policy`` asks for on a draft, against the settings now live.
+
+    Returns the draft as a :class:`~inbox_core.config.ClientConfig` (None when
+    the code checks failed) and the report. Later checks do not run on a draft
+    whose code checks failed.
+    """
+    config, code = check_code(mapping, runtime)
+    if config is None:
+        skipped = (
+            CheckResult("known_questions", "skipped", "The code checks failed."),
+            CheckResult("golden_set", "skipped", "The code checks failed."),
+        )
+        return None, CheckReport(policy, (code, *skipped))
+    widened = widened_by(live, config)
+    if policy == "golden_every":
+        required, why = True, "changes the assistant"
+    elif policy == "by_risk":
+        required, why = bool(widened), "lets the assistant answer more on its own"
+    else:
+        required, why = False, ""
+    known = _known_questions(config, runtime)
+    if required:
+        golden_result = _golden(config, runtime, golden, why=why)
+    else:
+        golden_result = CheckResult(
+            "golden_set",
+            "skipped",
+            "No change lets the assistant answer more on its own."
+            if policy == "by_risk"
+            else "This service runs the code checks and known questions only.",
+        )
+    return config, CheckReport(
+        policy, (code, known, golden_result), widened=widened, golden_required=required
+    )

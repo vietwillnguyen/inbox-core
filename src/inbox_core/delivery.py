@@ -415,6 +415,12 @@ class InMemorySendCaps:
         self._sent = 0
         self._threads: dict[str, set[str]] = {}
 
+    def retune(self, policy: DeliveryPolicy) -> None:
+        """Take new limits and timezone from ``policy``, keeping today's counts."""
+        self.daily_cap = policy.daily_send_cap
+        self.per_sender_cap = policy.per_sender_daily_cap
+        self._zone = policy.zone
+
     @classmethod
     def from_policy(cls, policy: DeliveryPolicy) -> InMemorySendCaps:
         """Caps with the limits and timezone from a client's delivery policy."""

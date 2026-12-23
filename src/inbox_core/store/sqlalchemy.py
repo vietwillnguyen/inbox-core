@@ -1,7 +1,8 @@
 """A SQLAlchemy :class:`inbox_core.store.ConversationStore`. Needs ``inbox-core[sqlalchemy]``.
 
-Three tables, ``inbox_conversations``, ``inbox_messages`` and
-``inbox_reminders`` (which reminders were sent), created with
+Four tables, ``inbox_conversations``, ``inbox_messages``,
+``inbox_reminders`` (which reminders were sent) and ``inbox_settings_versions``
+(the client's settings, one numbered mapping per version), created with
 :func:`create_schema` or by your own migrations from :data:`metadata`. Every
 method runs in its own transaction and commits before it returns, which is
 what makes "record the inbound row, then act" safe across a crash.
@@ -56,7 +57,7 @@ from inbox_core.store import (
 )
 from inbox_core.triage import TriageDecision, TriageSignals
 
-__all__ = ["SqlAlchemyConversationStore", "create_schema", "metadata"]
+__all__ = ["SqlAlchemyConversationStore", "create_schema", "metadata", "settings_versions"]
 
 metadata = MetaData()
 """The schema, for ``create_all`` or for generating migrations."""
@@ -119,8 +120,26 @@ reminders = Table(
 )
 
 
+settings_versions = Table(
+    "inbox_settings_versions",
+    metadata,
+    # The primary key makes a publish from a stale base fail in the database
+    # itself: two writers cannot both take the next number.
+    Column("version", Integer, primary_key=True, autoincrement=False),
+    Column("mapping", JSON, nullable=False),
+    Column("author", String(160), nullable=False),
+    Column("created_at", DateTime, nullable=False),
+    Column("note", String(400), nullable=False, default=""),
+    Column("source", String(16), nullable=False),
+    Column("changed", JSON, nullable=False),
+    Column("file_digest", String(64), nullable=False, default=""),
+)
+
+
 def create_schema(engine: Engine) -> None:
-    """Create the tables that do not exist yet (an older database gains ``inbox_reminders``).
+    """Create the tables that do not exist yet.
+
+    An older database gains ``inbox_reminders`` and ``inbox_settings_versions``.
 
     Safe when several processes open one new database at once, as the service
     and a scheduled job do when they start together: ``create_all`` checks

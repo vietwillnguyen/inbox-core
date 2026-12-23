@@ -163,3 +163,27 @@ class OperatorAlerts:
             "until you apply it to the client's configuration and run the seed."
         )
         self._transport.notify_staff(title, body)
+
+    def settings_failed(self, version: int, live: int) -> bool:
+        """Alert that a settings version could not be built; False when it was told already.
+
+        Sent once for each version, whichever worker finds it first: the key is
+        claimed in the store. It names the two version numbers only, never a
+        setting's value or the build's own error text. Raises on failure.
+        """
+        key = f"alert:settings_failed:{version}"
+        if not self._claim(key):
+            return False
+        title = f"{self._organisation}: settings version {version} could not be built"
+        body = (
+            f"Alert: settings_failed\nSettings version {version} was saved, but the service "
+            f"could not build it. It is still running on version {live}, and nothing it was "
+            "doing has changed. Open the settings console, restore version "
+            f"{live} or publish a fixed version."
+        )
+        try:
+            self._transport.notify_staff(title, body)
+        except BaseException:
+            self._release(key)
+            raise
+        return True
