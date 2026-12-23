@@ -447,3 +447,30 @@ puts((replies.empty? || !settled) ? 'null' : {{
             "Conversation.where(contact_inbox_id: link.id).destroy_all }; "
             f"Contact.where(phone_number: '+{sender}').destroy_all"
         )
+
+
+def test_a_wrongly_signed_whatsapp_webhook_is_refused_and_opens_no_conversation(
+    bundle: dict[str, str], whatsapp_inbox: dict[str, Any]
+) -> None:
+    sender = smoke.FICTIONAL_NUMBER + f"{secrets.randbelow(100):02d}"
+    name = smoke.CHECK_SENDER_PREFIX + secrets.token_hex(8)
+    inbox = smoke.Inbox(
+        whatsapp_inbox["inbox"],
+        "E2E WhatsApp",
+        "WhatsApp",
+        whatsapp_inbox["phone_number_id"],
+        phone_number=WHATSAPP_NUMBER,
+    )
+    path, body = smoke.whatsapp_webhook(inbox, sender, name, "Hello?")
+    response = httpx.post(
+        f"{bundle['CHAT_ORIGIN']}{path}",
+        content=body,
+        headers={**smoke.signed("not-the-secret", body), "Content-Type": "application/json"},
+        timeout=20,
+    )
+    assert response.status_code == 401
+    kept = ruby_json(
+        f"puts({{ contacts: Contact.where(name: '{name}').count,"
+        f" links: ContactInbox.where(source_id: '{sender}').count }}.to_json)"
+    )
+    assert kept == {"contacts": 0, "links": 0}
