@@ -46,7 +46,7 @@ import logging
 import math
 import os
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,6 +65,7 @@ from inbox_core.chatwoot.console import (
     jsonl_audit_reader,
     memory_audit_reader,
 )
+from inbox_core.chatwoot.gaps import ChatwootEvidence
 from inbox_core.chatwoot.history import ChatwootHistory
 from inbox_core.chatwoot.live import Assembled, LiveSettings, file_digest
 from inbox_core.chatwoot.model_console import (
@@ -76,7 +77,7 @@ from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
 from inbox_core.chatwoot.sink import ChatwootHandOff, ChatwootReplySink
 from inbox_core.config import ClientConfig, ConfigError, load_config, read_config_mapping
-from inbox_core.crypto import parse_keys
+from inbox_core.crypto import FieldCipher, parse_keys
 from inbox_core.delivery import (
     Delivery,
     DeliveryMode,
@@ -96,9 +97,16 @@ from inbox_core.handlers import (
     GroundedAnswer,
     Handler,
     HandlerRegistry,
+    HandlerRequest,
     Template,
 )
-from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry, load_markdown_knowledge
+from inbox_core.knowledge import (
+    InMemoryRetriever,
+    KnowledgeEntry,
+    Retriever,
+    load_markdown_knowledge,
+)
+from inbox_core.messages import IncomingMessage
 from inbox_core.notify import LinkBuilder, Notifications, build_notifications
 from inbox_core.pipeline import (
     AuditSink,
@@ -114,7 +122,13 @@ from inbox_core.settings_versions import (
     normalise_golden,
 )
 from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
-from inbox_core.triage import TriageClassifier
+from inbox_core.suggestions import (
+    Suggester,
+    SuggestionAdmin,
+    SuggestionWriter,
+    TrialAnswer,
+)
+from inbox_core.triage import TriageClassifier, TriageDecision
 
 __all__ = [
     "DEFAULT_MIN_SCORE",
@@ -265,6 +279,7 @@ class ServiceParts:
     pipeline: Pipeline
     store: SqlAlchemyConversationStore
     api: ChatwootApi
+    suggestion_writer: SuggestionWriter | None = None
 
 
 DEFAULT_MIN_SCORE = 2.0
@@ -488,6 +503,111 @@ def tell_operator_of(version: int, live: int, alerts: OperatorAlerts | None) -> 
         logger.warning("settings alert failed (%s)", type(exc).__name__)
 
 
+@dataclass(frozen=True)
+class SuggestionParts:
+    """What suggesting answers needs, each ``None`` when this service cannot do it."""
+
+    writer: SuggestionWriter | None
+    admin: SuggestionAdmin
+
+
+def try_suggested_entry(
+    config: ClientConfig,
+    generator: Generator,
+    entries: Sequence[KnowledgeEntry],
+    question: str,
+    entry: KnowledgeEntry,
+) -> TrialAnswer:
+    """Answer ``question`` from the knowledge plus ``entry``, sending and keeping nothing."""
+    handler = GroundedAnswer(
+        InMemoryRetriever((*entries, entry)),
+        generator,
+        min_score=config.knowledge.min_score or DEFAULT_MIN_SCORE,
+    )
+    language = next(iter(config.triage.languages))
+    message = IncomingMessage(
+        channel="trial",
+        thread_key="trial",
+        provider_message_id="trial",
+        sender_key="trial",
+        sender_address="trial",
+        text=question,
+    )
+    decision = TriageDecision(
+        category="general",
+        language=language,
+        confidence=1.0,
+        asks_for_human=False,
+        mentions_money_or_commitment=False,
+        classifier="trial",
+        tier="auto_answer",
+    )
+    result = handler.handle(HandlerRequest(message, decision, config))
+    return TrialAnswer(
+        reply=result.text if result.outcome == "reply" else "",
+        handed_off=result.outcome == "hand_off",
+        reason=result.reason if result.outcome == "hand_off" else "",
+        cited=tuple(s.id for s in result.sources),
+    )
+
+
+def suggestion_parts_for(
+    settings: ChatwootSettings,
+    source: Mapping[str, str],
+    *,
+    store: SqlAlchemyConversationStore,
+    cipher: FieldCipher,
+    transport: httpx.BaseTransport | None,
+    suggester: Suggester | None,
+    kind: str,
+    model_name: str,
+    api_base: str,
+    clock: Callable[[], datetime],
+    current: Callable[[], ClientConfig],
+    entries: Callable[[], Sequence[KnowledgeEntry]],
+    retriever: Callable[[], Retriever | None],
+    trial: Callable[[str, KnowledgeEntry], TrialAnswer],
+) -> SuggestionParts:
+    """The writer and the administrator's actions.
+
+    The writer needs the history token, because only an agent's token may list messages, and a
+    model to write with. Without either there is no writer, and the administrator's list is empty.
+    """
+    admin = SuggestionAdmin(store, config=current, cipher=cipher, trial=trial, clock=clock)
+    if not settings.history_token:
+        logger.info("no CHATWOOT_HISTORY_TOKEN: suggested answers are not written")
+        return SuggestionParts(None, admin)
+    if suggester is None:
+        if kind == "example-keywords":
+            return SuggestionParts(None, admin)
+        from inbox_core.adapters.litellm import SUGGESTER_TIMEOUT, LiteLLMSuggester, client_id
+
+        suggester = LiteLLMSuggester(
+            model=model_name,
+            api_base=api_base or None,
+            api_key=source.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None,
+            timeout=model_timeout(source.get("INBOX_CORE_MODEL_TIMEOUT", "")) or SUGGESTER_TIMEOUT,
+            client_id=client_id(current()),
+        )
+    evidence = ChatwootEvidence(
+        ChatwootApi(
+            settings.chatwoot_url, settings.account_id, settings.history_token, transport=transport
+        )
+    )
+    writer = SuggestionWriter(
+        suggestions=store,
+        store=store,
+        suggester=suggester,
+        evidence=evidence,
+        config=current,
+        cipher=cipher,
+        entries=entries,
+        retriever=retriever,
+        clock=clock,
+    )
+    return SuggestionParts(writer, admin)
+
+
 def build_service(
     settings: ChatwootSettings,
     *,
@@ -501,6 +621,7 @@ def build_service(
     sleep: Callable[[float], object] | None = None,
     clock: Callable[[], float] | None = None,
     parameter_store: ParameterStore | None = None,
+    suggester: Suggester | None = None,
 ) -> ServiceParts:
     """Every part of the service, from settings and the ``INBOX_CORE_*`` environment."""
     source = operator_alert_env(os.environ if env is None else env)
@@ -559,26 +680,33 @@ def build_service(
         handoff = ChatwootHandOff(api, assignee_id=settings.assignee_id)
         overrides = mode_overrides(source)
 
+        def make_generator(cfg: ClientConfig) -> Generator:
+            if kind == "example-keywords":
+                return ExtractiveGenerator()
+            from inbox_core.adapters.litellm import GENERATOR_TIMEOUT, LiteLLMGenerator, client_id
+
+            return LiteLLMGenerator(
+                model=model_name,
+                api_base=api_base or None,
+                api_key=source.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None,
+                # Unset keeps the call's own default wait.
+                timeout=model_timeout(source.get("INBOX_CORE_MODEL_TIMEOUT", ""))
+                or GENERATOR_TIMEOUT,
+                client_id=client_id(cfg),
+            )
+
         def assemble(cfg: ClientConfig) -> Assembled:
             """Everything one version of the settings builds; nothing is started or sent."""
-            generator: Generator
+            generator = make_generator(cfg)
             built_classifier: TriageClassifier
             if kind == "example-keywords":
                 from inbox_core.examples.demo import KeywordClassifier
 
                 built_classifier = injected_classifier or KeywordClassifier()
-                generator = ExtractiveGenerator()
             else:
-                from inbox_core.adapters.litellm import (
-                    CLASSIFIER_TIMEOUT,
-                    GENERATOR_TIMEOUT,
-                    LiteLLMClassifier,
-                    LiteLLMGenerator,
-                    client_id,
-                )
+                from inbox_core.adapters.litellm import CLASSIFIER_TIMEOUT, LiteLLMClassifier
 
                 key = source.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None
-                # Unset keeps each call's own default wait.
                 timeout = model_timeout(source.get("INBOX_CORE_MODEL_TIMEOUT", ""))
                 built_classifier = injected_classifier or LiteLLMClassifier(
                     cfg,
@@ -586,13 +714,6 @@ def build_service(
                     api_base=api_base or None,
                     api_key=key,
                     timeout=timeout or CLASSIFIER_TIMEOUT,
-                )
-                generator = LiteLLMGenerator(
-                    model=model_name,
-                    api_base=api_base or None,
-                    api_key=key,
-                    timeout=timeout or GENERATOR_TIMEOUT,
-                    client_id=client_id(cfg),
                 )
             built_handlers = injected_handlers or default_handlers(cfg, retriever, generator)
             built_history: ChatwootHistory | None = None
@@ -654,6 +775,7 @@ def build_service(
                 # Every reply staff make reaches the service: in Chatwoot, and from
                 # Meta's apps as echoes (inbox_core.chatwoot.webhook).
                 sees_person_replies=True,
+                suggestions=store,
                 clock=now,
             )
 
@@ -700,6 +822,24 @@ def build_service(
             # One alert for the newest version the restart skipped, whatever its reason.
             tell_operator_of(max(unusable), running, built.alerts)
         modes = pipeline.modes
+        suggestion_parts = suggestion_parts_for(
+            settings,
+            source,
+            store=store,
+            cipher=cipher,
+            transport=transport,
+            suggester=suggester,
+            kind=kind,
+            model_name=model_name,
+            api_base=api_base,
+            clock=now,
+            current=lambda: service.config,
+            entries=lambda: entries,
+            retriever=lambda: retriever,
+            trial=lambda question, entry: try_suggested_entry(
+                service.config, make_generator(service.config), entries, question, entry
+            ),
+        )
         service = ChatwootService(
             settings=settings,
             config=config,
@@ -715,6 +855,9 @@ def build_service(
             source_requests=source_requests_for(requests_path, config),
             identity_requests=identity_requests_for(identity_path, config),
             model_console=model_console,
+            suggestions=store,
+            suggestion_writer=suggestion_parts.writer,
+            suggestion_admin=suggestion_parts.admin,
             submit=submit or thread_submit,
             sleep=sleep or time.sleep,
             clock=seconds,
@@ -754,4 +897,4 @@ def build_service(
         # Nothing else holds the engine yet; do not leak its connections.
         engine.dispose()
         raise
-    return ServiceParts(service, pipeline, store, api)
+    return ServiceParts(service, pipeline, store, api, suggestion_parts.writer)

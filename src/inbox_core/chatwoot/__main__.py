@@ -50,6 +50,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     retention = commands.add_parser("retention", help="delete old transcripts and content")
     retention.add_argument("--days", type=int, required=True)
     commands.add_parser("remind", help="remind about hand-offs and drafts still waiting")
+    commands.add_parser("suggest", help="write the suggested answers that are due")
     report = commands.add_parser("report", help="message counts for a window, numbers only")
     report.add_argument("--since", required=True, help="ISO 8601 start, inclusive (UTC)")
     report.add_argument("--until", required=True, help="ISO 8601 end, exclusive (UTC)")
@@ -95,6 +96,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "remind":
         return _remind(settings, parser)
+    if args.command == "suggest":
+        return _suggest(settings, parser)
 
     import uvicorn
 
@@ -171,6 +174,19 @@ def _report(since: str, until: str, parser: argparse.ArgumentParser) -> int:
     if not audit or not database:
         parser.error("INBOX_CORE_AUDIT_PATH and INBOX_CORE_DATABASE_URL are not set")
     print(json.dumps(window_report(Path(audit), database, start, end), sort_keys=True))
+    return 0
+
+
+def _suggest(settings: ChatwootSettings, parser: argparse.ArgumentParser) -> int:
+    from inbox_core.chatwoot.app import build_service
+
+    parts = build_service(settings)
+    try:
+        if parts.suggestion_writer is None:
+            parser.error("suggestions need CHATWOOT_HISTORY_TOKEN and a model")
+        print(json.dumps(parts.suggestion_writer.write_due(limit=100).to_dict(), sort_keys=True))
+    finally:
+        parts.store.close()
     return 0
 
 

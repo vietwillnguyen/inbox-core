@@ -16,13 +16,15 @@ text column.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
-from typing import Any
+import json
+from collections.abc import Callable, Sequence
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Literal
 
 from sqlalchemy import (
     JSON,
     Column,
+    Date,
     DateTime,
     Engine,
     Float,
@@ -56,15 +58,25 @@ from inbox_core.store import (
     StoredMessage,
     as_naive_utc,
 )
+from inbox_core.suggestions.types import (
+    WRITING_STALE_AFTER_MINUTES,
+    Candidate,
+    FactChange,
+    Status,
+    SuggestionView,
+    Trigger,
+)
 from inbox_core.triage import TriageDecision, TriageSignals
 
 __all__ = [
     "SqlAlchemyConversationStore",
     "create_schema",
     "golden_runs",
+    "handoff_codes",
     "metadata",
     "settings_golden",
     "settings_versions",
+    "suggestions",
 ]
 
 metadata = MetaData()
@@ -142,6 +154,68 @@ settings_versions = Table(
     Column("changed", JSON, nullable=False),
     Column("file_digest", String(64), nullable=False, default=""),
 )
+
+
+handoff_codes = Table(
+    "inbox_handoff_codes",
+    metadata,
+    # A code and ids, never text, so it outlives the message's content like the row does.
+    Column("message_id", Integer, ForeignKey("inbox_messages.id"), primary_key=True),
+    Column("conversation_id", Integer, nullable=False),
+    Column("code", String(32), nullable=False),
+    Column("created_at", DateTime, nullable=False),
+)
+
+
+suggestions = Table(
+    "inbox_suggestions",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    # Unique: a conversation makes at most one suggestion, whatever becomes of it.
+    Column(
+        "conversation_id",
+        Integer,
+        ForeignKey("inbox_conversations.id"),
+        nullable=False,
+        unique=True,
+    ),
+    Column("sender_key", String(64), nullable=False, index=True),
+    Column("trigger", String(24), nullable=False),
+    Column("reason_code", String(32), nullable=False, default=""),
+    Column("status", String(16), nullable=False, index=True),
+    Column("attempts", Integer, nullable=False, default=0),
+    Column("inbound_message_id", Integer, nullable=True),
+    Column("outbound_message_id", Integer, nullable=True),
+    Column("created_at", DateTime, nullable=False, index=True),
+    Column("last_reply_at", DateTime, nullable=False),
+    Column("resolved_at", DateTime, nullable=True),
+    Column("claimed_at", DateTime, nullable=True),
+    Column("written_at", DateTime, nullable=True),
+    Column("decided_at", DateTime, nullable=True),
+    Column("decided_by", String(64), nullable=True),
+    Column("skip_rule", String(32), nullable=True),
+    Column("joined_to", Integer, nullable=True),
+    Column("similar_entry", String(64), nullable=True),
+    Column("fact_change", String(12), nullable=True),
+    Column("reject_reason", String(16), nullable=True),
+    Column("language", String(16), nullable=True),
+    Column("expires_on", Date, nullable=True),
+    Column("asked_count", Integer, nullable=False, default=1),
+    # A keyed hash of the question's words, kept after a rejection so the same question
+    # is not suggested again; it cannot be reversed or tested without the key.
+    Column("question_hash", String(64), nullable=True, index=True),
+    Column("title_encrypted", Text, nullable=True),
+    Column("keywords_encrypted", Text, nullable=True),
+    Column("answer_encrypted", Text, nullable=True),
+    Column("original_encrypted", Text, nullable=True),
+)
+
+TITLE_CONTEXT = "inbox_suggestions.title"
+KEYWORDS_CONTEXT = "inbox_suggestions.keywords"
+ANSWER_CONTEXT = "inbox_suggestions.answer"
+ORIGINAL_CONTEXT = "inbox_suggestions.original"
+STALE_WRITING = timedelta(minutes=WRITING_STALE_AFTER_MINUTES)
+RETRY_WAIT = timedelta(minutes=5)
 
 
 golden_runs = Table(
@@ -239,6 +313,10 @@ def _message(row: RowMapping) -> StoredMessage:
         reviewed_by=row["reviewed_by"],
         reviewed_at=row["reviewed_at"],
     )
+
+
+REJECTED_SKIP_DAYS = 90
+"""How long a rejected question is remembered, by its keyed hash alone, after its text is erased."""
 
 
 class SqlAlchemyConversationStore:
@@ -661,6 +739,7 @@ class SqlAlchemyConversationStore:
         """Delete content from every message in the conversation; keep the rows."""
         with self._engine.begin() as connection:
             self._one(connection, conversations, conversation_id)
+            self._erase_suggestions(connection, suggestions.c.conversation_id == conversation_id)
             return self._erase(connection, messages.c.conversation_id == conversation_id)
 
     def acquire_lease(self, conversation_id: int, owner: str, *, ttl: timedelta) -> bool:
@@ -703,12 +782,20 @@ class SqlAlchemyConversationStore:
     def erase_content_before(self, cutoff: datetime) -> int:
         """Delete content from every message created before ``cutoff``; keep the rows."""
         with self._engine.begin() as connection:
+            self._erase_suggestions(connection, suggestions.c.created_at < as_naive_utc(cutoff))
+            connection.execute(
+                delete(suggestions).where(
+                    suggestions.c.status == "rejected",
+                    suggestions.c.decided_at < self._now() - timedelta(days=REJECTED_SKIP_DAYS),
+                )
+            )
             return self._erase(connection, messages.c.created_at < as_naive_utc(cutoff))
 
     def erase_sender(self, sender_key: str) -> int:
         """Delete content from every message in this sender's conversations."""
         owned = select(conversations.c.id).where(conversations.c.sender_key == sender_key)
         with self._engine.begin() as connection:
+            self._erase_suggestions(connection, suggestions.c.sender_key == sender_key)
             return self._erase(connection, messages.c.conversation_id.in_(owned))
 
     def held_before(self, before: datetime) -> tuple[StoredMessage, ...]:
@@ -753,3 +840,402 @@ class SqlAlchemyConversationStore:
         """Delete the claim for ``key``."""
         with self._engine.begin() as connection:
             connection.execute(delete(reminders).where(reminders.c.key == key))
+
+    # ---- suggestions (inbox_core.suggestions.types.SuggestionStore) ------------------------
+
+    @property
+    def keeps_text(self) -> bool:
+        """Whether suggestion text can be kept: only with a cipher."""
+        return self._cipher is not None
+
+    def _erase_suggestions(self, connection: Connection, condition: Any) -> None:
+        """Erase what a person's data reached: waiting text goes, a decision's skeleton stays.
+
+        A suggestion that was not decided is deleted. A rejected one loses its text and the link
+        to the person and keeps its keyed hash, so the question stays skipped for 90 days. An
+        approved one is the client's own knowledge, checked free of names; it keeps its text and
+        loses the link to the person and the draft it was written from.
+        """
+        c = suggestions.c
+        connection.execute(
+            delete(suggestions).where(
+                condition, c.status.in_(("candidate", "writing", "waiting", "skipped"))
+            )
+        )
+        connection.execute(
+            update(suggestions)
+            .where(condition, c.status == "rejected")
+            .values(
+                title_encrypted=None,
+                keywords_encrypted=None,
+                answer_encrypted=None,
+                original_encrypted=None,
+                sender_key="",
+            )
+        )
+        connection.execute(
+            update(suggestions)
+            .where(condition, c.status == "approved")
+            .values(original_encrypted=None, sender_key="")
+        )
+
+    def record_handoff_code(self, message_id: int, conversation_id: int, code: str) -> None:
+        """Remember why a message was handed off; the first code recorded stays."""
+        try:
+            with self._engine.begin() as connection:
+                connection.execute(
+                    insert(handoff_codes).values(
+                        message_id=message_id,
+                        conversation_id=conversation_id,
+                        code=code,
+                        created_at=self._now(),
+                    )
+                )
+        except IntegrityError:
+            return
+
+    def handoff_code(self, message_id: int) -> str | None:
+        """The hand-off code recorded for this message, if any."""
+        with self._engine.connect() as connection:
+            row = connection.execute(
+                select(handoff_codes.c.code).where(handoff_codes.c.message_id == message_id)
+            ).first()
+        return None if row is None else str(row[0])
+
+    def has_row(self, conversation_id: int) -> bool:
+        """Whether this conversation has a suggestion row of any status."""
+        with self._engine.connect() as connection:
+            return (
+                connection.execute(
+                    select(suggestions.c.id).where(suggestions.c.conversation_id == conversation_id)
+                ).first()
+                is not None
+            )
+
+    def open_candidate(
+        self,
+        conversation_id: int,
+        sender_key: str,
+        *,
+        trigger: Trigger,
+        reason_code: str,
+        inbound_message_id: int | None,
+        outbound_message_id: int | None,
+        original: str | None,
+        at: datetime,
+    ) -> bool:
+        """Insert the conversation's one row; False when it already has one."""
+        moment = as_naive_utc(at)
+        try:
+            with self._engine.begin() as connection:
+                connection.execute(
+                    insert(suggestions).values(
+                        conversation_id=conversation_id,
+                        sender_key=sender_key,
+                        trigger=trigger,
+                        reason_code=reason_code,
+                        status="candidate",
+                        attempts=0,
+                        inbound_message_id=inbound_message_id,
+                        outbound_message_id=outbound_message_id,
+                        created_at=moment,
+                        last_reply_at=moment,
+                        asked_count=1,
+                        original_encrypted=self._seal(original, ORIGINAL_CONTEXT),
+                    )
+                )
+        except IntegrityError:
+            return False
+        return True
+
+    def touch(self, conversation_id: int, at: datetime) -> None:
+        """Move the quiet period's start of a candidate to ``at``."""
+        with self._engine.begin() as connection:
+            connection.execute(
+                update(suggestions)
+                .where(
+                    suggestions.c.conversation_id == conversation_id,
+                    suggestions.c.status == "candidate",
+                    suggestions.c.last_reply_at < as_naive_utc(at),
+                )
+                .values(last_reply_at=as_naive_utc(at))
+            )
+
+    def mark_resolved(self, conversation_id: int, at: datetime) -> bool:
+        """The conversation was resolved: its candidate is due now."""
+        with self._engine.begin() as connection:
+            result = connection.execute(
+                update(suggestions)
+                .where(
+                    suggestions.c.conversation_id == conversation_id,
+                    suggestions.c.status == "candidate",
+                )
+                .values(resolved_at=as_naive_utc(at))
+            )
+        return int(result.rowcount or 0) == 1
+
+    def _candidate(self, row: RowMapping) -> Candidate:
+        original = None
+        if row["original_encrypted"] is not None and self._cipher is not None:
+            original = self._cipher.decrypt(
+                row["original_encrypted"], ORIGINAL_CONTEXT, ids=f"suggestion id={row['id']}"
+            )
+        return Candidate(
+            id=row["id"],
+            conversation_id=row["conversation_id"],
+            trigger=row["trigger"],
+            reason_code=row["reason_code"],
+            inbound_message_id=row["inbound_message_id"],
+            outbound_message_id=row["outbound_message_id"],
+            created_at=row["created_at"],
+            last_reply_at=row["last_reply_at"],
+            resolved_at=row["resolved_at"],
+            attempts=row["attempts"],
+            original=original,
+        )
+
+    def due(self, now: datetime, *, quiet_hours: float, limit: int = 20) -> tuple[Candidate, ...]:
+        """Candidates resolved or quiet long enough, and ``writing`` ones nobody finished."""
+        moment = as_naive_utc(now)
+        c = suggestions.c
+        ready = or_(
+            c.resolved_at.is_not(None), c.last_reply_at <= moment - timedelta(hours=quiet_hours)
+        )
+        query = (
+            select(suggestions)
+            .where(
+                or_(
+                    (c.status == "candidate")
+                    & ready
+                    & or_(c.claimed_at.is_(None), c.claimed_at <= moment - RETRY_WAIT),
+                    (c.status == "writing") & (c.claimed_at <= moment - STALE_WRITING),
+                )
+            )
+            .order_by(c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as connection:
+            return tuple(self._candidate(row) for row in connection.execute(query).mappings())
+
+    def claim(self, suggestion_id: int, now: datetime) -> bool:
+        """Take a candidate in one conditional update, so one worker wins."""
+        moment = as_naive_utc(now)
+        c = suggestions.c
+        with self._engine.begin() as connection:
+            result = connection.execute(
+                update(suggestions)
+                .where(
+                    c.id == suggestion_id,
+                    or_(
+                        c.status == "candidate",
+                        (c.status == "writing") & (c.claimed_at <= moment - STALE_WRITING),
+                    ),
+                )
+                .values(status="writing", claimed_at=moment)
+            )
+        return int(result.rowcount or 0) == 1
+
+    def retry_later(self, suggestion_id: int, now: datetime) -> int:
+        """Return a claimed candidate to the queue, counting the attempt."""
+        with self._engine.begin() as connection:
+            connection.execute(
+                update(suggestions)
+                .where(suggestions.c.id == suggestion_id, suggestions.c.status == "writing")
+                .values(
+                    status="candidate",
+                    attempts=suggestions.c.attempts + 1,
+                    claimed_at=as_naive_utc(now),
+                )
+            )
+            row = connection.execute(
+                select(suggestions.c.attempts).where(suggestions.c.id == suggestion_id)
+            ).first()
+        return 0 if row is None else int(row[0])
+
+    def finish_skipped(
+        self, suggestion_id: int, rule: str, now: datetime, *, joined_to: int | None = None
+    ) -> None:
+        """Keep nothing: the row stays as a record that this conversation was handled."""
+        with self._engine.begin() as connection:
+            connection.execute(
+                update(suggestions)
+                .where(suggestions.c.id == suggestion_id)
+                .values(
+                    status="skipped",
+                    skip_rule=rule,
+                    joined_to=joined_to,
+                    original_encrypted=None,
+                    written_at=as_naive_utc(now),
+                )
+            )
+
+    def finish_waiting(
+        self,
+        suggestion_id: int,
+        now: datetime,
+        *,
+        title: str,
+        keywords: Sequence[str],
+        answer: str,
+        language: str,
+        fact_change: FactChange,
+        similar_entry: str | None,
+        expires_on: date | None,
+        question_hash: str,
+    ) -> None:
+        """Keep the entry, encrypted, for an administrator. Needs a cipher."""
+        if self._cipher is None:
+            raise RuntimeError("suggestions are kept only with an encryption key")
+        with self._engine.begin() as connection:
+            connection.execute(
+                update(suggestions)
+                .where(suggestions.c.id == suggestion_id)
+                .values(
+                    status="waiting",
+                    written_at=as_naive_utc(now),
+                    language=language or None,
+                    fact_change=fact_change,
+                    similar_entry=similar_entry,
+                    expires_on=expires_on,
+                    question_hash=question_hash or None,
+                    title_encrypted=self._seal(title, TITLE_CONTEXT),
+                    keywords_encrypted=self._seal(json.dumps(list(keywords)), KEYWORDS_CONTEXT),
+                    answer_encrypted=self._seal(answer, ANSWER_CONTEXT),
+                    original_encrypted=None,
+                )
+            )
+
+    def join(self, suggestion_id: int) -> None:
+        """Raise a waiting suggestion's asked count."""
+        with self._engine.begin() as connection:
+            connection.execute(
+                update(suggestions)
+                .where(suggestions.c.id == suggestion_id, suggestions.c.status == "waiting")
+                .values(asked_count=suggestions.c.asked_count + 1)
+            )
+
+    def _view(self, row: RowMapping) -> SuggestionView:
+        cipher = self._cipher
+        ids = f"suggestion id={row['id']}"
+        title = answer = None
+        keywords: tuple[str, ...] = ()
+        if cipher is not None and row["title_encrypted"] is not None:
+            title = cipher.decrypt(row["title_encrypted"], TITLE_CONTEXT, ids=ids)
+            answer = cipher.decrypt_optional(row["answer_encrypted"], ANSWER_CONTEXT, ids=ids)
+            raw = cipher.decrypt_optional(row["keywords_encrypted"], KEYWORDS_CONTEXT, ids=ids)
+            keywords = tuple(json.loads(raw)) if raw else ()
+        return SuggestionView(
+            id=row["id"],
+            conversation_id=row["conversation_id"],
+            trigger=row["trigger"],
+            reason_code=row["reason_code"],
+            status=row["status"],
+            asked_count=row["asked_count"],
+            created_at=row["created_at"],
+            last_reply_at=row["last_reply_at"],
+            written_at=row["written_at"],
+            decided_at=row["decided_at"],
+            decided_by=row["decided_by"],
+            skip_rule=row["skip_rule"],
+            joined_to=row["joined_to"],
+            similar_entry=row["similar_entry"],
+            fact_change=row["fact_change"],
+            reject_reason=row["reject_reason"],
+            language=row["language"],
+            expires_on=row["expires_on"],
+            title=title,
+            keywords=keywords,
+            answer=answer,
+        )
+
+    def waiting(self) -> tuple[SuggestionView, ...]:
+        """Every waiting suggestion, most asked first."""
+        query = (
+            select(suggestions)
+            .where(suggestions.c.status == "waiting")
+            .order_by(suggestions.c.asked_count.desc(), suggestions.c.id.desc())
+        )
+        with self._engine.connect() as connection:
+            return tuple(self._view(row) for row in connection.execute(query).mappings())
+
+    def list(self, status: Status | None = None) -> tuple[SuggestionView, ...]:
+        """Suggestions, newest first, optionally of one status."""
+        query = select(suggestions).order_by(suggestions.c.id.desc())
+        if status is not None:
+            query = query.where(suggestions.c.status == status)
+        with self._engine.connect() as connection:
+            return tuple(self._view(row) for row in connection.execute(query).mappings())
+
+    def get(self, suggestion_id: int) -> SuggestionView | None:
+        """One suggestion, if it exists."""
+        with self._engine.connect() as connection:
+            row = (
+                connection.execute(select(suggestions).where(suggestions.c.id == suggestion_id))
+                .mappings()
+                .first()
+            )
+        return None if row is None else self._view(row)
+
+    def edit(
+        self,
+        suggestion_id: int,
+        *,
+        title: str,
+        keywords: Sequence[str],
+        answer: str,
+        expires_on: date | None,
+        question_hash: str,
+    ) -> bool:
+        """Replace a waiting suggestion's text."""
+        with self._engine.begin() as connection:
+            result = connection.execute(
+                update(suggestions)
+                .where(suggestions.c.id == suggestion_id, suggestions.c.status == "waiting")
+                .values(
+                    title_encrypted=self._seal(title, TITLE_CONTEXT),
+                    keywords_encrypted=self._seal(json.dumps(list(keywords)), KEYWORDS_CONTEXT),
+                    answer_encrypted=self._seal(answer, ANSWER_CONTEXT),
+                    expires_on=expires_on,
+                    question_hash=question_hash or None,
+                )
+            )
+        return int(result.rowcount or 0) == 1
+
+    def decide(
+        self,
+        suggestion_id: int,
+        status: Literal["approved", "rejected"],
+        *,
+        by: str,
+        now: datetime,
+        reason: str | None = None,
+    ) -> bool:
+        """Approve or reject a waiting suggestion, once."""
+        with self._engine.begin() as connection:
+            result = connection.execute(
+                update(suggestions)
+                .where(suggestions.c.id == suggestion_id, suggestions.c.status == "waiting")
+                .values(
+                    status=status,
+                    decided_by=by[:64],
+                    decided_at=as_naive_utc(now),
+                    reject_reason=reason,
+                )
+            )
+        return int(result.rowcount or 0) == 1
+
+    def rejected_since(self, digests: Sequence[str], since: datetime) -> bool:
+        """Whether a question with one of these digests was rejected after ``since``."""
+        if not digests:
+            return False
+        with self._engine.connect() as connection:
+            return (
+                connection.execute(
+                    select(suggestions.c.id).where(
+                        suggestions.c.status == "rejected",
+                        suggestions.c.question_hash.in_(tuple(digests)),
+                        suggestions.c.decided_at >= as_naive_utc(since),
+                    )
+                ).first()
+                is not None
+            )

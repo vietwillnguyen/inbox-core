@@ -165,6 +165,18 @@ from inbox_core.review import (
 )
 from inbox_core.settings_versions import to_toml
 from inbox_core.store import ConversationStore
+from inbox_core.suggestions import (
+    NoHomeError,
+    NotWaitingError,
+    SuggestionAdmin,
+    SuggestionNotFoundError,
+    SuggestionRefusedError,
+    SuggestionStore,
+    SuggestionView,
+    SuggestionWriter,
+    TrialUnavailableError,
+    count_edited_send,
+)
 
 __all__ = [
     "CHANNEL",
@@ -189,6 +201,8 @@ NOT_HANDLED_NOW = frozenset({"duplicate", "busy", "incomplete"})
 """Decisions that are no outcome for the message itself, so they leave its labels alone."""
 AUTOMATED_CATEGORY = "automated"
 """The triage category whose skipped email is machine mail, as the shipped configs name it."""
+SUGGESTION_SWEEP_SECONDS = 300.0
+"""How often a message's worker also writes the suggestions that have come due."""
 SERVICE_DOWN_LABEL = "inbox-core-unavailable"
 """Put on a conversation the service, or Chatwoot's rule, opened when the service could not."""
 A_PERSON_HAD_IT_LABELS = frozenset(
@@ -281,6 +295,9 @@ class ChatwootService:
         source_requests: SourceRequests | None = None,
         identity_requests: IdentityRequests | None = None,
         model_console: ModelConsole | None = None,
+        suggestions: SuggestionStore | None = None,
+        suggestion_writer: SuggestionWriter | None = None,
+        suggestion_admin: SuggestionAdmin | None = None,
         submit: Submit = thread_submit,
         sleep: Callable[[float], object] = time.sleep,
         clock: Callable[[], float] = time.time,
@@ -300,6 +317,10 @@ class ChatwootService:
         self._identity_requests = identity_requests
         self._trials: deque[float] = deque()
         self._models = model_console or ModelConsole(None, None)
+        self._suggestions = suggestions
+        self._suggestion_writer = suggestion_writer
+        self._suggestion_admin = suggestion_admin
+        self._last_sweep = 0.0
         self._live: LiveSettings | None = None
         self._submit = submit
         self._sleep = sleep
@@ -315,7 +336,13 @@ class ChatwootService:
             "rejected": Counter(),
             "tab_rejected": Counter(),
             "processed": Counter(),
+            "suggestions": Counter(),
         }
+
+    @property
+    def config(self) -> ClientConfig:
+        """The client settings this service runs now."""
+        return self._config
 
     def reload(
         self,
@@ -365,6 +392,7 @@ class ChatwootService:
                 "webhooks_rejected": dict(self.counts["rejected"]),
                 "tab_rejected": dict(self.counts["tab_rejected"]),
                 "processed": dict(self.counts["processed"]),
+                "suggestions": dict(self.counts["suggestions"]),
             }
 
     async def receive_webhook(
@@ -423,8 +451,10 @@ class ChatwootService:
     def _handle(self, event: WebhookEvent, text: str, email: EmailMessage | None = None) -> None:
         self._catch_up()
         if event.kind == "conversation_resolved":
+            self._suggest_after_resolution(event)
             self._resolved(event)
             return
+        self._sweep_suggestions()
         conversation_id = event.conversation_id or 0
         record: AuditRecord | None = None
         failure = ""
@@ -612,6 +642,46 @@ class ChatwootService:
         if self._api.get_conversation(conversation_id).status != "pending":
             return
         self._resume(conversation_id, "back in the bot's queue")
+
+    def _write_suggestions(self) -> None:
+        """Write every suggestion that is due. Best effort: a failure costs nothing but a retry."""
+        if self._suggestion_writer is None:
+            return
+        try:
+            for outcome, number in self._suggestion_writer.write_due().outcomes.items():
+                with self._lock:
+                    self.counts["suggestions"][outcome] += number
+        except Exception as exc:
+            self._count("suggestions", f"sweep failed ({type(exc).__name__})")
+            logger.warning("writing suggestions failed: %s", type(exc).__name__)
+
+    def _sweep_suggestions(self) -> None:
+        """Write what has been quiet for a day, at most once in :data:`SUGGESTION_SWEEP_SECONDS`."""
+        if self._suggestion_writer is None:
+            return
+        now = self._clock()
+        with self._lock:
+            if now - self._last_sweep < SUGGESTION_SWEEP_SECONDS:
+                return
+            self._last_sweep = now
+        self._write_suggestions()
+
+    def _suggest_after_resolution(self, event: WebhookEvent) -> None:
+        """Mark the resolved conversation's counted reply due now and write what is due."""
+        if self._suggestions is None or self._suggestion_writer is None:
+            return
+        found = self._store.find_conversation(CHANNEL, str(event.conversation_id or 0))
+        try:
+            if found is not None:
+                self._suggestions.mark_resolved(
+                    found.id, datetime.fromtimestamp(self._clock(), tz=UTC)
+                )
+        except Exception as exc:
+            logger.warning(
+                "conversation %s: not marked resolved (%s)", found and found.id, type(exc).__name__
+            )
+            return
+        self._write_suggestions()
 
     def _resolved(self, event: WebhookEvent) -> None:
         """A resolved conversation is finished: give it back to the bot.
@@ -1211,6 +1281,146 @@ class ChatwootService:
         except _Refused as refused:
             return self._refuse(refused)
 
+    # ---- suggested answers ------------------------------------------------
+
+    def _suggestion_console(self) -> SuggestionAdmin:
+        if self._suggestion_admin is None:
+            raise _Refused(503, "this service keeps no suggestions", "no suggestions")
+        return self._suggestion_admin
+
+    def _suggestion_view(self, view: SuggestionView) -> dict[str, Any]:
+        """One suggestion as the console reads it. Its text is the only content in it."""
+        found = self._store.get_conversation(view.conversation_id)
+        thread = int(found.thread_key) if found is not None and found.thread_key.isdigit() else None
+        data: dict[str, Any] = {
+            "id": view.id,
+            "status": view.status,
+            "trigger": view.trigger,
+            "asked": view.asked_count,
+            "conversation": thread,
+            "written_at": (view.written_at or view.created_at).replace(tzinfo=UTC).isoformat(),
+            "decided_at": view.decided_at.replace(tzinfo=UTC).isoformat()
+            if view.decided_at
+            else None,
+            "decided_by": view.decided_by,
+            "reject_reason": view.reject_reason,
+            "similar_entry": view.similar_entry,
+            "fact": view.fact_change if view.fact_change in ("added", "corrected") else None,
+            "language": view.language,
+            "expires_on": view.expires_on.isoformat() if view.expires_on else None,
+            "title": view.title,
+            "keywords": list(view.keywords),
+            "answer": view.answer,
+        }
+        return data
+
+    @staticmethod
+    def _suggestion_refusal(exc: Exception) -> _Refused:
+        if isinstance(exc, SuggestionNotFoundError):
+            return _Refused(404, "There is no such suggestion", "no such suggestion")
+        if isinstance(exc, NotWaitingError):
+            return _Refused(409, "This suggestion was already dealt with", "suggestion decided")
+        if isinstance(exc, NoHomeError):
+            return _Refused(
+                409, "Approved answers have no home yet, so nothing can be approved", "no home"
+            )
+        if isinstance(exc, SuggestionRefusedError):
+            return _Refused(422, f"The text failed a check: {exc.rule}", f"suggestion {exc.rule}")
+        if isinstance(exc, TrialUnavailableError):
+            return _Refused(503, "This service cannot try an answer", "no trial")
+        raise exc
+
+    async def list_suggestions(self, request: Request, status: Any = None) -> Any:
+        """Suggested answers for an administrator to review."""
+        try:
+            await self._administrator(request)
+            console = self._suggestion_console()
+            wanted = None if status is None else str(getattr(status, "value", status))
+            if wanted not in (None, "waiting", "approved", "rejected"):
+                raise _Refused(400, "That is not a state a suggestion has", "suggestion state")
+
+            def read() -> dict[str, Any]:
+                views = console.list(wanted)  # type: ignore[arg-type]
+                return {
+                    "suggestions": [self._suggestion_view(v) for v in views],
+                    "can_approve": console.can_approve,
+                }
+
+            return await run_in_threadpool(read)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def _decide_suggestion(
+        self, request: Request, act: Callable[[SuggestionAdmin, SessionClaims], SuggestionView]
+    ) -> Any:
+        try:
+            self._origin(request)
+            session = await self._administrator(request)
+            console = self._suggestion_console()
+            try:
+                view = await run_in_threadpool(act, console, session)
+            except (
+                SuggestionNotFoundError,
+                NotWaitingError,
+                NoHomeError,
+                SuggestionRefusedError,
+            ) as exc:
+                raise self._suggestion_refusal(exc) from None
+            self._count("suggestions", f"{view.status} by administrator")
+            return self._suggestion_view(view)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def edit_suggestion(self, request: Request, suggestion_id: int, body: Any) -> Any:
+        """Rewrite a waiting suggestion; it passes the checks again."""
+        return await self._decide_suggestion(
+            request,
+            lambda console, session: console.edit(
+                int(suggestion_id),
+                title=str(body.title),
+                keywords=[str(k.root if hasattr(k, "root") else k) for k in body.keywords],
+                answer=str(body.answer),
+                by=session.reviewer,
+            ),
+        )
+
+    async def approve_suggestion(self, request: Request, suggestion_id: int) -> Any:
+        """Approve a waiting suggestion, if approved answers have a home."""
+        return await self._decide_suggestion(
+            request,
+            lambda console, session: console.approve(int(suggestion_id), by=session.reviewer),
+        )
+
+    async def reject_suggestion(self, request: Request, suggestion_id: int, body: Any) -> Any:
+        """Reject a waiting suggestion for one of three reasons."""
+        return await self._decide_suggestion(
+            request,
+            lambda console, session: console.reject(
+                int(suggestion_id), reason=str(body.reason), by=session.reviewer
+            ),
+        )
+
+    async def try_suggestion(self, request: Request, suggestion_id: int) -> Any:
+        """Answer a waiting suggestion's question with its entry added, sending nothing."""
+        try:
+            self._origin(request)
+            await self._administrator(request)
+            console = self._suggestion_console()
+            if not self._trial_allowed():
+                raise _Refused(429, "Too many trials this minute; wait a little", "trial rate")
+            try:
+                found = await run_in_threadpool(console.trial, int(suggestion_id))
+            except (SuggestionNotFoundError, NotWaitingError, TrialUnavailableError) as exc:
+                raise self._suggestion_refusal(exc) from None
+            return {
+                "reply": found.reply,
+                "handed_off": found.handed_off,
+                "reason": found.reason,
+                "cited": list(found.cited),
+            }
+        except _Refused as refused:
+            return self._refuse(refused)
+
     async def assistant_identity(self, request: Request) -> Any:
         """The assistant's name and icon, and the changes waiting for review."""
         try:
@@ -1364,7 +1574,7 @@ class ChatwootService:
 
     def _send(self, session: SessionClaims, conversation_id: int, draft_id: int, text: str) -> Any:
         conversation = self._may_see(session, conversation_id)
-        self._draft_in(conversation_id, draft_id)
+        held = self._draft_in(conversation_id, draft_id)
         self._reply_window_open(conversation)
         try:
             result = self._pipeline.drafts.send(
@@ -1383,6 +1593,17 @@ class ChatwootService:
         except ValueError:
             raise _Refused(400, "a reply cannot be empty", "empty text") from None
         how = "edited" if result.outcome == "sent_edited" else "as written"
+        if result.outcome == "sent_edited" and self._suggestions is not None:
+            try:
+                count_edited_send(
+                    self._suggestions,
+                    self._store,
+                    draft_id=draft_id,
+                    original=held.text,
+                    at=self._now(),
+                )
+            except Exception as exc:
+                logger.warning("draft %s: edit not counted (%s)", draft_id, type(exc).__name__)
         self._after_review(
             conversation_id, f"inbox-core draft {draft_id} sent {how} by agent {session.agent_id}."
         )

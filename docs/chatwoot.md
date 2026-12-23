@@ -346,11 +346,89 @@ Each message becomes one turn, by who wrote it:
 | Private notes, activity messages, templates, anything else | left out |
 
 Turning `[history]` on sends up to `history.turns` earlier messages of the conversation to the model provider, the team's own replies included.
+Suggested answers send the person's replies after a hand-off to the model provider too, with or without `[history]`; see [Suggested answers from people's replies](#suggested-answers-from-peoples-replies).
 The client's published privacy wording must say so before it is turned on.
 
 The turns are read live for each message and kept in memory only for that message.
 They are never stored, logged or written to the audit record, which keeps only how many turns and earlier answers there were and which signals fired.
 When history is on and the conversation cannot be read (the token is refused, Chatwoot is down), the message goes to a person with the holding message and the tag `history:unavailable`; it is never answered without the context.
+
+## Suggested answers from people's replies
+
+When a person answers something the assistant could not, the service can write one suggested question-and-answer entry from that person's own words, check it in code and keep it, encrypted, for an administrator to review.
+It never changes what the assistant says: a suggestion is only a proposal until an administrator approves it, and approving is refused until approved answers have a home to live in.
+
+### Which replies count
+
+Four kinds of reply count, in this order of the conversation's own record.
+A conversation counts at most once.
+
+| Kind (`trigger`) | What happened |
+|---|---|
+| `handoff_gap` | A person replied after the assistant handed a message off for missing knowledge. |
+| `discarded_own` | A person discarded a held draft and wrote their own reply. |
+| `edited_fact` | A person sent a held draft edited, and the edit added or corrected a fact (the model says which). |
+| `after_auto` | A person wrote after an answer the assistant had sent alone, and added or corrected a fact. |
+
+The first kind needs to tell a hand-off for missing knowledge from every other hand-off.
+Each hand-off now carries a reason code (`HandlerResult.code`, kept on the audit record as `reason_code`): `low_score`, `context_insufficient` and `nothing_cited` are missing knowledge.
+Every other code never counts: `retrieval_failed`, `generator_failed`, `unlisted_contact`, `states_acceptance`, `no_template`, `no_handler`, a category the table gives to people, an outage, a cap, a guard, and a person asking for a person.
+Private notes, the bot's own posts and replies from a Gmail mailbox are not a person's reply to the service, so they never count either.
+
+### When it is written
+
+A counted reply is written when the conversation is resolved, or 24 hours after the person's last reply, whichever comes first.
+The service sweeps for due suggestions when a webhook arrives (at most every five minutes) and when a conversation is resolved.
+`python -m inbox_core.chatwoot suggest` does the same sweep from cron and prints a JSON count by outcome; it needs no extra setting beyond the service's own.
+A model that is down is tried again on the next sweep, up to three times.
+
+The sweep makes one model call per suggestion, with spend purpose `suggestion`.
+It reads the handed-off message from the encrypted store and the person's messages through the history token (`CHATWOOT_HISTORY_TOKEN`), because a bot's token may not list messages.
+Chatwoot lists only the latest 20 messages of a conversation, so a very long conversation is read from its end.
+Without that token, or with the example keyword classifier, no suggestion is written and the list stays empty.
+The model returns a title, keywords and an answer, or `one-off` for a case that is not a question the next person asks; for an edited draft or a correction it also says whether a fact was added or corrected.
+
+### What is checked in code
+
+The model writes and the code decides.
+A failure keeps nothing and logs only the rule that stopped it:
+
+| Rule | What it requires |
+|---|---|
+| `length` | Title, keywords and answer are within the limits (title 160, up to 8 keywords of 80, answer 12 to 900 characters). |
+| `language` | The language is one the client lists. |
+| `names` | Names are removed as the knowledge captions remove them, together with the visitor's and the agents' names; a title or keyword that held one fails. |
+| `secret` | The knowledge gate: no password, code, key, email address or phone number the client does not allow. |
+| `amount`, `date`, `link` | Every amount, date and link in the entry is also in the person's own reply. |
+
+### Repeats, rejections and expiry
+
+- A new suggestion whose keywords overlap a waiting one by at least half joins it and raises its asked count instead of adding a row.
+- A close match to an existing knowledge entry is flagged with that entry's id.
+- A rejected question is skipped for 90 days, found by a keyed hash of its words, so the text itself is not kept after erasure.
+- A date in the answer sets when the suggestion stops being true.
+
+### Where it is kept
+
+Suggestions live in their own table, `inbox_suggestions`, beside `inbox_handoff_codes`; `create_schema` creates both.
+The title, keywords, answer and the draft an edit replaced are encrypted with the service's keys; ids, codes, counts and times are plain.
+Retention (`python -m inbox_core.chatwoot retention`) deletes undecided suggestions older than the cutoff and a rejected question's hash after 90 days.
+Erasing one person ([erase-one-person.md](erase-one-person.md)) deletes their undecided suggestions, empties a rejected one's text and link to the person, and cuts an approved one's link to the person.
+Logs, exceptions and audit records hold only ids, reason codes and counts; `run_suggestion_sweep` in `inbox_core.testing.privacy` proves it.
+
+### The administrator endpoints
+
+All of them are for Chatwoot administrators only; the changing ones also check the page's origin, like the rest of the console.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /tab/assistant/suggestions?status=` | Lists suggestions (`waiting`, `approved` or `rejected`) with their text, and says whether approving is possible. |
+| `POST /tab/assistant/suggestions/{id}/edit` | Replaces the title, keywords and answer; the checks run again, except that an administrator may add facts. |
+| `POST /tab/assistant/suggestions/{id}/try` | Answers the suggestion's question with its entry added, sending and keeping nothing; it shares the console's trial limit. |
+| `POST /tab/assistant/suggestions/{id}/approve` | Refused with 409 until approved answers have a home. |
+| `POST /tab/assistant/suggestions/{id}/reject` | Rejects with a reason (`wrong`, `one_off` or `already_covered`). |
+
+The review screen that uses these is a separate piece of work; today they are reachable through the API only.
 
 ## The draft tab
 

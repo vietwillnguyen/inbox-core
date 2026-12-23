@@ -155,6 +155,8 @@ from inbox_core.store import (
     StoreSendCaps,
     as_naive_utc,
 )
+from inbox_core.suggestions.triggers import count_person_reply, record_hand_off_code
+from inbox_core.suggestions.types import SuggestionStore
 from inbox_core.triage import (
     RetryingClassifier,
     Tier,
@@ -272,6 +274,10 @@ class AuditRecord:
     :class:`inbox_core.delivery.ModeChoice`). ``mode_from`` was added later
     too, so a reader must accept records without it.
 
+    ``reason_code`` is the handler's hand-off code (:data:`inbox_core.handlers.HANDOFF_CODES`):
+    ``low_score``, ``context_insufficient`` and ``nothing_cited`` say the knowledge lacked the
+    answer. It is empty for every other reason, and for records written before it was added.
+
     ``check`` is true for a check's own message (:attr:`IncomingMessage.check`), which a
     report of real traffic leaves out; records written before it was added read as false.
     """
@@ -305,6 +311,7 @@ class AuditRecord:
     bot_replies: int | None = None
     reply_cap: int | None = None
     check: bool = False
+    reason_code: str = ""
 
     def to_dict(self) -> dict[str, object]:
         """A JSON-ready dictionary."""
@@ -440,6 +447,7 @@ class _Draft:
     follow_up: tuple[str, ...] = ()
     bot_replies: int | None = None
     reply_cap: int | None = None
+    reason_code: str = ""
 
     @property
     def mode(self) -> DeliveryMode:
@@ -498,6 +506,7 @@ class _Draft:
             bot_replies=self.bot_replies,
             reply_cap=self.reply_cap,
             check=self.message.check,
+            reason_code=self.reason_code,
         )
 
 
@@ -588,6 +597,7 @@ class Pipeline:
         notifications: Notifications | None = None,
         alerts: OperatorAlerts | None = None,
         history: HistoryReader | None = None,
+        suggestions: SuggestionStore | None = None,
         sees_person_replies: bool = False,
         lease_ttl: timedelta = timedelta(seconds=120),
         lease_wait: float = 10.0,
@@ -615,6 +625,7 @@ class Pipeline:
         self._guards = tuple(guards) if guards is not None else default_guards()
         self._actions = handoff_actions if handoff_actions is not None else NoHandOffActions()
         self._sees_person_replies = sees_person_replies
+        self._suggestions = suggestions
         if lease_ttl <= timedelta(0) or lease_wait < 0 or lease_poll <= 0:
             raise ValueError("lease_ttl and lease_poll must be positive, lease_wait not negative")
         self._lease_ttl = lease_ttl
@@ -1354,6 +1365,7 @@ class Pipeline:
         draft.tags = result.tags
         draft.retrieved = result.retrieved
         if result.outcome == "hand_off":
+            draft.reason_code = result.code
             return result.reason
 
         approval_reason = HANDLER_APPROVAL
@@ -1651,7 +1663,28 @@ class Pipeline:
         self._store.pause(conversation.id, f"{tier}: {draft.reason}"[:256])
         self._store.mark_handled(row.id, "handed_off")
         draft.decision = "handed_off"
+        self._remember_gap(conversation.id, row.id, draft)
         self._notify("hand_off", message, tier, draft.reason, draft)
+
+    def _remember_gap(self, conversation_id: int, message_id: int, draft: _Draft) -> None:
+        """Keep a hand-off's reason code, so a person's reply to it can be told apart later.
+
+        Best effort: a store that cannot keep it costs one future suggestion, never the
+        hand-off. Only the id and the code are logged.
+        """
+        if self._suggestions is None or not draft.reason_code:
+            return
+        try:
+            record_hand_off_code(
+                self._suggestions,
+                message_id=message_id,
+                conversation_id=conversation_id,
+                code=draft.reason_code,
+            )
+        except Exception as exc:
+            logger.warning(
+                "message %s: hand-off code not kept (%s)", message_id, type(exc).__name__
+            )
 
     def _notify(
         self,
@@ -1727,6 +1760,7 @@ class Pipeline:
         try:
             conversation = self._store.conversation_for(channel, thread_key, sender_key)
             draft.conversation_id = conversation.id
+            self._count_person_reply(conversation)
             self._store.pause_manual(conversation.id)
             draft.decision = "person_replied"
             draft.reason = PERSON_REPLIED
@@ -1740,6 +1774,17 @@ class Pipeline:
         except Exception as exc:
             logger.error("audit sink failed for %s: %s", message_id, type(exc).__name__)
         return record
+
+    def _count_person_reply(self, conversation: Conversation) -> None:
+        """Count the reply toward a suggestion when it answers a gap; never fails the reply."""
+        if self._suggestions is None:
+            return
+        try:
+            count_person_reply(self._suggestions, self._store, conversation, self._clock())
+        except Exception as exc:
+            logger.warning(
+                "conversation %s: reply not counted (%s)", conversation.id, type(exc).__name__
+            )
 
     def is_paused(self, channel: str, thread_key: str) -> bool:
         """Whether a person owns this conversation, after a hand-off or a reply."""

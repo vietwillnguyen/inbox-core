@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from enum import StrEnum
 from typing import Any, Dict, List, Literal, Optional
 
@@ -176,6 +177,67 @@ class KnowledgeView(BaseModel):
     requests: List[SourceRequestRecord]
     can_request: bool
     operator_alerted: bool
+
+
+class Keyword(RootModel[constr(min_length=1, max_length=200)]):
+    root: constr(min_length=1, max_length=200)
+
+
+class SuggestionEdit(BaseModel):
+    title: constr(min_length=1, max_length=400)
+    keywords: List[Keyword] = Field(..., max_length=20)
+    answer: constr(min_length=1, max_length=4000)
+
+
+class SuggestionRejection(BaseModel):
+    reason: Literal["wrong", "one_off", "already_covered"]
+
+
+class Suggestion(BaseModel):
+    id: int
+    status: Literal["waiting", "approved", "rejected"]
+    trigger: Literal["handoff_gap", "discarded_own", "edited_fact", "after_auto"] = Field(
+        ...,
+        description="Which reply made it: a person answered a hand-off, wrote their own reply after discarding a draft, sent a draft edited, or corrected an answer the assistant sent alone",
+    )
+    asked: int = Field(..., description="How many conversations asked it")
+    conversation: Optional[int] = Field(
+        None,
+        description="The Chatwoot conversation it came from, for the reviewer to open",
+    )
+    written_at: AwareDatetime
+    decided_at: Optional[AwareDatetime] = None
+    decided_by: Optional[str] = None
+    reject_reason: Optional[str] = None
+    similar_entry: Optional[str] = Field(
+        None,
+        description="The id of a knowledge entry that already answers nearly the same",
+    )
+    fact: Optional[Literal["added", "corrected"]] = Field(
+        None, description="For an edited draft or a correction, what the person changed"
+    )
+    language: Optional[str] = None
+    expires_on: Optional[date] = Field(
+        None, description="The day the answer stops being true, when it names a date"
+    )
+    title: Optional[str] = None
+    keywords: List[str]
+    answer: Optional[str] = None
+
+
+class SuggestionList(BaseModel):
+    suggestions: List[Suggestion]
+    can_approve: bool = Field(
+        ...,
+        description="Whether approved answers have a home yet; false means Approve is refused",
+    )
+
+
+class SuggestionTrial(BaseModel):
+    reply: Optional[str] = None
+    handed_off: bool
+    reason: str
+    cited: List[str]
 
 
 class SourceRequest(BaseModel):
@@ -486,6 +548,12 @@ class SettingsRefusal(BaseModel):
 class Asset(StrEnum):
     tab_js = "tab.js"
     tab_css = "tab.css"
+
+
+class Status(StrEnum):
+    waiting = "waiting"
+    approved = "approved"
+    rejected = "rejected"
 
 
 class SettingsReport(BaseModel):
