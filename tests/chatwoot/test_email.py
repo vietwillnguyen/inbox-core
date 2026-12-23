@@ -462,13 +462,20 @@ class TestNoHoldingMessageForAReply:
         assert len(stack.chatwoot.public_messages(90)) == 1
 
     @pytest.mark.parametrize(
-        "headers", [{"in_reply_to": ["a@m.example"]}, {"references": ["a@m.example"]}]
+        ("in_reply_to", "references"), [(["a@m.example"], []), ([], ["a@m.example"])]
     )
     def test_a_threaded_email_gets_the_hand_off_and_note_but_no_holding_message(
-        self, stack: Stack, headers: dict[str, list[str]]
+        self, stack: Stack, in_reply_to: list[str], references: list[str]
     ) -> None:
         self.handed_off(
-            stack, 91, email_attributes(quoted=self.DAMAGE, full=self.DAMAGE, **headers)
+            stack,
+            91,
+            email_attributes(
+                quoted=self.DAMAGE,
+                full=self.DAMAGE,
+                in_reply_to=in_reply_to,
+                references=references,
+            ),
         )
         assert stack.chatwoot.public_messages(91) == []
         assert stack.chatwoot.conversations[91]["status"] == "open"
