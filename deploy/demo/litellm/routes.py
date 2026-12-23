@@ -107,6 +107,70 @@ def model_list(order: list[str]) -> list[dict[str, Any]]:
     ]
 
 
+# What a live bot may use: billed Gemini and paid OpenRouter. The stand-in is
+# not a model and a free OpenRouter slug is for evals on test cases, never for
+# a client's or the demo's visitors; routes_for_live() refuses both.
+LIVE_ROUTES = ("gemini", "openrouter")
+DEFAULT_MODELS = {
+    "gemini": "gemini/gemini-3.5-flash-lite",
+    "openrouter": "openrouter/google/gemini-3.5-flash-lite",
+}
+
+
+def routes_for_live(order: list[str]) -> list[str]:
+    """``order`` if every route is one a live bot may use, else a ValueError saying which."""
+    for name in order:
+        if name not in LIVE_ROUTES:
+            raise ValueError(
+                f"{name!r} is not a route for live bots: use {' or '.join(LIVE_ROUTES)} (billed)"
+            )
+    return order
+
+
+def stored_deployment(
+    route: str,
+    *,
+    group: str,
+    deployment_id: str,
+    order: int,
+    api_key: str,
+    model: str | None = None,
+    allow_stand_in: bool = False,
+) -> dict[str, Any]:
+    """One deployment as the gateway's /model/new takes it: literal values.
+
+    A stored model is kept in the gateway's database, so its key and model name
+    are written out here (the gateway encrypts them at rest) instead of named as
+    os.environ/..., which is how the file-based routes above keep keys out of
+    the file. ``model`` overrides the route's default model; a free OpenRouter
+    slug is refused. ``allow_stand_in`` is for tests only.
+    """
+    if route == "stand-in":
+        if not allow_stand_in:
+            raise ValueError("'stand-in' is not a route for live bots")
+    else:
+        routes_for_live([route])
+        if not api_key:
+            raise ValueError(f"the {route} route needs its key")
+    chosen = model or DEFAULT_MODELS.get(route, "")
+    if route == "openrouter" and not chosen.startswith("openrouter/"):
+        raise ValueError("the openrouter route takes an openrouter/<slug> model")
+    if chosen.endswith(":free"):
+        raise ValueError("a free model is for evals on test cases, not a live route")
+    params = {
+        name: value for name, value in ROUTES[route].items() if name not in ("model", "api_key")
+    }
+    params["model"] = chosen or ROUTES[route]["model"]
+    if route != "stand-in":
+        params["api_key"] = api_key
+    params["order"] = order
+    return {
+        "model_name": group,
+        "litellm_params": params,
+        "model_info": {"id": deployment_id},
+    }
+
+
 def render(order: list[str]) -> str:
     """The file config.yaml includes, for these routes in this order."""
     header = (

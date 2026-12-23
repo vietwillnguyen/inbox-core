@@ -125,3 +125,49 @@ def test_the_command_line_prints_the_file_or_refuses() -> None:
     assert refused.returncode == 2
     assert refused.stdout == ""
     assert "routes.py: unknown route 'gpt'" in refused.stderr
+
+
+class TestStoredDeployment:
+    """The gateway's stored-model body for a live client (INC-19 part 2: paid routes only)."""
+
+    def body(self, route: str = "gemini", **more: Any) -> dict[str, Any]:
+        args: dict[str, Any] = {
+            "group": "assistant-alpha",
+            "deployment_id": "assistant-alpha--g0001-0123456789ab-" + route,
+            "order": 999_990,
+            "api_key": "literal-key-for-tests",
+        }
+        return routes.stored_deployment(route, **{**args, **more})  # type: ignore[no-any-return]
+
+    def test_the_body_is_the_groups_deployment_with_literal_values_and_its_order(self) -> None:
+        body = self.body("gemini")
+
+        assert body["model_name"] == "assistant-alpha"
+        assert body["model_info"] == {"id": "assistant-alpha--g0001-0123456789ab-gemini"}
+        assert body["litellm_params"]["model"] == "gemini/gemini-3.5-flash-lite"
+        assert body["litellm_params"]["api_key"] == "literal-key-for-tests"
+        assert body["litellm_params"]["order"] == 999_990
+
+    def test_a_chosen_model_replaces_the_default(self) -> None:
+        body = self.body("openrouter", model="openrouter/vendor/paid-model")
+
+        assert body["litellm_params"]["model"] == "openrouter/vendor/paid-model"
+
+    @pytest.mark.parametrize("model", ["openrouter/vendor/some-model:free", "vendor/paid-model"])
+    def test_a_free_or_unprefixed_openrouter_model_is_refused(self, model: str) -> None:
+        with pytest.raises(ValueError, match=r"free model|openrouter/<slug>"):
+            self.body("openrouter", model=model)
+
+    def test_the_stand_in_is_for_tests_only(self) -> None:
+        with pytest.raises(ValueError, match="not a route for live bots"):
+            self.body("stand-in")
+        assert "api_key" not in self.body("stand-in", allow_stand_in=True)["litellm_params"]
+
+    def test_a_route_without_its_key_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="needs its key"):
+            self.body("gemini", api_key="")
+
+    def test_only_billed_routes_are_live_routes(self) -> None:
+        assert routes.routes_for_live(["gemini", "openrouter"]) == ["gemini", "openrouter"]
+        with pytest.raises(ValueError, match="not a route for live bots"):
+            routes.routes_for_live(["gemini", "stand-in"])

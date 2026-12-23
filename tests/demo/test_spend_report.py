@@ -374,3 +374,144 @@ class TestSnapshot:
         spend.write_snapshot(str(path), {"a": 2})
         assert json.loads(path.read_text(encoding="utf-8")) == {"a": 2}
         assert [p.name for p in tmp_path.iterdir()] == ["spend.json"]
+
+
+class TestPerClient:
+    """The hosted gateway's reports, alerts and monthly cost, one client at a time ."""
+
+    def test_a_clients_window_and_claims_are_its_own(self) -> None:
+        assert spend.window_key("alpine") == "inbox-core:spend:1d:alpine"
+        assert spend.window_key("") == spend.KEY
+        assert spend.scoped(spend.ALERTED, "alpine") == spend.ALERTED + "alpine:"
+        assert spend.scoped(spend.ALERTED, "") == spend.ALERTED
+
+    def test_a_row_names_the_client_its_tag_names(self) -> None:
+        (call,) = calls(row(tags=["client:alpine", "purpose:answer"]))
+        (bare,) = calls(row(tags=["purpose:answer"]))
+        (odd,) = calls(row(tags=["client:Not A Client"]))
+
+        assert (call.client, bare.client, odd.client) == ("alpine", "untagged", "other")
+
+    def test_a_hosted_deployment_id_names_the_route(self) -> None:
+        assert spend.route_name("assistant-alpine--g0003-0123456789ab-openrouter") == "openrouter"
+        assert spend.route_name("assistant-alpine--g0003-0123456789ab-stand-in") == "stand-in"
+
+    def test_two_clients_alert_apart_with_their_own_budget_and_claims(self) -> None:
+        sent: dict[str, list[str]] = {"alpine": [], "bravo": []}
+        window = spend.Window(0.55, 1.0, NOW + timedelta(hours=5))
+        store = FakeStore(window)
+        watchers = {
+            name: spend.Watch(
+                store,
+                1.0,
+                name.title(),
+                sent[name].append,
+                lambda day: [],
+                client=name,
+                log=lambda _: None,
+            )
+            for name in sent
+        }
+
+        for watcher in watchers.values():
+            watcher.step(NOW, 0)
+
+        assert [text.splitlines()[0] for text in sent["alpine"]] == [
+            "Alpine: 50% of the daily model budget is spent"
+        ]
+        assert [text.splitlines()[0] for text in sent["bravo"]] == [
+            "Bravo: 50% of the daily model budget is spent"
+        ]
+        assert {f"{spend.ALERTED}alpine:50", f"{spend.ALERTED}bravo:50"} <= set(store.keys)
+
+    def test_the_month_before_is_sent_once_on_the_first_day_of_a_month(self) -> None:
+        sent: list[str] = []
+        asked: list[tuple[date, date]] = []
+
+        def month(first: date, after: date) -> list[Any]:
+            asked.append((first, after))
+            return calls(row(cost=0.5), row(status="failure", cost=0.0))
+
+        store = FakeStore(spend.Window(0.0, 1.0))
+        store.keys[spend.scoped(spend.SUMMARY_SINCE, "alpine")] = "2026-10-20"
+        watcher = spend.Watch(
+            store,
+            1.0,
+            "Alpine",
+            sent.append,
+            lambda day: [],
+            client="alpine",
+            month_calls=month,
+            log=lambda _: None,
+        )
+        first_of_month = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
+
+        watcher.step(first_of_month, 0)
+        watcher.step(first_of_month + timedelta(hours=1), 60)
+
+        assert asked == [(date(2026, 11, 1), date(2026, 12, 1))]
+        monthly_texts = [text for text in sent if "model cost in" in text]
+        assert monthly_texts == [
+            "Alpine: model cost in 2026-11 (UTC)\n"
+            "Calls 2 (1 failed, 0 fell back to the next route), cost 0.500000 US dollars."
+        ]
+
+    def test_no_monthly_cost_is_sent_for_a_month_before_the_watch_began(self) -> None:
+        sent: list[str] = []
+        store = FakeStore(spend.Window(0.0, 1.0))
+        watcher = spend.Watch(
+            store,
+            1.0,
+            "Alpine",
+            sent.append,
+            lambda day: [],
+            client="alpine",
+            month_calls=lambda first, after: calls(row()),
+            log=lambda _: None,
+        )
+
+        watcher.step(datetime(2026, 12, 1, 8, 0, tzinfo=UTC), 0)
+
+        assert sent == []
+
+    def test_the_monthly_report_adds_each_client_up(self) -> None:
+        report = spend.monthly_report(
+            calls(
+                row(cost=0.25, tags=["client:alpine"]),
+                row(cost=0.25, tags=["client:alpine"], status="failure"),
+                row(cost=1.0, tags=["client:bravo"]),
+            ),
+            date(2026, 12, 1),
+        )
+
+        lines = report.splitlines()
+        assert lines[0] == "Model cost by client, 2026-12 (UTC)"
+        assert lines[2].split() == ["alpine", "2", "1", "0", lines[2].split()[4]]
+        assert float(lines[2].split()[4]) == pytest.approx(0.5)
+        assert lines[3].split()[:4] == ["bravo", "1", "0", "0"]
+        assert lines[4].split()[:4] == ["all", "3", "1", "0"]
+
+    def test_a_month_is_read_as_year_and_month_only(self) -> None:
+        assert spend.month_start("2026-11") == date(2026, 11, 1)
+        with pytest.raises(ValueError, match="does not match"):
+            spend.month_start("last month")
+
+    def test_each_clients_budget_and_alert_url_come_from_spend_clients(self) -> None:
+        env = {
+            "SPEND_CLIENTS": json.dumps(
+                [
+                    {"name": "alpine", "organisation": "Alpine", "budget": 0.5, "alert_url": ""},
+                    {"name": "bravo", "organisation": "Bravo", "budget": 2, "alert_url": ""},
+                ]
+            )
+        }
+
+        assert spend.client_budgets(env) == {"alpine": 0.5, "bravo": 2.0}
+        assert spend.client_budgets({}) == {}
+
+    @pytest.mark.parametrize(
+        "entry", [{"name": "Bad Name", "budget": 1}, {"name": "alpine", "budget": 0}]
+    )
+    def test_an_entry_that_is_not_a_client_is_refused(self, entry: dict[str, Any]) -> None:
+        with pytest.raises(ValueError, match="not a client"):
+            spend.client_budgets({"SPEND_CLIENTS": json.dumps([entry])})

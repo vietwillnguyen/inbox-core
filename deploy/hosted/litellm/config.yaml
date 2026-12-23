@@ -1,0 +1,47 @@
+# The multi-client host's one LiteLLM gateway. Every client's inbox-core service
+# reaches its models through it with a gateway key of its own, and asks for one
+# model group of its own, assistant-<name>.
+#
+# There is no model_list here: a client's routes are stored models, kept in the
+# gateway's database and changed while it runs (gateway.py, run by
+# deploy/hosted/inbox-core-host), so adding or changing a client restarts
+# nothing. The gateway is never published outside the compose network.
+#
+# Each client's daily cap is spend_cap.py, the demo's, counted per client from
+# its key's metadata and failing closed when Redis cannot be read. Calls are
+# recorded, metadata only, in the gateway's own database in the shared
+# Postgres; spend_report.py reads them (per client) for the alerts, the
+# daily summary and the monthly cost, and keeps them free of any text with a
+# trigger on their table, as in the demo.
+litellm_settings:
+  custom_provider_map:
+    # Tests only: a route named stand-in, which inbox-core-host refuses for a
+    # live client unless the host setting STAND_IN_ROUTES is on.
+    - provider: standin
+      custom_handler: standin_provider.standin
+  callbacks:
+    - spend_cap.cap
+  drop_params: true
+  telemetry: false
+  # Keep prompts and replies out of LiteLLM's logs and callbacks.
+  turn_off_message_logging: true
+  # A refusal is the cap working, and a route that fails is left for the next one.
+  num_retries: 0
+
+router_settings:
+  # Where rate limits and cooldowns are counted, so they survive a restart.
+  redis_host: redis
+  redis_port: 6379
+  redis_password: os.environ/REDIS_PASSWORD
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  # Stored models and keys are in the database; LITELLM_SALT_KEY encrypts the
+  # provider keys among them, and is kept with the host's secrets.
+  store_model_in_db: true
+  disable_spend_logs: false
+  store_prompts_in_spend_logs: false
+  disable_error_logs: false
+  maximum_spend_logs_retention_period: 90d
+  maximum_spend_logs_cleanup_cron: "17 * * * *"

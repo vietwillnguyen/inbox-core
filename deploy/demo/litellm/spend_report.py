@@ -16,6 +16,17 @@ inbox, purpose). This file reads them, and the daily cap's count in Redis
                                   counts and cost only); alert DEMO_ALERT_URL once
                                   a window at 50% and at 80% of the budget; and
                                   once a UTC day, a summary of the day before
+  python spend_report.py show CLIENT      the same report for one client of the
+                                  multi-client host (deploy/hosted): its own
+                                  window (spend_cap.py counts each client apart)
+  python spend_report.py monthly [YYYY-MM]  every client's calls, failures and
+                                  cost in a UTC month (this one by default)
+
+On the multi-client host SPEND_CLIENTS (a JSON list of name, organisation,
+budget and alert_url) makes ``watch`` do all of it once per client, each to its
+own alert URL, and once a month send each client the month before's cost. A
+call's client is its ``client:`` tag, which the gateway sets from the key
+(spend_cap.py), so a caller cannot move its cost to another client.
 
 Metadata only, never text: LiteLLM keeps no prompt or reply with
 store_prompts_in_spend_logs off, but a provider's error can echo the request,
@@ -57,6 +68,20 @@ KEY = "inbox-core:spend:1d"
 ALERTED = KEY + ":alerted:"
 SUMMARY = "inbox-core:spend:summary:"
 SUMMARY_SINCE = "inbox-core:spend:summary:since"
+MONTHLY = "inbox-core:spend:monthly:"
+CLIENT_NAME = re.compile(r"[a-z][a-z0-9-]{1,30}")
+
+
+def window_key(client: str) -> str:
+    """The Redis key of a client's window, as spend_cap.py's ``key_for`` counts it."""
+    return f"{KEY}:{client}" if client else KEY
+
+
+def scoped(prefix: str, client: str) -> str:
+    """``prefix`` for a client's own claims; the single-client stack keeps the bare prefix."""
+    return f"{prefix}{client}:" if client else prefix
+
+
 SUMMARY_KEEP_SECONDS = 8 * 24 * 60 * 60
 
 THRESHOLDS = (50, 80)
@@ -116,6 +141,7 @@ class Call:
 
     started: datetime
     route: str
+    client: str
     channel: str
     purpose: str
     cost: float
@@ -131,7 +157,8 @@ def route_name(model_id: str) -> str:
     """
     if not model_id:
         return "none"
-    name = model_id.removeprefix(ROUTE_PREFIX)
+    hosted = re.search(r"--g\d{4}-[0-9a-f]{12}-(.+)$", model_id)
+    name = hosted[1] if hosted else model_id.removeprefix(ROUTE_PREFIX)
     return name if _PLAIN.fullmatch(name) else "other"
 
 
@@ -140,6 +167,14 @@ def _tag(tags: Iterable[object], prefix: str, allowed: Sequence[str]) -> str:
         if isinstance(tag, str) and tag.startswith(prefix):
             value = tag[len(prefix) :]
             return value if value in allowed else "other"
+    return "untagged"
+
+
+def _client_tag(tags: Iterable[object]) -> str:
+    for tag in tags:
+        if isinstance(tag, str) and tag.startswith("client:"):
+            value = tag[len("client:") :]
+            return value if CLIENT_NAME.fullmatch(value) else "other"
     return "untagged"
 
 
@@ -161,6 +196,7 @@ def call_from_row(row: Sequence[Any]) -> Call:
     return Call(
         started=started.astimezone(UTC),
         route=route_name(str(model_id)),
+        client=_client_tag(tags),
         channel=_tag(tags, "channel:", CHANNELS),
         purpose=_tag(tags, "purpose:", PURPOSES),
         cost=float(spend or 0),
@@ -374,6 +410,37 @@ def summary_message(organisation: str, day: date, calls: Sequence[Call], window:
     return "\n".join(lines)
 
 
+def monthly_message(organisation: str, first: date, calls: Sequence[Call]) -> str:
+    """The cost of the month starting ``first`` (UTC): fixed phrases and numbers."""
+    total = tally(calls)
+    return (
+        f"{_organisation(organisation)}: model cost in {first.strftime('%Y-%m')} (UTC)\n"
+        f"Calls {total.calls} ({total.failed} failed, {total.fallbacks} fell back to the next "
+        f"route), cost {_money(total.cost)} US dollars."
+    )
+
+
+def monthly_report(calls: Sequence[Call], first: date) -> str:
+    """What ``monthly`` prints: each client's calls, failures, fallbacks and cost in the month."""
+    lines = [
+        f"Model cost by client, {first.strftime('%Y-%m')} (UTC)",
+        f"{'client':24}{'calls':>8}{'failed':>8}{'fallbacks':>11}{'cost':>12}",
+    ]
+    by_client = grouped(calls, lambda call: call.client)
+    for name, total in sorted(by_client.items()):
+        lines.append(
+            f"{name:24}{total.calls:>8}{total.failed:>8}{total.fallbacks:>11}{_money(total.cost):>12}"
+        )
+    everything = tally(calls)
+    lines.append(
+        f"{'all':24}{everything.calls:>8}{everything.failed:>8}"
+        f"{everything.fallbacks:>11}{_money(everything.cost):>12}"
+    )
+    if not calls:
+        lines.append("No model calls in the month.")
+    return "\n".join(lines) + "\n"
+
+
 _DISCORD = re.compile(
     r"https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+"
 )
@@ -444,6 +511,8 @@ class Watch:
     organisation: str
     send: Callable[[str], None]
     calls_on: Callable[[date], list[Call]]
+    client: str = ""
+    month_calls: Callable[[date, date], list[Call]] | None = None
     log: Callable[[str], None] = print
     failures: int = 0
     resume_at: float = 0.0
@@ -473,11 +542,12 @@ class Watch:
         if due and window.renews is not None:
             ms = int((window.renews - now).total_seconds() * 1000)
             if ms > 0:
-                claimed = [p for p in due if self.store.claim(f"{ALERTED}{p}", ms=ms)]
+                alerted = scoped(ALERTED, self.client)
+                claimed = [p for p in due if self.store.claim(f"{alerted}{p}", ms=ms)]
                 if claimed:
                     top = max(claimed)
                     self._try(
-                        [f"{ALERTED}{p}" for p in claimed],
+                        [f"{alerted}{p}" for p in claimed],
                         threshold_message(self.organisation, top, window),
                         f"{top}% alert",
                         monotonic,
@@ -486,12 +556,16 @@ class Watch:
                         return
         today = now.astimezone(UTC).date()
         # The day the first watch on a stack runs is partial: the summaries start the day after.
-        self.store.claim(SUMMARY_SINCE, value=today.isoformat(), ms=None)
-        since = self.store.get(SUMMARY_SINCE) or today.isoformat()
+        since_key = scoped(SUMMARY_SINCE, self.client)
+        self.store.claim(since_key, value=today.isoformat(), ms=None)
+        since = self.store.get(since_key) or today.isoformat()
+        self._monthly(today, since, window, monotonic)
+        if monotonic < self.resume_at:
+            return
         day = today - timedelta(days=1)
         if day.isoformat() <= since:
             return
-        key = f"{SUMMARY}{day.isoformat()}"
+        key = f"{scoped(SUMMARY, self.client)}{day.isoformat()}"
         if not self.store.claim(key, ms=SUMMARY_KEEP_SECONDS * 1000):
             return
         try:
@@ -507,8 +581,28 @@ class Watch:
             monotonic,
         )
 
+    # --- the database and Redis (in the gateway's image only) ----------------------
 
-# --- the database and Redis (in the gateway's image only) ----------------------
+    def _monthly(self, today: date, since: str, window: Window, monotonic: float) -> None:
+        """On the first UTC day of a month, send the month before's cost, once."""
+        if self.month_calls is None:
+            return
+        last = today.replace(day=1) - timedelta(days=1)
+        first = last.replace(day=1)
+        if first.isoformat() < since[:7] + "-01":
+            return
+        key = f"{scoped(MONTHLY, self.client)}{first.strftime('%Y-%m')}"
+        if not self.store.claim(key, ms=SUMMARY_KEEP_SECONDS * 1000 * 5):
+            return
+        try:
+            calls = self.month_calls(first, today.replace(day=1))
+        except Exception as exc:
+            self.store.release(key)
+            self.log(f"could not read the records for the monthly cost ({type(exc).__name__})")
+            return
+        self._try(
+            [key], monthly_message(self.organisation, first, calls), "monthly cost", monotonic
+        )
 
 
 def _connect() -> Any:
@@ -567,9 +661,10 @@ def calls_between(start: datetime, end: datetime) -> list[Call]:
 class RedisStore(Store):
     """The :class:`Store` in the gateway's Redis."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: str = "") -> None:
         from redis import Redis
 
+        self._client = client
         self._redis = Redis(
             host=os.environ.get("SPEND_CAP_REDIS_HOST", "redis"),
             port=int(os.environ.get("SPEND_CAP_REDIS_PORT", "6379")),
@@ -582,8 +677,8 @@ class RedisStore(Store):
     def window(self, budget: float) -> Window:
         """The count spend_cap.py keeps, and its expiry."""
         pipe = self._redis.pipeline(transaction=True)
-        pipe.get(KEY)
-        pipe.pttl(KEY)
+        pipe.get(window_key(self._client))
+        pipe.pttl(window_key(self._client))
         spent, ttl = pipe.execute()
         if spent is None or ttl is None or int(ttl) <= 0:
             return Window(0.0, budget)
@@ -609,11 +704,47 @@ def _budget(env: Mapping[str, str]) -> float:
     return float(env.get("DEMO_DAILY_BUDGET_USD") or "1.00")
 
 
-def show(env: Mapping[str, str], now: datetime) -> str:
-    """The report, read from the records and Redis."""
+def show(env: Mapping[str, str], now: datetime, client: str = "") -> str:
+    """The report, read from the records and Redis; one client's when ``client`` is given."""
     start = day_start(now) - timedelta(days=DAYS - 1)
     calls = calls_between(start, now + timedelta(minutes=1))
-    return report(calls, RedisStore().window(_budget(env)), now)
+    budget = _budget(env)
+    if client:
+        calls = [call for call in calls if call.client == client]
+        budget = client_budgets(env).get(client, budget)
+    return report(calls, RedisStore(client).window(budget), now)
+
+
+def month_start(text: str) -> date:
+    """The first day of ``text`` (YYYY-MM); ValueError for anything else."""
+    return datetime.strptime(text, "%Y-%m").replace(tzinfo=UTC).date()
+
+
+def monthly(env: Mapping[str, str], first: date) -> str:
+    """Every client's cost in the UTC month starting ``first``."""
+    after = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+    start = datetime(first.year, first.month, 1, tzinfo=UTC)
+    end = datetime(after.year, after.month, 1, tzinfo=UTC)
+    return monthly_report(calls_between(start, end), first)
+
+
+def client_budgets(env: Mapping[str, str]) -> dict[str, float]:
+    """Each client's daily cap, from SPEND_CLIENTS (JSON); empty on a single-client stack."""
+    return {entry["name"]: float(entry["budget"]) for entry in _clients(env)}
+
+
+def _clients(env: Mapping[str, str]) -> list[dict[str, Any]]:
+    """SPEND_CLIENTS' checked entries: name, organisation, budget (US dollars) and alert_url."""
+    text = env.get("SPEND_CLIENTS", "")
+    if not text:
+        return []
+    entries = json.loads(text)
+    checked = []
+    for entry in entries:
+        if not CLIENT_NAME.fullmatch(str(entry.get("name", ""))) or float(entry["budget"]) <= 0:
+            raise ValueError("SPEND_CLIENTS holds an entry that is not a client")
+        checked.append(entry)
+    return checked
 
 
 def _log(text: str) -> None:
@@ -621,30 +752,85 @@ def _log(text: str) -> None:
     print(f"{stamp} spend-watch: {text}", flush=True)
 
 
-def watch(env: Mapping[str, str]) -> None:
-    """Every SPEND_WATCH_SECONDS (60): ensure the trigger, then one :class:`Watch` step."""
-    every = float(env.get("SPEND_WATCH_SECONDS") or "60")
-    alert_url = env.get("DEMO_ALERT_URL", "")
-    webhook = discord_webhook(alert_url)
-    if alert_url and webhook is None:
+def _sender(url: str, what: str) -> Callable[[str], None] | None:
+    """A function posting to the Discord webhook ``url`` names, or None (logged) when it is none."""
+    webhook = discord_webhook(url)
+    if url and webhook is None:
         _log(
-            "DEMO_ALERT_URL is not a Discord webhook: spend alerts and the daily summary "
+            f"{what} is not a Discord webhook: spend alerts and the daily summary "
             "go to Discord only, so they are off"
         )
     elif webhook is None:
-        _log("no DEMO_ALERT_URL: spend alerts and the daily summary are off")
+        _log(f"no {what}: spend alerts and the daily summary are off")
+    if webhook is None:
+        return None
 
     def send(text: str) -> None:
-        if webhook is None:
-            return
         post(webhook, text)
 
-    def calls_on(day: date) -> list[Call]:
-        start = datetime(day.year, day.month, day.day, tzinfo=UTC)
-        return calls_between(start, start + timedelta(days=1))
+    return send
+
+
+def _calls_of(client: str, start: datetime, end: datetime) -> list[Call]:
+    calls = calls_between(start, end)
+    return [call for call in calls if call.client == client] if client else calls
+
+
+def watch(env: Mapping[str, str]) -> None:
+    """Every SPEND_WATCH_SECONDS (60): ensure the trigger, then one :class:`Watch` step each.
+
+    One watch for the stack, or with SPEND_CLIENTS one per client, each with its
+    own cap, alert URL and Redis claims.
+    """
+    every = float(env.get("SPEND_WATCH_SECONDS") or "60")
+    clients = _clients(env)
+    plan: list[tuple[str, str, float, Callable[[str], None] | None]] = []
+    if "SPEND_CLIENTS" in env:
+        for entry in clients:
+            name = entry["name"]
+            plan.append(
+                (
+                    name,
+                    str(entry.get("organisation") or ""),
+                    float(entry["budget"]),
+                    _sender(str(entry.get("alert_url") or ""), f"alert URL for {name}"),
+                )
+            )
+    else:
+        plan.append(
+            (
+                "",
+                env.get("SPEND_ORGANISATION", ""),
+                _budget(env),
+                _sender(env.get("DEMO_ALERT_URL", ""), "DEMO_ALERT_URL"),
+            )
+        )
+
+    def build(name: str, organisation: str, budget: float, send: Callable[[str], None]) -> Watch:
+        def calls_on(day: date) -> list[Call]:
+            start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+            return _calls_of(name, start, start + timedelta(days=1))
+
+        def month_calls(first: date, after: date) -> list[Call]:
+            return _calls_of(
+                name,
+                datetime(first.year, first.month, 1, tzinfo=UTC),
+                datetime(after.year, after.month, 1, tzinfo=UTC),
+            )
+
+        return Watch(
+            RedisStore(name),
+            budget,
+            organisation,
+            send,
+            calls_on,
+            client=name,
+            month_calls=month_calls if name else None,
+            log=_log,
+        )
 
     snapshot_path = env.get("SPEND_SNAPSHOT", "")
-    watcher: Watch | None = None
+    watchers: dict[str, Watch] = {}
     scrub = True
     while True:
         try:
@@ -653,18 +839,13 @@ def watch(env: Mapping[str, str]) -> None:
             if scrub:
                 _log(done)
             scrub = False
-            if watcher is None:
-                watcher = Watch(
-                    RedisStore(),
-                    _budget(env),
-                    env.get("SPEND_ORGANISATION", ""),
-                    send,
-                    calls_on,
-                    log=_log,
-                )
-            if webhook is not None:
-                watcher.step(datetime.now(UTC), time.monotonic())
-            if snapshot_path:
+            for name, organisation, budget, send in plan:
+                if send is None:
+                    continue
+                if name not in watchers:
+                    watchers[name] = build(name, organisation, budget, send)
+                watchers[name].step(datetime.now(UTC), time.monotonic())
+            if snapshot_path and "SPEND_CLIENTS" not in env:
                 now = datetime.now(UTC)
                 start = day_start(now) - timedelta(days=DAYS - 1)
                 calls = calls_between(start, now + timedelta(minutes=1))
@@ -680,7 +861,7 @@ def watch(env: Mapping[str, str]) -> None:
 
 def main(argv: Sequence[str]) -> int:
     """Run ``ensure``, ``show`` or ``watch``."""
-    command = argv[0] if len(argv) == 1 else ""
+    command = argv[0] if argv else ""
     env = os.environ
     if command == "ensure":
         for attempt in range(30):
@@ -691,9 +872,28 @@ def main(argv: Sequence[str]) -> int:
                 if attempt == 29:
                     raise
                 time.sleep(2)
-    if command == "show":
+    if command == "show" and len(argv) <= 2:
         try:
-            sys.stdout.write(show(env, datetime.now(UTC)))
+            client = argv[1] if len(argv) == 2 else ""
+            if client and not CLIENT_NAME.fullmatch(client):
+                print("spend_report.py: not a client name", file=sys.stderr)
+                return 2
+            sys.stdout.write(show(env, datetime.now(UTC), client))
+        except Exception as exc:
+            print(f"could not read the gateway's records ({type(exc).__name__})", file=sys.stderr)
+            return 1
+        return 0
+    if command == "monthly" and len(argv) <= 2:
+        try:
+            first = (
+                month_start(argv[1])
+                if len(argv) == 2
+                else day_start(datetime.now(UTC)).date().replace(day=1)
+            )
+            sys.stdout.write(monthly(env, first))
+        except ValueError:
+            print("spend_report.py: the month is YYYY-MM", file=sys.stderr)
+            return 2
         except Exception as exc:
             print(f"could not read the gateway's records ({type(exc).__name__})", file=sys.stderr)
             return 1
@@ -704,7 +904,10 @@ def main(argv: Sequence[str]) -> int:
     if command == "is-discord":
         # For demo.sh settings: whether the URL on stdin gets the spend alerts.
         return 0 if discord_webhook(sys.stdin.read()) else 1
-    print("usage: spend_report.py ensure | show | watch | is-discord", file=sys.stderr)
+    print(
+        "usage: spend_report.py ensure | show [CLIENT] | monthly [YYYY-MM] | watch | is-discord",
+        file=sys.stderr,
+    )
     return 2
 
 

@@ -91,6 +91,54 @@ services:
     logging: *logging
     networks: [hosted]
 
+  # The one model gateway (LiteLLM, litellm/config.yaml): a model group and a
+  # gateway key per client, stored in its database and changed while it runs.
+  # Its records and the cap's counts use the shared Postgres and Redis.
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.108.33
+    command: ["--config", "/etc/litellm/config.yaml", "--port", "4000", "--num_workers", "1"]
+    env_file: ${HOSTED_STATE}/shared/litellm.env
+    environment:
+      PYTHONPATH: /etc/litellm
+      STANDIN_RULES: /etc/litellm/standin.toml
+      # Use the model price list shipped in the image; never fetch one.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    volumes:
+      - ./litellm/config.yaml:/etc/litellm/config.yaml:ro
+      - ./litellm/gateway.py:/etc/litellm/gateway.py:ro
+      - ../demo/litellm/spend_cap.py:/etc/litellm/spend_cap.py:ro
+      - ../demo/litellm/spend_report.py:/etc/litellm/spend_report.py:ro
+      - ../demo/litellm/routes.py:/etc/litellm/routes.py:ro
+      - ../demo/litellm/standin_provider.py:/etc/litellm/standin_provider.py:ro
+      - ../../src/inbox_core/testing/standin_model.py:/etc/litellm/standin_model.py:ro
+      - ../demo/client/standin.toml:/etc/litellm/standin.toml:ro
+    depends_on: [redis, postgres]
+    restart: unless-stopped
+    mem_limit: 1g
+    logging: *logging
+    networks:
+      hosted:
+        aliases: [litellm]
+
+  # Every minute, for each client: keeps the gateway's records metadata only,
+  # alerts the client's own URL at 50% and 80% of its daily cap, sends its daily
+  # summary and, once a month, its cost (spend_report.py). Numbers and fixed
+  # words only; never the master key.
+  spend-watch:
+    image: ghcr.io/berriai/litellm:v1.108.33
+    entrypoint: ["python", "/etc/litellm/spend_report.py", "watch"]
+    env_file: ${HOSTED_STATE}/shared/spend.env
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    user: "65534:65534"
+    volumes:
+      - ../demo/litellm/spend_report.py:/etc/litellm/spend_report.py:ro
+    depends_on: [litellm]
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+    networks: [hosted]
+
   # Tunnel mode only: connects out to Cloudflare, which hands every request for
   # the chat host and the wildcard's tab hosts to the proxy.
   tunnel:

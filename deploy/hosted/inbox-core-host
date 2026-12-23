@@ -41,6 +41,13 @@
 #   inbox-core-host rollback NAME         put the client back on the release before
 #   inbox-core-host status [NAME]         the clients, their releases, files, modes, state
 #   inbox-core-host sign-in NAME          the client's Chatwoot administrator and password
+#   inbox-core-host reload-models NAME    apply the client's model routes, daily cap and gateway
+#                                         key now, through the shared gateway's stored models:
+#                                         nothing restarts but, for a new key, this client's
+#                                         service; its routes are checked and put back on failure
+#   inbox-core-host spend [NAME]          the model spend in the cap's current window (and the
+#                                         last 7 days) for one client; `spend --monthly [YYYY-MM]`
+#                                         is every client's cost in a month
 #
 # A change to one client (a release, a commit of its files, a mode) is gated on
 # that client alone: its service is recreated, its health and its public routes
@@ -282,12 +289,79 @@ ENV
   [ -s "$STATE_DIR/shared/mail.env" ] || : > "$STATE_DIR/shared/mail.env"
   grep -E '^TUNNEL_TOKEN=' "$STATE_DIR/shared/installation.params" | write_atomic "$STATE_DIR/shared/tunnel.env" || true
   [ -s "$STATE_DIR/shared/tunnel.env" ] || : > "$STATE_DIR/shared/tunnel.env"
+  write_gateway_env
   sed -e "s|@CHAT_HOST@|${chat_host}|g" \
     -e "s|@RATE_MESSAGES_PER_MINUTE@|$(host_setting RATE_MESSAGES_PER_MINUTE | grep -E '^[0-9]+$' || echo 20)|" \
     -e "s|@RATE_MESSAGES_BURST@|$(host_setting RATE_MESSAGES_BURST | grep -E '^[0-9]+$' || echo 10)|" \
     -e "s|@RATE_CONTACTS_PER_HOUR@|$(host_setting RATE_CONTACTS_PER_HOUR | grep -E '^[0-9]+$' || echo 60)|" \
     -e "s|@RATE_CONTACTS_BURST@|$(host_setting RATE_CONTACTS_BURST | grep -E '^[0-9]+$' || echo 20)|" \
     "$(hosted_dir)/chatwoot.routes.yaml.tmpl" | write_atomic "$(routes_dir)/00-chatwoot.yaml" 644
+}
+
+# The gateway's settings: its master key and the key that encrypts the provider
+# keys stored in it, made once and kept; the shared Postgres and Redis it uses.
+write_gateway_env() {
+  local secrets=$STATE_DIR/shared/gateway.secrets rd
+  if [ ! -f "$secrets" ]; then
+    cat > "$secrets" <<ENV
+LITELLM_MASTER_KEY=sk-$(hex 24)
+LITELLM_SALT_KEY=sk-$(hex 24)
+LITELLM_DB_PASSWORD=$(hex 16)
+ENV
+    chmod 600 "$secrets"
+  fi
+  rd=$(env_get "$STATE_DIR/shared/chatwoot.env" REDIS_PASSWORD)
+  {
+    cat "$secrets"
+    printf 'DATABASE_URL=postgresql://litellm:%s@postgres:5432/litellm\n' "$(env_get "$secrets" LITELLM_DB_PASSWORD)"
+    printf 'REDIS_PASSWORD=%s\n' "$rd"
+    # The window of calls made with no client key (the host's own checks).
+    printf 'DEMO_DAILY_BUDGET_USD=%s\n' "$(host_setting GATEWAY_DAILY_BUDGET_USD | grep -E '^[0-9]+(\.[0-9]+)?$' || echo 5)"
+  } | write_atomic "$STATE_DIR/shared/litellm.env"
+  write_spend_env
+}
+
+# spend.env: what the spend watch needs, never a gateway key. One entry per
+# client that is added and not removed, each with its own cap and alert URL
+# (the client's SPEND_ALERT_URL parameter, else the host's). Returns 0 when it
+# changed, which is when the watch must be recreated.
+write_spend_env() {
+  local secrets=$STATE_DIR/shared/gateway.secrets name d lines="" url cap new="$STATE_DIR/shared/spend.env.new"
+  for name in $(client_names); do
+    enrolled "$name" || continue
+    ! removed "$name" || continue
+    d=$(cdir "$name")
+    [ -f "$d/hosting.env" ] || continue
+    load_hosting "$name"
+    cap=$(client_cap)
+    url=$(param_get "${PARAM_PREFIX}/clients/${name}/SPEND_ALERT_URL" 2>/dev/null || host_setting SPEND_ALERT_URL)
+    # shellcheck disable=SC2153 # H_* are set by load_hosting
+    lines+=$(printf '%s\t%s\t%s\t%s' "$name" "$H_ACCOUNT_NAME" "$cap" "$url")$'\n'
+  done
+  {
+    printf 'DATABASE_URL=postgresql://litellm:%s@postgres:5432/litellm\n' "$(env_get "$secrets" LITELLM_DB_PASSWORD)"
+    printf 'REDIS_PASSWORD=%s\n' "$(env_get "$STATE_DIR/shared/chatwoot.env" REDIS_PASSWORD)"
+    printf 'DEMO_DAILY_BUDGET_USD=%s\n' "$(host_setting GATEWAY_DAILY_BUDGET_USD | grep -E '^[0-9]+(\.[0-9]+)?$' || echo 5)"
+    # JSON in single quotes, which compose's env files take literally; no
+    # apostrophe can be in it, so no entry ends the quote early.
+    printf "SPEND_CLIENTS='%s'\n" "$(printf '%s' "$lines" | python3 -I -c '
+import json, sys
+entries = []
+for line in sys.stdin.read().splitlines():
+    name, organisation, cap, url = (line.split("\t") + ["", "", "", ""])[:4]
+    entries.append({"name": name, "organisation": organisation, "budget": float(cap), "alert_url": url})
+sys.stdout.write(json.dumps(entries).replace("\x27", "\\u0027"))
+')"
+  } | write_atomic "$new"
+  if cmp -s "$new" "$STATE_DIR/shared/spend.env" 2>/dev/null; then rm -f "$new"; return 1; fi
+  mv "$new" "$STATE_DIR/shared/spend.env"
+  return 0
+}
+# refresh_spend_watch: the watch follows the client list, recreated only when its settings changed.
+refresh_spend_watch() {
+  write_spend_env || return 0
+  gateway_running || return 0
+  shared up -d --force-recreate --no-deps spend-watch >/dev/null 2>&1 || log "the spend watch could not be restarted"
 }
 
 wait_for_chatwoot() {
@@ -307,6 +381,33 @@ chatwoot_runner() {
   shared exec -T "${args[@]}" rails bundle exec rails runner -
 }
 
+# The gateway's own role and database in the shared Postgres, apart from Chatwoot's; made when
+# missing, and the role takes the password in gateway.secrets (read inside, never on a command line).
+gateway_database() {
+  local password
+  password=$(env_get "$STATE_DIR/shared/gateway.secrets" LITELLM_DB_PASSWORD)
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  LITELLM_DB_PASSWORD=$password shared exec -T -e LITELLM_DB_PASSWORD postgres \
+    sh -c 'psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres' <<'SQL' >/dev/null
+\getenv litellm_password LITELLM_DB_PASSWORD
+SELECT 'CREATE ROLE litellm LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'litellm')\gexec
+ALTER ROLE litellm WITH LOGIN PASSWORD :'litellm_password';
+SELECT 'CREATE DATABASE litellm OWNER litellm' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'litellm')\gexec
+SQL
+}
+# The gateway answers with its database connected, and its records keep no text (spend_report.py).
+wait_for_gateway() {
+  local attempt
+  for attempt in $(seq "$CHATWOOT_WAIT_ATTEMPTS"); do
+    if shared exec -T litellm python -c "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=3))['db'] == 'connected'" >/dev/null 2>&1; then
+      shared exec -T litellm python /etc/litellm/spend_report.py ensure >/dev/null || return 1
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
 installed() { [ -f "$STATE_DIR/installation.done" ]; }
 
 install_stack() {
@@ -324,8 +425,10 @@ install_stack() {
     sleep 2
   done
   shared run --rm rails bundle exec rails db:chatwoot_prepare
-  shared "${profile[@]}" up -d rails sidekiq proxy page ${profile:+tunnel}
+  gateway_database
+  shared "${profile[@]}" up -d rails sidekiq proxy page litellm spend-watch ${profile:+tunnel}
   wait_for_chatwoot || die "Chatwoot did not come up"
+  wait_for_gateway || die "the model gateway did not come up"
   seed_installation
   : > "$STATE_DIR/installation.done"
   history "installed"
@@ -563,7 +666,7 @@ INBOX_CORE_ENCRYPTION_KEYS=$(env_get "$d/secrets.env" INBOX_CORE_ENCRYPTION_KEYS
 INBOX_CORE_DATABASE_URL=sqlite:////data/inbox-core.db
 INBOX_CORE_AUDIT_PATH=/data/audit/audit.jsonl
 INBOX_CORE_CLASSIFIER=litellm
-INBOX_CORE_MODEL=litellm_proxy/assistant
+INBOX_CORE_MODEL=litellm_proxy/$(model_group "$name")
 INBOX_CORE_MODEL_API_BASE=http://litellm:4000
 INBOX_CORE_MODEL_TIMEOUT=25
 INBOX_CORE_CONFIG=/config/client.toml
@@ -573,10 +676,8 @@ INBOX_CORE_MODE_CHANNELS=${channels}
 INBOX_CORE_MODE_INBOXES=${inboxes}
 LITELLM_LOCAL_MODEL_COST_MAP=True
 ENV
-    [ -z "$H_DAILY_CAP_USD" ] || printf 'CLIENT_DAILY_CAP_USD=%s\n' "$H_DAILY_CAP_USD"
-    [ -z "$H_ROUTES" ] || printf 'CLIENT_MODEL_ROUTES=%s\n' "$H_ROUTES"
     # The client's own INBOX_CORE_* parameters win over the defaults above, so
-    # its gateway address, model and key come from Parameter Store alone.
+    # its gateway key (and, for a test, its address) come from Parameter Store alone.
     grep '^INBOX_CORE_' <<<"$params" || true
   } | write_atomic "$d/service.env.new"
   # With a repeated name the last line wins in an env file; keep one of each.
@@ -599,6 +700,166 @@ PYTHON
     printf 'CHATWOOT_ADMIN_TOKEN=%s\n' "$(env_get "$d/tokens.env" CHATWOOT_ADMIN_TOKEN)"
     printf 'RETENTION_DAYS=%s\n' "$H_RETENTION_DAYS"
   } | write_atomic "$d/retention.env"
+}
+
+# --- the shared gateway: a model group and a key per client ------------------
+model_group() { printf 'assistant-%s' "$1"; }
+gateway_running() { [ -n "$(shared ps -q --status running litellm 2>/dev/null)" ]; }
+# gateway_run COMMAND: gateway.py in the gateway's container, a JSON object on stdin (secrets are
+# in it, never on a command line).
+gateway_run() { shared exec -T litellm python /etc/litellm/gateway.py "$@"; }
+# client_cap: the daily cap in US dollars of the client loaded by load_hosting.
+client_cap() {
+  local cap=${H_DAILY_CAP_USD:-}
+  [ -n "$cap" ] || cap=$(host_setting DEFAULT_DAILY_CAP_USD | grep -E '^[0-9]+(\.[0-9]+)?$' || true)
+  printf '%s' "${cap:-1}"
+}
+# provider_key NAME PARAMS: the client's own key for a provider, else the host's.
+provider_key() {
+  local value
+  value=$(sed -n "s/^$1=//p" <<<"$2" | tail -n 1)
+  [ -n "$value" ] || value=$(host_setting "$1")
+  printf '%s' "$value"
+}
+# gateway_spec NAME: the client's wanted gateway state as JSON: its key, cap and routes with the
+# provider keys they use. Routes whose key is not set are left out (with a line saying which);
+# none left, or a route live bots may not use, fails.
+gateway_spec() {
+  local name=$1 params key
+  load_hosting "$name"
+  params=$(param_env "${PARAM_PREFIX}/clients/${name}") || return 1
+  key=$(sed -n 's/^INBOX_CORE_MODEL_API_KEY=//p' <<<"$params" | tail -n 1)
+  CLIENT=$name CAP=$(client_cap) CLIENT_KEY=$key \
+    ROUTES=${H_ROUTES:-$(host_setting DEFAULT_ROUTES)} \
+    GEMINI_API_KEY=$(provider_key GEMINI_API_KEY "$params") \
+    OPENROUTER_API_KEY=$(provider_key OPENROUTER_API_KEY "$params") \
+    ALLOW_STAND_IN=$(host_setting STAND_IN_ROUTES) \
+    python3 -I -c '
+import json, os, sys
+routes = [r for r in (os.environ["ROUTES"] or "gemini,openrouter").split(",") if r]
+keys = {"gemini": os.environ["GEMINI_API_KEY"], "openrouter": os.environ["OPENROUTER_API_KEY"]}
+stand_in = os.environ["ALLOW_STAND_IN"] == "on"
+kept = []
+for route in routes:
+    if route == "stand-in":
+        if not stand_in:
+            sys.exit("inbox-core-host: stand-in is not a route for a live client")
+    elif route not in keys:
+        sys.exit("inbox-core-host: " + route + " is not a model route")
+    elif not keys[route]:
+        print("inbox-core-host: leaving out the " + route + " route: its key is not set", file=sys.stderr)
+        continue
+    kept.append(route)
+if not kept:
+    sys.exit("inbox-core-host: no model route can run: set a Gemini or OpenRouter key")
+print(json.dumps({"client": os.environ["CLIENT"], "cap_usd": float(os.environ["CAP"]),
+    "client_key": os.environ["CLIENT_KEY"], "routes": kept, "allow_stand_in": stand_in,
+    "provider_keys": {r: keys[r] for r in kept if r in keys}}))
+'
+}
+# json_field JSON KEY: a value of a JSON object, as text (true and false lowercase, lists one per line).
+json_field() {
+  printf '%s' "$1" | python3 -I -c '
+import json, sys
+value = json.load(sys.stdin)[sys.argv[1]]
+if isinstance(value, bool): print("true" if value else "false")
+elif isinstance(value, list): print("\n".join(map(str, value)))
+else: print(value)
+' "$2"
+}
+# gateway_payload SPEC STATE: what check and abort take: the client, what the apply added, its key.
+gateway_payload() {
+  GW_SPEC=$1 GW_STATE=$2 python3 -I -c '
+import json, os
+spec, state = json.loads(os.environ["GW_SPEC"]), json.loads(os.environ["GW_STATE"])
+print(json.dumps({"client": spec["client"], "client_key": spec["client_key"],
+    "added": state["added"], "created_key": state["created_key"]}))
+'
+}
+gateway_settle() { printf '%s' "$1" | gateway_run settle >/dev/null; }
+gateway_abort() { gateway_payload "$1" "$2" | gateway_run abort >/dev/null || log "could not drop what the gateway was given for this change; run tries again"; }
+
+# client_models NAME [restart]: bring the gateway's routes, daily cap and key for this client to
+# what its settings and parameters say, while the gateway runs. The new routes are added beside the
+# old, each is called once by itself and the group once with the client's key; only then does a
+# new key reach the service (recreated, gated) and the old routes and key go. Any failure drops
+# what was added and puts the service back on the old key, so the client serves exactly as before.
+# restart: bring the service up even when the key is not new (a client being added). 0: applied
+# (or nothing to do). 1: refused, everything put back.
+client_models() {
+  local name=$1 restart=${2:-} d spec state routes_changed key_changed cap_changed pending=false
+  d=$(cdir "$name")
+  gateway_running || { note "$name" waiting "the model gateway is not running: run inbox-core-host install"; return 1; }
+  spec=$(gateway_spec "$name") || { note "$name" failed "its model settings could not be read or are not usable"; return 1; }
+  [ ! -f "$d/gateway.pending" ] || pending=true
+  : > "$d/gateway.pending"
+  state=$(printf '%s' "$spec" | gateway_run apply) \
+    || { rm -f "$d/gateway.pending"; note "$name" failed "the gateway refused its model routes or key"; return 1; }
+  routes_changed=$(json_field "$state" routes_changed)
+  key_changed=$(json_field "$state" key_changed)
+  cap_changed=$(json_field "$state" cap_changed)
+  if [ "$routes_changed" = false ] && [ "$key_changed" = false ] && [ "$cap_changed" = false ] \
+    && [ "$pending" = false ] && [ -z "$restart" ]; then
+    rm -f "$d/gateway.pending"
+    return 0
+  fi
+  if ! gateway_payload "$spec" "$state" | gateway_run check; then
+    gateway_abort "$spec" "$state"
+    rm -f "$d/gateway.pending"
+    note "$name" reverted "its new model routes did not answer; the routes it had are serving as before"
+    return 1
+  fi
+  if [ "$key_changed" = true ] || [ -n "$restart" ]; then
+    local env_before=$d/service.env.model-prev
+    cp "$d/service.env" "$env_before" 2>/dev/null || : > "$env_before"
+    if paused "$name"; then
+      write_client_env "$name" || { gateway_abort "$spec" "$state"; rm -f "$d/gateway.pending" "$env_before"; return 1; }
+    elif ! { write_client_env "$name" && client_up "$name"; }; then
+      gateway_abort "$spec" "$state"
+      rm -f "$d/gateway.pending"
+      if [ -s "$env_before" ] && [ -z "$restart" ]; then
+        install -m 600 "$env_before" "$d/service.env"
+        client_up "$name" || log "${name}: the client did not pass the gate even on its old key"
+      fi
+      rm -f "$env_before"
+      if [ -n "$restart" ]; then
+        note "$name" failed "the service did not pass the gate; it is down, and run will try again"
+      else
+        note "$name" reverted "the service did not pass the gate on its new model key; it is on the old one"
+      fi
+      return 1
+    fi
+    rm -f "$env_before"
+  fi
+  gateway_settle "$spec" || { note "$name" failed "the gateway kept the earlier routes; run tries again"; return 1; }
+  rm -f "$d/gateway.pending"
+  note "$name" models "routes $(json_field "$spec" routes | paste -sd,), cap $(client_cap)"
+  return 0
+}
+
+# client_reload_models NAME: reload-models for one client, in demo.sh reload-models' words.
+client_reload_models() {
+  local name=$1 spec routes
+  enrolled "$name" || die "${name} is not added"
+  client_models "$name" || die "${name}'s model routes were not changed"
+  spec=$(gateway_spec "$name")
+  routes=$(printf '%s' "$spec" | gateway_run routes) || die "could not read what the gateway serves"
+  printf '%s: %s\n' "$(model_group "$name")" "$(awk '{print $3}' <<<"$routes" | paste -sd, | sed 's/,/, then /g')"
+  echo "the gateway serves, first route first:"
+  printf '%s\n' "$routes"
+  refresh_spend_watch
+}
+
+# client_spend [NAME | --monthly [YYYY-MM]]: the gateway's spend report, read inside its container.
+client_spend() {
+  gateway_running || die "the model gateway is not running"
+  if [ "${1:-}" = --monthly ]; then
+    shared exec -T litellm python /etc/litellm/spend_report.py monthly ${2:+"$2"}
+  else
+    [ -n "${1:-}" ] || die "name a client: spend NAME"
+    client_name "$1" || die "bad client name"
+    shared exec -T litellm python /etc/litellm/spend_report.py show "$1"
+  fi
 }
 
 write_route() {
@@ -878,14 +1139,14 @@ ENV
   image=$(cat "$d/image")
   docker image inspect "$image" >/dev/null 2>&1 || { note "$name" failed "the image ${image} is missing"; return 1; }
   seed_account "$name" || { note "$name" failed "the Chatwoot account could not be seeded"; return 1; }
-  if write_client_env "$name" && client_up "$name"; then
+  if client_models "$name" restart; then
     : > "$d/enrolled"
     note "$name" added "release ${release}, files at $(cat "$d/applied-commit")"
+    refresh_spend_watch
     return 0
   fi
   client_compose "$name" down || true
   drop_route "$name"
-  note "$name" failed "the service did not pass the gate; it is down, and run will try again"
   return 1
 }
 
@@ -971,11 +1232,17 @@ client_remove() {
     fi
   fi
   [ ! -f "$d/image" ] || client_compose "$name" down -v --remove-orphans || true
+  # Its routes and key go from the gateway; the cap's count in Redis expires with its window.
+  if gateway_running; then
+    printf '{"client":"%s"}' "$name" | gateway_run remove >/dev/null \
+      || log "${name}: its model routes and key could not be removed from the gateway; remove them by hand"
+  fi
   rm -rf "$d"
   mkdir -p "$d"
   date -u +%Y-%m-%dT%H:%M:%SZ > "$d/removed"
   history "${name} removed"
   log "${name}: removed"
+  refresh_spend_watch
 }
 
 # --- changes to one client --------------------------------------------------
@@ -1242,7 +1509,9 @@ do_run() {
       continue
     fi
     reconcile_client_files "$name" || true
+    client_models "$name" || true
   done
+  refresh_spend_watch
 }
 
 install_if_needed() {
@@ -1280,6 +1549,7 @@ client_status() {
     printf '\n'
     printf '  modes:    default=%s channels=[%s] inboxes=[%s]\n' "$mode" "$channels" "$inboxes"
     printf '  retention: %s days\n' "$H_RETENTION_DAYS"
+    printf '  models:   %s, daily cap %s US dollars\n' "$(model_group "$name")" "$(client_cap)"
     [ ! -s "$d/admin-swap-pending" ] || printf '  admin swap pending: %s\n' "$(cat "$d/admin-swap-pending")"
   fi
   [ ! -f "$d/outcome" ] || printf '  last:     %s\n' "$(cat "$d/outcome")"
@@ -1302,7 +1572,7 @@ do_status() {
 # --- main -------------------------------------------------------------------
 cmd=${1:-help}
 case "$cmd" in
-  help|-h|--help) sed -n '2,48p' "$0"; exit 0 ;;
+  help|-h|--help) sed -n '2,54p' "$0"; exit 0 ;;
   status|sign-in) ;;
   *) mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
      exec 9>"$STATE_DIR/lock"
@@ -1349,11 +1619,13 @@ case "$cmd" in
     [ -n "$only" ] || rm -f "$STATE_DIR/held-release"
     exit 0 ;;
   rollback) [ $# -eq 2 ] || usage "rollback NAME"; client_rollback "$2" ;;
+  reload-models) [ $# -eq 2 ] || usage "reload-models NAME"; client_reload_models "$2" ;;
+  spend) [ $# -ge 2 ] || usage "spend NAME | spend --monthly [YYYY-MM]"; client_spend "${@:2}" ;;
   status) do_status "${2:-}" ;;
   sign-in)
     [ $# -eq 2 ] || usage "sign-in NAME"
     d=$(cdir "$2"); [ -f "$d/hosting.env" ] || die "${2} is not known"
     load_hosting "$2"
     printf 'Chatwoot %s://%s: %s, password in %s/people.env\n' "$PUBLIC_SCHEME" "$(host_setting CHAT_HOST)" "$H_ADMIN_EMAIL" "$d" ;;
-  *) usage "run | install | add | seed | pause | resume | remove | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | status | sign-in" ;;
+  *) usage "run | install | add | seed | pause | resume | remove | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in" ;;
 esac
