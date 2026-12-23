@@ -24,9 +24,11 @@ from tests.zalo.conftest import ORIGIN, Clock
 from tests.zalo.fakes import (
     ACCOUNT,
     APP_ID,
+    APP_SECRET,
     BOT_TOKEN,
     CHATWOOT_TOKEN,
     OA_ID,
+    OA_SECRET,
     FakeWorld,
     oa_signature,
 )
@@ -423,6 +425,18 @@ class TestAUsedUpQuotaHandsTheConversationToAPerson:
         assert note["private"] is True
         assert "monthly message quota" in note["content"]
 
+    def test_a_network_failure_is_a_refused_send_not_a_used_up_quota(
+        self, relay: Relay, world: FakeWorld
+    ) -> None:
+        join_bot(relay)
+        receive(relay, world)
+        world.bot.network_down = True
+        result = relay.send_reply("alpine", hook_of(world), reply_payload(world, "Trả lời"))
+        assert result == "refused"
+        conversation = next(iter(world.chatwoot.conversations.values()))
+        assert conversation["labels"] == []
+        assert "monthly message quota" not in world.chatwoot.messages[-1]["content"]
+
     def test_a_send_that_works_again_after_the_quota_renews_is_sent(
         self, relay: Relay, world: FakeWorld
     ) -> None:
@@ -714,6 +728,53 @@ class TestNoTextAndNoTokenInALog:
         for secret in secrets_:
             assert secret not in logged
         assert "zalo" in logged  # something was logged, so the check could fail
+
+    def test_the_official_account_route_logs_no_text_token_secret_code_or_verifier(
+        self,
+        relay: Relay,
+        world: FakeWorld,
+        store: ZaloStore,
+        clock: Clock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        caplog.set_level(logging.DEBUG)
+        route = TestTheOfficialAccountRoute()
+        route.approve(relay, world)
+        raw, sig = route.event(text="MÃ-RIÊNG-TƯ-OA")
+        relay.accept_oa(raw, sig, json.loads(raw))
+        relay.drain()
+        hook = hook_of(world)
+        relay.send_reply("river", hook, reply_payload(world, "TRẢ-LỜI-OA"))
+        clock.now += timedelta(hours=25)
+        relay.refresh_due()  # a refresh that Zalo accepts
+        world.openapi.refresh = "someone-elses"  # and one it refuses
+        clock.now += timedelta(hours=25)
+        relay.refresh_due()
+        client = store.get_client("river")
+        assert client is not None
+        assert client.status == "needs_oa"
+        logged = "\n".join(r.getMessage() + str(r.exc_text) for r in caplog.records)
+        values = (
+            "MÃ-RIÊNG-TƯ-OA",
+            "TRẢ-LỜI-OA",
+            "access-0",
+            "access-1",
+            "access-2",
+            "refresh-0",
+            "refresh-1",
+            "refresh-2",
+            "someone-elses",
+            "good-code",
+            APP_SECRET,
+            OA_SECRET,
+            CHATWOOT_TOKEN,
+            hook,
+            *world.openapi.verifiers,
+        )
+        assert world.openapi.verifiers, "the approval sent a PKCE verifier to Zalo"
+        for value in values:
+            assert value not in logged
+        assert "zalo" in logged
 
 
 class TestARelayThatCannotReachChatwootRecovers:

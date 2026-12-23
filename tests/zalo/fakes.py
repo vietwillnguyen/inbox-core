@@ -69,8 +69,11 @@ class FakeBotPlatform:
     quota_left: int | None = None
     quota_status: int = 200
     refuse_set_webhook: bool = False
+    network_down: bool = False
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        if self.network_down:
+            raise httpx.ConnectError("down", request=request)
         prefix = f"/bot{self.token}/"
         if not request.url.path.startswith(prefix):
             return httpx.Response(401, json={"ok": False, "error_code": 401})
@@ -109,6 +112,7 @@ class FakeOpenApi:
     spent_refresh: set[str] = field(default_factory=set)
     sent: list[tuple[str, str, str]] = field(default_factory=list)
     challenges: dict[str, str] = field(default_factory=dict)
+    verifiers: list[str] = field(default_factory=list)
     issued: int = 0
     refuse_code: int | None = None
     network_down: bool = False
@@ -133,6 +137,7 @@ class FakeOpenApi:
             if request.headers.get("secret_key") != APP_SECRET or form["app_id"] != APP_ID:
                 return httpx.Response(200, json={"error": -14, "message": "bad app"})
             if form["grant_type"] == "authorization_code":
+                self.verifiers.append(form["code_verifier"])
                 challenge = s256(form["code_verifier"])
                 if form["code"] != "good-code" or challenge not in self.challenges.values():
                     return httpx.Response(200, json={"error": -118, "message": "bad code"})

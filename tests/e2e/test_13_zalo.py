@@ -299,7 +299,12 @@ def test_a_photo_reaches_a_person_and_the_assistant_does_not_answer_its_placehol
     record = until(lambda: audit_for(conversation_id), timeout=45)[-1]
     # An unmarked "[Image]" placeholder would be read as a question and answered.
     assert (record["decision"], record["reason"]) == ("handed_off", "attachment with no text")
-    assert not any("Wednesdays" in t for chat, t in world.bot.sent if chat == user)
+    # The customer gets the client's fixed holding message and no answer to the placeholder.
+    (holding,) = until(
+        lambda: [t for chat, t in world.bot.sent if chat == user] or None, timeout=30
+    )
+    assert holding.startswith("Thanks for writing to the Brambleford Tool Library.")
+    assert [t for chat, t in world.bot.sent if chat == user] == [holding]
     attached = [m for m in admin.messages(conversation_id) if m.get("attachments")]
     assert attached, "the photo itself is in the conversation for the person"
 
@@ -360,7 +365,9 @@ def test_the_official_account_route_answers_once_and_a_reply_typed_in_the_zalo_a
     def to_user() -> list[str]:
         return [t for _, u, t in world.openapi.sent if u == user]
 
-    until(lambda: to_user() or None, timeout=45)
+    (answer,) = until(lambda: to_user() or None, timeout=45)
+    first = until(lambda: audit_for(conversation_id) or None, timeout=30)[0]
+    assert first["decision"] == "answered"
     admin.reply(conversation_id, "Yes please, bring it on Wednesday.")
     until(lambda: "Yes please, bring it on Wednesday." in to_user() or None, timeout=20)
     # Zalo echoes both the relay's own reply and a reply typed in the Zalo app.
@@ -378,7 +385,7 @@ def test_the_official_account_route_answers_once_and_a_reply_typed_in_the_zalo_a
     answers = to_user()
     # The typed reply is in Chatwoot for staff but is never sent back, and the relay's own
     # reply is not posted a second time.
-    assert answers.count("Yes please, bring it on Wednesday.") == 1
+    assert answers == [answer, "Yes please, bring it on Wednesday."]
     assert "Typed in the Zalo app" not in answers
     assert [m["content"] for m in admin.messages(conversation_id)].count(
         "Yes please, bring it on Wednesday."
