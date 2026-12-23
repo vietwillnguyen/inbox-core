@@ -551,9 +551,9 @@ def _ensure_after(monkeypatch: pytest.MonkeyPatch, failures: list[Exception]) ->
 
 
 class TestEnsureDeadlock:
-    """Seen in CI: the gateway's start-up index build and ensure deadlocked on the records table."""
+    """The gateway's start-up index build and ensure can deadlock on the records table."""
 
-    def test_a_deadlock_is_asked_again_and_the_second_pass_answers(
+    def test_a_deadlock_is_asked_again_and_a_later_pass_answers(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         passes = _ensure_after(monkeypatch, [_DeadlockError(), _DeadlockError()])
