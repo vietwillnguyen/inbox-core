@@ -163,6 +163,23 @@ class TestOutbound:
         assert finished.sources == ("KB-01",)
         assert store.get_conversation(conversation.id).bot_reply_count == 1
 
+    def test_resuming_restarts_the_reply_count(self, store: Any) -> None:
+        # Intent: max_bot_replies_per_conversation counts from the last resolve or resume.
+        conversation, row = inbound(store)
+        for _ in range(2):
+            out = store.begin_outbound(
+                conversation.id, reply_to_id=row.id, kind="faq", language="en", text="x"
+            )
+            store.finish_outbound(out.id, action="sent", provider_ref="r")
+        assert store.get_conversation(conversation.id).bot_reply_count == 2
+        store.resume(conversation.id)
+        assert store.get_conversation(conversation.id).bot_reply_count == 0
+        out = store.begin_outbound(
+            conversation.id, reply_to_id=row.id, kind="faq", language="en", text="x"
+        )
+        store.finish_outbound(out.id, action="sent", provider_ref="r2")
+        assert store.get_conversation(conversation.id).bot_reply_count == 1
+
     def test_held_counts_toward_the_reply_count_and_none_does_not(self, store: Any) -> None:
         conversation, row = inbound(store)
         for action in ("held", "none", "failed"):

@@ -545,7 +545,13 @@ class SqlAlchemyConversationStore:
             return tuple(_message(row) for row in connection.execute(query).mappings())
 
     def _set_status(
-        self, conversation_id: int, status: str, reason: str | None, *, unless_manual: bool
+        self,
+        conversation_id: int,
+        status: str,
+        reason: str | None,
+        *,
+        unless_manual: bool,
+        restart_count: bool = False,
     ) -> None:
         with self._engine.begin() as connection:
             current = self._one(connection, conversations, conversation_id)
@@ -554,7 +560,12 @@ class SqlAlchemyConversationStore:
             connection.execute(
                 update(conversations)
                 .where(conversations.c.id == conversation_id)
-                .values(status=status, pause_reason=reason, updated_at=self._now())
+                .values(
+                    status=status,
+                    pause_reason=reason,
+                    updated_at=self._now(),
+                    **({"bot_reply_count": 0} if restart_count else {}),
+                )
             )
 
     def pause(self, conversation_id: int, reason: str) -> None:
@@ -571,8 +582,8 @@ class SqlAlchemyConversationStore:
         )
 
     def resume(self, conversation_id: int) -> None:
-        """Give the conversation back to the assistant. The reply count is kept."""
-        self._set_status(conversation_id, "bot", None, unless_manual=False)
+        """Give the conversation back to the assistant and restart its reply count."""
+        self._set_status(conversation_id, "bot", None, unless_manual=False, restart_count=True)
 
     def replies_sent_between(self, start: datetime, end: datetime) -> list[tuple[str, str]]:
         """``(sender_key, thread_key)`` for each reply sent in ``[start, end)``."""

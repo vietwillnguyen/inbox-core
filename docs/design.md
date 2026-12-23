@@ -892,7 +892,7 @@ done
   Chatwoot does the same on its side: a visitor writing in a resolved conversation of an inbox with an active bot sets it to `pending` (`Message#reopen_resolved_conversation`).
   That message's webhook may be handled before the resolution's, so the message path resumes too: every pause is recorded after the conversation left `pending` (a hand-off opens it first, and so does a person's reply), so a paused conversation that Chatwoot has put back in `pending` was given back to the bot.
   The service reads the store first and then re-reads Chatwoot, so a `pending` read taken before a concurrent hand-off opened the conversation never resumes it.
-  The bot reply count is kept, so a conversation already at its cap gets the holding message and a person.
+  The bot reply count restarts at the resume, so `max_bot_replies_per_conversation` counts from the conversation's last resolve or resume, not its whole life; a loop inside one stretch still reaches the cap and gets the holding message and a person.
 - **Never 429 or 500 to Chatwoot.** Chatwoot logs a retried webhook's whole payload at `warn`, so every verified webhook is answered 200 and handled in the background, and validation errors are answered with fixed phrases instead of FastAPI's input echo.
 
 ## Deployment
