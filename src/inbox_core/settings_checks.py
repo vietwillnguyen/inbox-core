@@ -21,8 +21,8 @@ category carries the cases changed with it. It is scored with the evaluation
 runners against the draft: the classifier must reach 100 percent recall on
 ``needs_executive`` with no case left unclassified, and at least
 :data:`GROUNDEDNESS_GATE` of the answerable cases must be answered and judged
-grounded. Every report, whether the test ran or not, says how each case fits
-the draft (:func:`inbox_core.evals.golden.golden_fit`), which calls no model.
+grounded. Every check report says how each case fits the draft
+(:func:`inbox_core.evals.golden.golden_fit`), which calls no model.
 
 A check's detail names counts, case ids and setting names. It never quotes a
 visitor's message or a model's reply.
