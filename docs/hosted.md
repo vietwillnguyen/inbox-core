@@ -114,7 +114,7 @@ Each client's administrators change its settings in the console while its servic
 The versions live in that client's own database, on its own data volume, so they are separate for every client and the host holds none.
 
 - **A release or restart never replaces the live version.** The host recreates a client's container and keeps its volume, and the service starts on the newest version it can build.
-- **A new commit of the client's settings is a new version.** A changed `client.toml` at the new commit is imported at the next start as the next version, shown in History as from file; a comment-only change adds nothing, and a console change made since is kept as the version before it.
+- **A new commit of the client's settings is a new version.** A changed `client.toml` at the new commit is imported at the next start as the next version, shown in History as from file; a comment-only change adds nothing, and a console change made since is kept as the version before it; the golden cases saved in the console carry into the new version.
 - **The channel check asks the service.** The known questions come from the running service's live settings, not from the file at the commit.
 - **Backups carry the versions.** A client's archive holds its service data, whose database has every version and its history, so `restore client` brings them back with the conversations, and imports the mounted file afterwards only if it differs from the last file the restored history imported.
 
@@ -227,6 +227,7 @@ Both restores put a backup back on the host that made it.
 A new host creates new Chatwoot accounts and new secrets, so `restore client` refuses a backup whose account id is not the client's now, and the shared database and the clients' secrets would have to come back together.
 Until that is built, a lost server means adding the clients again from the list, and every settings version saved in the console is lost with it, since each lives only on its client's data volume.
 Before a planned move, export each version you need from History as TOML (`GET /tab/assistant/settings/versions/N/export`) into the client's repository and name that commit in the list.
+The export holds the settings only: the golden cases saved with a version come back only through a backup and restore.
 
 ### Checks
 

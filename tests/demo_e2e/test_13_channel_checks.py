@@ -166,9 +166,10 @@ answer_contains = ["Lantern Row"]
 def run_smoke_with(
     bundle: dict[str, str], client_toml: Path, env: dict[str, str]
 ) -> subprocess.CompletedProcess[str]:
-    """smoke.py on the running bundle, as demo.sh smoke runs it, asking ``client_toml``'s questions.
+    """smoke.py on the running bundle, as demo.sh smoke runs it.
 
-    The service keeps the shop's configuration: only the questions differ.
+    It asks the questions the running service knows; ``client_toml`` is only its fallback
+    and where it reads the delivery mode.
     """
     mode = (
         read_env("service.env").get("INBOX_CORE_MODE", "")
@@ -230,24 +231,30 @@ def publish_smoke(smoke_table: dict[str, Any]) -> dict[str, Any]:
     wants other questions has to give the service another version of its settings.
     """
     out = compose(
-        "exec", "-T", "inbox-core", "python", "-c", PUBLISH_SMOKE, json.dumps(smoke_table)
+        "exec",
+        "-T",
+        "inbox-core",
+        smoke.SERVICE_PYTHON,
+        "-c",
+        PUBLISH_SMOKE,
+        json.dumps(smoke_table),
     )
     previous: dict[str, Any] = json.loads(out.strip().splitlines()[-1])
     return previous
 
 
 def test_every_smoke_question_is_asked_on_every_channel_and_leaves_nothing_behind(
-    bundle: dict[str, str], meta_inboxes: dict[str, Any], tmp_path: Path
+    bundle: dict[str, str], meta_inboxes: dict[str, Any]
 ) -> None:
-    client = tmp_path / "client.toml"
-    text = (DEPLOY / "client" / "client.toml").read_text() + SECOND_QUESTION
-    client.write_text(text)
+    two = tomllib.loads((DEPLOY / "client" / "client.toml").read_text() + SECOND_QUESTION)
     refill_message_limit(bundle)
     before = check_leftovers()
-    previous = publish_smoke(tomllib.loads(text)["smoke"])
+    previous = publish_smoke(two["smoke"])
     try:
         done = run_smoke_with(
-            bundle, client, {"FB_APP_SECRET": SECRET, "INSTAGRAM_APP_SECRET": SECRET}
+            bundle,
+            DEPLOY / "client" / "client.toml",
+            {"FB_APP_SECRET": SECRET, "INSTAGRAM_APP_SECRET": SECRET},
         )
     finally:
         publish_smoke(previous)

@@ -609,7 +609,7 @@ What a deploy, a restart or a restore does to them:
 
 - **A deploy never replaces the live version.** `demo.sh up` recreates the containers and keeps the data volume, so the newest version, whoever saved it, is the one the new service starts on.
 - **A new commit to the client's file is a new version.** After `set-client`, a followed branch or `redeploy` takes `client.toml` from its commit, the service imports it at start as the next version, from `file`, when its settings differ from the file it imported last; History shows it as from file, and a comment or layout change adds nothing.
-  The console's own changes since the last file stay in the version before it, to be restored from History.
+  The console's own changes since the last file stay in the version before it, to be restored from History, and the golden cases saved in the console carry into the file's new version.
 - **A version that does not build.** A newest version the service cannot build changes nothing for visitors: the service runs the newest earlier one that builds and tells the operator once.
   The smoke test's question list and `status`'s modes read the newest version that validates without building it, so for that one version they can differ from what the service runs, until it is restored or replaced.
 - **A backup carries them.** The versions are rows of the service's SQLite database, which every backup copies through SQLite's backup API, so each backup holds the whole history, who saved each version, when and from where.
@@ -960,6 +960,7 @@ Before any `terraform apply` whose `plan` says `must be replaced`, carry it into
 5. Export the audit records ([Audit records](#audit-records)) and any conversation you need.
 6. The settings versions saved in the console: they live only on the service's data volume, so a replacement without a restore loses every one and starts again from the client's file.
    Back up first and restore ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)), or export each version you need from History as TOML (`GET /tab/assistant/settings/versions/N/export`) into the client's repository and name that commit in `demo_client`.
+   The export holds the settings only: the golden cases saved with a version come back only through a backup and restore.
 
 The model routes need nothing: they are in the `models` parameter, which a replacement keeps.
 
