@@ -29,8 +29,9 @@ MODELS_PARAMETER, GEMINI_PARAMETER and OPENROUTER_PARAMETER (the names under the
 prefix; Terraform's models_parameter and the optional_secret_parameters entries),
 STATE_DIR (default /var/lib/inbox-core/settings), SOCKET (default
 /run/inbox-core/settings.sock) and SOCKET_UID, the user the service container
-runs as (default 10001). AWS_COMMAND (default aws) names the AWS CLI. Values go
-to the CLI on its standard input, never on a command line.
+runs as (default 10001). AWS_COMMAND (default aws) names the AWS CLI. A value
+goes to the CLI in a root-only request file in STATE_DIR, removed as soon as the
+CLI returns, never on its command line.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ import re
 import socketserver
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime
@@ -93,10 +95,10 @@ class Store:
         }
         self.state = Path(conf.get("STATE_DIR", "/var/lib/inbox-core/settings"))
 
-    def _aws(self, *args: str, body: str | None = None) -> str:
-        done = subprocess.run(  # noqa: S603 - fixed aws subcommand; values go by stdin
+    def _aws(self, *args: str) -> str:
+        done = subprocess.run(  # noqa: S603 - fixed aws subcommand; no value in its arguments
             [self.command, "ssm", args[0], "--region", self.region, *args[1:]],
-            input=body, capture_output=True, text=True, check=False, timeout=30,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=30,
         )  # fmt: skip
         if done.returncode != 0:
             raise RuntimeError("the secret store failed")
@@ -121,7 +123,18 @@ class Store:
                 "Overwrite": True,
             }
         )
-        self._aws("put-parameter", "--cli-input-json", "file:///dev/stdin", body=body)
+        # The AWS CLI cannot read --cli-input-json from a pipe: file:///dev/stdin
+        # fails with "Invalid JSON received" (docs/aws.md, step 6). The request goes in
+        # a mode-600 file in the root-only state directory, which already keeps the
+        # values from before a change, and is removed whatever the CLI answers.
+        self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, request = tempfile.mkstemp(prefix=".put-", suffix=".json", dir=self.state)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(body)
+            self._aws("put-parameter", "--cli-input-json", f"file://{request}")
+        finally:
+            os.unlink(request)
 
     def read_file(self, name: str) -> str | None:
         """A state file's text, or None when there is none."""

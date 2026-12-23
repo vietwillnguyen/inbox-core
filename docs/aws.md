@@ -665,6 +665,9 @@ To turn it on, on a running instance (no replacement; the user data stays the sa
    It installs the broker and its configuration (the parameter names come from Terraform's variables), the broker's service, the apply timer and `SETTINGS_COMMAND`, then redeploys so the service gets its socket.
 4. Open **Model and cost**: it shows the order, each key's last four characters and a form for each change.
 
+The install copies the broker from the deployed release once, and later releases do not replace it.
+After a release that changes `deploy/aws/files/ssm-settings.py`, run what `terraform output -raw settings_setup` prints again: it replaces what it wrote and restarts the broker.
+
 Without the broker the view still shows the spend and says it has no secret store to change; the commands under [Switch or reorder the model](#switch-or-reorder-the-model) work as before.
 
 ### Model spend

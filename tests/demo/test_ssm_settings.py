@@ -6,7 +6,8 @@ and never receives a provider key. The host broker reads and writes only the rou
 and the two keys in Parameter Store, keeps the tiers, the request, its result and the
 values from before a change in root-only files, answers a read with each key's last four
 characters, applies a type by name, and puts the old values back when a change fails its
-check. A stand-in AWS CLI keeps parameters in a file and records every command line.
+check. A stand-in AWS CLI keeps parameters in a file and records every command line; it
+reads --cli-input-json as the real one does, so a request it could not read fails here too.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ OR_KEY = "sk-or-v1-example000000000000000000000k3m9"
 THREE = {f"{PREFIX}/{n}" for n in ("models", "gemini-api-key", "openrouter-api-key")}
 
 FAKE_AWS = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, stat, sys
 state = os.environ["FAKE_AWS_STATE"]
 args = sys.argv[1:]
 with open(state + ".calls", "a") as calls:
@@ -51,7 +52,19 @@ if args[:2] == ["ssm", "get-parameters"]:
         {"Name": n, "Value": store[n]["Value"]} for n in names if n in store
     ]}))
 elif args[:2] == ["ssm", "put-parameter"]:
-    body = json.load(sys.stdin)
+    # The real AWS CLI v2 reads file://PATH from PATH and refuses a pipe there:
+    # file:///dev/stdin fed from a pipe is "Invalid JSON received", exit 252.
+    source = args[args.index("--cli-input-json") + 1]
+    if not source.startswith("file://"):
+        body = json.loads(source)
+    else:
+        path = source[len("file://"):]
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            sys.stderr.write("Error parsing parameter 'cli-input-json': Invalid JSON received.")
+            sys.exit(252)
+        with open(state + ".modes", "a") as modes:
+            modes.write(oct(stat.S_IMODE(os.stat(path).st_mode)) + "\\n")
+        body = json.load(open(path))
     with open(state + ".puts", "a") as puts:
         puts.write(body["Name"] + "\\n")
     store[body["Name"]] = {"Value": body["Value"], "Type": body["Type"]}
@@ -248,6 +261,24 @@ class TestBrokerRules:
             "ok": False,
             "error": "the secret store failed",
         }
+
+    def test_a_write_reaches_the_cli_in_a_root_only_file_that_is_then_removed(
+        self, host: Host
+    ) -> None:
+        host.seed(models="gemini")
+        assert host.put("models", "openrouter")["ok"]
+        assert host.put("openrouter-api-key", OR_KEY)["ok"]
+        assert host.value("models") == "openrouter"
+        assert host.value("openrouter-api-key") == OR_KEY
+        modes = Path(str(host.state) + ".modes").read_text(encoding="utf-8").split()
+        assert modes == ["0o600", "0o600"]
+        assert stat.S_IMODE(host.files.stat().st_mode) == 0o700
+        assert not list(host.files.glob(".put-*"))
+
+    def test_the_request_file_is_removed_when_the_store_fails(self, host: Host) -> None:
+        host.cli.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        assert not host.put("gemini-api-key", NEW_KEY)["ok"]
+        assert not list(host.files.glob(".put-*"))
 
     def test_the_request_the_console_reads_back_holds_no_previous_value(self, host: Host) -> None:
         host.seed(models="gemini", **{"gemini-api-key": OLD_KEY})
