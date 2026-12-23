@@ -208,8 +208,8 @@ zalo_inbox=$(cw e2ealpha /inboxes | json "next(i for i in j['payload'] if i['nam
 [[ "$(json "j['webhook_url']" <<<"$zalo_inbox")" == "http://zalo-relay:8091/zalo/chatwoot/e2ealpha/"* ]] \
   || fail "alpha's Zalo inbox posts to $(json "j['webhook_url'].split('/zalo/')[0]" <<<"$zalo_inbox"), not the relay's internal address"
 zalo_inbox_id=$(json "str(j['id'])" <<<"$zalo_inbox")
-website_bot=$(cw e2ealpha "/inboxes/$(token e2ealpha CHATWOOT_INBOX_ID)/agent_bot" | json "str(j['id'])")
-[ "$(cw e2ealpha "/inboxes/$zalo_inbox_id/agent_bot" | json "str(j['id'])")" = "$website_bot" ] \
+website_bot=$(cw e2ealpha "/inboxes/$(token e2ealpha CHATWOOT_INBOX_ID)/agent_bot" | json "str(j['agent_bot']['id'])")
+[ "$(cw e2ealpha "/inboxes/$zalo_inbox_id/agent_bot" | json "str(j['agent_bot']['id'])")" = "$website_bot" ] \
   || fail "alpha's assistant is not the bot of its Zalo inbox"
 ok "a client joins by its Zalo Bot: Zalo gets the public webhook, its Chatwoot account an API inbox with its assistant"
 
