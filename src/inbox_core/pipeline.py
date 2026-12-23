@@ -1380,6 +1380,7 @@ class Pipeline:
                 fixed_text=fixed_text,
                 preface=preface,
                 mode=draft.mode,
+                check=draft.message.check,
             )
         except Exception:
             self._store.finish_outbound(outbound.id, action="failed", provider_ref=None)

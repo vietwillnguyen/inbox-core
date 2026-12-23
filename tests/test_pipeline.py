@@ -290,6 +290,19 @@ class TestAnswering:
         assert record.decision == "answer_held"
         assert record.held_because == "daily cap reached"
 
+    def test_a_checks_answer_is_sent_when_the_daily_cap_is_reached(self) -> None:
+        class Full:
+            def allows(self, sender_key: str, thread_key: str) -> CapDecision:
+                return CapDecision.refuse("daily", "50 of 50 sent today")
+
+            def record_send(self, sender_key: str, thread_key: str) -> None:
+                raise AssertionError("a check's send must not be counted")
+
+        h = harness(caps=Full())
+        record = h.pipeline.process(dataclasses.replace(message(QUESTION), check=True))
+        assert record.decision == "answered"
+        assert len(h.sink.sent) == 1
+
     def test_a_handler_asking_for_approval_is_held_even_in_auto(self) -> None:
         class Proposer:
             name = "proposer"
