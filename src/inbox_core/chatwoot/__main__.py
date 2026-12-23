@@ -112,10 +112,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _modes(inboxes: Sequence[str], parser: argparse.ArgumentParser) -> int:
     from pathlib import Path
 
-    from inbox_core.chatwoot.app import delivery_modes
+    from inbox_core.chatwoot.app import delivery_modes, running_config
     from inbox_core.chatwoot.service import channel_kind
     from inbox_core.chatwoot.settings import SettingsError
-    from inbox_core.config import ConfigError, load_config
+    from inbox_core.config import ConfigError
     from inbox_core.delivery import CHANNEL_KINDS, ModeChoice
     from inbox_core.examples.demo import EXAMPLE_DIR
 
@@ -128,7 +128,11 @@ def _modes(inboxes: Sequence[str], parser: argparse.ArgumentParser) -> int:
     config_path = os.environ.get("INBOX_CORE_CONFIG", "").strip()
     try:
         resolved = delivery_modes(
-            load_config(Path(config_path or EXAMPLE_DIR / "client.toml")), os.environ
+            running_config(
+                Path(config_path or EXAMPLE_DIR / "client.toml"),
+                os.environ.get("INBOX_CORE_DATABASE_URL", "").strip(),
+            ),
+            os.environ,
         )
     except (ConfigError, SettingsError) as exc:
         parser.error(str(exc))
@@ -176,8 +180,11 @@ def _remind(settings: ChatwootSettings, parser: argparse.ArgumentParser) -> int:
     from sqlalchemy import create_engine
 
     from inbox_core.alerts import with_operator_alerts
-    from inbox_core.chatwoot.app import chatwoot_notifications, operator_alert_env
-    from inbox_core.config import load_config
+    from inbox_core.chatwoot.app import (
+        chatwoot_notifications,
+        operator_alert_env,
+        running_config,
+    )
     from inbox_core.examples.demo import EXAMPLE_DIR
     from inbox_core.notify import run_reminders
     from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
@@ -185,7 +192,8 @@ def _remind(settings: ChatwootSettings, parser: argparse.ArgumentParser) -> int:
     env = operator_alert_env(os.environ)
     config_path = env.get("INBOX_CORE_CONFIG", "").strip()
     config = with_operator_alerts(
-        load_config(Path(config_path or EXAMPLE_DIR / "client.toml")), env
+        running_config(Path(config_path or EXAMPLE_DIR / "client.toml"), settings.database_url),
+        env,
     )
     notifications = chatwoot_notifications(settings, config, env)
     if notifications is None or not config.notifications.notifies("reminder"):

@@ -680,6 +680,344 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings:
+    get:
+      operationId: settings_live
+      tags: [console]
+      summary: The settings the service runs now, and which version they are
+      description: >-
+        For Chatwoot administrators only. The whole client configuration as the
+        numbered version it was saved as. It holds no secret: a secret is a
+        ${VARIABLE} placeholder.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The running version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsLive"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/versions:
+    get:
+      operationId: settings_versions
+      tags: [console]
+      summary: Every saved version of the settings
+      description: >-
+        For Chatwoot administrators only. Who saved each version, when, its note,
+        where it came from (console, file or restore) and the names of the
+        settings it changed. Never a setting's value.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The versions, newest first
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsVersions"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/versions/{version}:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        schema: {type: integer, minimum: 1}
+    get:
+      operationId: settings_version
+      tags: [console]
+      summary: One saved version with its settings
+      description: >-
+        For Chatwoot administrators only.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsVersionView"}
+        "404":
+          description: There is no such version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/versions/{version}/export:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        schema: {type: integer, minimum: 1}
+    get:
+      operationId: settings_export
+      tags: [console]
+      summary: One saved version as a TOML document
+      description: >-
+        For Chatwoot administrators only. The same settings, written as a client
+        configuration file. Comments in a file are not part of a version.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The TOML text
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsToml"}
+        "404":
+          description: There is no such version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/check:
+    post:
+      operationId: check_settings
+      tags: [console]
+      summary: Run the checks on a draft, saving nothing
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Validates the
+        draft whole and asks the client's known questions of it. With golden
+        true it also starts the client's golden set as a test in the
+        background, an optional test that a publish never requires, and returns
+        its run id in golden_run; poll the golden run for the result. One test
+        runs at a time. The model calls are real.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SettingsDraft"}
+      responses:
+        "200":
+          description: The checks and their results
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsReport"}
+        "409":
+          description: A golden-set test is already running; its run is in golden_run
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsRefusal"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/golden/{run}:
+    parameters:
+      - name: run
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      operationId: settings_golden
+      tags: [console]
+      summary: A golden-set test's state and result
+      description: >-
+        For Chatwoot administrators only. The run id comes from a check that
+        asked for the golden set; poll until the status is done. The run is kept in
+        the service's database, so any worker answers.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The run, with its result once done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GoldenRun"}
+        "404":
+          description: There is no such run
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/try:
+    post:
+      operationId: try_settings
+      tags: [console]
+      summary: Run a typed message through a draft as a dry run
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Sends
+        nothing, stores nothing and writes no audit record. The running
+        settings are not touched.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SettingsTry"}
+      responses:
+        "200":
+          description: What the draft would do, step by step
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TrialView"}
+        "400":
+          description: Not a message that can be tried
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: The draft does not pass its code checks
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsRefusal"}
+        "429":
+          description: Too many trials this minute
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/publish:
+    post:
+      operationId: save_settings
+      tags: [console]
+      summary: Save a draft as the next version and run it now
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The draft
+        names the version it was made from. It is refused when a newer version
+        exists, with the names of the settings that changed, and when a check
+        fails. A saved version runs from the next message, with no restart.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SettingsPublish"}
+      responses:
+        "200":
+          description: The saved version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsPublished"}
+        "409":
+          description: A newer version exists
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsRefusal"}
+        "422":
+          description: A check failed or the draft cannot be saved
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsRefusal"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/restore:
+    post:
+      operationId: restore_settings
+      tags: [console]
+      summary: Publish an earlier version again as a new version
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Takes the
+        same checks and the same base rule as a publish.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SettingsRestore"}
+      responses:
+        "200":
+          description: The saved version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsPublished"}
+        "404":
+          description: There is no such version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: A newer version exists
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsRefusal"}
+        "422":
+          description: A check failed
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsRefusal"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
 components:
   securitySchemes:
     tabSession:
@@ -1160,3 +1498,178 @@ components:
           type: string
           enum: [sent_as_written, sent_edited, discarded]
         reviewer: {type: string}
+    SettingsLive:
+      type: object
+      required: [version, newest, settings, checks, golden_set]
+      properties:
+        version: {type: integer}
+        newest: {type: integer}
+        settings: {type: object, additionalProperties: true}
+        author: {type: string}
+        at: {type: string}
+        note: {type: string}
+        source: {type: string}
+        golden_set: {type: boolean}
+    SettingsVersionSummary:
+      type: object
+      required: [version, author, at, note, source, changed]
+      properties:
+        version: {type: integer}
+        author: {type: string}
+        at: {type: string}
+        note: {type: string}
+        source: {type: string, enum: [console, file, restore]}
+        changed:
+          type: array
+          items: {type: string}
+    SettingsVersions:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items: {$ref: "#/components/schemas/SettingsVersionSummary"}
+    SettingsVersionView:
+      type: object
+      required: [version, settings, author, at, note, source, changed]
+      properties:
+        version: {type: integer}
+        settings: {type: object, additionalProperties: true}
+        author: {type: string}
+        at: {type: string}
+        note: {type: string}
+        source: {type: string}
+        changed:
+          type: array
+          items: {type: string}
+    SettingsToml:
+      type: string
+    SettingsDraft:
+      type: object
+      required: [settings]
+      properties:
+        settings:
+          type: object
+          additionalProperties: true
+          description: The whole client configuration, as ClientConfig.from_mapping reads it
+        golden:
+          type: boolean
+          default: false
+          description: Also run the golden set, the optional test before a publish
+    SettingsTry:
+      type: object
+      required: [settings, text]
+      properties:
+        settings: {type: object, additionalProperties: true}
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        inbox_id:
+          type: integer
+          nullable: true
+    SettingsPublish:
+      type: object
+      required: [settings, base]
+      properties:
+        settings: {type: object, additionalProperties: true}
+        base:
+          type: integer
+          minimum: 0
+          description: The version the draft was made from
+        note:
+          type: string
+          maxLength: 400
+    SettingsRestore:
+      type: object
+      required: [version, base]
+      properties:
+        version: {type: integer, minimum: 1}
+        base: {type: integer, minimum: 0}
+        note:
+          type: string
+          maxLength: 400
+    SettingsCheck:
+      type: object
+      required: [name, status, detail, problems]
+      properties:
+        name: {type: string}
+        status: {type: string, enum: [passed, failed, skipped]}
+        detail: {type: string}
+        problems:
+          type: array
+          items: {type: string}
+    SettingsReport:
+      type: object
+      required: [passed, widened, golden_advised, checks]
+      properties:
+        passed: {type: boolean}
+        widened:
+          type: array
+          items: {type: string}
+        golden_advised: {type: boolean}
+        digest:
+          type: string
+          description: >-
+            Identifies the draft checked; a golden run with the same digest
+            tests this draft. Present on a check, not on a publish report.
+        checks:
+          type: array
+          items: {$ref: "#/components/schemas/SettingsCheck"}
+        golden_run:
+          description: The background golden-set test this check started, when asked for
+          allOf:
+            - $ref: "#/components/schemas/GoldenRun"
+    GoldenRun:
+      type: object
+      required: [id, status, digest, started_at]
+      properties:
+        id: {type: string}
+        status:
+          type: string
+          enum: [running, done]
+        digest:
+          type: string
+          description: Identifies the draft under test, as the check report's digest does
+        started_at:
+          type: string
+          description: When the test started, in UTC
+        check:
+          description: The golden set's result, once done
+          allOf:
+            - $ref: "#/components/schemas/SettingsCheck"
+    SettingsPublished:
+      type: object
+      required: [version, running, changed, source, report]
+      properties:
+        version: {type: integer}
+        running:
+          type: boolean
+          description: Whether this worker runs the saved version now
+        changed:
+          type: array
+          items: {type: string}
+        source: {type: string}
+        report: {$ref: "#/components/schemas/SettingsReport"}
+    SettingsRefusal:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+        golden_run:
+          description: The golden-set test already running, when that is the refusal
+          allOf:
+            - $ref: "#/components/schemas/GoldenRun"
+        base: {type: integer}
+        current: {type: integer}
+        changed:
+          type: array
+          items: {type: string}
+        problems:
+          type: array
+          items: {type: string}
+        passed: {type: boolean}
+        digest: {type: string}
+        checks:
+          type: array
+          items: {$ref: "#/components/schemas/SettingsCheck"}

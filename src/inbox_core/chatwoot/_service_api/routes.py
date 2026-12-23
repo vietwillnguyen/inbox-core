@@ -22,6 +22,7 @@ from .models import (
     Asset,
     DiscardRequest,
     DraftList,
+    GoldenRun,
     Health,
     IdentityRequest,
     IdentityRequestRecord,
@@ -39,6 +40,16 @@ from .models import (
     SendRequest,
     Session,
     SessionRequest,
+    SettingsDraft,
+    SettingsLive,
+    SettingsPublish,
+    SettingsPublished,
+    SettingsRefusal,
+    SettingsReport,
+    SettingsRestore,
+    SettingsTry,
+    SettingsVersions,
+    SettingsVersionView,
     SourceRequest,
     SourceRequestRecord,
     TrialView,
@@ -160,6 +171,76 @@ class ServiceApi(Protocol):
         request: Request,
     ) -> Response | Any:
         """Who answers what, the money rules, tone, the fixed replies and the disclosure line"""
+        ...
+
+    async def settings_live(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """The settings the service runs now, and which version they are"""
+        ...
+
+    async def check_settings(
+        self,
+        request: Request,
+        body: SettingsDraft,
+    ) -> Response | Any:
+        """Run the checks on a draft, saving nothing"""
+        ...
+
+    async def settings_golden(
+        self,
+        request: Request,
+        run: str,
+    ) -> Response | Any:
+        """A golden-set test's state and result"""
+        ...
+
+    async def save_settings(
+        self,
+        request: Request,
+        body: SettingsPublish,
+    ) -> Response | Any:
+        """Save a draft as the next version and run it now"""
+        ...
+
+    async def restore_settings(
+        self,
+        request: Request,
+        body: SettingsRestore,
+    ) -> Response | Any:
+        """Publish an earlier version again as a new version"""
+        ...
+
+    async def try_settings(
+        self,
+        request: Request,
+        body: SettingsTry,
+    ) -> Response | Any:
+        """Run a typed message through a draft as a dry run"""
+        ...
+
+    async def settings_versions(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """Every saved version of the settings"""
+        ...
+
+    async def settings_version(
+        self,
+        request: Request,
+        version: conint(ge=1),
+    ) -> Response | Any:
+        """One saved version with its settings"""
+        ...
+
+    async def settings_export(
+        self,
+        request: Request,
+        version: conint(ge=1),
+    ) -> Response | Any:
+        """One saved version as a TOML document"""
         ...
 
     async def try_message(
@@ -480,6 +561,173 @@ def build_router(api: ServiceApi) -> APIRouter:
     ) -> Any:
         return await api.assistant_responses(
             request,
+        )
+
+    @router.get(
+        "/tab/assistant/settings",
+        operation_id="settings_live",
+        summary="The settings the service runs now, and which version they are",
+        response_model=SettingsLive,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def settings_live(
+        request: Request,
+    ) -> Any:
+        return await api.settings_live(
+            request,
+        )
+
+    @router.post(
+        "/tab/assistant/settings/check",
+        operation_id="check_settings",
+        summary="Run the checks on a draft, saving nothing",
+        response_model=SettingsReport,
+        responses={
+            409: {"model": SettingsRefusal},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def check_settings(request: Request, body: SettingsDraft) -> Any:
+        return await api.check_settings(
+            request,
+            body=body,
+        )
+
+    @router.get(
+        "/tab/assistant/settings/golden/{run}",
+        operation_id="settings_golden",
+        summary="A golden-set test's state and result",
+        response_model=GoldenRun,
+        responses={
+            404: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def settings_golden(request: Request, run: str) -> Any:
+        return await api.settings_golden(
+            request,
+            run=run,
+        )
+
+    @router.post(
+        "/tab/assistant/settings/publish",
+        operation_id="save_settings",
+        summary="Save a draft as the next version and run it now",
+        response_model=SettingsPublished,
+        responses={
+            409: {"model": SettingsRefusal},
+            422: {"model": SettingsRefusal},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def save_settings(request: Request, body: SettingsPublish) -> Any:
+        return await api.save_settings(
+            request,
+            body=body,
+        )
+
+    @router.post(
+        "/tab/assistant/settings/restore",
+        operation_id="restore_settings",
+        summary="Publish an earlier version again as a new version",
+        response_model=SettingsPublished,
+        responses={
+            404: {"model": Problem},
+            409: {"model": SettingsRefusal},
+            422: {"model": SettingsRefusal},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def restore_settings(request: Request, body: SettingsRestore) -> Any:
+        return await api.restore_settings(
+            request,
+            body=body,
+        )
+
+    @router.post(
+        "/tab/assistant/settings/try",
+        operation_id="try_settings",
+        summary="Run a typed message through a draft as a dry run",
+        response_model=TrialView,
+        responses={
+            400: {"model": Problem},
+            422: {"model": SettingsRefusal},
+            429: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def try_settings(request: Request, body: SettingsTry) -> Any:
+        return await api.try_settings(
+            request,
+            body=body,
+        )
+
+    @router.get(
+        "/tab/assistant/settings/versions",
+        operation_id="settings_versions",
+        summary="Every saved version of the settings",
+        response_model=SettingsVersions,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def settings_versions(
+        request: Request,
+    ) -> Any:
+        return await api.settings_versions(
+            request,
+        )
+
+    @router.get(
+        "/tab/assistant/settings/versions/{version}",
+        operation_id="settings_version",
+        summary="One saved version with its settings",
+        response_model=SettingsVersionView,
+        responses={
+            404: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def settings_version(request: Request, version: conint(ge=1)) -> Any:
+        return await api.settings_version(
+            request,
+            version=version,
+        )
+
+    @router.get(
+        "/tab/assistant/settings/versions/{version}/export",
+        operation_id="settings_export",
+        summary="One saved version as a TOML document",
+        response_model=str,
+        responses={
+            404: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def settings_export(request: Request, version: conint(ge=1)) -> Any:
+        return await api.settings_export(
+            request,
+            version=version,
         )
 
     @router.post(

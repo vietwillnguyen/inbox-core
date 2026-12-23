@@ -107,6 +107,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -116,13 +117,14 @@ from typing import Literal, Protocol, runtime_checkable
 
 from inbox_core.alerts import OperatorAlerts, model_failure_kind
 from inbox_core.checks import check_reply
-from inbox_core.config import ClientConfig, ConfigError
+from inbox_core.config import ClientConfig, ConfigError, DeliveryPolicy
 from inbox_core.delivery import (
     HANDLER_APPROVAL,
     Delivery,
     DeliveryMode,
     DeliveryModes,
     DeliveryResult,
+    InMemorySendCaps,
     ModeChoice,
     ModeSettings,
     ReplySink,
@@ -498,6 +500,38 @@ class _Draft:
         )
 
 
+class _Pin:
+    """Holds one call to the parts that were live when it began."""
+
+    def __init__(self, pipeline: Pipeline) -> None:
+        self._pipeline = pipeline
+        self._outer: _Parts | None = None
+
+    def __enter__(self) -> None:
+        local = self._pipeline._pinned
+        self._outer = getattr(local, "parts", None)
+        if self._outer is None:
+            local.parts = self._pipeline._live
+
+    def __exit__(self, *exc: object) -> None:
+        self._pipeline._pinned.parts = self._outer
+
+
+@dataclass(frozen=True)
+class _Parts:
+    """What a client's settings build: replaced as one unit when the settings change."""
+
+    config: ClientConfig
+    classifier: TriageClassifier
+    retrying: RetryingClassifier
+    handlers: HandlerRegistry
+    notifications: Notifications | None
+    alerts: OperatorAlerts | None
+    history: HistoryReader | None
+    modes: DeliveryModes
+    delivery: Delivery
+
+
 class Pipeline:
     """Processes one message at a time through the steps in the module docstring.
 
@@ -568,20 +602,17 @@ class Pipeline:
                 ["history.turns is set, but this channel gave the pipeline no history reader"]
             )
         policy = config.delivery
-        self._config = config
-        self._classifier = classifier
-        self._retrying = RetryingClassifier(
-            classifier, attempts=classifier_attempts, backoff=backoff, sleep=sleep
-        )
-        self._handlers = handlers
+        self._attempts = classifier_attempts
+        self._backoff = backoff
+        # A message keeps the parts it started under, so a settings change
+        # mid-message cannot give it a classifier from one version and a
+        # handler from another.
+        self._pinned = threading.local()
         self._store = store
         self._notifier = notifier
         self._audit = audit
         self._guards = tuple(guards) if guards is not None else default_guards()
         self._actions = handoff_actions if handoff_actions is not None else NoHandOffActions()
-        self._notifications = notifications
-        self._alerts = alerts
-        self._history = history
         self._sees_person_replies = sees_person_replies
         if lease_ttl <= timedelta(0) or lease_wait < 0 or lease_poll <= 0:
             raise ValueError("lease_ttl and lease_poll must be positive, lease_wait not negative")
@@ -595,23 +626,135 @@ class Pipeline:
             if isinstance(mode_override, DeliveryMode)
             else mode_override or ModeSettings()
         )
-        self._modes = DeliveryModes(client=policy.modes, override=override)
-        self._delivery = Delivery(
-            sink,
-            # For a delivery with no message to choose by; each message's own
-            # mode is given to every delivery made for it.
-            mode=self._modes.resolve().mode,
-            auto_languages=policy.auto_languages,
-            caps=caps
-            if caps is not None
-            else StoreSendCaps(
-                store,
-                daily_cap=policy.daily_send_cap,
-                per_sender_cap=policy.per_sender_daily_cap,
-                timezone=policy.zone,
-                clock=clock,
+        modes = DeliveryModes(client=policy.modes, override=override)
+        self._sink = sink
+        self._own_caps = caps is None
+        self._live = _Parts(
+            config=config,
+            classifier=classifier,
+            retrying=RetryingClassifier(
+                classifier, attempts=classifier_attempts, backoff=backoff, sleep=sleep
+            ),
+            handlers=handlers,
+            notifications=notifications,
+            alerts=alerts,
+            history=history,
+            modes=modes,
+            delivery=Delivery(
+                sink,
+                # For a delivery with no message to choose by; each message's own
+                # mode is given to every delivery made for it.
+                mode=modes.resolve().mode,
+                auto_languages=policy.auto_languages,
+                caps=caps if caps is not None else self._store_caps(policy),
             ),
         )
+
+    def _store_caps(self, policy: DeliveryPolicy) -> StoreSendCaps:
+        return StoreSendCaps(
+            self._store,
+            daily_cap=policy.daily_send_cap,
+            per_sender_cap=policy.per_sender_daily_cap,
+            timezone=policy.zone,
+            clock=self._clock,
+        )
+
+    @property
+    def _active(self) -> _Parts:
+        return getattr(self._pinned, "parts", None) or self._live
+
+    @property
+    def _config(self) -> ClientConfig:
+        return self._active.config
+
+    @property
+    def _classifier(self) -> TriageClassifier:
+        return self._active.classifier
+
+    @property
+    def _retrying(self) -> RetryingClassifier:
+        return self._active.retrying
+
+    @property
+    def _handlers(self) -> HandlerRegistry:
+        return self._active.handlers
+
+    @property
+    def _notifications(self) -> Notifications | None:
+        return self._active.notifications
+
+    @property
+    def _alerts(self) -> OperatorAlerts | None:
+        return self._active.alerts
+
+    @property
+    def _history(self) -> HistoryReader | None:
+        return self._active.history
+
+    @property
+    def _modes(self) -> DeliveryModes:
+        return self._active.modes
+
+    @property
+    def _delivery(self) -> Delivery:
+        return self._active.delivery
+
+    @property
+    def config(self) -> ClientConfig:
+        """The settings this pipeline is running under now."""
+        return self._live.config
+
+    def reload(
+        self,
+        *,
+        config: ClientConfig,
+        classifier: TriageClassifier,
+        handlers: HandlerRegistry,
+        notifications: Notifications | None,
+        alerts: OperatorAlerts | None,
+        history: HistoryReader | None,
+    ) -> None:
+        """Run under new settings from the next message on, with nothing else touched.
+
+        Replaced: the settings, the classifier and its prompt, the handlers, the
+        notifications, the operator alerts and the history reader; the delivery
+        modes the client sets and the languages sent without review. Kept: the
+        store, the guards, the conversation leases, the send caps' counts and
+        the hand-off actions. A message already being handled finishes under
+        the settings it started with. Raises (and changes nothing) when the new
+        parts do not fit the new settings.
+        """
+        handlers.validate(config)
+        if config.history.enabled and history is None:
+            raise ConfigError(
+                ["history.turns is set, but this channel gave the pipeline no history reader"]
+            )
+        policy = config.delivery
+        modes = DeliveryModes(client=policy.modes, override=self._live.modes.override)
+        caps = self._live.delivery.caps
+        if self._own_caps:
+            caps = self._store_caps(policy)
+        elif isinstance(caps, InMemorySendCaps):
+            caps.retune(policy)
+        parts = _Parts(
+            config=config,
+            classifier=classifier,
+            retrying=RetryingClassifier(
+                classifier, attempts=self._attempts, backoff=self._backoff, sleep=self._sleep
+            ),
+            handlers=handlers,
+            notifications=notifications,
+            alerts=alerts,
+            history=history,
+            modes=modes,
+            delivery=Delivery(
+                self._sink,
+                mode=modes.resolve().mode,
+                auto_languages=policy.auto_languages,
+                caps=caps,
+            ),
+        )
+        self._live = parts
 
     @property
     def drafts(self) -> DraftReview:
@@ -640,6 +783,14 @@ class Pipeline:
         nobody is brought in. ``channel_kind`` and ``inbox`` choose the
         delivery mode the trial runs under, as they do for a real message.
         """
+        with self._pin():
+            return self._try_message(text, channel_kind=channel_kind, inbox=inbox)
+
+    def _pin(self) -> _Pin:
+        return _Pin(self)
+
+    def _try_message(self, text: str, *, channel_kind: str = "", inbox: str = "") -> Trial:
+        """The steps of :meth:`try_message`."""
         choice = self.mode_for(channel_kind, inbox)
         message = IncomingMessage(
             channel="trial",
@@ -801,7 +952,16 @@ class Pipeline:
         )
 
     def process(self, message: IncomingMessage) -> AuditRecord:
-        """Take one message through every step. Always returns its audit record."""
+        """Take one message through every step. Always returns its audit record.
+
+        The whole message is handled under the settings that were live when it
+        began, even if :meth:`reload` runs meanwhile.
+        """
+        with self._pin():
+            return self._process(message)
+
+    def _process(self, message: IncomingMessage) -> AuditRecord:
+        """The steps of :meth:`process`."""
         draft = _Draft(message, self.mode_for(message.channel_kind, message.inbox))
         try:
             self._run(message, draft)

@@ -87,6 +87,7 @@ __all__ = [
     "VoiceWarmth",
     "load_config",
     "load_voice",
+    "read_config_mapping",
 ]
 
 EscalationTier = Literal["needs_admin", "needs_executive", "skip"]
@@ -1644,6 +1645,17 @@ def load_config(path: str | Path) -> ClientConfig:
     if not source.is_file():
         raise ConfigError([f"no configuration file at {source.name}"], source.name)
     return ClientConfig.from_mapping(_parse_file(source), source.name)
+
+
+def read_config_mapping(path: str | Path) -> Mapping[str, Any]:
+    """The parsed content of a client file, as :meth:`ClientConfig.from_mapping` reads it.
+
+    Raises :class:`ConfigError` for a file that is missing or is not TOML or YAML.
+    """
+    source = Path(path)
+    if not source.is_file():
+        raise ConfigError([f"no configuration file at {source.name}"], source.name)
+    return _parse_file(source)
 
 
 def load_voice(path: str | Path) -> VoicePolicy:

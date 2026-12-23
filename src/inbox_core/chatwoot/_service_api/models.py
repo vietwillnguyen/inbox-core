@@ -7,7 +7,15 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel, constr
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    conint,
+    constr,
+)
 
 
 class Problem(BaseModel):
@@ -344,6 +352,124 @@ class ReviewOutcome(BaseModel):
     reviewer: str
 
 
+class SettingsLive(BaseModel):
+    version: int
+    newest: int
+    settings: Dict[str, Any]
+    author: Optional[str] = None
+    at: Optional[str] = None
+    note: Optional[str] = None
+    source: Optional[str] = None
+    golden_set: bool
+
+
+class SettingsVersionSummary(BaseModel):
+    version: int
+    author: str
+    at: str
+    note: str
+    source: Literal["console", "file", "restore"]
+    changed: List[str]
+
+
+class SettingsVersions(BaseModel):
+    versions: List[SettingsVersionSummary]
+
+
+class SettingsVersionView(BaseModel):
+    version: int
+    settings: Dict[str, Any]
+    author: str
+    at: str
+    note: str
+    source: str
+    changed: List[str]
+
+
+class SettingsDraft(BaseModel):
+    settings: Dict[str, Any] = Field(
+        ...,
+        description="The whole client configuration, as ClientConfig.from_mapping reads it",
+    )
+    golden: Optional[bool] = Field(
+        False, description="Also run the golden set, the optional test before a publish"
+    )
+
+
+class SettingsTry(BaseModel):
+    settings: Dict[str, Any]
+    text: constr(min_length=1, max_length=2000)
+    inbox_id: Optional[int] = None
+
+
+class SettingsPublish(BaseModel):
+    settings: Dict[str, Any]
+    base: conint(ge=0) = Field(..., description="The version the draft was made from")
+    note: Optional[constr(max_length=400)] = None
+
+
+class SettingsRestore(BaseModel):
+    version: conint(ge=1)
+    base: conint(ge=0)
+    note: Optional[constr(max_length=400)] = None
+
+
+class SettingsCheck(BaseModel):
+    name: str
+    status: Literal["passed", "failed", "skipped"]
+    detail: str
+    problems: List[str]
+
+
+class GoldenRun(BaseModel):
+    id: str
+    status: Literal["running", "done"]
+    digest: str = Field(
+        ...,
+        description="Identifies the draft under test, as the check report's digest does",
+    )
+    started_at: str = Field(..., description="When the test started, in UTC")
+    check: Optional[SettingsCheck] = Field(None, description="The golden set's result, once done")
+
+
+class SettingsRefusal(BaseModel):
+    error: str
+    golden_run: Optional[GoldenRun] = Field(
+        None,
+        description="The golden-set test already running, when that is the refusal",
+    )
+    base: Optional[int] = None
+    current: Optional[int] = None
+    changed: Optional[List[str]] = None
+    problems: Optional[List[str]] = None
+    passed: Optional[bool] = None
+    digest: Optional[str] = None
+    checks: Optional[List[SettingsCheck]] = None
+
+
 class Asset(StrEnum):
     tab_js = "tab.js"
     tab_css = "tab.css"
+
+
+class SettingsReport(BaseModel):
+    passed: bool
+    widened: List[str]
+    golden_advised: bool
+    digest: Optional[str] = Field(
+        None,
+        description="Identifies the draft checked; a golden run with the same digest tests this draft. Present on a check, not on a publish report.",
+    )
+    checks: List[SettingsCheck]
+    golden_run: Optional[GoldenRun] = Field(
+        None,
+        description="The background golden-set test this check started, when asked for",
+    )
+
+
+class SettingsPublished(BaseModel):
+    version: int
+    running: bool = Field(..., description="Whether this worker runs the saved version now")
+    changed: List[str]
+    source: str
+    report: SettingsReport

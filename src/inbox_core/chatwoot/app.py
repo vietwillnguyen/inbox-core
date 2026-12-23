@@ -46,10 +46,11 @@ import logging
 import math
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 from sqlalchemy import create_engine
@@ -65,6 +66,7 @@ from inbox_core.chatwoot.console import (
     memory_audit_reader,
 )
 from inbox_core.chatwoot.history import ChatwootHistory
+from inbox_core.chatwoot.live import Assembled, LiveSettings, file_digest
 from inbox_core.chatwoot.model_console import (
     BrokerParameterStore,
     ModelConsole,
@@ -73,7 +75,7 @@ from inbox_core.chatwoot.model_console import (
 from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
 from inbox_core.chatwoot.sink import ChatwootHandOff, ChatwootReplySink
-from inbox_core.config import ClientConfig, ConfigError, load_config
+from inbox_core.config import ClientConfig, ConfigError, load_config, read_config_mapping
 from inbox_core.crypto import parse_keys
 from inbox_core.delivery import (
     Delivery,
@@ -84,6 +86,8 @@ from inbox_core.delivery import (
     parse_mode,
     parse_mode_list,
 )
+from inbox_core.evals.judge import Judge
+from inbox_core.golden_runs import GoldenRuns
 from inbox_core.guards import default_guards
 from inbox_core.handlers import (
     ExtractiveGenerator,
@@ -103,6 +107,7 @@ from inbox_core.pipeline import (
     LoggingAuditSink,
     Pipeline,
 )
+from inbox_core.settings_versions import SettingsRejected, SqlAlchemySettingsVersions
 from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
 from inbox_core.triage import TriageClassifier
 
@@ -115,9 +120,14 @@ __all__ = [
     "chatwoot_notifications",
     "default_handlers",
     "delivery_modes",
+    "golden_path",
+    "judge_for",
     "mode_overrides",
     "operator_alert_env",
     "operator_alerts",
+    "running_config",
+    "settings_candidates",
+    "settings_to_run",
 ]
 
 logger = logging.getLogger("inbox_core.chatwoot")
@@ -318,6 +328,53 @@ def default_handlers(
     return HandlerRegistry(handlers)
 
 
+def source_requests_for(path: str, config: ClientConfig) -> SourceRequests | None:
+    """The list of requested knowledge sources, checked against ``config``'s own sources."""
+    return SourceRequests(Path(path), configured=config.knowledge.sources) if path else None
+
+
+def identity_requests_for(path: str, config: ClientConfig) -> IdentityRequests | None:
+    """The list of requested name and icon changes, checked against ``config``."""
+    return IdentityRequests(Path(path), config=config) if path else None
+
+
+GOLDEN_SETTING = "INBOX_CORE_GOLDEN"
+
+
+def golden_path(env: Mapping[str, str]) -> Path | None:
+    """The client's golden set, from ``INBOX_CORE_GOLDEN``, or None when it has none."""
+    raw = env.get(GOLDEN_SETTING, "").strip()
+    return Path(raw) if raw else None
+
+
+def judge_for(
+    config: ClientConfig, env: Mapping[str, str], kind: str, model: str, api_base: str
+) -> Judge | None:
+    """The groundedness judge for the golden set's dry run, or None without a real model.
+
+    It calls the model the way the service does, with its key and gateway. Behind
+    a gateway, which serves only the client's own model group, the judge is that
+    model unless ``INBOX_CORE_JUDGE_MODEL`` names another.
+    """
+    if kind != "litellm":
+        return None
+    from inbox_core.evals.cli import DEFAULT_JUDGE_MODEL
+    from inbox_core.evals.judge import JUDGE_TIMEOUT, LiteLLMJudge
+
+    named = env.get("INBOX_CORE_JUDGE_MODEL", "").strip()
+    chosen = named or (model if api_base else DEFAULT_JUDGE_MODEL)
+    key = env.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None
+    # Unset keeps the judge's own limit; a judge call never waits for ever.
+    timeout = model_timeout(env.get("INBOX_CORE_MODEL_TIMEOUT", ""))
+    return LiteLLMJudge(
+        config,
+        model=chosen,
+        api_base=api_base or None,
+        api_key=key,
+        timeout=timeout or JUDGE_TIMEOUT,
+    )
+
+
 def model_console_from_env(
     env: Mapping[str, str],
     store: ParameterStore | None = None,
@@ -334,6 +391,71 @@ def model_console_from_env(
         store = BrokerParameterStore(path)
     snapshot = env.get("INBOX_CORE_SPEND_SNAPSHOT", "").strip()
     return ModelConsole(store, Path(snapshot) if snapshot else None)
+
+
+def settings_candidates(
+    versions: SqlAlchemySettingsVersions,
+    file_config: ClientConfig,
+    skipped: list[int] | None = None,
+) -> Iterator[tuple[ClientConfig, int]]:
+    """The settings to try running, best first, each with its version number (0 for the file).
+
+    The saved versions from the newest down, skipping any that no longer
+    validates (a newer release can reject an older version), then the client
+    file. A restart therefore keeps the console's newest settings that work
+    instead of falling back to the file. A version skipped for not validating
+    is added to ``skipped`` when it is given.
+    """
+    for version in versions.history():
+        try:
+            yield (
+                ClientConfig.from_mapping(version.mapping, f"settings version {version.number}"),
+                version.number,
+            )
+        except ConfigError as exc:
+            logger.warning(
+                "settings version %d no longer validates (%d problems); skipping it",
+                version.number,
+                len(exc.problems),
+            )
+            if skipped is not None:
+                skipped.append(version.number)
+    yield file_config, 0
+
+
+def settings_to_run(
+    versions: SqlAlchemySettingsVersions, file_config: ClientConfig
+) -> tuple[ClientConfig, int]:
+    """The first of :func:`settings_candidates`: what ``remind`` and ``modes`` read.
+
+    Those commands build nothing, so they cannot know a version fails to build
+    on this host; the service skips such a version and these may differ from it
+    until that version is restored or replaced.
+    """
+    return next(settings_candidates(versions, file_config))
+
+
+def running_config(path: Path, database_url: str) -> ClientConfig:
+    """The settings the service runs for a command that reads them: ``remind`` and ``modes``."""
+    file_config = load_config(path)
+    if not database_url:
+        return file_config
+    engine = create_engine(database_url)
+    try:
+        create_schema(engine)
+        return settings_to_run(SqlAlchemySettingsVersions(engine), file_config)[0]
+    finally:
+        engine.dispose()
+
+
+def tell_operator_of(version: int, live: int, alerts: OperatorAlerts | None) -> None:
+    """Tell the operator, once, that a restart skipped ``version`` and now runs ``live``."""
+    if alerts is None:
+        return
+    try:
+        alerts.settings_failed(version, live, restarted=True)
+    except Exception as exc:
+        logger.warning("settings alert failed (%s)", type(exc).__name__)
 
 
 def build_service(
@@ -369,114 +491,181 @@ def build_service(
 
         entries: tuple[KnowledgeEntry, ...] = ()
         retriever = InMemoryRetriever(())
+        versions = SqlAlchemySettingsVersions(engine, clock=now)
+        file_config: ClientConfig | None = None
+        settings_mapping: Mapping[str, Any] = {}
+        digest = ""
         if config is None or handlers is None:
             from inbox_core.examples.demo import EXAMPLE_DIR, example_retriever
 
             config_path = source.get("INBOX_CORE_CONFIG", "").strip()
             knowledge_path = source.get("INBOX_CORE_KNOWLEDGE", "").strip()
-            config = config or load_config(Path(config_path or EXAMPLE_DIR / "client.toml"))
+            if config is None:
+                path = Path(config_path or EXAMPLE_DIR / "client.toml")
+                file_config = load_config(path)
+                config = file_config
+                settings_mapping = read_config_mapping(path)
+                digest = file_digest(settings_mapping)
             if knowledge_path:
                 entries = load_markdown_knowledge(Path(knowledge_path))
                 retriever = InMemoryRetriever(entries)
             else:
                 retriever = example_retriever()
                 entries = load_markdown_knowledge(EXAMPLE_DIR / "knowledge.md")
+        if config is None:  # pragma: no cover - a config is loaded above when none is given
+            raise SettingsError("no client configuration")
         kind = source.get("INBOX_CORE_CLASSIFIER", "litellm").strip()
-        generator: Generator
-        if kind == "example-keywords":
-            from inbox_core.examples.demo import KeywordClassifier
-
-            classifier = classifier or KeywordClassifier()
-            generator = ExtractiveGenerator()
-        elif kind == "litellm":
-            from inbox_core.adapters.litellm import (
-                CLASSIFIER_TIMEOUT,
-                DEFAULT_MODEL,
-                GENERATOR_TIMEOUT,
-                LiteLLMClassifier,
-                LiteLLMGenerator,
-                client_id,
-            )
-
-            model = source.get("INBOX_CORE_MODEL", "").strip() or DEFAULT_MODEL
-            api_base = source.get("INBOX_CORE_MODEL_API_BASE", "").strip() or None
-            api_key = source.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None
-            # Unset keeps each call's own default wait.
-            timeout = model_timeout(source.get("INBOX_CORE_MODEL_TIMEOUT", ""))
-            classifier = classifier or LiteLLMClassifier(
-                config,
-                model=model,
-                api_base=api_base,
-                api_key=api_key,
-                timeout=timeout or CLASSIFIER_TIMEOUT,
-            )
-            generator = LiteLLMGenerator(
-                model=model,
-                api_base=api_base,
-                api_key=api_key,
-                timeout=timeout or GENERATOR_TIMEOUT,
-                client_id=client_id(config),
-            )
-        else:
+        if kind not in ("litellm", "example-keywords"):
             raise SettingsError("INBOX_CORE_CLASSIFIER must be litellm or example-keywords")
-        handlers = handlers or default_handlers(config, retriever, generator)
-        history: ChatwootHistory | None = None
-        if config.history.enabled:
-            if not settings.history_token:
-                raise SettingsError(
-                    "CHATWOOT_HISTORY_TOKEN is not set, which history.turns needs: an agent's "
-                    "token, because a bot's may not list messages"
-                )
-            history = ChatwootHistory(
-                ChatwootApi(
-                    settings.chatwoot_url,
-                    settings.account_id,
-                    settings.history_token,
-                    transport=transport,
-                )
-            )
+        injected_classifier, injected_handlers = classifier, handlers
+        model_name = ""
+        api_base = ""
+        if kind == "litellm":
+            from inbox_core.adapters.litellm import DEFAULT_MODEL
+
+            model_name = source.get("INBOX_CORE_MODEL", "").strip() or DEFAULT_MODEL
+            api_base = source.get("INBOX_CORE_MODEL_API_BASE", "").strip()
+        sink = ChatwootReplySink(api, sleep=sleep or time.sleep)
+        handoff = ChatwootHandOff(api, assignee_id=settings.assignee_id)
         overrides = mode_overrides(source)
+
+        def assemble(cfg: ClientConfig) -> Assembled:
+            """Everything one version of the settings builds; nothing is started or sent."""
+            generator: Generator
+            built_classifier: TriageClassifier
+            if kind == "example-keywords":
+                from inbox_core.examples.demo import KeywordClassifier
+
+                built_classifier = injected_classifier or KeywordClassifier()
+                generator = ExtractiveGenerator()
+            else:
+                from inbox_core.adapters.litellm import (
+                    CLASSIFIER_TIMEOUT,
+                    GENERATOR_TIMEOUT,
+                    LiteLLMClassifier,
+                    LiteLLMGenerator,
+                    client_id,
+                )
+
+                key = source.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None
+                # Unset keeps each call's own default wait.
+                timeout = model_timeout(source.get("INBOX_CORE_MODEL_TIMEOUT", ""))
+                built_classifier = injected_classifier or LiteLLMClassifier(
+                    cfg,
+                    model=model_name,
+                    api_base=api_base or None,
+                    api_key=key,
+                    timeout=timeout or CLASSIFIER_TIMEOUT,
+                )
+                generator = LiteLLMGenerator(
+                    model=model_name,
+                    api_base=api_base or None,
+                    api_key=key,
+                    timeout=timeout or GENERATOR_TIMEOUT,
+                    client_id=client_id(cfg),
+                )
+            built_handlers = injected_handlers or default_handlers(cfg, retriever, generator)
+            built_history: ChatwootHistory | None = None
+            if cfg.history.enabled:
+                if not settings.history_token:
+                    raise SettingsError(
+                        "CHATWOOT_HISTORY_TOKEN is not set, which history.turns needs: an "
+                        "agent's token, because a bot's may not list messages"
+                    )
+                built_history = ChatwootHistory(
+                    ChatwootApi(
+                        settings.chatwoot_url,
+                        settings.account_id,
+                        settings.history_token,
+                        transport=transport,
+                    )
+                )
+            return Assembled(
+                classifier=built_classifier,
+                handlers=built_handlers,
+                notifications=chatwoot_notifications(settings, cfg, source),
+                alerts=operator_alerts(cfg, source, store),
+                history=built_history,
+                fallback=Delivery(
+                    sink,
+                    # The service gives each fallback its conversation's own mode.
+                    mode=delivery_modes(cfg, source).resolve().mode,
+                    auto_languages=cfg.delivery.auto_languages,
+                    caps=fallback_caps,
+                ),
+            )
+
         audit_path = source.get("INBOX_CORE_AUDIT_PATH", "").strip()
         status_path = source.get("INBOX_CORE_KNOWLEDGE_STATUS", "").strip()
         requests_path = source.get("INBOX_CORE_SOURCE_REQUESTS", "").strip()
         identity_path = source.get("INBOX_CORE_IDENTITY_REQUESTS", "").strip()
         model_console = model_console_from_env(source, parameter_store)
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
+        fallback_caps = InMemorySendCaps.from_policy(config.delivery)
 
-        sink = ChatwootReplySink(api, sleep=sleep or time.sleep)
-        handoff = ChatwootHandOff(api, assignee_id=settings.assignee_id)
-        notifications = chatwoot_notifications(settings, config, source)
-        alerts = operator_alerts(config, source, store)
-        pipeline = Pipeline(
-            config=config,
-            classifier=classifier,
-            handlers=handlers,
-            sink=sink,
-            store=store,
-            notifier=LoggingNotifier(),
-            audit=audit,
-            handoff_actions=handoff,
-            notifications=notifications,
-            alerts=alerts,
-            history=history,
-            mode_override=overrides,
-            # Machine mail (an out-of-office reply, a notification from a
-            # no-reply address, bulk mail) is dropped before any other guard:
-            # it needs neither an answer nor a person, whatever its size.
-            guards=(AutoSubmittedGuard(), AutomatedSenderGuard(), *default_guards()),
-            # Every reply staff make reaches the service: in Chatwoot, and from
-            # Meta's apps as echoes (inbox_core.chatwoot.webhook).
-            sees_person_replies=True,
-            clock=now,
+        def make_pipeline(cfg: ClientConfig, built: Assembled, trail: AuditSink) -> Pipeline:
+            return Pipeline(
+                config=cfg,
+                classifier=built.classifier,
+                handlers=built.handlers,
+                sink=sink,
+                store=store,
+                notifier=LoggingNotifier(),
+                audit=trail,
+                handoff_actions=handoff,
+                notifications=built.notifications,
+                alerts=built.alerts,
+                history=built.history,
+                mode_override=overrides,
+                # Machine mail (an out-of-office reply, a notification from a
+                # no-reply address, bulk mail) is dropped before any other guard:
+                # it needs neither an answer nor a person, whatever its size.
+                guards=(AutoSubmittedGuard(), AutomatedSenderGuard(), *default_guards()),
+                # Every reply staff make reaches the service: in Chatwoot, and from
+                # Meta's apps as echoes (inbox_core.chatwoot.webhook).
+                sees_person_replies=True,
+                clock=now,
+            )
+
+        running = 0
+        if file_config is not None:
+            # The file is version 1, or a new version when its settings changed
+            # since the last import; a console change survives a restart that
+            # finds the file as it was.
+            try:
+                versions.import_file(settings_mapping, digest)
+            except SettingsRejected as exc:
+                # The file is valid or it would not have loaded; a screen that
+                # refuses it must not stop the service.
+                logger.warning("the client file was not imported (%s)", "; ".join(exc.problems))
+        unusable: list[int] = []
+        candidates: Iterable[tuple[ClientConfig, int]] = (
+            settings_candidates(versions, file_config, unusable)
+            if file_config is not None
+            else [(config, 0)]
         )
+        for config, running in candidates:
+            fallback_caps.retune(config.delivery)
+            try:
+                built = assemble(config)
+                pipeline = make_pipeline(config, built, audit)
+            except Exception as exc:
+                if running == 0:
+                    raise
+                # A version that validates but does not build here (a token this
+                # host lacks, a handler that no longer fits) changes nothing: try
+                # the next newest version that builds, else the file, and leave it
+                # to be restored or replaced.
+                logger.warning(
+                    "settings version %d could not be built (%s)", running, type(exc).__name__
+                )
+                unusable.append(running)
+                continue
+            break
+        if unusable:
+            # One alert for the newest version the restart skipped, whatever its reason.
+            tell_operator_of(max(unusable), running, built.alerts)
         modes = pipeline.modes
-        fallback = Delivery(
-            sink,
-            # The service gives each fallback its conversation's own mode.
-            mode=modes.resolve().mode,
-            auto_languages=config.delivery.auto_languages,
-            caps=InMemorySendCaps.from_policy(config.delivery),
-        )
         service = ChatwootService(
             settings=settings,
             config=config,
@@ -484,24 +673,45 @@ def build_service(
             store=store,
             api=api,
             handoff=handoff,
-            fallback_delivery=fallback,
+            fallback_delivery=built.fallback,
             source_titles={entry.id: entry.title for entry in entries},
             audit_reader=console_audit_reader(audit),
-            operator_alerts=alerts,
+            operator_alerts=built.alerts,
             knowledge_status=Path(status_path) if status_path else None,
-            source_requests=(
-                SourceRequests(Path(requests_path), configured=config.knowledge.sources)
-                if requests_path
-                else None
-            ),
-            identity_requests=(
-                IdentityRequests(Path(identity_path), config=config) if identity_path else None
-            ),
+            source_requests=source_requests_for(requests_path, config),
+            identity_requests=identity_requests_for(identity_path, config),
             model_console=model_console,
             submit=submit or thread_submit,
             sleep=sleep or time.sleep,
             clock=seconds,
         )
+
+        def apply_to_service(cfg: ClientConfig, parts: Assembled) -> None:
+            fallback_caps.retune(cfg.delivery)
+            service.reload(
+                cfg,
+                parts.fallback,
+                source_requests=source_requests_for(requests_path, cfg),
+                identity_requests=identity_requests_for(identity_path, cfg),
+                operator_alerts=parts.alerts,
+            )
+
+        if file_config is not None:
+            live = LiveSettings(
+                versions=versions,
+                pipeline=pipeline,
+                assemble=assemble,
+                draft_pipeline=lambda cfg, parts: make_pipeline(cfg, parts, InMemoryAuditSink()),
+                apply_to_service=apply_to_service,
+                judge=lambda cfg: judge_for(cfg, source, kind, model_name, api_base),
+                knowledge={entry.id: entry for entry in entries},
+                golden=golden_path(source),
+                golden_runs=GoldenRuns(engine, clock=now),
+                running=running,
+                failed=versions.latest_number() if running != versions.latest_number() else 0,
+            )
+            live.use_alerts(built.alerts)
+            service.use_live_settings(live)
         every = (*modes.override.every_mode(), *modes.client.every_mode())
         if all(mode is DeliveryMode.OFF for mode in every):
             logger.warning("delivery mode is off: nothing will be sent or drafted")

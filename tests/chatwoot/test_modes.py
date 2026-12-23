@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -195,9 +196,12 @@ class TestTheDraftTab:
             ask(stack, MAIL, 300, channel=EMAIL, inbox=MAIL_INBOX)
             pipeline = stack.parts.pipeline
             # A restart with the email channel switched off; the website chat is not.
-            pipeline._modes = type(pipeline.modes)(
-                pipeline.modes.client,
-                ModeSettings(mode=DeliveryMode.AUTO, channels={"email": DeliveryMode.OFF}),
+            pipeline._live = dataclasses.replace(
+                pipeline._live,
+                modes=type(pipeline.modes)(
+                    pipeline.modes.client,
+                    ModeSettings(mode=DeliveryMode.AUTO, channels={"email": DeliveryMode.OFF}),
+                ),
             )
             session = session_of(stack, ADMIN_TOKEN)
             draft = first_draft(stack, session, MAIL)
@@ -316,6 +320,38 @@ class TestTheModesCommand:
             (3, "web_widget", "auto", "override channel web_widget"),
             (7, "email", "off", "override inbox 7"),
         ]
+
+    def test_reports_the_modes_of_the_newest_saved_version_not_the_mounted_file(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        import copy
+
+        from sqlalchemy import create_engine
+
+        from inbox_core.config import read_config_mapping
+        from inbox_core.settings_versions import SqlAlchemySettingsVersions
+        from inbox_core.store.sqlalchemy import create_schema
+
+        for name in ("INBOX_CORE_MODE", "INBOX_CORE_MODE_CHANNELS", "INBOX_CORE_MODE_INBOXES"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv("INBOX_CORE_CONFIG", raising=False)
+        url = f"sqlite:///{tmp_path / 'modes.db'}"
+        monkeypatch.setenv("INBOX_CORE_DATABASE_URL", url)
+        changed = copy.deepcopy(dict(read_config_mapping(EXAMPLE_DIR / "client.toml")))
+        changed["delivery"]["channels"] = {"email": "off"}
+        engine = create_engine(url)
+        create_schema(engine)
+        SqlAlchemySettingsVersions(engine).save(
+            changed, base=0, author="Dana", note="", source="console"
+        )
+        engine.dispose()
+        assert main(["modes"]) == 0
+        report = json.loads(capsys.readouterr().out)
+        assert report["channels"]["email"]["mode"] == "off"
+        assert report["channels"]["web_widget"]["mode"] == "draft"
 
     def test_refuses_settings_it_cannot_use(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

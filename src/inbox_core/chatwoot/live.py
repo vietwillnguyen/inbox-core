@@ -1,0 +1,421 @@
+"""The settings the service runs under, as versions it can change while it runs.
+
+:class:`LiveSettings` keeps the numbered versions in the service's database
+(:mod:`inbox_core.settings_versions`) and the version the service is running.
+It does four things:
+
+- **Catch up.** Every message and every console read first compares the
+  database's newest version number with the one this process runs. A process
+  that is behind builds the newer version and swaps it in, so a publish through
+  one worker reaches every worker with its next message, in seconds.
+- **Swap in place.** A new version rebuilds the classifier and its prompt, the
+  handlers, the notifications, the operator alerts, the history reader and the
+  fallback delivery, and replaces them as one unit
+  (:meth:`inbox_core.pipeline.Pipeline.reload`,
+  :meth:`inbox_core.chatwoot.service.ChatwootService.reload`). The store, the
+  guards, the conversation leases, the send caps' counts and the hand-off
+  actions are the ones already running. A message being handled finishes under
+  the version it began with.
+- **Fail closed.** A version that cannot be built changes nothing: the service
+  keeps the version it runs, tells the operator once, and does not try that
+  version again until a newer one exists.
+- **Check before saving.** A draft is validated whole, checked
+  (:mod:`inbox_core.settings_checks`), and only then saved as the next version
+  from the base the author named.
+
+Nothing here logs a setting's value or a message. Errors are logged by type.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import threading
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from inbox_core.alerts import OperatorAlerts
+from inbox_core.config import ClientConfig, ConfigError
+from inbox_core.delivery import Delivery
+from inbox_core.evals.judge import Judge
+from inbox_core.golden_runs import GoldenBusy, GoldenRuns
+from inbox_core.handlers import Handler, HandlerRegistry, HandlerRequest, HandlerResult
+from inbox_core.history import HistoryReader
+from inbox_core.knowledge import KnowledgeEntry
+from inbox_core.notify import Notifications
+from inbox_core.pipeline import Pipeline
+from inbox_core.settings_checks import (
+    CheckReport,
+    CheckResult,
+    check_code,
+    check_draft,
+    check_golden,
+)
+from inbox_core.settings_versions import (
+    SettingsConflict,
+    SettingsRejected,
+    SettingsSource,
+    SettingsVersion,
+    SqlAlchemySettingsVersions,
+    summarise,
+)
+from inbox_core.triage import TriageClassifier
+from inbox_core.trial import Trial
+
+__all__ = [
+    "Assembled",
+    "LiveSettings",
+    "PublishRefused",
+    "RegistryHandler",
+    "file_digest",
+]
+
+logger = logging.getLogger("inbox_core.chatwoot")
+
+
+def file_digest(mapping: Mapping[str, Any]) -> str:
+    """The digest that says whether a client file's settings are the ones already imported.
+
+    It is taken over the parsed settings, not the file's bytes, so a comment or
+    a change of layout is not a new version that would undo console changes.
+    """
+    text = json.dumps(mapping, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class Assembled:
+    """Everything one version of the settings builds."""
+
+    classifier: TriageClassifier
+    handlers: HandlerRegistry
+    notifications: Notifications | None
+    alerts: OperatorAlerts | None
+    history: HistoryReader | None
+    fallback: Delivery
+
+
+class PublishRefused(Exception):  # noqa: N818 - a refusal the console explains, not an error
+    """A draft was not saved: ``status`` is the HTTP status and ``data`` what the console shows."""
+
+    def __init__(self, status: int, error: str, data: Mapping[str, Any] | None = None) -> None:
+        super().__init__(error)
+        self.status = status
+        self.error = error
+        self.data = dict(data or {})
+
+
+class RegistryHandler:
+    """One handler that gives each category to the handler the registry names for it."""
+
+    name = "registry"
+
+    def __init__(self, registry: HandlerRegistry) -> None:
+        self._registry = registry
+
+    def handle(self, request: HandlerRequest) -> HandlerResult:
+        """Answer with the handler registered for the request's category."""
+        return self._registry.for_category(request.decision.category).handle(request)
+
+
+class LiveSettings:
+    """The running version of a client's settings, and the way to change it."""
+
+    def __init__(
+        self,
+        *,
+        versions: SqlAlchemySettingsVersions,
+        pipeline: Pipeline,
+        assemble: Callable[[ClientConfig], Assembled],
+        draft_pipeline: Callable[[ClientConfig, Assembled], Pipeline],
+        apply_to_service: Callable[[ClientConfig, Assembled], None],
+        judge: Callable[[ClientConfig], Judge | None],
+        knowledge: Mapping[str, KnowledgeEntry],
+        golden: Path | None = None,
+        golden_runs: GoldenRuns | None = None,
+        running: int = 0,
+        failed: int = 0,
+    ) -> None:
+        self._versions = versions
+        self._pipeline = pipeline
+        self._assemble = assemble
+        self._draft_pipeline = draft_pipeline
+        self._apply_to_service = apply_to_service
+        self._judge = judge
+        self._knowledge = knowledge
+        self._golden = golden
+        self._running = running
+        self._failed = failed
+        self._alerts: OperatorAlerts | None = None
+        self._lock = threading.Lock()
+        self._golden_runs = golden_runs
+
+    # ---- what is running -------------------------------------------------------------
+
+    @property
+    def running(self) -> int:
+        """The version number this process runs; 0 for a file that was never versioned."""
+        return self._running
+
+    @property
+    def config(self) -> ClientConfig:
+        """The settings this process runs under."""
+        return self._pipeline.config
+
+    def use_alerts(self, alerts: OperatorAlerts | None) -> None:
+        """Where a version that cannot be built is reported."""
+        self._alerts = alerts
+
+    def catch_up(self) -> None:
+        """Run the newest version, if this process is behind. Never raises.
+
+        One read of the newest version number; a rebuild only when it differs
+        from the running one and the newest has not already failed to build.
+        """
+        try:
+            newest = self._versions.latest_number()
+        except Exception as exc:
+            logger.warning("settings version could not be read (%s)", type(exc).__name__)
+            return
+        if newest in (self._running, self._failed, 0):
+            return
+        with self._lock:
+            if newest in (self._running, self._failed):
+                return
+            self._load(newest)
+
+    def _load(self, number: int) -> bool:
+        version = self._versions.get(number)
+        if version is None:
+            return False
+        try:
+            self.apply(version)
+        except Exception as exc:
+            self._failed = number
+            logger.warning(
+                "settings version %d could not be built (%s); still running version %d",
+                number,
+                type(exc).__name__,
+                self._running,
+            )
+            self._tell_operator(number)
+            return False
+        return True
+
+    def _tell_operator(self, number: int) -> None:
+        if self._alerts is None:
+            return
+        try:
+            self._alerts.settings_failed(number, self._running)
+        except Exception as exc:
+            logger.warning("settings alert failed (%s)", type(exc).__name__)
+
+    def apply(self, version: SettingsVersion) -> None:
+        """Build ``version`` and swap it in. Raises, changing nothing, if it cannot be built."""
+        config = ClientConfig.from_mapping(version.mapping, f"settings version {version.number}")
+        built = self._assemble(config)
+        self._pipeline.reload(
+            config=config,
+            classifier=built.classifier,
+            handlers=built.handlers,
+            notifications=built.notifications,
+            alerts=built.alerts,
+            history=built.history,
+        )
+        self._apply_to_service(config, built)
+        self._alerts = built.alerts
+        self._running = version.number
+        self._failed = 0
+
+    # ---- reading -----------------------------------------------------------------------
+
+    def view(self) -> dict[str, Any]:
+        """The running version with its settings."""
+        self.catch_up()
+        current = self._versions.get(self._running) if self._running else None
+        return {
+            "version": self._running,
+            "newest": self._versions.latest_number(),
+            "settings": dict(current.mapping) if current else {},
+            "author": current.author if current else "",
+            "at": current.created_at.isoformat() if current else "",
+            "note": current.note if current else "",
+            "source": current.source if current else "",
+            "golden_set": self._golden is not None and self._golden.is_file(),
+        }
+
+    def versions(self, limit: int = 200) -> list[dict[str, Any]]:
+        """The versions newest first, without their settings."""
+        return summarise(self._versions.history(limit))
+
+    def get(self, number: int) -> SettingsVersion | None:
+        """One version, with its settings."""
+        return self._versions.get(number)
+
+    # ---- the checks' view of a draft ------------------------------------------------------
+
+    def dry_build(self, config: ClientConfig) -> None:
+        """Build every part ``config`` needs and throw them away."""
+        built = self._assemble(config)
+        built.handlers.validate(config)
+        if config.history.enabled and built.history is None:
+            raise ConfigError(["history.turns is set, but this service has no history reader"])
+
+    def trial(self, config: ClientConfig, text: str) -> Trial:
+        """``text`` as a dry run through a pipeline built from ``config``."""
+        return self._draft_pipeline(config, self._assemble(config)).try_message(text)
+
+    def classifier(self, config: ClientConfig) -> TriageClassifier:
+        """The draft's classifier."""
+        return self._assemble(config).classifier
+
+    def handler(self, config: ClientConfig) -> Handler:
+        """One handler over the draft's handlers."""
+        return RegistryHandler(self._assemble(config).handlers)
+
+    def judge(self, config: ClientConfig) -> Judge | None:
+        """The groundedness judge, if the service has one."""
+        return self._judge(config)
+
+    def knowledge(self) -> Mapping[str, KnowledgeEntry]:
+        """The knowledge the answers are judged against."""
+        return self._knowledge
+
+    # ---- changing -------------------------------------------------------------------------
+
+    def check(self, mapping: Mapping[str, Any]) -> CheckReport:
+        """Run the code checks and known questions on a draft. Saves nothing."""
+        self.catch_up()
+        _, report = check_draft(mapping, live=self.config, runtime=self)
+        return report
+
+    def start_golden(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
+        """Start the optional golden-set test on a draft in the background; one at a time.
+
+        The test takes minutes and a tunnel in front of the service ends a
+        request after about 100 seconds, so the console starts it here and polls
+        :meth:`golden_run`. The record is in the database, so any worker answers
+        the poll; one test goes at a time for the whole client. The run carries
+        the digest of the draft it tests and its start time, so another tab can
+        tell whether it is the draft on screen.
+        """
+        config, code = check_code(mapping, self)
+        if config is None:
+            raise PublishRefused(
+                422, "The draft does not pass its code checks", CheckReport((code,)).as_data()
+            )
+        runs = self._golden_runs
+        if runs is None:
+            raise PublishRefused(404, "This service keeps no golden-set test runs")
+        try:
+            started = runs.start(file_digest(mapping))
+        except GoldenBusy as busy:
+            raise PublishRefused(
+                409, "A golden-set test is already running", {"golden_run": busy.run}
+            ) from None
+        threading.Thread(
+            target=self._run_golden,
+            args=(runs, started["id"], config),
+            name="golden-test",
+            daemon=True,
+        ).start()
+        return started
+
+    def _run_golden(self, runs: GoldenRuns, run_id: str, config: ClientConfig) -> None:
+        try:
+            result = check_golden(config, self, self._golden)
+        except Exception as exc:  # the run must end, or the next test is refused until it expires
+            logger.warning("golden-set test stopped (%s)", type(exc).__name__)
+            result = CheckResult("golden_set", "failed", "The golden-set test stopped.")
+        runs.finish(
+            run_id,
+            {
+                "name": result.name,
+                "status": result.status,
+                "detail": result.detail,
+                "problems": list(result.problems),
+            },
+        )
+
+    def golden_run(self, run_id: str) -> dict[str, Any] | None:
+        """A background golden-set run's state and result, or None for an unknown id."""
+        return self._golden_runs.get(run_id) if self._golden_runs else None
+
+    def try_message(
+        self, mapping: Mapping[str, Any], text: str, *, channel_kind: str = "", inbox: str = ""
+    ) -> tuple[Trial, str]:
+        """A typed message as a dry run on a draft, and where its mode was set.
+
+        The draft must pass its code checks. Nothing is sent, saved or audited.
+        """
+        config, code = check_code(mapping, self)
+        if config is None:
+            raise PublishRefused(
+                422,
+                "The draft does not pass its code checks",
+                CheckReport((code,)).as_data(),
+            )
+        pipeline = self._draft_pipeline(config, self._assemble(config))
+        trial = pipeline.try_message(text, channel_kind=channel_kind, inbox=inbox)
+        return trial, pipeline.mode_for(channel_kind, inbox).origin()
+
+    def save(
+        self,
+        mapping: Mapping[str, Any],
+        *,
+        base: int,
+        author: str,
+        note: str,
+        source: SettingsSource = "console",
+    ) -> tuple[SettingsVersion, CheckReport, bool]:
+        """Check a draft and, if it passes, save and run it as version ``base + 1``.
+
+        Returns the version, the report and whether this process now runs it.
+        Raises :class:`PublishRefused` for a stale base (409), a draft that
+        cannot be saved or a check that failed (422).
+        """
+        self.catch_up()
+        try:
+            self._versions.check_base(base)
+        except SettingsConflict as conflict:
+            raise _stale(conflict) from None
+        config, report = check_draft(mapping, live=self.config, runtime=self)
+        if config is None or not report.passed:
+            raise PublishRefused(422, "The draft did not pass its checks", report.as_data())
+        try:
+            saved = self._versions.save(mapping, base=base, author=author, note=note, source=source)
+        except SettingsConflict as conflict:
+            raise _stale(conflict) from None
+        except SettingsRejected as rejected:
+            raise PublishRefused(
+                422, "The draft cannot be saved", {"problems": list(rejected.problems)}
+            ) from None
+        with self._lock:
+            live = self._load(saved.number)
+        return saved, report, live
+
+    def restore(
+        self, number: int, *, base: int, author: str, note: str
+    ) -> tuple[SettingsVersion, CheckReport, bool]:
+        """Publish an earlier version's settings again as a new version."""
+        old = self._versions.get(number)
+        if old is None:
+            raise PublishRefused(404, "There is no such version")
+        return self.save(
+            old.mapping,
+            base=base,
+            author=author,
+            note=note or f"restored version {number}",
+            source="restore",
+        )
+
+
+def _stale(conflict: SettingsConflict) -> PublishRefused:
+    return PublishRefused(
+        409,
+        "Someone published a newer version first",
+        {"base": conflict.base, "current": conflict.current, "changed": list(conflict.changed)},
+    )

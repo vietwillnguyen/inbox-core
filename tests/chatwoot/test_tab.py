@@ -6,6 +6,7 @@ Every test that expects a refusal also checks that nothing reached the visitor.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import logging
 from typing import Any
@@ -499,9 +500,12 @@ def test_delivery_off_refuses_a_send(tmp_path: Any) -> None:
     held(stack)
     # The conversation's inbox is switched off after its draft was held; others are not.
     pipeline = stack.parts.pipeline
-    pipeline._modes = DeliveryModes(  # as a restart with new settings would
-        pipeline.modes.client,
-        ModeSettings(mode=DeliveryMode.AUTO, inboxes={"1": DeliveryMode.OFF}),
+    pipeline._live = dataclasses.replace(  # as a restart with new settings would
+        pipeline._live,
+        modes=DeliveryModes(
+            pipeline.modes.client,
+            ModeSettings(mode=DeliveryMode.AUTO, inboxes={"1": DeliveryMode.OFF}),
+        ),
     )
     session = session_of(stack)
     draft = first_draft(stack, session)

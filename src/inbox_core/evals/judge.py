@@ -22,6 +22,7 @@ from inbox_core.prompts import PARTIAL_ANSWER_GAP
 
 __all__ = [
     "FOLLOW_UP_PROMISE",
+    "JUDGE_TIMEOUT",
     "Judge",
     "LiteLLMJudge",
     "Verdict",
@@ -185,6 +186,10 @@ def judge_prompt(
     )
 
 
+JUDGE_TIMEOUT = 30.0
+"""Seconds one judge call may take by default, so a stalled call cannot hold a run."""
+
+
 class LiteLLMJudge:
     """A :class:`Judge` over ``litellm.completion``. Needs ``inbox-core[litellm]``."""
 
@@ -195,7 +200,9 @@ class LiteLLMJudge:
         model: str,
         completion: Callable[..., Any] | None = None,
         api_base: str | None = None,
+        api_key: str | None = None,
         supports_temperature: Callable[[str], bool] | None = None,
+        timeout: float = JUDGE_TIMEOUT,
     ) -> None:
         from inbox_core.adapters.litellm import (
             client_id,
@@ -213,6 +220,8 @@ class LiteLLMJudge:
         self.model = model
         self._completion = completion if completion is not None else load_completion()
         self._api_base = api_base
+        self._api_key = api_key
+        self._timeout = timeout
         # Left out for a model that rejects it; such a model runs at its default.
         supports = supports_temperature or model_supports_temperature
         self._temperature: dict[str, Any] = {"temperature": 0} if supports(model) else {}
@@ -242,7 +251,10 @@ class LiteLLMJudge:
             "messages": [{"role": "user", "content": prompt}],
             **self._temperature,
             **self._gateway,
+            "timeout": self._timeout,
         }
         if self._api_base:
             kwargs["api_base"] = self._api_base
+        if self._api_key:
+            kwargs["api_key"] = self._api_key
         return parse_verdict(first_content(self._completion(**kwargs)), must_mention)
