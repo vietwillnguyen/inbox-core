@@ -606,6 +606,17 @@ class TestTheGoldenSetJudge:
         assert judge._api_key == "made-up-gateway-key"
         assert judge._api_base == "http://gateway.example"
 
+    def test_the_services_model_timeout_bounds_every_judge_call(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        env = {"INBOX_CORE_MODEL_API_KEY": "made-up-gateway-key"}
+        unset = self.judge(env, "http://gateway.example", monkeypatch)
+        timed = self.judge(
+            {**env, "INBOX_CORE_MODEL_TIMEOUT": "42"}, "http://gateway.example", monkeypatch
+        )
+        assert unset._timeout == 30.0
+        assert timed._timeout == 42.0
+
     def test_a_named_judge_model_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
         judge = self.judge(
             {"INBOX_CORE_JUDGE_MODEL": "litellm_proxy/judge"}, "http://gateway.example", monkeypatch

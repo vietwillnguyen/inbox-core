@@ -358,12 +358,20 @@ def judge_for(
     if kind != "litellm":
         return None
     from inbox_core.evals.cli import DEFAULT_JUDGE_MODEL
-    from inbox_core.evals.judge import LiteLLMJudge
+    from inbox_core.evals.judge import JUDGE_TIMEOUT, LiteLLMJudge
 
     named = env.get("INBOX_CORE_JUDGE_MODEL", "").strip()
     chosen = named or (model if api_base else DEFAULT_JUDGE_MODEL)
     key = env.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None
-    return LiteLLMJudge(config, model=chosen, api_base=api_base or None, api_key=key)
+    # Unset keeps the judge's own limit; a judge call never waits for ever.
+    timeout = model_timeout(env.get("INBOX_CORE_MODEL_TIMEOUT", ""))
+    return LiteLLMJudge(
+        config,
+        model=chosen,
+        api_base=api_base or None,
+        api_key=key,
+        timeout=timeout or JUDGE_TIMEOUT,
+    )
 
 
 def model_console_from_env(
