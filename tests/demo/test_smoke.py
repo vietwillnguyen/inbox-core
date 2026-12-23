@@ -289,7 +289,7 @@ def test_only_a_whatsapp_cloud_inbox_is_checked(monkeypatch: pytest.MonkeyPatch)
              "provider": "whatsapp_cloud", "phone_number": "+61255501234",
              "provider_config": {"phone_number_id": "104005"}},
             {"id": 2, "name": "Other", "channel_type": "Channel::Whatsapp",
-             "provider": "twilio", "phone_number": "+61255505678"},
+             "provider": "default", "phone_number": "+61255505678"},
         ]
     }  # fmt: skip
     owner = smoke.Owner("http://127.0.0.1:9", 1, "token")

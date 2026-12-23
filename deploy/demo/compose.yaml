@@ -38,7 +38,7 @@ x-chatwoot: &chatwoot
     GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
   volumes:
     - storage_data:/app/storage
-    # The channel checks' Messenger and Instagram messages never reach Meta.
+    # The channel checks' Messenger, Instagram and WhatsApp messages never reach Meta.
     - ../chatwoot/check_traffic.rb:/app/config/initializers/inbox_core_check_traffic.rb:ro
   depends_on: [postgres, redis]
   restart: unless-stopped

@@ -8,7 +8,7 @@
 # here touches any other container, volume or network.
 #
 #   up                 write local secrets if missing, start everything, seed, wait
-#   seed               run the seed again (after connecting a Messenger, Instagram or email inbox)
+#   seed               run the seed again (after connecting a Messenger, Instagram, WhatsApp or email inbox)
 #   mode off|draft|auto [KIND=MODE ...] [inbox:ID=MODE ...]
 #                      restart the service in that delivery mode, and in the
 #                      modes given for a kind of channel (web_widget, messenger,

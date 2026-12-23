@@ -249,7 +249,8 @@ end
 page_inboxes = account.inboxes.where(channel_type: 'Channel::FacebookPage').to_a
 instagram_inboxes = account.inboxes.where(channel_type: 'Channel::Instagram').to_a
 email_inboxes = account.inboxes.where(channel_type: 'Channel::Email').to_a
-# Chatwoot's WhatsApp Cloud channel; its other providers (360dialog, Twilio) are not this one.
+# Chatwoot's WhatsApp channel, whichever provider it has (WhatsApp Cloud or 360dialog); Twilio's
+# WhatsApp is Channel::TwilioSms, which is not attached here.
 whatsapp_inboxes = account.inboxes.where(channel_type: 'Channel::Whatsapp').to_a
 (page_inboxes + instagram_inboxes + whatsapp_inboxes + email_inboxes).each do |channel_inbox|
   AgentBotInbox.find_or_initialize_by(inbox: channel_inbox).update!(account: account, agent_bot: bot, status: :active)

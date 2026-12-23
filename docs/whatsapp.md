@@ -45,11 +45,13 @@ Where a label below does not match what you see, look for the nearest equivalent
 ## Number rules
 
 - **The number cannot already be on WhatsApp.**
-  A number registered in the personal WhatsApp app or the WhatsApp Business app cannot be registered with the API as well, unless it uses coexistence (below).
+  A number registered in the personal WhatsApp app or the WhatsApp Business app cannot be registered with the API as well, unless it uses coexistence ([below](#number-rules)).
   A landline, or a mobile number with its own SIM, that has never been on WhatsApp works; Meta checks it by sending a code by text message or call, so the number must be able to receive one.
   A new number is the simplest choice.
 - **Coexistence keeps an existing number in the WhatsApp Business app** while the API uses it.
-  It only works for a number that runs the WhatsApp **Business** app, not personal WhatsApp, and it changes things for that number:
+  It is not part of the manual steps below: Meta offers it only through Embedded Signup run by a Tech Provider, which is Quick setup, a separate piece of work that waits on the organisation's Tech Provider status.
+  Until then, an existing number cannot be used here; a new number is.
+  Once it can be, it only works for a number that runs the WhatsApp **Business** app, not personal WhatsApp, and it changes things for that number:
   - Every new one-to-one chat on the number reaches Chatwoot and the assistant, personal ones included.
   - Chatwoot imports no old chats.
   - Broadcast lists become read-only.
@@ -107,7 +109,7 @@ Give it:
 | Chatwoot's field | Value |
 |---|---|
 | Inbox name | A name the team recognises, such as "WhatsApp" |
-| Phone number | The number, with its country code, such as `+61 4 5550 0123` |
+| Phone number | The number in international format with no spaces, such as `+61255500123` |
 | Phone number ID | From step 1 |
 | WhatsApp Business Account ID | From step 1 |
 | API key | The system-user token |
@@ -124,7 +126,6 @@ In the Meta app, **WhatsApp > Configuration**:
 1. Under **Webhook**, choose **Edit** and give the callback URL and the verify token Chatwoot showed.
    Meta calls the callback URL once to confirm it; it answers only when Chatwoot is reachable at its public address.
 2. Subscribe to the **messages** field.
-   For a number that uses coexistence, also subscribe to **smb_message_echoes**, which carries replies typed in the WhatsApp Business app.
 
 Check: send a message to the number from a phone that is not the assistant's.
 It appears in Chatwoot's inbox within seconds.
@@ -139,7 +140,7 @@ Run the seed again:
 ```
 
 On the multi-client host or the AWS demo, the host's own seed step does the same (the host's documentation has it).
-The seed attaches the bot to every WhatsApp Cloud inbox, makes the seeded administrator a member of it, and prints their ids as `CHATWOOT_WHATSAPP_INBOX_IDS`.
+The seed attaches the bot to every WhatsApp inbox (Chatwoot's `Channel::Whatsapp`, whichever provider it uses), makes the seeded administrator a member of it, and prints their ids as `CHATWOOT_WHATSAPP_INBOX_IDS`.
 It never touches the number or the token.
 
 Then run the smoke check ([demo.md](demo.md)):
@@ -170,7 +171,7 @@ Check: the toggle reads **Live**, and the number is still **Connected**.
    The customer receives it.
 3. Send each of these and check that it reaches a person with the holding message, and that the assistant does not try to answer: a photo with no text, a voice note, a shared location, a shared contact card.
 4. Type a reply in Chatwoot, then write again as the customer: the assistant stays silent.
-5. If the number uses coexistence, type a reply in the WhatsApp Business app, then write again: the assistant stays silent there too.
+5. If the number uses coexistence (Quick setup), type a reply in the WhatsApp Business app, then write again: the assistant stays silent there too.
 6. Move the mode to `auto` for an hour, repeat step 2, and set it back to `draft` or the mode the client wants.
 
 ## What inbox-core does on WhatsApp

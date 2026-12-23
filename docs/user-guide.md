@@ -122,7 +122,7 @@ It shows the draft with its sources and why it was held; send it as it is, edit 
 A note in the conversation records who did what.
 A draft nobody approves is never sent.
 
-On Messenger and Instagram, a reply can only go out within 24 hours of the visitor's last message.
+On Messenger, Instagram and WhatsApp, a reply can only go out within 24 hours of the visitor's last message.
 After that the tab refuses to send and says so; if the visitor writes again, reply in Chatwoot.
 
 Whether the assistant answers on its own or holds every answer for you depends on the delivery mode.

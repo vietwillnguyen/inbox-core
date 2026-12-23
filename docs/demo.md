@@ -217,7 +217,7 @@ If the dashboard refuses the sign-in, see [When the dashboard refuses your sign-
 ```
 
 It checks that the page, Chatwoot and the draft tab are served, and that inbox-core's internals and Chatwoot's super-admin pages are not.
-Then it asks each of the client's known questions, from the `[smoke]` table of its `client.toml`, on every channel: as a new visitor on the website chat, and on each Messenger and Instagram inbox connected in Chatwoot as a webhook signed with the Meta app secret from the settings, the way Meta sends one: `FB_APP_SECRET` for Messenger; for Instagram the one the seed gives Chatwoot, `INSTAGRAM_UNIFIED_APP_SECRET` or else `FB_APP_SECRET` with `INSTAGRAM_CONFIGURATION_ID` set, `INSTAGRAM_APP_SECRET` without it.
+Then it asks each of the client's known questions, from the `[smoke]` table of its `client.toml`, on every channel: as a new visitor on the website chat, and on each Messenger, Instagram and WhatsApp Cloud inbox connected in Chatwoot as a webhook signed with the Meta app secret from the settings, the way Meta sends one: `FB_APP_SECRET` for Messenger; for Instagram the one the seed gives Chatwoot, `INSTAGRAM_UNIFIED_APP_SECRET` or else `FB_APP_SECRET` with `INSTAGRAM_CONFIGURATION_ID` set, `INSTAGRAM_APP_SECRET` without it; for WhatsApp the app secret the inbox was set up with, given as `WHATSAPP_APP_SECRET` ([whatsapp.md](whatsapp.md#4-attach-the-assistant-and-check-it)).
 On each channel it waits for the grounded answer and checks that it contains every phrase the table expects (ignoring case, accents and spacing), that it names no knowledge source to the visitor, and that the service's audit record, read from its file on the service's data volume, keeps the answer's sources.
 It checks through Chatwoot's API that the conversation is in the right inbox with the question and the reply, and then deletes the conversation and its contact, so the checks leave nothing in the dashboard.
 The shop's table asks its opening hours and expects both days it names:
@@ -232,11 +232,12 @@ A client can name up to three questions: each more one is a `[[smoke.questions]]
 With more than one, each check's line names the question's number, such as `website, question 2`.
 
 A Messenger or Instagram check comes from a sender id starting `inbox-core-check-`, which no Meta account can have, and `deploy/chatwoot/check_traffic.rb`, loaded into Chatwoot, has Chatwoot ask Meta nothing about it: no profile lookup, and the bot's replies are kept in Chatwoot, unsent.
+A WhatsApp check comes from a phone number in the range reserved for fiction (+1 202 555 0100 to 0199), with a profile name starting `inbox-core-check-`; `check_traffic.rb` keeps its replies in Chatwoot, unsent, too.
 The website check's visitor is named with the same prefix.
 A check's hand-off or held draft sends no alert from the service, and is assigned to no one: not by the service, nor by Chatwoot's hand-off rule or the inbox's auto-assignment to an agent online, so Chatwoot sends no assignment notification about it.
 A visitor who names themselves that way only quiets the alerts about their own conversation, which still waits, unassigned, in the dashboard.
-With no Messenger or Instagram inbox connected, as in a local bundle, those checks are skipped and say so.
-An inbox that Chatwoot needs reconnected to Meta, or whose app secret is not in the settings, is a `warn` line that passes, since the deployed code did not cause it; `demo.sh smoke --strict` fails on it instead.
+With no Messenger, Instagram or WhatsApp inbox connected, as in a local bundle, those checks are skipped and say so.
+An inbox that Chatwoot needs reconnected to Meta, or whose app secret is not in the settings (`WHATSAPP_APP_SECRET` for WhatsApp), is a `warn` line that passes, since the deployed code did not cause it; `demo.sh smoke --strict` fails on it instead.
 The mode it expects is each inbox's own, as the running service says it (a check fails if the service cannot say); in `draft` or `off`, where no answer reaches the visitor, it checks instead that the visitor got a reply exactly when the audit record says one was sent, and that a held answer keeps its sources.
 In `draft` the question must be answered and held with its sources, so a hand-off fails the check; the answer's words are not checked, since it is not sent.
 On a bundle whose `up` never reached seeding Chatwoot, it stops at once and says to run `up` first.
@@ -739,7 +740,7 @@ The seed makes one: a dedicated agent for the client's account, "History reader 
 `demo.sh settings` says on its `reader` line whether the client gets one.
 
 - It is an agent, never an administrator, and a member of exactly the inboxes the bot answers.
-  Every `up` and `seed` sets that again, so a Messenger, Instagram or email inbox connected later is read too, and one the bot no longer answers is not.
+  Every `up` and `seed` sets that again, so a Messenger, Instagram, WhatsApp or email inbox connected later is read too, and one the bot no longer answers is not.
 - Nobody signs in as it or gets its email: its address is under `.invalid`, a name reserved for addresses that never deliver, and its password is never kept.
 - It is always offline, so Chatwoot's auto-assignment never gives it a conversation, and it asks for no notification.
 - A client with neither `[history]` nor `[suggestions] enabled = true` gets no reader, and the service no token.

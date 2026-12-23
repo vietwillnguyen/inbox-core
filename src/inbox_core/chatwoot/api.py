@@ -459,12 +459,16 @@ class ChatwootApi:
             ),
         )
 
-    def messages_before(self, conversation_id: int, message_id: int) -> tuple[MessageFacts, ...]:
+    def messages_before(
+        self, conversation_id: int, message_id: int, channel_type: str = ""
+    ) -> tuple[MessageFacts, ...]:
         """The messages before ``message_id``, oldest first: Chatwoot's latest 20 of them.
 
         Needs a dedicated agent's token: a bot's may not list
         messages (``BOT_ACCESSIBLE_ENDPOINTS``), and Chatwoot answers it 401.
         Private notes and activity messages are in the list; the caller picks.
+        ``channel_type`` is the conversation's, so words Chatwoot wrote itself on
+        WhatsApp are read as no text, as :func:`inbox_core.chatwoot.meta.read_message` does.
         """
         response = self._check(
             "list messages",
@@ -475,7 +479,7 @@ class ChatwootApi:
         parsed = response.parsed
         if not isinstance(parsed, ListAllMessagesResponse200) or isinstance(parsed.payload, Unset):
             raise ChatwootError("list messages", int(response.status_code))
-        found = [_message_facts(item) for item in parsed.payload]
+        found = [_message_facts(item, channel_type) for item in parsed.payload]
         return tuple(sorted((m for m in found if m is not None), key=lambda m: m.id))
 
     def profile(self, user_token: str) -> AgentProfile:

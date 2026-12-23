@@ -18,7 +18,7 @@
 #                                         account (asks first; the shared backups keep
 #                                         its conversations for their retention)
 #   inbox-core-host seed NAME             run the client's Chatwoot account seed again, so an
-#                                         inbox connected since (Messenger, Instagram, email)
+#                                         inbox connected since (Messenger, Instagram, WhatsApp, email)
 #                                         gets the bot, as hosting.toml's settings say
 #   inbox-core-host set-mode NAME MODE [--channel KIND | --inbox ID]
 #                                         deliver off, draft or auto from now on for the

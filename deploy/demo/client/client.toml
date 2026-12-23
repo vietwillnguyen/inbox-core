@@ -95,7 +95,7 @@ en = "Thanks for your message. This one needs a person, so I have passed it to t
 
 [smoke]
 # The deploy's smoke test (demo.sh smoke) asks this on the website chat and on
-# every connected Messenger and Instagram inbox; each answer must name both days.
+# every connected Messenger, Instagram and WhatsApp inbox; each answer must name both days.
 # Up to two more questions can follow, each a [[smoke.questions]] entry.
 question = "What are your opening hours?"
 answer_contains = ["Tuesday", "Saturday"]

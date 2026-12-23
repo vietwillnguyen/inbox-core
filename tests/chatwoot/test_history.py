@@ -93,6 +93,28 @@ class TestWhoSaidWhat:
         assert len(turns) == 20
 
 
+class TestWhatsAppWordsChatwootWrote:
+    """Chatwoot v4.20.3 writes a placeholder, a Flow text and a shared contact's name itself."""
+
+    def test_are_no_words_of_the_customers_in_the_history(self) -> None:
+        chatwoot = FakeChatwoot()
+        chatwoot.conversation(CONVERSATION, channel="Channel::Whatsapp")
+        chatwoot.message(
+            1, CONVERSATION, "This message is unavailable.", attributes={"is_unsupported": True}
+        )
+        chatwoot.message(
+            2,
+            CONVERSATION,
+            "Submitted a flow response",
+            attributes={"whatsapp_flow_response": {"name": "intake"}},
+        )
+        chatwoot.message(3, CONVERSATION, "Example Neighbour", attachments=1, file_type="contact")
+        chatwoot.message(4, CONVERSATION, "What time do you open?")
+        chatwoot.message(5, CONVERSATION, "And on Sunday?")
+        turns = reader(chatwoot).earlier(dataclasses.replace(asking(5), channel_kind="whatsapp"))
+        assert [turn.text for turn in turns] == ["", "", "", "What time do you open?"]
+
+
 class TestWhenChatwootRefuses:
     def test_a_bots_token_cannot_list_messages_so_the_history_is_unavailable(
         self, talk: FakeChatwoot

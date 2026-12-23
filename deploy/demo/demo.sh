@@ -39,7 +39,7 @@
 #
 #   up              write secrets if missing, start everything, seed, wait
 #                   (first waits while DEMO_MAX_STACKS other demo stacks run, default 2)
-#   seed            run the seed again (after connecting a Messenger or Instagram inbox)
+#   seed            run the seed again (after connecting a Messenger, Instagram or WhatsApp inbox)
 #   settings        the mode and public origins this configuration gives
 #   urls            every address and command to open the running demo (up prints it too)
 #   signin [sync]   when the dashboard refuses the sign-in in .local/people.env: check
@@ -53,8 +53,8 @@
 #                   and each inbox in Chatwoot, and where it was set
 #   smoke [--strict] [--models]
 #                   check every public route, and ask each of the client's [smoke]
-#                   questions on the website chat and every Messenger and Instagram
-#                   inbox: the answer, its audit record and its conversation (then deleted);
+#                   questions on the website chat and every Messenger, Instagram and
+#                   WhatsApp inbox: the answer, its audit record and its conversation (then deleted);
 #                   an inbox to reconnect or with no app secret warns, or fails with --strict;
 #                   --models (a model change's gate) also fails a message no model
 #                   route classified, which is otherwise handed to a person and passes

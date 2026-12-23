@@ -16,7 +16,7 @@
 #   inbox-core-deploy set-mode MODE --channel KIND
 #   inbox-core-deploy set-mode MODE --inbox ID
 #                                  the same for one kind of channel (web_widget,
-#                                  messenger, instagram, email or zalo) or one Chatwoot
+#                                  messenger, instagram, whatsapp, email or zalo) or one Chatwoot
 #                                  inbox, by its id; default drops that setting
 #                                  (back to the user data's DEMO_MODE_CHANNELS or
 #                                  DEMO_MODE_INBOXES, else the rest of the order:
@@ -56,8 +56,8 @@
 #                                  to the next route (numbers only; no lock)
 #   inbox-core-deploy check        run the smoke test on what is running now: every
 #                                  public route, and the client's [smoke] questions on
-#                                  the website chat and every Messenger and Instagram
-#                                  inbox (a timer runs it every day)
+#                                  the website chat and every Messenger, Instagram
+#                                  and WhatsApp inbox (a timer runs it every day)
 #   inbox-core-deploy backup       back the running demo up through BACKUP_COMMAND
 #                                  (a timer runs it every few hours)
 #   inbox-core-deploy backups      the backups BACKUP_COMMAND keeps, newest first
@@ -153,7 +153,7 @@
 # command. It waits for a deploy in progress (up to CHECK_LOCK_WAIT seconds)
 # rather than test a stack being restarted. Each check leaves no conversation
 # behind (deploy/demo/smoke.py deletes its own). Unlike a deploy's gate, which
-# only warns about them, check fails on a Messenger or Instagram inbox that
+# only warns about them, check fails on a Messenger, Instagram or WhatsApp inbox that
 # Chatwoot needs reconnected to Meta, or whose app secret is not in the settings.
 #
 # With DEMO_ALERT_URL among the settings or secrets (a Discord webhook URL,
@@ -629,8 +629,8 @@ write_env() {
 demo() { (cd "$CHECKOUT_DIR" && DEMO_ENV_FILE="$ENV_FILE" ./deploy/demo/demo.sh "$@"); }
 
 # smoke [--strict] [--models]: the smoke test, tried SMOKE_ATTEMPTS times. As a
-# deploy's gate (no --strict), a Messenger or Instagram inbox to reconnect, or
-# with no app secret, is not the deployed code's doing: demo.sh smoke prints a
+# deploy's gate (no --strict), a Messenger, Instagram or WhatsApp inbox to reconnect,
+# or with no app secret, is not the deployed code's doing: demo.sh smoke prints a
 # "warn" line for it and passes, and the warnings are announced once while they
 # last. --models is a model change's gate (reload_models).
 smoke() {
