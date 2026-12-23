@@ -72,6 +72,11 @@ def test_the_window_key_is_the_spend_caps(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 class TestRows:
+    def test_a_zalo_conversations_spend_is_filed_under_zalo_not_other(self) -> None:
+        tags = ["client:quillmoor", "channel:zalo", "inbox:3", "purpose:triage"]
+        (call,) = calls(row(tags=tags))
+        assert call.channel == "zalo"
+
     def test_a_row_names_its_route_channel_and_purpose(self) -> None:
         (call,) = calls(row())
         assert (call.route, call.channel, call.purpose) == ("gemini", "web_widget", "triage")

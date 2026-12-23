@@ -336,7 +336,8 @@ class TestAReplyGoesBackToZalo:
     ) -> None:
         hook = self.started(relay, world)
         payload = {**reply_payload(world, "thật"), "id": 777777, "message_type": "outgoing"}
-        assert relay.send_reply("alpine", hook, payload) == "ignored"
+        assert relay.send_reply("alpine", hook, payload) == "refused"
+        assert "no such message" in world.chatwoot.messages[-1]["content"]
         incoming = world.chatwoot.messages[0]  # the customer's own message
         forged = {**reply_payload(world, "x"), "id": incoming["id"]}
         assert relay.send_reply("alpine", hook, forged) == "ignored"
@@ -350,6 +351,32 @@ class TestAReplyGoesBackToZalo:
         assert relay.send_reply("alpine", hook, payload) == "sent"
         assert relay.send_reply("alpine", hook, payload) == "ignored"
         assert len(world.bot.sent) == 1
+
+    def test_a_reply_that_cannot_be_read_back_says_so_in_a_private_note(
+        self, relay: Relay, world: FakeWorld
+    ) -> None:
+        hook = self.started(relay, world)
+        payload = reply_payload(world, "Xin chờ một chút")
+        world.chatwoot.fail_listing = True
+        assert relay.send_reply("alpine", hook, payload) == "refused"
+        world.chatwoot.fail_listing = False
+        note = world.chatwoot.messages[-1]
+        assert note["private"] is True
+        assert "could not be read back" in note["content"]
+        assert world.bot.sent == []
+
+    def test_a_reply_older_than_the_latest_twenty_messages_is_still_sent(
+        self, relay: Relay, world: FakeWorld
+    ) -> None:
+        hook = self.started(relay, world)
+        payload = reply_payload(world, "Trả lời cũ")
+        conversation_id = next(iter(world.chatwoot.conversations))
+        for number in range(25):
+            world.chatwoot.add_reply(
+                conversation_id, f"sau {number}", incoming=True, sender="contact"
+            )
+        assert relay.send_reply("alpine", hook, payload) == "sent"
+        assert world.bot.sent == [("u-1", "Trả lời cũ")]
 
     def test_a_wrong_hook_token_sends_nothing(self, relay: Relay, world: FakeWorld) -> None:
         self.started(relay, world)

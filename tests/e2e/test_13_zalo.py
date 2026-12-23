@@ -175,7 +175,7 @@ def conversation_of(admin: Agent, user: str) -> int:
     return until(found, timeout=20)
 
 
-def test_a_zalo_question_is_answered_in_zalo_and_the_conversation_is_kind_zalo(
+def test_a_zalo_question_is_answered_in_zalo(
     relay: Relay, world: FakeWorld, bot_secret: str, admin: Agent
 ) -> None:
     customer_says(relay, bot_secret, f"u-100-{RUN}", f"m-100-{RUN}", "What are your opening hours?")

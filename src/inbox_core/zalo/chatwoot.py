@@ -162,7 +162,14 @@ class ChatwootInbox:
 
     def get_message(self, conversation_id: int, message_id: int) -> Mapping[str, Any] | None:
         """Chatwoot's own copy of a recent message, or None when it is not there."""
-        listed = self._call("read messages", "GET", f"/conversations/{conversation_id}/messages")
+        # Chatwoot lists the 20 messages before an id; ask for those just up to this one so a
+        # busy conversation's older reply is in the page.
+        listed = self._call(
+            "read messages",
+            "GET",
+            f"/conversations/{conversation_id}/messages",
+            params={"before": message_id + 1},
+        )
         payload = listed.get("payload")
         for item in payload if isinstance(payload, list) else []:
             if isinstance(item, Mapping) and item.get("id") == message_id:

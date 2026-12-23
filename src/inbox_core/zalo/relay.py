@@ -457,7 +457,20 @@ class Relay:
             stored = api.get_message(conversation_id, message_id)
         except ChatwootInboxError:
             logger.warning("zalo reply not read back client=%s", name)
-            return "ignored"
+            self._note(
+                api,
+                conversation_id,
+                "This reply was not sent to Zalo: it could not be read back from Chatwoot.",
+            )
+            return "refused"
+        if stored is None:
+            logger.warning("zalo reply not found client=%s", name)
+            self._note(
+                api,
+                conversation_id,
+                "This reply was not sent to Zalo: Chatwoot has no such message.",
+            )
+            return "refused"
         content = _stored_reply(stored)
         if content is None:
             return "ignored"

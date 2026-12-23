@@ -182,6 +182,7 @@ class FakeChatwootApi:
     linked: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
     made: int = 0
     fail_messages: bool = False
+    fail_listing: bool = False
     token: str = CHATWOOT_TOKEN
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -245,7 +246,9 @@ class FakeChatwootApi:
                 if self.fail_messages:
                     return httpx.Response(500)
                 if method == "GET":
-                    return self._listing(conversation)
+                    if self.fail_listing:
+                        return httpx.Response(500)
+                    return self._listing(conversation, request.url.params.get("before"))
                 return self._message(request, conversation)
             if parts[2] == "labels" and method == "GET":
                 return httpx.Response(200, json={"payload": conversation["labels"]})
@@ -261,8 +264,11 @@ class FakeChatwootApi:
     def _link(contact_id: int, inbox_id: int) -> dict[str, Any]:
         return {"source_id": f"src-{contact_id}-{inbox_id}", "inbox": {"id": inbox_id}}
 
-    def _listing(self, conversation: dict[str, Any]) -> httpx.Response:
-        """Chatwoot's message list: integer ``message_type`` and a nested sender."""
+    def _listing(self, conversation: dict[str, Any], before: str | None) -> httpx.Response:
+        """Chatwoot's message list: integer ``message_type``, a nested sender, 20 at most.
+
+        With ``before`` it is the 20 messages just under that id, else the latest 20.
+        """
         payload = [
             {
                 "id": m["id"],
@@ -277,7 +283,8 @@ class FakeChatwootApi:
             }
             for m in self.messages
             if m["conversation_id"] == conversation["id"]
-        ]
+            and (before is None or m["id"] < int(before))
+        ][-20:]
         return httpx.Response(200, json={"payload": payload})
 
     def add_reply(
