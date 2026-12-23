@@ -356,15 +356,23 @@ class TestPublishLive:
         assert "plain-text-key-value" not in response.text
         assert get(live, f"{SETTINGS}/versions").json()["versions"][0]["version"] == 1
 
-    def test_widening_with_no_golden_set_is_refused(self, live: Stack) -> None:
+    def test_a_widening_change_with_no_golden_set_is_published(self, live: Stack) -> None:
         wider = example()
         wider["triage"]["confidence_threshold"] = 0.4
         response = publish(live, wider, 1)
-        assert response.status_code == 422
-        golden = next(c for c in response.json()["checks"] if c["name"] == "golden_set")
+        assert response.status_code == 200
+        assert get(live, SETTINGS).json()["version"] == 2
+
+    def test_the_golden_set_is_an_optional_test_on_the_check_endpoint(self, live: Stack) -> None:
+        wider = example()
+        wider["triage"]["confidence_threshold"] = 0.4
+        plain = post(live, f"{SETTINGS}/check", {"settings": wider}).json()
+        assert plain["golden_advised"] is True
+        assert next(c for c in plain["checks"] if c["name"] == "golden_set")["status"] == "skipped"
+        asked = post(live, f"{SETTINGS}/check", {"settings": wider, "golden": True}).json()
+        golden = next(c for c in asked["checks"] if c["name"] == "golden_set")
         assert golden["status"] == "failed"
         assert "no golden set" in golden["detail"]
-        assert get(live, SETTINGS).json()["version"] == 1
 
 
 class TestEveryWorkerCatchesUp:
@@ -445,16 +453,15 @@ class TestRestoreAndExport:
             live.parts.service._config.organisation.summary == example()["organisation"]["summary"]
         )
 
-    def test_a_restore_that_lets_the_assistant_answer_more_takes_the_same_checks(
+    def test_a_restore_that_lets_the_assistant_answer_more_needs_no_golden_set(
         self, live: Stack
     ) -> None:
         narrow = example()
         narrow["delivery"]["daily_send_cap"] = 12
         assert publish(live, narrow, 1).status_code == 200
         response = post(live, f"{SETTINGS}/restore", {"version": 1, "base": 2})
-        assert response.status_code == 422
-        assert response.json()["widened"] == ["delivery.daily_send_cap"]
-        assert get(live, SETTINGS).json()["version"] == 2
+        assert response.status_code == 200
+        assert get(live, SETTINGS).json()["version"] == 3
 
     def test_restoring_from_a_stale_base_or_a_missing_version_is_refused(self, live: Stack) -> None:
         changed = example()

@@ -1,9 +1,10 @@
 """The checks a draft of a client's settings passes before it can be published.
 
-Checks grow with risk: the code checks and the client's known questions run
-for every change, and the client's golden set runs as a dry run before a change
-that lets the assistant answer more on its own (:func:`widened_by`). A client
-with no golden set cannot make such a change.
+The code checks and the client's known questions run for every change and a
+failure refuses the publish. The client's golden set is an optional test: an
+administrator may run it on a draft first (the report says when the draft lets
+the assistant answer more on its own, :func:`widened_by`, so it is advised),
+but a publish or restore never requires it and never refuses for it.
 
 **The code checks** build the whole draft: it must be a mapping
 :meth:`inbox_core.config.ClientConfig.from_mapping` accepts, hold no secret
@@ -75,7 +76,7 @@ class CheckReport:
 
     results: tuple[CheckResult, ...]
     widened: tuple[str, ...] = ()
-    golden_required: bool = False
+    golden_advised: bool = False
 
     @property
     def passed(self) -> bool:
@@ -87,7 +88,7 @@ class CheckReport:
         return {
             "passed": self.passed,
             "widened": list(self.widened),
-            "golden_required": self.golden_required,
+            "golden_advised": self.golden_advised,
             "checks": [
                 {
                     "name": result.name,
@@ -302,14 +303,12 @@ def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult
     )
 
 
-def _golden(
-    config: ClientConfig, runtime: DraftRuntime, golden: Path | None, *, why: str
-) -> CheckResult:
+def _golden(config: ClientConfig, runtime: DraftRuntime, golden: Path | None) -> CheckResult:
     if golden is None or not golden.is_file():
         return CheckResult(
             "golden_set",
             "failed",
-            f"This client has no golden set, so a change that {why} cannot be published.",
+            "This client has no golden set to test against.",
         )
     try:
         cases = load_golden_set(golden, config)
@@ -359,8 +358,13 @@ def check_draft(
     live: ClientConfig | None,
     runtime: DraftRuntime,
     golden: Path | None,
+    run_golden: bool = False,
 ) -> tuple[ClientConfig | None, CheckReport]:
     """Run the checks a draft needs, against the settings now live.
+
+    The code checks and the known questions always run. The golden set runs
+    only when ``run_golden`` asks for it, as an optional test before a publish;
+    a publish never requires it, whatever the draft widens.
 
     Returns the draft as a :class:`~inbox_core.config.ClientConfig` (None when
     the code checks failed) and the report. Later checks do not run on a draft
@@ -374,16 +378,20 @@ def check_draft(
         )
         return None, CheckReport((code, *skipped))
     widened = widened_by(live, config)
-    required = bool(widened)
     known = _known_questions(config, runtime)
-    if required:
-        golden_result = _golden(
-            config, runtime, golden, why="lets the assistant answer more on its own"
+    if run_golden:
+        golden_result = _golden(config, runtime, golden)
+    elif widened:
+        golden_result = CheckResult(
+            "golden_set",
+            "skipped",
+            "This change lets the assistant answer more on its own; testing it against the "
+            "golden set first is advised, not required.",
         )
     else:
         golden_result = CheckResult(
-            "golden_set", "skipped", "No change lets the assistant answer more on its own."
+            "golden_set", "skipped", "The golden set is an optional test; it was not run."
         )
     return config, CheckReport(
-        (code, known, golden_result), widened=widened, golden_required=required
+        (code, known, golden_result), widened=widened, golden_advised=bool(widened)
     )

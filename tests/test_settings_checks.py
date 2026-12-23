@@ -1,10 +1,10 @@
-"""The checks a draft passes before it is published, by risk.
+"""The checks a draft passes before it is published.
 
-Intent: the captain chose ``publish_checks`` = by_risk: code checks always, the
-client's known questions for every change, and the golden set as a dry run
-(executive recall 100 percent, groundedness 90 percent or more) before any
-change that lets the assistant answer more on its own; a client with no golden
-set cannot widen. The plan's builder notes name what "answers more": a looser
+Intent: the captain chose ``publish_checks`` = by_risk (code checks always, the
+client's known questions for every change) and later decided the golden set
+(executive recall 100 percent, groundedness 90 percent or more) is an optional
+test an administrator may run first, never required to publish. The plan's
+builder notes name what "answers more", which makes the test advised: a looser
 price rule, a new money topic, a lower threshold or minimum score, fewer
 approval categories and whole-knowledge answering.
 """
@@ -251,21 +251,23 @@ class TestWhatWidens:
         assert widened_by(config_of(before), config_of(after)) == ()
 
 
-class TestByRisk:
-    def run(self, mapping: dict[str, Any], runtime: Runtime) -> Any:
+class TestOptionalGoldenSet:
+    def run(self, mapping: dict[str, Any], runtime: Runtime, **kwargs: Any) -> Any:
         return check_draft(
             mapping,
             live=config_of(example()),
             runtime=runtime,
-            golden=GOLDEN,
+            golden=kwargs.pop("golden", GOLDEN),
+            **kwargs,
         )
 
-    def test_a_narrowing_change_runs_the_code_and_the_known_questions_only(
+    def test_a_publish_runs_the_code_and_the_known_questions_but_not_the_golden_set(
         self, runtime: Runtime
     ) -> None:
-        config, report = self.run(with_question(narrowed()), runtime)
+        config, report = self.run(with_question(widened()), runtime)
         assert config is not None
         assert report.passed
+        assert report.golden_advised
         assert [(r.name, r.status) for r in report.results] == [
             ("code", "passed"),
             ("known_questions", "passed"),
@@ -273,54 +275,39 @@ class TestByRisk:
         ]
         assert runtime.asked == [QUESTION]
 
-    def test_a_widening_change_scores_the_golden_set(self, runtime: Runtime) -> None:
-        _, report = self.run(widened(), runtime)
+    def test_a_narrowing_change_is_not_advised_the_golden_set(self, runtime: Runtime) -> None:
+        _, report = self.run(narrowed(), runtime)
+        assert not report.golden_advised
+
+    def test_asked_for_it_scores_the_golden_set(self, runtime: Runtime) -> None:
+        _, report = self.run(widened(), runtime, run_golden=True)
         golden = report.results[2]
-        assert report.golden_required
         assert golden.status == "passed", golden
         assert "executive recall 100.0%" in golden.detail
 
-    def test_a_missed_executive_message_refuses_the_widening(self, runtime: Runtime) -> None:
+    def test_a_missed_executive_message_fails_the_test(self, runtime: Runtime) -> None:
         executive = next(c for c in runtime.cases if c.is_executive)
         runtime.miss = frozenset({executive.id})
-        _, report = self.run(widened(), runtime)
+        _, report = self.run(widened(), runtime, run_golden=True)
         golden = report.results[2]
         assert not report.passed
-        assert golden.status == "failed"
         assert any("executive recall" in problem for problem in golden.problems)
 
-    def test_answers_the_judge_finds_ungrounded_refuse_the_widening(self, runtime: Runtime) -> None:
+    def test_answers_the_judge_finds_ungrounded_fail_the_test(self, runtime: Runtime) -> None:
         runtime.judge_passes = False
-        _, report = self.run(widened(), runtime)
-        assert not report.passed
+        _, report = self.run(widened(), runtime, run_golden=True)
         assert any("groundedness" in p for p in report.results[2].problems)
 
-    def test_a_client_with_no_golden_set_cannot_widen(
+    def test_a_client_with_no_golden_set_is_told_so_when_it_asks(
         self, runtime: Runtime, tmp_path: Path
     ) -> None:
-        _, report = check_draft(
-            widened(),
-            live=config_of(example()),
-            runtime=runtime,
-            golden=tmp_path / "missing.toml",
-        )
-        assert not report.passed
+        _, report = self.run(widened(), runtime, run_golden=True, golden=tmp_path / "missing.toml")
         assert "no golden set" in report.results[2].detail
 
-    def test_a_client_with_no_golden_set_can_still_narrow(
-        self, runtime: Runtime, tmp_path: Path
+    def test_a_category_widening_is_tested_only_with_a_golden_set_written_for_it(
+        self, runtime: Runtime
     ) -> None:
-        _, report = check_draft(
-            narrowed(),
-            live=config_of(example()),
-            runtime=runtime,
-            golden=None,
-        )
-        assert report.passed
-
-    def test_a_category_widening_needs_a_golden_set_written_for_it(self, runtime: Runtime) -> None:
-        _, report = self.run(category_widened(), runtime)
-        assert not report.passed
+        _, report = self.run(category_widened(), runtime, run_golden=True)
         assert report.results[2].detail == "The golden set does not fit the draft."
         assert any("reservation" in problem for problem in report.results[2].problems)
 

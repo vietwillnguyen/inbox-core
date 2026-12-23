@@ -98,6 +98,7 @@ already been recorded. The website widget has no window.
 
 from __future__ import annotations
 
+import functools
 import html
 import json
 import logging
@@ -964,7 +965,11 @@ class ChatwootService:
         try:
             self._origin(request)
             await self._administrator(request)
-            report = await run_in_threadpool(self._live_settings().check, dict(body.settings))
+            report = await run_in_threadpool(
+                functools.partial(
+                    self._live_settings().check, dict(body.settings), golden=bool(body.golden)
+                )
+            )
             return report.as_data()
         except _Refused as refused:
             return self._refuse(refused)

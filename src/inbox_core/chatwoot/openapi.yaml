@@ -812,9 +812,9 @@ paths:
       summary: Run the checks on a draft, saving nothing
       description: >-
         For Chatwoot administrators only, from the tab's own origin. Validates the
-        draft whole, asks the client's known questions of it and, for a change
-        that lets the assistant answer more on its own, scores the client's
-        golden set. The model calls are real.
+        draft whole and asks the client's known questions of it. With golden
+        true it also scores the client's golden set, an optional test that a
+        publish never requires. The model calls are real.
       security:
         - tabSession: []
       requestBody:
@@ -1508,6 +1508,10 @@ components:
           type: object
           additionalProperties: true
           description: The whole client configuration, as ClientConfig.from_mapping reads it
+        golden:
+          type: boolean
+          default: false
+          description: Also run the golden set, the optional test before a publish
     SettingsTry:
       type: object
       required: [settings, text]
@@ -1553,13 +1557,13 @@ components:
           items: {type: string}
     SettingsReport:
       type: object
-      required: [passed, widened, golden_required, checks]
+      required: [passed, widened, golden_advised, checks]
       properties:
         passed: {type: boolean}
         widened:
           type: array
           items: {type: string}
-        golden_required: {type: boolean}
+        golden_advised: {type: boolean}
         checks:
           type: array
           items: {$ref: "#/components/schemas/SettingsCheck"}

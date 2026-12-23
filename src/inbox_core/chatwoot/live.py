@@ -271,10 +271,15 @@ class LiveSettings:
 
     # ---- changing -------------------------------------------------------------------------
 
-    def check(self, mapping: Mapping[str, Any]) -> CheckReport:
-        """Run the checks on a draft against the running settings. Saves nothing."""
+    def check(self, mapping: Mapping[str, Any], *, golden: bool = False) -> CheckReport:
+        """Run the checks on a draft against the running settings. Saves nothing.
+
+        ``golden`` also runs the golden set, the optional test; a publish never does.
+        """
         self.catch_up()
-        _, report = check_draft(mapping, live=self.config, runtime=self, golden=self._golden)
+        _, report = check_draft(
+            mapping, live=self.config, runtime=self, golden=self._golden, run_golden=golden
+        )
         return report
 
     def try_message(

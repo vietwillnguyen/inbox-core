@@ -391,6 +391,9 @@ class SettingsDraft(BaseModel):
         ...,
         description="The whole client configuration, as ClientConfig.from_mapping reads it",
     )
+    golden: Optional[bool] = Field(
+        False, description="Also run the golden set, the optional test before a publish"
+    )
 
 
 class SettingsTry(BaseModel):
@@ -421,7 +424,7 @@ class SettingsCheck(BaseModel):
 class SettingsReport(BaseModel):
     passed: bool
     widened: List[str]
-    golden_required: bool
+    golden_advised: bool
     checks: List[SettingsCheck]
 
 
