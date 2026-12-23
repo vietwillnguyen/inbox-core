@@ -215,9 +215,9 @@ Until that is built, a lost server means adding the clients again from the list.
 
 ### Checks
 
-Each client has a check of its channels every day (07:00 UTC) and after each change to it (a new release, a changed mode, a changed commit, a changed model route, cap or key, or a restore).
+Each client has a check of its channels every day (07:00 UTC) and after each change to it (a new release, a changed mode, a changed commit or a restore).
 The check is the demo's smoke test, run for that client alone against its own Chatwoot account.
-A change to a client's model routes or key is checked on its own, with `--models` ([the model gateway](#the-model-gateway)), and its outcome is the change's, not a check's.
+A change to a client's model routes or key is checked by its own gate instead, with `--models` ([the model gateway](#the-model-gateway)), and its outcome is the change's, not a check's; a change to the cap alone is not checked.
 VN Labs hears an outcome again only when its words change, so the same failure, or the same pass, is told once.
 The other clients are still checked.
 

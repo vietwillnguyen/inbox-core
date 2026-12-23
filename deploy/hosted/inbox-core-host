@@ -158,8 +158,9 @@ note() {
       vn_outcome "$1" "$2" "$3" || true ;;
   esac
   case "$2" in
-    # A change that left the client running is followed by a check of it (finish).
-    added|updated|released|rolled-back|resumed|mode-set|client-set|models)
+    # A change that left the client running is followed by a check of it (finish). A model change
+    # is not: its routes and key were checked on every channel by its gate, and a cap changes no answer.
+    added|updated|released|rolled-back|resumed|mode-set|client-set)
       [ "$CHECK_AFTER_CHANGE" != on ] || printf '%s\n' "$1" >> "$STATE_DIR/check-pending" ;;
   esac
 }
@@ -955,8 +956,7 @@ client_models() {
   fi
   if client_check "$name" models; then
     models_keep "$name" "$spec"
-    # A pass is not told, so the next refusal is news even in the words of the last one told.
-    rm -f "$d/gateway.pending" "$d/gateway.refused" "$STATE_DIR/vn-sent/${name}.deploy"
+    rm -f "$d/gateway.pending" "$d/gateway.refused"
     note "$name" models "routes $(spec_routes "$spec"), cap $(client_cap); a model route answered on every channel"
     return 0
   fi
