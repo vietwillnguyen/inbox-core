@@ -38,10 +38,10 @@ __all__ = [
 ]
 
 
-CHANNEL_KINDS: tuple[str, ...] = ("web_widget", "messenger", "instagram", "email")
+CHANNEL_KINDS: tuple[str, ...] = ("web_widget", "messenger", "instagram", "email", "zalo")
 """The kinds of channel a client may set a delivery mode for, by name.
 
-The website chat, Messenger, Instagram and email. A message's
+The website chat, Messenger, Instagram, email and Zalo. A message's
 :attr:`IncomingMessage.channel_kind` is one of these, or empty when its channel
 is none of them; see :class:`inbox_core.delivery.DeliveryModes`.
 """

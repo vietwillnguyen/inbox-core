@@ -82,6 +82,10 @@ def read_message(
     text = content if isinstance(content, str) else ""
     if content_attributes.get("image_type") in CHATWOOT_WORDS:
         return "", max(attachments, 1)
+    if content_attributes.get("zalo_media"):
+        # The Zalo relay (inbox_core.zalo) marks a photo, file, sticker or voice
+        # message and writes a placeholder such as "[Image]" as its text.
+        return "", max(attachments, 1)
     if content_attributes.get("is_unsupported") is True and not text.strip():
         return "", max(attachments, 1)
     return text, attachments

@@ -237,14 +237,17 @@ if ENV.key?('CLIENT_LOGO_PATH')
   end
 end
 
-# Every Messenger, Instagram and email inbox the owner has connected is
+# Every Messenger, Instagram, email and Zalo (API) inbox the owner has connected is
 # answered by the bot too. Chatwoot creates one through Facebook Login, Unified
 # Login or Instagram Login, or Google sign-in, in the dashboard, so this takes
 # effect on the first seed run after that.
 page_inboxes = account.inboxes.where(channel_type: 'Channel::FacebookPage').to_a
 instagram_inboxes = account.inboxes.where(channel_type: 'Channel::Instagram').to_a
 email_inboxes = account.inboxes.where(channel_type: 'Channel::Email').to_a
-(page_inboxes + instagram_inboxes + email_inboxes).each do |channel_inbox|
+# The Zalo relay's inbox (docs/zalo.md) is an API inbox; the relay attaches the bot
+# itself when it is given the bot's id, and this covers one made without it.
+api_inboxes = account.inboxes.where(channel_type: 'Channel::Api').to_a
+(page_inboxes + instagram_inboxes + email_inboxes + api_inboxes).each do |channel_inbox|
   AgentBotInbox.find_or_initialize_by(inbox: channel_inbox).update!(account: account, agent_bot: bot, status: :active)
 end
 # On the multi-client host the bot answers in every inbox the account has, of

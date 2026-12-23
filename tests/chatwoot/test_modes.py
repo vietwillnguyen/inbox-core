@@ -244,7 +244,8 @@ class TestRuntimeSettings:
 
     def test_every_chatwoot_type_maps_to_a_kind_a_mode_can_name(self) -> None:
         assert set(CHANNEL_KINDS_BY_TYPE.values()) == set(CHANNEL_KINDS)
-        assert channel_kind("Channel::Api") == ""
+        assert channel_kind("Channel::Api") == "zalo"  # the Zalo relay's inbox
+        assert channel_kind("Channel::Sms") == ""
 
 
 class TestTheModesCommand:

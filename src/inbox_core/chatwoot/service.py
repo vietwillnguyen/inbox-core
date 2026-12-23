@@ -219,11 +219,14 @@ CHANNEL_KINDS_BY_TYPE = {
     "Channel::FacebookPage": "messenger",
     "Channel::Instagram": "instagram",
     "Channel::Email": "email",
+    "Channel::Api": "zalo",
 }
 """The channel kind a client sets a delivery mode for, by Chatwoot's channel type.
 
-Any other type (an API inbox, SMS, WhatsApp) has no kind: its messages take
-their inbox's mode, else the mode for every channel.
+An API inbox is Zalo's: inbox-core makes one only for the Zalo relay
+(:mod:`inbox_core.zalo`), so any API inbox is read as ``zalo``. Any other type
+(SMS, WhatsApp) has no kind: its messages take their inbox's mode, else the
+mode for every channel.
 """
 
 

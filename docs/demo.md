@@ -291,7 +291,7 @@ A row holds metadata only: when the call was made, the route that answered (`gem
 | Tag | Values |
 |---|---|
 | `client:` | the client's organisation name as a slug, such as `client:quillmoor-cycle-works` |
-| `channel:` | the kind of channel: `web_widget`, `messenger`, `instagram` or `email` |
+| `channel:` | the kind of channel: `web_widget`, `messenger`, `instagram`, `email` or `zalo` |
 | `inbox:` | the Chatwoot inbox's number |
 | `purpose:` | `triage` (classifying a message), `answer` (writing the reply) or `judge` (an eval's judge) |
 
@@ -342,7 +342,7 @@ With `DEMO_ALERT_URL` a Discord webhook, it sends the [budget alerts and the dai
 ### Delivery mode
 
 The client's own `[delivery] mode` applies unless `DEMO_MODE` names another: `off` (nothing is sent or drafted), `draft` (every answer waits in the draft tab) or `auto`.
-`DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` set a mode for a kind of channel (`web_widget`, `messenger`, `instagram`, `email`) or a Chatwoot inbox by its id, such as `DEMO_MODE_CHANNELS=web_widget=auto,email=draft` and `DEMO_MODE_INBOXES=12=off`, beside the client's own `[delivery.channels]` and `[delivery.inboxes]`.
+`DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` set a mode for a kind of channel (`web_widget`, `messenger`, `instagram`, `email`, `zalo`) or a Chatwoot inbox by its id, such as `DEMO_MODE_CHANNELS=web_widget=auto,email=draft` and `DEMO_MODE_INBOXES=12=off`, beside the client's own `[delivery.channels]` and `[delivery.inboxes]`.
 `DEMO_MODE=off` stops every channel and inbox, whatever the rest says.
 Otherwise, for each message the first that names it decides: the settings file's inbox, channel, then `DEMO_MODE`; else the client's, in the same order ([chatwoot.md](chatwoot.md#delivery-mode-by-channel-and-inbox)).
 Set it in the settings file and run `up` again; the service is recreated with the new mode, and conversations, drafts and the dashboard sign-in are kept.

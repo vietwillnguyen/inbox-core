@@ -136,6 +136,7 @@ CHANNEL_NAMES: Mapping[str, str] = MappingProxyType(
         "messenger": "Messenger",
         "instagram": "Instagram",
         "email": "email",
+        "zalo": "Zalo",
     }
 )
 """How staff know each channel kind, for notes."""
