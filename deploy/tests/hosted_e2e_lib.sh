@@ -42,6 +42,10 @@ domain=clients.example.test
 
 cleanup() {
   local rc=$?
+  # The one EXIT trap: a section's own trap would chain `|| true` onto the exit status it must keep.
+  for background in "${prober:-}" "${listener:-}"; do
+    [ -z "$background" ] || kill "$background" 2>/dev/null || true
+  done
   if [ -n "${HOSTED_E2E_KEEP:-}" ]; then echo "kept: $work (HOSTED_E2E_KEEP)" >&2; exit "$rc"; fi
   if [ "$rc" -ne 0 ]; then
     # What the containers said, for whoever reads the failure (no message text is in these logs).
@@ -58,7 +62,7 @@ cleanup() {
   done
   docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
-  docker rmi "${image_repo}:hosted-v0.0.1" "${image_repo}:hosted-v0.0.2" >/dev/null 2>&1 || true
+  docker rmi "${image_repo}:hosted-v0.0.1" "${image_repo}:hosted-v0.0.2" "${image_repo}:hosted-v0.0.3" >/dev/null 2>&1 || true
   rm -rf "$work"
   exit "$rc"
 }

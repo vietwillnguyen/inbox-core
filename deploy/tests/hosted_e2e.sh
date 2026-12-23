@@ -136,13 +136,12 @@ put inbox-core/hosted/clients/e2echarlie/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway
 probe=$work/probe.log
 ( while :; do printf '%s ' "$(status "e2ebravo.$domain" /tab)" >> "$probe"; sleep 0.2; done ) &
 prober=$!
-trap 'kill "$prober" 2>/dev/null || true; cleanup' EXIT
 hostcmd run || fail "the run adding charlie failed"
 [ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "charlie's tab does not answer"
 ok "a client added on the running stack answers on its own host name"
 hostcmd remove e2ealpha --yes || fail "removing alpha failed"
 sleep 1
-kill "$prober"; trap cleanup EXIT
+kill "$prober"; prober=
 [ "$(status "e2ealpha.$domain" /tab)" != 200 ] || fail "alpha still answers after its removal"
 [ -z "$(docker ps -aq --filter name=ic-e2ealpha)" ] || fail "alpha's containers are still there"
 [ -z "$(docker volume ls -q --filter name=ic-e2ealpha)" ] || fail "alpha's volume is still there"
@@ -192,7 +191,6 @@ tag_release hosted-v0.0.2
 docker tag "$base_image" "${image_repo}:hosted-v0.0.2"
 tag_release hosted-v0.0.3
 docker tag busybox:1.37 "${image_repo}:hosted-v0.0.3"
-trap 'docker rmi "${image_repo}:hosted-v0.0.3" >/dev/null 2>&1 || true; cleanup' EXIT
 
 hostcmd release hosted-v0.0.2 || fail "releasing hosted-v0.0.2 failed"
 for name in e2ebravo e2echarlie; do
