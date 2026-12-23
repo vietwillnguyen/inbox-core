@@ -551,6 +551,7 @@ class SettingsRefusal(BaseModel):
 
 class Asset(StrEnum):
     tab_js = "tab.js"
+    settings_js = "settings.js"
     tab_css = "tab.css"
 
 

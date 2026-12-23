@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>inbox-core</title>
 <link rel="stylesheet" href="/tab/assets/tab.css">
+<script src="/tab/assets/settings.js" defer></script>
 <script src="/tab/assets/tab.js" defer></script>
 </head>
 <body>
@@ -51,6 +52,7 @@
     <button type="button" class="tab-button" data-view="responses" data-admin hidden>Responses</button>
     <button type="button" class="tab-button" data-view="identity" data-admin hidden>Identity</button>
     <button type="button" class="tab-button" data-view="models" data-admin hidden>Model and cost</button>
+    <button type="button" class="tab-button" data-view="settings" data-admin hidden>Settings</button>
   </nav>
 
   <div id="view-conversation" class="stack" hidden>
@@ -98,7 +100,7 @@
   </div>
 
   <div id="view-responses" class="stack" hidden>
-    <p class="muted">What the assistant does with each kind of message, read from this client's configuration. To change any of it, ask the team that runs inbox-core: it lands as a reviewed change.</p>
+    <p class="muted">What the assistant does with each kind of message, read from this client's configuration. To change any of it, use Settings.</p>
     <div id="responses-groups" class="stack"></div>
     <section class="card">
       <h2>Money</h2>
@@ -219,6 +221,8 @@
       </form>
     </section>
   </div>
+
+  <div id="view-settings" class="stack" hidden></div>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>
 

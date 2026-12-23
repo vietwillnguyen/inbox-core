@@ -112,7 +112,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [tab.js, tab.css]
+            enum: [tab.js, settings.js, tab.css]
       responses:
         "200":
           description: The asset

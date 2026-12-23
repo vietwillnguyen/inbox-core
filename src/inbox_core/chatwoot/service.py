@@ -224,7 +224,11 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 }
-ASSET_TYPES = {"tab.js": "text/javascript; charset=utf-8", "tab.css": "text/css; charset=utf-8"}
+ASSET_TYPES = {
+    "tab.js": "text/javascript; charset=utf-8",
+    "settings.js": "text/javascript; charset=utf-8",
+    "tab.css": "text/css; charset=utf-8",
+}
 WINDOWED_CHANNELS = {
     "Channel::FacebookPage": "Messenger",
     "Channel::Instagram": "Instagram",

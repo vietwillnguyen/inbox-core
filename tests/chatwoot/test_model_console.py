@@ -578,8 +578,10 @@ class TestPage:
             "view-overview",
             "view-models",
             "view-identity",
+            "view-settings",
             "status",
         ):
             if ident in ancestors:
                 assert ancestors[ident] == [], f"{ident} sits inside {ancestors[ident]}"
         assert "view-models" in ancestors
+        assert "view-settings" in ancestors

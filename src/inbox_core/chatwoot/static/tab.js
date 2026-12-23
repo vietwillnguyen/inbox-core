@@ -1,7 +1,7 @@
 // The inbox-core tab: the console. Plain script, no dependencies, no innerHTML.
 //
 // "This conversation" shows the held draft and why the conversation's messages
-// were answered as they were. "Overview", "Knowledge", "Responses", "Identity" and "Model and cost"
+// were answered as they were. "Overview", "Knowledge", "Responses", "Identity", "Model and cost" and "Settings"
 // are for Chatwoot administrators: the server refuses them to anyone else, so hiding their
 // buttons is only a courtesy. No view shows message text a person did not open.
 //
@@ -53,7 +53,7 @@
     el.className = "status" + (kind ? " " + kind : "");
   }
 
-  const VIEWS = ["conversation", "overview", "knowledge", "responses", "identity", "models"];
+  const VIEWS = ["conversation", "overview", "knowledge", "responses", "identity", "models", "settings"];
   let view = "conversation";
   let screen = "outside";
 
@@ -667,6 +667,7 @@
     else if (view === "responses") { await loadView("/tab/assistant/responses", renderResponses); await fillTryInboxes(); }
     else if (view === "identity") await loadView("/tab/assistant/identity", renderIdentity);
     else if (view === "models") await loadView("/tab/assistant/models", renderModels);
+    else if (view === "settings") await window.InboxSettings.open({ call, status, signOut, root: $("view-settings") });
     else { await load(); await loadWhy(); }
   }
 
