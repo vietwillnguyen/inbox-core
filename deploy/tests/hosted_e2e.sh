@@ -417,4 +417,4 @@ hostcmd run || fail "a run with a pending removal failed"
 [ ! -s "$state/clients/e2ebravo/admin-swap-pending" ] || fail "the finished removals are still pending"
 ok "a pending removal is finished by a later run, and never touches the administrator or the hand-off person"
 
-echo "$passed checks passed"
+summary

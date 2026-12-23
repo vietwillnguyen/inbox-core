@@ -13,13 +13,18 @@ work=$(mktemp -d)
 passed=0
 failures=0
 # E2E_KEEP_GOING=1 reports every failing check and still ends non-zero: for showing each
-# check fail against a deliberately broken agent, not for a normal run.
+# check fail against a deliberately broken agent, not for a normal run; each script ends
+# with `summary`, which carries the failure count into its exit status.
 fail() {
   echo "FAIL: $*" >&2
   [ -n "${E2E_KEEP_GOING:-}" ] || exit 1
   failures=$((failures + 1))
 }
 ok() { passed=$((passed + 1)); echo "ok   $*"; }
+summary() {
+  [ "$failures" = 0 ] || { echo "$failures checks failed" >&2; exit 1; }
+  echo "$passed checks passed"
+}
 
 export GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1
 git config --global user.email "test@example.com"

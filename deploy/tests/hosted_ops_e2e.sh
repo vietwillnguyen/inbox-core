@@ -389,5 +389,4 @@ hostcmd backup || fail "the backup after a removal failed"
 grep -q 'client e2ebravo: removed\..*backups expire' <<<"$(hook vnlabs)" || fail "VN Labs did not hear the removal: $(hook vnlabs | tail -n 3)"
 ok "a removed client is backed up no more; its earlier backups stay for the bucket's lifecycle rule to expire"
 
-[ "$failures" = 0 ] || { echo "$failures checks failed" >&2; exit 1; }
-echo "$passed checks passed"
+summary
