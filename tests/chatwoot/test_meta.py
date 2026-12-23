@@ -35,6 +35,15 @@ class TestReadMessage:
         assert read_message(None, {"is_unsupported": True}, 0) == ("", 1)
         assert read_message("", {"is_unsupported": "yes"}, 0) == ("", 0), "only a real true"
 
+    @pytest.mark.parametrize("kind", ["image", "file", "sticker", "voice", "unsupported"])
+    def test_a_zalo_relays_media_marker_is_something_to_look_at_not_a_question(
+        self, kind: str
+    ) -> None:
+        # The relay writes a placeholder such as "[Image]" and marks the message.
+        assert read_message("[Image] Ảnh", {"zalo_media": kind}, 0) == ("", 1)
+        assert read_message("[Image] Ảnh", {"zalo_media": kind}, 2) == ("", 2)
+        assert read_message("[Image] Ảnh", {}, 0) == ("[Image] Ảnh", 0)
+
     def test_content_that_is_not_text_is_no_text(self) -> None:
         assert read_message(None, {}, 0) == ("", 0)
         assert read_message(42, {}, 2) == ("", 2)

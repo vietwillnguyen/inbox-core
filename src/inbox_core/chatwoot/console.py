@@ -401,6 +401,7 @@ _CHANNEL_LABELS = {
     "messenger": "Messenger",
     "instagram": "Instagram",
     "email": "Email",
+    "zalo": "Zalo",
 }
 
 

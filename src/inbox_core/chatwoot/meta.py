@@ -40,7 +40,10 @@ from collections.abc import Callable, Mapping
 
 __all__ = [
     "CHATWOOT_WORDS",
+    "RELAY_ATTRIBUTE",
     "REPLY_LIMITS",
+    "ZALO_CHANNEL",
+    "channel_of",
     "fits_every_channel",
     "read_message",
     "split_reply",
@@ -75,12 +78,34 @@ def fits_every_channel(text: str) -> bool:
     return all(fits(text) for fits in REPLY_LIMITS.values())
 
 
+RELAY_ATTRIBUTE = "inbox_core_channel"
+"""The conversation attribute (``additional_attributes``) a relay sets on conversations it opens."""
+
+ZALO_CHANNEL = "Channel::Api:zalo"
+"""The channel type of an API inbox's conversation that the Zalo relay opened.
+
+An API inbox is any program's: only a conversation carrying the relay's mark
+is Zalo's, so another API inbox keeps no channel kind and no Zalo mode.
+"""
+
+
+def channel_of(channel_type: str, attributes: Mapping[str, object] | None) -> str:
+    """Chatwoot's channel type, or :data:`ZALO_CHANNEL` for a conversation the Zalo relay opened."""
+    if channel_type == "Channel::Api" and (attributes or {}).get(RELAY_ATTRIBUTE) == "zalo":
+        return ZALO_CHANNEL
+    return channel_type
+
+
 def read_message(
     content: object, content_attributes: Mapping[str, object], attachments: int
 ) -> tuple[str, int]:
     """The visitor's own text and the number of things only a person can look at."""
     text = content if isinstance(content, str) else ""
     if content_attributes.get("image_type") in CHATWOOT_WORDS:
+        return "", max(attachments, 1)
+    if content_attributes.get("zalo_media"):
+        # The Zalo relay (inbox_core.zalo) marks a photo, file, sticker or voice
+        # message and writes a placeholder such as "[Image]" as its text.
         return "", max(attachments, 1)
     if content_attributes.get("is_unsupported") is True and not text.strip():
         return "", max(attachments, 1)

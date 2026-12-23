@@ -133,7 +133,7 @@ from inbox_core.chatwoot.console import (
     why_view,
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
-from inbox_core.chatwoot.meta import read_message
+from inbox_core.chatwoot.meta import ZALO_CHANNEL, read_message
 from inbox_core.chatwoot.model_console import ModelChangeError, ModelConsole
 from inbox_core.chatwoot.settings import ChatwootSettings
 from inbox_core.chatwoot.tab_auth import (
@@ -219,11 +219,15 @@ CHANNEL_KINDS_BY_TYPE = {
     "Channel::FacebookPage": "messenger",
     "Channel::Instagram": "instagram",
     "Channel::Email": "email",
+    ZALO_CHANNEL: "zalo",
 }
 """The channel kind a client sets a delivery mode for, by Chatwoot's channel type.
 
-Any other type (an API inbox, SMS, WhatsApp) has no kind: its messages take
-their inbox's mode, else the mode for every channel.
+A conversation the Zalo relay (:mod:`inbox_core.zalo`) opened is ``zalo``: it
+carries the relay's mark (:func:`inbox_core.chatwoot.meta.channel_of`), so an
+API inbox someone else made has no kind. Any other type (SMS, WhatsApp, an
+unmarked API inbox) has no kind: its messages take their inbox's mode, else the
+mode for every channel.
 """
 
 

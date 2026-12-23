@@ -100,8 +100,10 @@ class FakeChatwoot:
         account: int = ACCOUNT,
         channel: str = "Channel::WebWidget",
         contact_name: str = "Visitor",
+        attributes: dict[str, Any] | None = None,
     ) -> None:
         self.conversations[conversation_id] = {
+            "additional_attributes": attributes or {},
             "id": conversation_id,
             "account_id": account,
             "inbox_id": inbox,
@@ -292,6 +294,7 @@ class FakeChatwoot:
             "inbox_id": conversation["inbox_id"],
             "status": conversation["status"],
             "labels": list(conversation["labels"]),
+            "additional_attributes": conversation.get("additional_attributes", {}),
             "last_activity_at": conversation["last_activity_at"],
             "created_at": conversation["created_at"],
             "can_reply": self._can_reply(conversation, mine),

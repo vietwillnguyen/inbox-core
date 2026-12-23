@@ -65,7 +65,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 ### Delivery mode by channel and inbox
 
 The delivery mode (`off`, `draft` or `auto`) may differ by kind of channel and by inbox, so the website chat can answer on its own while an email inbox holds every answer in the draft tab.
-The client sets it in its `client.toml`, under `[delivery.channels]` (`web_widget`, `messenger`, `instagram`, `email`) and `[delivery.inboxes]` (a Chatwoot inbox by its id, the number in its settings page's address), beside `[delivery] mode` for every other channel.
+The client sets it in its `client.toml`, under `[delivery.channels]` (`web_widget`, `messenger`, `instagram`, `email`, `zalo`) and `[delivery.inboxes]` (a Chatwoot inbox by its id, the number in its settings page's address), beside `[delivery] mode` for every other channel.
 The three runtime settings above override it in the same shape.
 
 `INBOX_CORE_MODE=off` stops every message, whatever any channel or inbox setting says, in the runtime settings or the client's.

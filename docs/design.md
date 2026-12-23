@@ -433,7 +433,7 @@ The mode may differ by kind of channel and by inbox, so a client can let the web
 [delivery]
 mode = "draft"                 # every channel, unless named below
 
-[delivery.channels]            # web_widget, messenger, instagram or email
+[delivery.channels]            # web_widget, messenger, instagram, email or zalo
 web_widget = "auto"
 
 [delivery.inboxes]             # a Chatwoot inbox, by its id

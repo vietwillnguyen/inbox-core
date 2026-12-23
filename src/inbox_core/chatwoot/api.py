@@ -62,7 +62,7 @@ from inbox_core.chatwoot._chatwoot_api.models.toggle_status_of_a_conversation_bo
 from inbox_core.chatwoot._chatwoot_api.models.user import User
 from inbox_core.chatwoot._chatwoot_api.types import UNSET, Response, Unset
 from inbox_core.chatwoot.email import escape_liquid, read_email
-from inbox_core.chatwoot.meta import read_message
+from inbox_core.chatwoot.meta import channel_of, read_message
 
 __all__ = [
     "AgentProfile",
@@ -423,6 +423,8 @@ class ChatwootApi:
             contact = _int(getattr(sender, "id", None))
             contact_name = _str(getattr(sender, "name", None))
             channel = _str(meta.channel)
+        extra = parsed.additional_attributes
+        channel = channel_of(channel, None if isinstance(extra, Unset) else extra.to_dict())
         labels = () if isinstance(parsed.labels, Unset) else tuple(parsed.labels)
         latest = parsed.last_non_activity_message
         return ConversationFacts(

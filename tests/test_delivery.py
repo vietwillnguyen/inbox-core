@@ -268,6 +268,13 @@ class TestTheOnlyPathToThePublic:
             "inbox_core.chatwoot.api.ChatwootApi.send_message",
             "inbox_core.chatwoot._service_api.routes.ServiceApi.send_draft",
             "inbox_core.chatwoot.service.ChatwootService.send_draft",
+            # The Zalo relay is a transport behind Chatwoot, not a decision: it
+            # sends only a message a person or the assistant's own sink already
+            # wrote into the inbox (tests/zalo/test_relay.py pins that).
+            "inbox_core.zalo.relay.Relay.send_reply",
+            "inbox_core.zalo.bot.BotClient.send_text",
+            "inbox_core.zalo.oa.OaClient.send_text",
+            "inbox_core.zalo.chatwoot.ChatwootInbox.post_message",
         }
         #
         # The Chatwoot connection adds three, each pinned by a test below or in
@@ -283,6 +290,10 @@ class TestTheOnlyPathToThePublic:
             "inbox_core.chatwoot.api.ChatwootApi.send_message",
             "inbox_core.chatwoot._service_api.routes.ServiceApi.send_draft",
             "inbox_core.chatwoot.service.ChatwootService.send_draft",
+            "inbox_core.zalo.relay.Relay.send_reply",
+            "inbox_core.zalo.bot.BotClient.send_text",
+            "inbox_core.zalo.oa.OaClient.send_text",
+            "inbox_core.zalo.chatwoot.ChatwootInbox.post_message",
         }
 
     def test_send_to_public_is_called_from_exactly_one_place(self) -> None:

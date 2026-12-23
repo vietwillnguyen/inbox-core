@@ -16,7 +16,7 @@
 #   inbox-core-deploy set-mode MODE --channel KIND
 #   inbox-core-deploy set-mode MODE --inbox ID
 #                                  the same for one kind of channel (web_widget,
-#                                  messenger, instagram or email) or one Chatwoot
+#                                  messenger, instagram, email or zalo) or one Chatwoot
 #                                  inbox, by its id; default drops that setting
 #                                  (back to the user data's DEMO_MODE_CHANNELS or
 #                                  DEMO_MODE_INBOXES, else the rest of the order:
@@ -237,7 +237,7 @@ branch_name() {
 }
 delivery_mode() { case "$1" in off|draft|auto) return 0 ;; *) return 1 ;; esac; }
 # What set-mode --channel and --inbox may name: a kind of channel, a Chatwoot inbox id.
-channel_kind() { case "$1" in web_widget|messenger|instagram|email) return 0 ;; *) return 1 ;; esac; }
+channel_kind() { case "$1" in web_widget|messenger|instagram|email|zalo) return 0 ;; *) return 1 ;; esac; }
 inbox_id() { [[ "$1" =~ ^[1-9][0-9]{0,17}$ ]]; }
 
 if [ -n "$CLIENT_REPOSITORY$CLIENT_COMMIT$CLIENT_DIRECTORY" ]; then
@@ -1232,7 +1232,7 @@ main() {
       if [ $# -eq 4 ]; then
         case "$level" in
           --channel)
-            channel_kind "$key" || usage "set-mode MODE --channel KIND: KIND must be web_widget, messenger, instagram or email"
+            channel_kind "$key" || usage "set-mode MODE --channel KIND: KIND must be web_widget, messenger, instagram, email or zalo"
             save_settings
             set_mode_entry "$MODE_CHANNELS_FILE" "$key" "$mode" ;;
           --inbox)

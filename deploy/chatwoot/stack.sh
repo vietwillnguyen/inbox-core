@@ -12,7 +12,7 @@
 #   mode off|draft|auto [KIND=MODE ...] [inbox:ID=MODE ...]
 #                      restart the service in that delivery mode, and in the
 #                      modes given for a kind of channel (web_widget, messenger,
-#                      instagram, email) or a Chatwoot inbox id; each mode command
+#                      instagram, email, zalo) or a Chatwoot inbox id; each mode command
 #                      replaces the ones before it
 #   sources on|off     restart the service with delivery.show_sources on or off
 #   stop-service       stop only the inbox-core service (to see Chatwoot's fallback)
@@ -252,7 +252,7 @@ case "${1:-help}" in
     channels=() inboxes=()
     for entry in "${@:3}"; do
       case "$entry" in
-        web_widget=*|messenger=*|instagram=*|email=*) channels+=("$entry") ;;
+        web_widget=*|messenger=*|instagram=*|email=*|zalo=*) channels+=("$entry") ;;
         inbox:[1-9]*=*) inboxes+=("${entry#inbox:}") ;;
         *) echo "$usage" >&2; exit 2 ;;
       esac

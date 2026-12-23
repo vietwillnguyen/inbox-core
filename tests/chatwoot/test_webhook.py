@@ -183,3 +183,13 @@ class TestClassify:
 
     def test_the_event_holds_no_content(self) -> None:
         assert "secret phrase" not in repr(classify_event(message_payload(1, 2, "secret phrase")))
+
+
+class TestTheChannelOfAMessage:
+    def test_an_api_conversation_is_zalos_only_with_the_relays_mark(self) -> None:
+        marked = message_payload(
+            7, 70, "hi", channel="Channel::Api", attributes={"inbox_core_channel": "zalo"}
+        )
+        unmarked = message_payload(7, 71, "hi", channel="Channel::Api")
+        assert classify_event(marked).channel_type == "Channel::Api:zalo"
+        assert classify_event(unmarked).channel_type == "Channel::Api"
