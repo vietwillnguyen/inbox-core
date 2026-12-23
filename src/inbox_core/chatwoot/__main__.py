@@ -183,7 +183,9 @@ def _suggest(settings: ChatwootSettings, parser: argparse.ArgumentParser) -> int
     parts = build_service(settings)
     try:
         if parts.suggestion_writer is None:
-            parser.error("suggestions need CHATWOOT_HISTORY_TOKEN and a model")
+            parser.error(
+                "suggestions need [suggestions] enabled, CHATWOOT_HISTORY_TOKEN and a model"
+            )
         print(json.dumps(parts.suggestion_writer.write_due(limit=100).to_dict(), sort_keys=True))
     finally:
         parts.store.close()

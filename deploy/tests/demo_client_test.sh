@@ -81,10 +81,16 @@ says "another client is open every day all day" 'hours: sun-sat all-day \(UTC\)'
 # whose [history] reads it.
 mkdir -p "$work/history" && cp "$work/other/knowledge.md" "$work/history/"
 { printf '[history]\nturns = 6\n\n'; cat "$work/other/client.toml"; } > "$work/history/client.toml"
-says "the shop reads no history" "history: off"
-says "a client without [history] reads none" "history: off" DEMO_CLIENT_DIR=other
-says "a client that reads history gets a dedicated reader" \
-  "history: read with a dedicated agent's token, which the seed makes" DEMO_CLIENT_DIR=history
+mkdir -p "$work/suggest" && cp "$work/other/knowledge.md" "$work/suggest/"
+{ printf '[suggestions]\nenabled = true\n\n'; cat "$work/other/client.toml"; } > "$work/suggest/client.toml"
+mkdir -p "$work/suggest-off" && cp "$work/other/knowledge.md" "$work/suggest-off/"
+{ printf '[suggestions]\nenabled = false\n\n'; cat "$work/other/client.toml"; } > "$work/suggest-off/client.toml"
+reader_line="reader: a dedicated agent's token, which the seed makes \\(history, suggested answers\\)"
+says "the shop needs no reader" "reader: off"
+says "a client without [history] or [suggestions] needs none" "reader: off" DEMO_CLIENT_DIR=other
+says "a client that reads history gets a dedicated reader" "$reader_line" DEMO_CLIENT_DIR=history
+says "a client that writes suggestions gets a dedicated reader" "$reader_line" DEMO_CLIENT_DIR=suggest
+says "a client with suggestions off gets no reader" "reader: off" DEMO_CLIENT_DIR=suggest-off
 mkdir -p "$work/with space" && cp "$work/other/"* "$work/with space/"
 says "a path with a space in it" "client: $work/with space/client.toml" DEMO_CLIENT_DIR="with space"
 

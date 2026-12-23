@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from inbox_core.chatwoot.settings import SettingsError
 from inbox_core.suggestions import SuggestionDraft, SuggestionRequest
 from tests.chatwoot.conftest import (
     PUBLIC_ORIGIN,
@@ -311,3 +312,28 @@ def test_without_the_history_token_nothing_is_counted_or_kept(tmp_path: Path) ->
         assert listed(stack).json() == {"suggestions": [], "can_approve": False}
     finally:
         stack.parts.store.close()
+
+
+def test_a_token_alone_does_not_turn_suggestions_on(tmp_path: Path) -> None:
+    """A history client has the reader's token; only its own `[suggestions] enabled` writes."""
+    suggester = FakeSuggester()
+    stack = build_stack(tmp_path, history_token=AGENT_TOKEN, suggester=suggester, suggestions=False)
+    try:
+        stack.chatwoot.conversation(CONVERSATION)
+        stack.visitor_says(CONVERSATION, 1000, ASKED)
+        stack.chatwoot.message(1001, CONVERSATION, REPLY, message_type=1, sender_type="User")
+        stack.webhook(
+            message_payload(CONVERSATION, 1001, REPLY, message_type="outgoing", sender_type="user")
+        )
+        stack.chatwoot.conversations[CONVERSATION]["status"] = "resolved"
+        resolve(stack)
+        assert (suggester.calls, stack.parts.store.list()) == (0, ())
+    finally:
+        stack.parts.store.close()
+
+
+def test_suggestions_switched_on_without_the_reader_token_stop_at_start_up(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(SettingsError, match=r"suggestions\.enabled"):
+        build_stack(tmp_path, suggester=FakeSuggester(), suggestions=True)

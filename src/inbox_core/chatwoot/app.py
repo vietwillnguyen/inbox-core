@@ -509,13 +509,22 @@ class SuggestionParts:
     admin: SuggestionAdmin
 
 
-def suggestions_written(settings: ChatwootSettings, kind: str, suggester: Suggester | None) -> bool:
-    """Whether this service writes suggestions: it has the history token and a model.
+def suggestions_written(
+    settings: ChatwootSettings, kind: str, suggester: Suggester | None, *, enabled: bool
+) -> bool:
+    """Whether this service writes suggestions: the client turned them on, with a token and model.
+
+    ``enabled`` is ``[suggestions] enabled``: a history client's token alone never sends a team
+    member's reply to the model provider.
 
     Without it nothing is counted either, so no hand-off code or edited draft is kept for a
     writer that does not exist, and a token added later does not write a backlog.
     """
-    return bool(settings.history_token) and (suggester is not None or kind != "example-keywords")
+    return (
+        enabled
+        and bool(settings.history_token)
+        and (suggester is not None or kind != "example-keywords")
+    )
 
 
 def suggestion_parts_for(
@@ -527,6 +536,7 @@ def suggestion_parts_for(
     transport: httpx.BaseTransport | None,
     suggester: Suggester | None,
     kind: str,
+    enabled: bool,
     model_name: str,
     api_base: str,
     clock: Callable[[], datetime],
@@ -537,12 +547,13 @@ def suggestion_parts_for(
 ) -> SuggestionParts:
     """The writer and the administrator's actions.
 
-    The writer needs the history token, because only an agent's token may list messages, and a
-    model to write with. Without either there is no writer, and the administrator's list is empty.
+    The writer needs the client's ``[suggestions] enabled``, the history token (only an agent's
+    token may list messages) and a model to write with. Without any of them there is no writer,
+    and the administrator's list is empty.
     """
     admin = SuggestionAdmin(store, config=current, cipher=cipher, trial=trial, clock=clock)
-    if not suggestions_written(settings, kind, suggester):
-        logger.info("suggested answers are not written (no history token, or no model)")
+    if not suggestions_written(settings, kind, suggester, enabled=enabled):
+        logger.info("suggested answers are not written (not turned on, no token or no model)")
         return SuggestionParts(None, admin)
     if suggester is None:
         from inbox_core.adapters.litellm import SUGGESTER_TIMEOUT, LiteLLMSuggester, client_id
@@ -726,7 +737,14 @@ def build_service(
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
         fallback_caps = InMemorySendCaps.from_policy(config.delivery)
 
-        counts_replies = suggestions_written(settings, kind, suggester)
+        if config.suggestions.enabled and not settings.history_token:
+            raise SettingsError(
+                "CHATWOOT_HISTORY_TOKEN is not set, which suggestions.enabled needs: an "
+                "agent's token, because a bot's may not list messages"
+            )
+        counts_replies = suggestions_written(
+            settings, kind, suggester, enabled=config.suggestions.enabled
+        )
 
         def make_pipeline(cfg: ClientConfig, built: Assembled, trail: AuditSink) -> Pipeline:
             return Pipeline(
@@ -818,6 +836,7 @@ def build_service(
             transport=transport,
             suggester=suggester,
             kind=kind,
+            enabled=config.suggestions.enabled,
             model_name=model_name,
             api_base=api_base,
             clock=now,

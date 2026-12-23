@@ -8,6 +8,7 @@ language limits. A failure carries only the rule.
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -135,3 +136,32 @@ def test_a_bare_domain_the_person_did_not_write_fails_link(domain: str) -> None:
     answer = f"Yes, cargo bikes can be rented for 40 dollars a day, see {domain} for more."
     assert rule_of({"answer": answer}) == "link"
     assert check({"answer": answer}, replies=(f"{REPLY} See {domain}",))
+
+
+def _client_toml(tail: str) -> str:
+    return (
+        '[organisation]\nname = "Example Bike Workshop"\nsummary = "a made-up repair workshop"\n'
+        '[triage]\nconfidence_threshold = 0.6\nfallback_category = "other"\n'
+        '[triage.languages]\nen = "English"\n'
+        '[[triage.categories]]\nname = "other"\ndescription = "anything"\n' + tail
+    )
+
+
+def test_a_client_writes_no_suggestions_unless_its_config_says_so(tmp_path: Path) -> None:
+    from inbox_core.config import SuggestionsPolicy, load_config
+
+    path = tmp_path / "client.toml"
+    path.write_text(_client_toml(""), encoding="utf-8")
+    assert load_config(path).suggestions == SuggestionsPolicy(enabled=False)
+    path.write_text(_client_toml("[suggestions]\nenabled = true\n"), encoding="utf-8")
+    assert load_config(path).suggestions == SuggestionsPolicy(enabled=True)
+
+
+@pytest.mark.parametrize("value", ['"yes"', "1"])
+def test_the_suggestions_switch_must_be_true_or_false(tmp_path: Path, value: str) -> None:
+    from inbox_core.config import ConfigError, load_config
+
+    path = tmp_path / "client.toml"
+    path.write_text(_client_toml(f"[suggestions]\nenabled = {value}\n"), encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"suggestions\.enabled"):
+        load_config(path)

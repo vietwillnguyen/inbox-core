@@ -79,6 +79,7 @@ __all__ = [
     "PricePolicy",
     "QuietHours",
     "SmokeCheck",
+    "SuggestionsPolicy",
     "TriagePolicy",
     "VoiceEmoji",
     "VoiceFormality",
@@ -715,6 +716,23 @@ class HistoryPolicy:
     def enabled(self) -> bool:
         """Whether any earlier message is read."""
         return self.turns > 0
+
+
+@dataclass(frozen=True)
+class SuggestionsPolicy:
+    """Whether the assistant writes suggested answers from people's replies.
+
+    ``enabled`` (default off) is the client's choice. It makes the deployment create the
+    dedicated reader agent whose token the writer reads replies with, and it is what lets
+    the writer send a team member's reply to the model provider (see
+    :mod:`inbox_core.suggestions`). A history client's reader alone does not turn it on.
+    """
+
+    enabled: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise ConfigError(["suggestions.enabled must be true or false"])
 
 
 @dataclass(frozen=True)
@@ -1444,6 +1462,8 @@ class ClientConfig:
     (:class:`HistoryPolicy`); none by default. With it on,
     ``delivery.max_bot_replies_per_conversation`` is a loop backstop and may
     be at most :data:`MAX_BACKSTOP_REPLIES`.
+    ``suggestions`` is whether suggested answers are written from people's replies
+    (:class:`SuggestionsPolicy`); off by default.
     ``agent`` is the assistant's name and icon (:class:`AgentIdentity`); neither by default.
     ``smoke_checks`` are the known questions the demo bundle's smoke test asks
     on every channel (:class:`SmokeCheck`), in order; empty when the client
@@ -1459,6 +1479,7 @@ class ClientConfig:
     knowledge: KnowledgePolicy = field(default_factory=KnowledgePolicy)
     voice: VoicePolicy = field(default_factory=VoicePolicy)
     history: HistoryPolicy = field(default_factory=HistoryPolicy)
+    suggestions: SuggestionsPolicy = field(default_factory=SuggestionsPolicy)
     agent: AgentIdentity = field(default_factory=AgentIdentity)
     smoke: SmokeCheck | None = None
     smoke_checks: tuple[SmokeCheck, ...] = ()
@@ -1730,6 +1751,7 @@ class _Reader:
             "knowledge",
             "voice",
             "history",
+            "suggestions",
             "agent",
             "smoke",
         )
@@ -1743,6 +1765,7 @@ class _Reader:
         knowledge = self.knowledge(root.get("knowledge", {}))
         voice = self.voice(root.get("voice", {}))
         history = self.history(root.get("history", {}))
+        suggestions = self.suggestions(root.get("suggestions", {}))
         agent = self.agent(root.get("agent", {}))
         smoke = self.smoke(root["smoke"]) if "smoke" in root else None
         templates = root.get("templates", {})
@@ -1757,6 +1780,7 @@ class _Reader:
             or knowledge is None
             or voice is None
             or history is None
+            or suggestions is None
             or agent is None
             or ("smoke" in root and smoke is None)
         ):
@@ -1771,6 +1795,7 @@ class _Reader:
                 knowledge=knowledge,
                 voice=voice,
                 history=history,
+                suggestions=suggestions,
                 agent=agent,
                 smoke_checks=smoke or (),
             )
@@ -2012,6 +2037,12 @@ class _Reader:
         if table is None:
             return None
         return self._build(lambda: HistoryPolicy(**dict(table)))
+
+    def suggestions(self, data: object) -> SuggestionsPolicy | None:
+        table = self.table(data, "suggestions", ("enabled",))
+        if table is None:
+            return None
+        return self._build(lambda: SuggestionsPolicy(**dict(table)))
 
     def mode_table(self, data: object, where: str) -> dict[str, DeliveryMode] | None:
         """A table of key = mode; whether each key names a channel or inbox is checked later."""

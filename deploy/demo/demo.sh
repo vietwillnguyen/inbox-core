@@ -713,7 +713,7 @@ AUDIT_PATH=/data/audit/audit.jsonl
 # the widget's header shows (DEMO_LOGO, else the one page.toml names), BRAND_URL
 # where Chatwoot's emails lead (the client's website); either may be empty.
 # HISTORY_READER is true when the client's [history] reads the conversation so
-# far: the seed then makes the dedicated agent whose token the service reads it
+# far or its [suggestions] writes suggested answers: the seed then makes the dedicated agent whose token the service reads it
 # with (docs/chatwoot.md, "Reading the conversation so far"), and removes it
 # when the client stops reading it.
 client_values() {
@@ -1211,9 +1211,9 @@ case "${1:-help}" in
     fi
     echo "hours:           ${BUSINESS_HOURS} (${BUSINESS_TIMEZONE})"
     if [ "$HISTORY_READER" = true ]; then
-      echo "history:         read with a dedicated agent's token, which the seed makes"
+      echo "reader:          a dedicated agent's token, which the seed makes (history, suggested answers)"
     else
-      echo "history:         off"
+      echo "reader:          off"
     fi
     echo "retention:       ${RETENTION_NOTICE}"
     case "$DEMO_LITELLM_UI" in

@@ -119,3 +119,12 @@ es = "Gracias por escribir a la Brambleford Tool Library. Una persona voluntaria
 # [history]
 # turns = 6        # at most 20
 # max_chars = 500  # per message, 50 to 2000
+
+# Off by default. On, the assistant suggests a question-and-answer entry from a
+# team member's reply to something it could not answer (or its correction of
+# an answer), for an administrator to review. It sends the question, that
+# reply and any answer or draft it replaced to the model provider, so the
+# privacy wording must say so first. The deployment then creates the reader
+# agent and gives the service CHATWOOT_HISTORY_TOKEN (docs/chatwoot.md).
+# [suggestions]
+# enabled = true

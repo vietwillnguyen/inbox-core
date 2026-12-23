@@ -50,7 +50,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 | `INBOX_CORE_TAB_SECRET` | At least 32 characters; signs draft-tab sessions |
 | `INBOX_CORE_TAB_SESSION_SECONDS` | How long a tab sign-in lasts; default 1800, between 60 and 28800 |
 | `INBOX_CORE_DATABASE_URL`, `INBOX_CORE_ENCRYPTION_KEYS` | The core's SQL store and its key setting (required: the store is the draft queue) |
-| `CHATWOOT_HISTORY_TOKEN` | Optional: the access token of a dedicated agent who belongs only to the client's inboxes (never an administrator's: the service never holds one), needed when the client config sets `[history]` and for suggested answers (a bot's token may not list messages). The service stops at start-up without it when history is on (see [Reading the conversation so far](#reading-the-conversation-so-far)); without it no suggestion is counted or written (see [Suggested answers](#suggested-answers-from-peoples-replies)) |
+| `CHATWOOT_HISTORY_TOKEN` | Optional: the access token of a dedicated agent who belongs only to the client's inboxes (never an administrator's: the service never holds one), needed when the client config sets `[history]` or `[suggestions] enabled = true` (a bot's token may not list messages). The deployment creates it for either setting. The service stops at start-up without it when either is on (see [Reading the conversation so far](#reading-the-conversation-so-far) and [Suggested answers](#suggested-answers-from-peoples-replies)) |
 | `INBOX_CORE_ASSIGNEE_ID` | Optional agent id that hand-offs and held drafts are assigned to. The service assigns right after it opens the conversation, so Chatwoot notifies that agent of the assignment, and it adds the label `inbox-core-assigns`, so the seed's hand-off rule stands down (see [Telling a person](#telling-a-person)) |
 | `INBOX_CORE_MODE` | Optional runtime override of the delivery mode for every channel; anything unknown reads as `off` |
 | `INBOX_CORE_MODE_CHANNELS`, `INBOX_CORE_MODE_INBOXES` | Optional runtime overrides for a kind of channel and for an inbox, as `web_widget=auto,email=draft` and `12=off` (see [Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)); an entry that is not a channel kind or inbox id with `off`, `draft` or `auto` stops the service at start-up |
@@ -346,7 +346,7 @@ Each message becomes one turn, by who wrote it:
 | Private notes, activity messages, templates, anything else | left out |
 
 Turning `[history]` on sends up to `history.turns` earlier messages of the conversation to the model provider, the team's own replies included.
-Suggested answers send the person's replies after a hand-off to the model provider too, with or without `[history]`; see [Suggested answers from people's replies](#suggested-answers-from-peoples-replies).
+Suggested answers send the person's replies after a hand-off to the model provider too, with or without `[history]`, only for a client that sets `[suggestions] enabled = true`; see [Suggested answers from people's replies](#suggested-answers-from-peoples-replies).
 The client's published privacy wording must say so before it is turned on.
 
 The turns are read live for each message and kept in memory only for that message.
@@ -357,6 +357,23 @@ When history is on and the conversation cannot be read (the token is refused, Ch
 
 When a person answers something the assistant could not, the service can write one suggested question-and-answer entry from that person's own words, check it in code and keep it, encrypted, for an administrator to review.
 It never changes what the assistant says: a suggestion is only a proposal until an administrator approves it, and approving is refused until approved answers have a home to live in.
+
+### Turning it on
+
+Suggested answers are off for every client until its `client.toml` says so:
+
+```toml
+[suggestions]
+enabled = true
+```
+
+The deployment reads that switch.
+For a client that turns it on, the seed creates the dedicated reader agent and the service gets its token as `CHATWOOT_HISTORY_TOKEN`, the same agent `[history]` uses ([demo.md](demo.md#reading-the-conversation-so-far)); a client that has both shares one.
+A client with only `[history]` has the token but writes no suggestion: the switch, not the token, decides whether a team member's reply goes to the model provider.
+The service stops at start-up when the switch is on and the token is missing.
+Setting it back to false removes the reader at the next deploy, unless `[history]` still needs it.
+The privacy wording must say that replies from the team reach the model provider before it is turned on.
+The service reads the switch at start-up, so a change takes effect after the next deploy or restart.
 
 ### Which replies count
 
@@ -379,14 +396,14 @@ Private notes, the bot's own posts and replies from a Gmail mailbox are not a pe
 
 A counted reply is written when the conversation is resolved, or 24 hours after the person's last reply, whichever comes first.
 After a webhook's own work is done, the service sweeps for due suggestions on a worker of its own (at most every five minutes), and again when a conversation is resolved, so a visitor never waits for it.
-`python -m inbox_core.chatwoot suggest` does the same sweep from cron and prints a JSON count by outcome; it needs no extra setting beyond the service's own.
+`python -m inbox_core.chatwoot suggest` does the same sweep from cron and prints a JSON count by outcome; it needs no extra setting beyond `[suggestions] enabled`.
 A model that is down is tried again on the next sweep, up to three times.
 
 The sweep makes one model call per suggestion, with spend purpose `suggestion`.
 It reads the handed-off message from the encrypted store and the person's messages through the history token (`CHATWOOT_HISTORY_TOKEN`), because a bot's token may not list messages.
 Chatwoot lists only the latest 20 messages of a conversation, so a very long conversation is read from its end.
 A person's reply over a draft that is still held counts for nothing: only a discarded or sent draft does.
-Without that token, or with the example keyword classifier, no suggestion is written and the list stays empty.
+Without the switch, the token or a model, or with the example keyword classifier, no suggestion is counted or written and the list stays empty.
 The model returns a title, keywords and an answer, or `one-off` for a case that is not a question the next person asks; for an edited draft or a correction it also says whether a fact was added or corrected.
 
 ### What is checked in code
