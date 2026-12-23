@@ -14,7 +14,10 @@
 # for instance `docker build -f deploy/chatwoot/Dockerfile -t ic-e2e/base:ops .`.
 HOSTED_E2E_IMAGE=${HOSTED_E2E_IMAGE:-ic-e2e/base:ops}
 export HOSTED_E2E_IMAGE
-E2E_CLIENT_SPECS=("e2ealpha:Alpine Hiking Club:ALPHA-FACT" "e2ebravo:Bravo Bike Hire:BRAVO-FACT")
+# Charlie is added before the first backup and removed after it; delta is in the list from the
+# start but given its model key (so it is added) only after the backup.
+E2E_CLIENT_SPECS=("e2ealpha:Alpine Hiking Club:ALPHA-FACT" "e2ebravo:Bravo Bike Hire:BRAVO-FACT"
+  "e2echarlie:Charlie Choir:CHARLIE-FACT" "e2edelta:Delta Dance School:DELTA-FACT")
 # shellcheck source=deploy/tests/hosted_e2e_lib.sh
 . "$(dirname "$0")/hosted_e2e_lib.sh"
 export CHECK_AFTER_CHANGE=off
@@ -82,8 +85,8 @@ HOST_READINGS_COMMAND=$work/readings.sh
 CHECK_TIMEOUT=600
 CONF
 put inbox-core/hosted/host/ALERT_URL "http://127.0.0.1:$hookport/vnlabs"
-for name in e2ealpha e2ebravo; do
-  put "inbox-core/hosted/clients/$name/INBOX_CORE_MODEL_API_KEY" "made-up-key-$name"
+for name in e2ealpha e2ebravo e2echarlie e2edelta; do
+  [ "$name" = e2edelta ] || put "inbox-core/hosted/clients/$name/INBOX_CORE_MODEL_API_KEY" "made-up-key-$name"
   put "inbox-core/hosted/clients/$name/INBOX_CORE_ALERT_URL" "http://127.0.0.1:$hookport/client-$name"
 done
 # Alpha has a daily cap, which the spend alerts are measured against.
@@ -113,6 +116,7 @@ ok "VN Labs' webhook hears each client's deploy outcome, by client"
 
 # --- backups: Chatwoot whole, each client alone --------------------------------------
 in_client e2ealpha 'echo ALPHA-DATA-1 > /data/marker'
+in_client e2ealpha 'mkdir -p /data/audit && echo "{\"at\": \"2026-01-01T00:00:00\", \"decision\": \"answered\"}" > /data/audit/audit.jsonl'
 in_client e2ebravo 'echo BRAVO-DATA-1 > /data/marker'
 hostcmd set-mode e2ealpha auto || fail "set-mode failed"
 hostcmd follow-client e2ealpha main || fail "follow-client failed"
@@ -123,10 +127,10 @@ done
 hostcmd backup || fail "the backup failed"
 store_keys=$(cd "$STORE_DIR" && find . -type f | sed 's|^\./||' | sort)
 [[ "$(grep -c '^chatwoot/[0-9TZ]*\.tar$' <<<"$store_keys")" = 1 ]] || fail "no Chatwoot archive under chatwoot/: $store_keys"
-for name in e2ealpha e2ebravo; do
+for name in e2ealpha e2ebravo e2echarlie; do
   [[ "$(grep -c "^clients/$name/[0-9TZ]*\.tar\$" <<<"$store_keys")" = 1 ]] || fail "no archive under clients/$name/: $store_keys"
 done
-[ "$(wc -l <<<"$store_keys")" = 3 ] || fail "something else was written to the store: $store_keys"
+[ "$(wc -l <<<"$store_keys")" = 4 ] || fail "something else was written to the store: $store_keys"
 ok "one backup writes the shared Chatwoot under chatwoot/ and each client under clients/<name>/"
 for key in $store_keys; do
   members=$(tar -tf "$STORE_DIR/$key" | sort | paste -sd ' ')
@@ -140,13 +144,17 @@ ok "a client's archive holds its service data, secrets, tokens, modes and follow
 [ "$(hook vnlabs | grep -c 'client e2ealpha: backed-up\.')" = 1 ] && [ "$(hook vnlabs | grep -c 'client chatwoot: backed-up\.')" = 1 ] \
   || fail "VN Labs did not hear each backup once: $(hook vnlabs)"
 sleep 1; hostcmd backup || fail "the second backup failed"
-[ "$(hook vnlabs | grep -c 'backed-up\.')" = 3 ] || fail "a repeated backup spoke again: $(hook vnlabs | grep -c 'backed-up\.')"
-[ "$(find "$STORE_DIR" -type f | wc -l)" = 6 ] || fail "the second backup did not add its archives"
+[ "$(hook vnlabs | grep -c 'backed-up\.')" = 4 ] || fail "a repeated backup spoke again: $(hook vnlabs | grep -c 'backed-up\.')"
+[ "$(find "$STORE_DIR" -type f | wc -l)" = 8 ] || fail "the second backup did not add its archives"
 ok "VN Labs hears a backup outcome when it changes, not every six hours"
 
 # --- restoring one client alone ---------------------------------------------------------
 bravo_started=$(started e2ebravo)
 in_client e2ealpha 'echo ALPHA-DATA-2 > /data/marker'
+in_client e2ealpha 'echo "{\"at\": \"2026-01-02T00:00:00\", \"decision\": \"answered\"}" >> /data/audit/audit.jsonl'
+first_commit=$(git -C "$work/list-edit" rev-parse HEAD~1)
+hostcmd set-client e2ealpha "$first_commit" || fail "set-client failed"
+[ -f "$state/clients/e2ealpha/commit" ] || fail "setup: alpha is not pinned to a commit"
 hostcmd set-mode e2ealpha off || fail "set-mode failed"
 hostcmd follow-client e2ealpha default || fail "follow-client failed"
 sed -i 's/^INBOX_CORE_TAB_SECRET=.*/INBOX_CORE_TAB_SECRET=changed/' "$state/clients/e2ealpha/secrets.env"
@@ -171,16 +179,26 @@ hostcmd restore client e2ealpha latest --yes || fail "the restore failed"
 [ "$(cat "$state/clients/e2ealpha/mode")" = auto ] && [ "$(cat "$state/clients/e2ealpha/branch")" = main ] || fail "alpha's modes and followed branch are not as backed up"
 cmp -s "$work/alpha-secrets.before" "$state/clients/e2ealpha/secrets.env" || fail "alpha's generated secrets are not as backed up"
 [ "$(status "e2ealpha.$domain" /tab)" = 200 ] || fail "alpha does not answer after its restore"
-[ -s "$state/clients/e2ealpha/before-restore.tar" ] || fail "what alpha held before the restore was not kept"
+[ "$(in_client e2ealpha 'wc -l < /data/audit/audit.jsonl')" = 1 ] || fail "alpha's audit records are not as backed up"
+[ ! -f "$state/clients/e2ealpha/commit" ] || fail "alpha is still pinned to the commit it was moved to"
+[ "$(find "$state/clients/e2ealpha" -name 'before-restore-*.tar' -size +0 | wc -l)" = 1 ] || fail "what alpha held before the restore was not kept in a file of its own"
 [ "$(started e2ebravo)" = "$bravo_started" ] || fail "restoring alpha restarted bravo"
 [ "$(in_client e2ebravo 'cat /data/marker')" = BRAVO-DATA-2 ] || fail "restoring alpha changed bravo's data"
 [ "$(hook vnlabs | grep -c 'client e2ealpha: restored\.')" = 1 ] || fail "VN Labs did not hear the restore"
-ok "one client restores alone: its data, secrets, modes and followed branch are as backed up, and the other client is not restarted or changed"
+ok "one client restores alone: its data, audit records, secrets, modes, commit and followed branch are as backed up, and the other client is not restarted or changed"
 
 # --- restoring Chatwoot rolls back every client -------------------------------------------
+# Charlie is removed and delta added after the backup: the restore brings charlie's account back
+# (it is deleted again) and delta's account is gone (delta is paused, never writing into another's).
 for name in e2ealpha e2ebravo; do
   rails "Contact.create!(account: Account.find($(token $name CHATWOOT_ACCOUNT_ID)), name: 'After-backup contact')" >/dev/null
 done
+charlie_account=$(token e2echarlie CHATWOOT_ACCOUNT_ID)
+hostcmd remove e2echarlie --yes || fail "the removal of charlie failed"
+put inbox-core/hosted/clients/e2edelta/INBOX_CORE_MODEL_API_KEY "made-up-key-e2edelta"
+hostcmd add e2edelta || fail "adding delta failed"
+delta_account=$(token e2edelta CHATWOOT_ACCOUNT_ID)
+[ -n "$delta_account" ] && [ "$delta_account" -gt "$charlie_account" ] || fail "setup: delta's account $delta_account, charlie's $charlie_account"
 newest_chatwoot=$(cd "$STORE_DIR" && find chatwoot -name '*.tar' | sort | tail -n 1)
 # A backup from a newer Chatwoot than this release's is refused with nothing stopped.
 python3 - "$STORE_DIR/$newest_chatwoot" "$work/newer.tar" <<'PY'
@@ -201,6 +219,7 @@ if hostcmd restore chatwoot "$work/newer.tar" --yes 2>/dev/null; then fail "a ba
 [ "$(started e2ebravo)" = "$bravo_started" ] || fail "a refused Chatwoot restore stopped a client"
 ok "a Chatwoot backup from a newer Chatwoot is refused before anything is stopped"
 contacts() { rails "puts Contact.where(account_id: $(token "$1" CHATWOOT_ACCOUNT_ID)).pluck(:name).sort.join('|')"; }
+accounts() { rails "puts Account.order(:id).pluck(:id, :name).map { |a| a.join(':') }.join('|')"; }
 [ "$(contacts e2ealpha)" = "After-backup contact|Before-backup contact" ] || fail "setup: $(contacts e2ealpha)"
 hostcmd restore chatwoot latest --yes || fail "the Chatwoot restore failed"
 for name in e2ealpha e2ebravo; do
@@ -208,9 +227,29 @@ for name in e2ealpha e2ebravo; do
   [ "$(status "$name.$domain" /tab)" = 200 ] || fail "$name does not answer after Chatwoot was restored"
 done
 [ "$(started e2ebravo)" != "$bravo_started" ] || fail "a Chatwoot restore left a client running through it"
-[ -s "$state/before-restore-chatwoot.tar" ] || fail "what Chatwoot held before the restore was not kept"
+[ "$(find "$state" -maxdepth 1 -name 'before-restore-chatwoot-*.tar' -size +0 | wc -l)" = 1 ] || fail "what Chatwoot held before the restore was not kept in a file of its own"
 [ "$(hook vnlabs | grep -c 'client chatwoot: restored\.')" = 1 ] || fail "VN Labs did not hear the Chatwoot restore"
 ok "restoring Chatwoot puts every client's conversations and contacts back to the backup, and each client passes its gate again"
+grep -q 'Charlie Choir' <<<"$(accounts)" && fail "charlie's account came back and stayed: $(accounts)"
+ok "a client removed after the backup does not come back with the restore"
+[ -f "$state/clients/e2edelta/paused" ] && [ -z "$(token e2edelta CHATWOOT_ACCOUNT_ID)" ] || fail "delta, added after the backup, is not paused with its account forgotten"
+[ "$(status "e2edelta.$domain" /tab)" != 200 ] || fail "delta is still routed"
+grep -q 'client e2edelta: failed\.' <<<"$(hook vnlabs)" || fail "VN Labs did not hear delta needs attention"
+probe=$(rails "puts Account.create!(name: 'Probe account').id")
+[ "$probe" -gt "$delta_account" ] || fail "a new account took id $probe, not past delta's $delta_account"
+rails "Account.find($probe).destroy!" >/dev/null
+hostcmd remove e2edelta --yes || fail "the removal of delta failed"
+[ "$(contacts e2ealpha)" = "Before-backup contact" ] || fail "removing delta changed alpha's data"
+ok "a client added after the backup is paused and cannot reach another account, and the next new account does not take its id"
+# With the database down nothing can be kept first: the restore goes on once told to, and an earlier copy stays.
+docker stop "${project}-postgres-1" >/dev/null
+hostcmd restore chatwoot latest --yes || fail "the Chatwoot restore with its database down failed"
+for name in e2ealpha e2ebravo; do
+  [ "$(contacts $name)" = "Before-backup contact" ] || fail "$name's data after the second restore: $(contacts $name)"
+  [ "$(status "$name.$domain" /tab)" = 200 ] || fail "$name does not answer after the second restore"
+done
+[ "$(find "$state" -maxdepth 1 -name 'before-restore-chatwoot-*.tar' -size +0 | wc -l)" = 1 ] || fail "the earlier copy was overwritten or a copy was invented"
+ok "a restore with Chatwoot's database down goes on, and never overwrites an earlier copy"
 
 # --- checks: daily, after a change, and a failing client alone ------------------------------
 echo "--- check: the daily channel check of every client"
@@ -289,6 +328,22 @@ grep -qx "inbox-core hosted $(uname -n): disk is at 95 percent, above the 80 per
 echo 50 > "$work/memory"; hostcmd watch
 grep -qx "inbox-core hosted $(uname -n): memory is back to 50 percent" <<<"$(hook vnlabs)" || fail "no recovery: $(hook vnlabs | grep percent)"
 ok "VN Labs hears host memory and disk above 80 percent once each, and the recovery"
+
+# --- a run that does not hold the lock runs nothing; a failing run still watches the host -------
+printf 'e2ealpha\n' >> "$state/check-pending"
+( flock 9; sleep 15 ) 9>"$state/lock" &
+holder=$!
+sleep 2
+hostcmd run >/dev/null 2>&1 || true
+[ -s "$state/check-pending" ] || fail "a run that found another in progress ran the pending checks"
+wait "$holder"
+: > "$state/check-pending"
+echo 50 > "$work/disk"; hostcmd watch
+echo 97 > "$work/disk"
+sed "s|^LIST_REPOSITORY=.*|LIST_REPOSITORY=$work/missing.git|" "$work/host.conf" > "$work/host-bad.conf"
+if INBOX_CORE_HOST_CONF=$work/host-bad.conf hostcmd run >/dev/null 2>&1; then fail "a run with no readable list succeeded"; fi
+grep -qx "inbox-core hosted $(uname -n): disk is at 97 percent, above the 80 percent limit" <<<"$(hook vnlabs)" || fail "a failing run skipped the host watch: $(hook vnlabs | grep percent | tail -n 2)"
+ok "a run that finds another in progress runs nothing, and a failing run still raises the host's alerts"
 
 # --- removal: no more backups, the earlier ones are left to expire -------------------------------
 before=$(find "$STORE_DIR" -type f -path '*e2ebravo*' | wc -l)

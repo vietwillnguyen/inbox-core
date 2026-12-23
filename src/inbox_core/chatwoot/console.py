@@ -170,6 +170,7 @@ def _clean(data: Mapping[str, Any]) -> dict[str, Any]:
                 }
             )
     clean["retrieved"] = retrieved
+    clean["check"] = data.get("check") is True
     return clean
 
 
@@ -362,14 +363,23 @@ class WeekFigures:
 
 
 def figures_between(
-    records: Iterable[Mapping[str, Any]], start: datetime, end: datetime | None = None
+    records: Iterable[Mapping[str, Any]],
+    start: datetime,
+    end: datetime | None = None,
+    *,
+    real_only: bool = False,
 ) -> WeekFigures:
-    """Messages and their outcomes for audit records dated in ``[start, end)`` (naive UTC)."""
+    """Messages and their outcomes for audit records dated in ``[start, end)`` (naive UTC).
+
+    ``real_only`` leaves out the host's own checks (records whose ``check`` is true).
+    """
     messages = answered = held = handed = reached = 0
     for record in records:
         when = _moment(record["at"])
         decision = record["decision"]
         if when is None or when < start or decision in NOT_COUNTED:
+            continue
+        if real_only and record.get("check"):
             continue
         if end is not None and when >= end:
             continue

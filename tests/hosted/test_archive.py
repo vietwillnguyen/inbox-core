@@ -7,6 +7,7 @@ an archive of one client must never be restored as another's, nor as Chatwoot's.
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -69,10 +70,20 @@ class TestRoundTrip:
         manifest = archive.open_archive("chatwoot", out, empty(tmp_path, "into"))
         assert manifest["schema_version"] == "42"
 
-    def test_the_shell_lines_quote_what_they_print(self, tmp_path: Path) -> None:
-        out = sealed(tmp_path)
-        manifest = archive.open_archive("client", out, empty(tmp_path, "into"), "alpine")
-        assert "BACKUP_RELEASE=v1.2.3\n" in archive._shell_lines(manifest)
+    def test_the_shell_lines_quote_what_they_print(self) -> None:
+        """A value with a space, a quote and a dollar sign is read back by bash unchanged."""
+        release = "v1 \"two\" 'three' $HOME `id`"
+        lines = archive._shell_lines(
+            {"created": "2026-12-01", "client": "alpine", "release": release}
+        )
+        read = subprocess.run(  # noqa: S603
+            ["bash", "-c", f'{lines}printf %s "$BACKUP_RELEASE"'],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+            env={"HOME": "/home/never-expanded"},
+        )
+        assert read.stdout == release
 
 
 class TestRefusals:

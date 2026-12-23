@@ -100,7 +100,7 @@ def test_counts_each_outcome_in_the_window_only(client_files: tuple[Path, str]) 
     report = window_report(audit, database, start, utc_day(2100, 1, 1))
     assert report == {
         "audit_kept": True,
-        "messages": 7,  # the january answer counts only without an end
+        "messages": 7,  # the end is far off, so January's answer is in the window too
         "answered": 3,
         "held": 1,
         "handed_off": 2,
@@ -151,3 +151,22 @@ def test_the_command_prints_the_json_and_refuses_bad_input(
     monkeypatch.delenv("INBOX_CORE_AUDIT_PATH")
     with pytest.raises(SystemExit):
         main(["report", "--since", "2026-12-01", "--until", "2027-01-01"])
+
+
+def test_the_hosts_own_check_messages_are_not_counted(
+    client_files: tuple[Path, str], tmp_path: Path
+) -> None:
+    """Source: the report's figures are real messages, not the daily check's own questions."""
+    _, database = client_files
+    audit = tmp_path / "with-checks.jsonl"
+    check = {**record("2026-12-05T10:00:00", "answered"), "message_id": "check-1", "check": True}
+    lines = [
+        record("2026-12-05T09:00:00", "answered"),
+        check,
+        check,
+        record("2026-12-05T11:00:00", "handed_off"),
+    ]
+    audit.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    start, end = december()
+    report = window_report(audit, database, start, end)
+    assert (report["messages"], report["answered"], report["handed_off"]) == (2, 1, 1)

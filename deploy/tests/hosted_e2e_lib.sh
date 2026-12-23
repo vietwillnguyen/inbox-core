@@ -52,7 +52,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# --- the made-up list: three clients ------------------------------------------
+# --- the made-up list: the clients the script names ------------------------------------------
 list=$work/list-src
 mkdir -p "$list/clients"
 cd "$list"
@@ -98,7 +98,7 @@ days = 14
 TOML
 done
 git add -A
-git commit --quiet -m "three clients"
+git commit --quiet -m "the made-up clients"
 git clone --quiet --bare "$list" "$work/list.git"
 cd "$src"
 

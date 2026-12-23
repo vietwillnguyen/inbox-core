@@ -6,9 +6,9 @@
 # refuses plain HTTP and keeps old versions of an object the instance
 # overwrites for a while. Backups expire after backup_retention_days: the
 # lifecycle rule is the only thing that deletes them, since the instance role
-# has no delete permission. What writes them, per client and for the shared
-# Chatwoot, is a later part of the plan (docs/hosted.md); this is the bucket
-# and the role's rights to it.
+# has no delete permission. The host writes them every six hours, the shared
+# Chatwoot under chatwoot/ and each client under clients/<name>/
+# (docs/hosted.md#backups); this is the bucket and the role's rights to it.
 
 locals {
   backup_bucket = "${var.name}-backups-${data.aws_caller_identity.current.account_id}"

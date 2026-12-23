@@ -264,6 +264,8 @@ class AuditRecord:
     later: a reader must accept records without them.
 
     ``mode`` is the delivery mode the message was handled under and
+    ``check`` is true for a check's own message (:attr:`IncomingMessage.check`), which a
+    report of real traffic leaves out; records written before it was added read as false.
     ``mode_from`` where it was set, as ``<layer> <level>``: ``override`` or
     ``client``, then ``global``, ``channel <kind>`` or ``inbox <id>`` (see
     :class:`inbox_core.delivery.ModeChoice`). ``mode_from`` was added later
@@ -298,6 +300,7 @@ class AuditRecord:
     follow_up: tuple[str, ...] = ()
     bot_replies: int | None = None
     reply_cap: int | None = None
+    check: bool = False
 
     def to_dict(self) -> dict[str, object]:
         """A JSON-ready dictionary."""
@@ -490,6 +493,7 @@ class _Draft:
             follow_up=self.follow_up,
             bot_replies=self.bot_replies,
             reply_cap=self.reply_cap,
+            check=self.message.check,
         )
 
 

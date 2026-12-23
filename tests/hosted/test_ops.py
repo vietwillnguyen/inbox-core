@@ -165,6 +165,36 @@ class TestPost:
         assert not ops.post("", "x", sleep=0)
 
 
+class TestWebhookAddresses:
+    """Source: a client's alert address is the service's Apprise URL; its Discord forms work."""
+
+    def test_the_discord_forms_are_accepted(self) -> None:
+        hook = "https://discord.com/api/webhooks/123456/abc-DEF_9"
+        assert ops.webhook_url(hook) == hook
+        assert ops.webhook_url("discord://123456/abc-DEF_9") == hook
+        assert ops.webhook_url("discord://123456/abc-DEF_9/") == hook
+
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "https://hooks.slack.com/services/T000/B000/XXXX",
+            "https://example.com/api/webhooks/123456/abc",
+            "discord://abc/def",
+            "http://discord.com/api/webhooks/123456/abc",
+            "",
+        ],
+    )
+    def test_any_other_address_is_refused(self, address: str) -> None:
+        assert ops.webhook_url(address) is None
+
+    def test_the_command_exits_three_and_sends_nothing_for_another_address(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("OPS_WEBHOOK_URL", "https://hooks.slack.com/services/T000/B000/XXXX")
+        assert ops.main(["post", "words"]) == ops.REFUSED == 3
+        assert "not a Discord webhook" in capsys.readouterr().err
+
+
 class TestCommandLine:
     def test_post_reads_the_url_from_the_environment(
         self, listener: Listener, monkeypatch: pytest.MonkeyPatch

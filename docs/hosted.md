@@ -192,15 +192,26 @@ It refuses an archive made for another Chatwoot account.
 
 `inbox-core-host restore chatwoot FILE|KEY|latest [--yes]` puts the shared Chatwoot back.
 **This rolls back every client:** every client's conversations, contacts and inboxes return to the moment of the backup, and every service is stopped while it happens.
-A client added after that moment has no account in the restored database; add it again with `seed NAME`, or remove it and add it again.
+A client added after that moment has no account in the restored database.
+The host pauses it, forgets its account id and tells VN Labs; remove it, then add it again (`remove NAME`, then `add NAME`).
+The host also moves the account id counter past every id a client has or had, so a new client never takes an id a paused client held.
+A client removed after that moment has its account brought back by the restore; the host deletes it again.
+After the database is back the host runs Chatwoot's own migrations, so a backup from an older Chatwoot works.
 A backup from a newer Chatwoot than the host's is refused before anything is stopped.
-Both restores keep what was there before them in `before-restore*.tar` in the state folder.
+Each restore first keeps what was there in a file of its own, `before-restore-<time>.tar` (a client's folder) or `before-restore-chatwoot-<time>.tar` (the state folder), never over an earlier one.
+When what is there cannot be kept (a damaged database is the usual reason to restore) the host asks again, and `--yes` answers it; a restore that then fails its gate cannot be undone.
+A restore that fails after the clients were stopped leaves them stopped and tells VN Labs.
+
+Recovery onto a replacement server is not supported yet.
+Both restores put a backup back on the host that made it.
+A new host creates new Chatwoot accounts and new secrets, so `restore client` refuses a backup whose account id is not the client's now, and the shared database and the clients' secrets would have to come back together.
+Until that is built, a lost server means adding the clients again from the list.
 
 ### Checks
 
 Each client has a check of its channels every day (07:00 UTC) and after each change to it (a new release, a changed mode, a changed commit or a restore).
 The check is the demo's smoke test, run for that client alone against its own Chatwoot account.
-A failing client is alerted once while it fails and again when it passes.
+VN Labs hears an outcome again only when its words change, so the same failure, or the same pass, is told once.
 The other clients are still checked.
 
 ### Alerts and reports
@@ -211,13 +222,18 @@ The other clients are still checked.
 | VN Labs' webhook, the secret parameter `host/ALERT_URL` | each client's deploy, backup, restore and check outcome, and the host's memory or disk above 80 percent, and when it recovers |
 
 Put `host/ALERT_URL` in Parameter Store by hand; it is a secret and Terraform does not write it.
-The daily summary and the monthly report count messages, answered, held, handed off and drafts sent as written, from the client's audit records and Chatwoot, and give the cost.
+Both addresses must be Discord webhooks (the address or the `discord://` form); the host posts Discord's JSON to them.
+A client's address of another kind is told to VN Labs once and nothing is sent to it.
+The name `chatwoot` is reserved for the shared Chatwoot and cannot be a client's.
+The daily summary and the monthly report count messages, answered, held, handed off and drafts sent as written, from the client's audit records and its own store, leaving the host's own check messages out, and give the cost as the spend reading gives it.
 An alert carries a fixed phrase, a name and numbers; it never carries message text or a client's knowledge.
 
 ### Spend and cost
 
 The host reads spend through `SPEND_COMMAND NAME today|YYYY-MM-DD|YYYY-MM`, which prints US dollars.
 The shared gateway keeps the records, but until a command that reads them into this form is set, a client gets no spend alerts here and its reports say the cost is not available.
+The cost is the spend as the command reads it, so it includes what the host's own checks cost; the message counts leave the checks out.
+The demo's `spend_report.py` already sends 50 and 80 percent alerts for the demo; a client runs one alert path or the other, never both.
 
 ### Uptime
 

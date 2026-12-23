@@ -6,8 +6,9 @@ a message to a webhook; the standard library only, so the server needs nothing
 installed. Every message is built from fixed phrases, names and numbers: never
 text from a conversation, a model's error or a client's file.
 
-  ops.py post TEXT                 post TEXT to the webhook in $OPS_WEBHOOK_URL (never
-                                   an argument: other processes can read those)
+  ops.py post TEXT                 post TEXT to the Discord webhook in $OPS_WEBHOOK_URL (never
+                                   an argument: other processes can read those); exits 3,
+                                   sending nothing, when the address is not a Discord one
   ops.py spend-due STATE DAY CAP SPENT
                                    the percentages (50, 80) that SPENT has newly reached of
                                    the daily CAP on DAY, one a line; STATE remembers a day's
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -39,14 +41,32 @@ LIMIT_PERCENT = 80
 ATTEMPTS = 3
 RETRY_SECONDS = 5
 KINDS = ("memory", "disk")
+REFUSED = 3  # an address that is not Discord's: said once, never retried
 
 
-def webhook_allowed(url: str) -> bool:
-    """A Discord webhook or other https endpoint, or plain http on loopback (the tests)."""
+_DISCORD = re.compile(
+    r"https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+"
+)
+_APPRISE_DISCORD = re.compile(r"discord://([0-9]+)/([A-Za-z0-9_-]+)/?")
+
+
+def webhook_url(url: str) -> str | None:
+    """The Discord webhook to post to, or None when ``url`` is not one.
+
+    The forms are those the demo's spend report accepts (a webhook address or an Apprise
+    ``discord://`` one), because a client's alert address is the service's Apprise URL and the
+    body sent here is Discord's. Plain http on loopback is the tests' listener.
+    """
+    url = url.strip()
+    if _DISCORD.fullmatch(url):
+        return url
+    found = _APPRISE_DISCORD.fullmatch(url)
+    if found:
+        return f"https://discord.com/api/webhooks/{found[1]}/{found[2]}"
     parts = urllib.parse.urlsplit(url)
-    if parts.scheme == "https" and parts.hostname:
-        return True
-    return parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost")
+    if parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost"):
+        return url
+    return None
 
 
 def post(url: str, text: str, *, sleep: float = RETRY_SECONDS) -> bool:
@@ -54,9 +74,11 @@ def post(url: str, text: str, *, sleep: float = RETRY_SECONDS) -> bool:
 
     No @mention in a message ever pings anyone, and the URL is never printed.
     """
-    if not webhook_allowed(url):
-        print("ops: the webhook is not an https address", file=sys.stderr)
+    target = webhook_url(url)
+    if target is None:
+        print("ops: the address is not a Discord webhook", file=sys.stderr)
         return False
+    url = target
     body = json.dumps({"content": text[:1900], "allowed_mentions": {"parse": []}}).encode()
     for attempt in range(1, ATTEMPTS + 1):
         request = urllib.request.Request(  # noqa: S310 - scheme checked above
@@ -175,7 +197,11 @@ def main(argv: list[str] | None = None) -> int:
     command, rest = (args[0], args[1:]) if args else ("", [])
     try:
         if command == "post" and len(rest) == 1:
-            return 0 if post(os.environ.get("OPS_WEBHOOK_URL", ""), rest[0]) else 1
+            address = os.environ.get("OPS_WEBHOOK_URL", "")
+            if webhook_url(address) is None:
+                print("ops: the address is not a Discord webhook", file=sys.stderr)
+                return REFUSED
+            return 0 if post(address, rest[0]) else 1
         if command == "spend-due" and len(rest) == 4:
             for percent in spend_due(Path(rest[0]), rest[1], float(rest[2]), float(rest[3])):
                 print(percent)

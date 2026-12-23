@@ -37,7 +37,7 @@ def window_report(
         if (audit_path.exists())
         else None
     )
-    figures = figures_between(records or [], start, end)
+    figures = figures_between(records or [], start, end, real_only=True)
     engine = create_engine(database_url)
     try:
         create_schema(engine)
