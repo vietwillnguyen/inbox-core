@@ -365,6 +365,7 @@ class SettingsLive(BaseModel):
     note: Optional[str] = None
     source: Optional[str] = None
     golden_set: bool = Field(..., description="Whether the running version has golden cases")
+    overrides: Optional[Dict[str, Any]] = None
 
 
 class SettingsVersionSummary(BaseModel):

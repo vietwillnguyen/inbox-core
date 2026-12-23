@@ -101,8 +101,21 @@ daily_cap_usd = 5                           # this client's own daily model cap,
 routes = ["gemini", "openrouter"]           # first route first; gemini and openrouter are billed
 ```
 
+`[modes]` and `set-mode` are the host's override: they apply over the live version of the client's settings, whoever last changed it, and the console shows them read-only beside it (the `overrides` of its settings view).
+Dropping one (`set-mode NAME default`, or removing the entry) hands that channel or inbox back to the live version's `[delivery]`.
+
 A client's files (`client.toml` and its knowledge) are read at a full commit id, fetched by that id so git checks every object, and checked with the same check as the demo's `client_info.py check` before the service is touched.
 A branch is followed only when `source.branch` or `follow-client` says so.
+
+### Settings changed in the console
+
+Each client's administrators change its settings in the console while its service runs ([chatwoot.md](chatwoot.md#settings-you-can-change-while-it-runs)).
+The versions live in that client's own database, on its own data volume, so they are separate for every client and the host holds none.
+
+- **A release or restart never replaces the live version.** The host recreates a client's container and keeps its volume, and the service starts on the newest version it can build.
+- **A new commit of the client's settings is a new version.** A changed `client.toml` at the new commit is imported at the next start as the next version, shown in History as from file; a comment-only change adds nothing, and a console change made since is kept as the version before it.
+- **The channel check asks the service.** The known questions come from the running service's live settings, not from the file at the commit.
+- **Backups carry the versions.** A client's archive holds its service data, whose database has every version and its history, so `restore client` brings them back with the conversations, and imports the mounted file afterwards only if it differs from the last file the restored history imported.
 
 ## The model gateway
 
@@ -183,7 +196,7 @@ It writes two kinds of archive to the bucket that [`deploy/hosted/aws`](../deplo
 | Archive | Under | Holds |
 | --- | --- | --- |
 | Chatwoot, whole | `hosted/chatwoot/` | the shared database and the shared files, with their settings |
-| One client | `hosted/clients/<name>/` | its service data, its audit records, its generated secrets and people, its Chatwoot tokens, and its run-time settings (modes, commit, followed branch) |
+| One client | `hosted/clients/<name>/` | its service data (with every version of its settings and their history), its audit records, its generated secrets and people, its Chatwoot tokens, and its run-time settings (modes, commit, followed branch) |
 
 The bucket keeps the rules of the demo's: the project's Region (`ap-southeast-2`), server-side encryption, TLS only, no delete by the server, and 30 days.
 The host reads the bucket's name from the host setting `BACKUP_BUCKET`, which Terraform writes to Parameter Store.
@@ -216,7 +229,7 @@ Until that is built, a lost server means adding the clients again from the list.
 ### Checks
 
 Each client has a check of its channels every day (07:00 UTC) and after each change to it (a new release, a changed mode, a changed commit or a restore).
-The check is the demo's smoke test, run for that client alone against its own Chatwoot account.
+The check is the demo's smoke test, run for that client alone against its own Chatwoot account, asking the known questions of the settings its service runs now ([Settings changed in the console](#settings-changed-in-the-console)).
 A change to a client's model routes or key is checked by its own gate instead, with `--models` ([the model gateway](#the-model-gateway)), and its outcome is the change's, not a check's; a change to the cap alone is not checked.
 VN Labs hears an outcome again only when its words change, so the same failure, or the same pass, is told once.
 The other clients are still checked.

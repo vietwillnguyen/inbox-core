@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -690,3 +691,54 @@ def test_show_modes_says_when_the_service_cannot(
         "modes_inboxes=unknown (no CHATWOOT_ADMIN_TOKEN and --account-id to list them)",
         "modes=unknown (the service could not say: is it running?)",
     ]
+
+
+def test_the_questions_asked_are_the_ones_the_running_service_gives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # INC-102: a console change to a known question moves it away from the deployed file.
+    client = tmp_path / "client.toml"
+    client.write_text(TWO_QUESTIONS)
+    live = [{"question": "Where are you?", "answer_contains": ["Hanoi"]}]
+    monkeypatch.setattr(smoke, "service_questions", lambda *_: live)
+    lines = run_smoke(Edge(), monkeypatch, capsys, "--client-toml", str(client))
+    assert "ok   the service says its known questions" in lines
+    assert "     asking the client's 2 questions on each channel" not in lines
+    assert "     asking the client question" in lines
+
+
+def test_a_service_that_cannot_give_its_questions_fails_and_the_file_is_asked_instead(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = tmp_path / "client.toml"
+    client.write_text(TWO_QUESTIONS)
+    monkeypatch.setattr(smoke, "service_questions", lambda *_: None)
+    lines = run_smoke(Edge(), monkeypatch, capsys, "--client-toml", str(client))
+    assert any(line.startswith("FAIL the service says its known questions") for line in lines)
+    assert "     asking the client's 2 questions on each channel" in lines
+
+
+def test_the_services_questions_replace_the_files_whole() -> None:
+    live = [
+        {"question": "Where are you?", "answer_contains": ["Hanoi"]},
+        {"question": "When?", "answer_contains": ["noon", "Tuesday"]},
+    ]
+    assert smoke.expectations("", "auto", live) == [
+        smoke.Expect("Where are you?", ("Hanoi",), "auto", ", question 1"),
+        smoke.Expect("When?", ("noon", "Tuesday"), "auto", ", question 2"),
+    ]
+    assert smoke.expectations("", "auto", []) == [smoke.Expect(smoke.OTHER_QUESTION, (), "auto")]
+
+
+def test_service_questions_reads_the_json_line_the_command_prints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    done = subprocess.CompletedProcess(
+        [], 0, 'INFO starting\n[{"answer_contains": ["Hanoi"], "question": "Where?"}]\n', ""
+    )
+    monkeypatch.setattr(smoke, "compose_exec", lambda *_: done)
+    wanted = [{"answer_contains": ["Hanoi"], "question": "Where?"}]
+    assert smoke.service_questions("p", "f") == wanted
+    failed = subprocess.CompletedProcess([], 2, "", "usage")
+    monkeypatch.setattr(smoke, "compose_exec", lambda *_: failed)
+    assert smoke.service_questions("p", "f") is None

@@ -348,6 +348,36 @@ class TestPublishLive:
         finally:
             stack.parts.store.close()
 
+    def test_the_hosts_mode_override_is_shown_beside_the_version_and_survives_a_publish(
+        self, tmp_path: Path
+    ) -> None:
+        # INC-102: set-mode and hosting.toml [modes] stay the host's, read-only in the console.
+        stack = build_stack(
+            tmp_path,
+            mode="draft",
+            env={"INBOX_CORE_MODE_CHANNELS": "email=off", "INBOX_CORE_MODE_INBOXES": "7=auto"},
+        )
+        try:
+            wanted = {"mode": "draft", "channels": {"email": "off"}, "inboxes": {"7": "auto"}}
+            assert get(stack, SETTINGS).json()["overrides"] == wanted
+            changed = example()
+            changed["delivery"]["mode"] = "auto"
+            assert publish(stack, changed, 1, "more automatic").status_code == 200
+            view = get(stack, SETTINGS).json()
+            assert view["version"] == 2
+            assert view["overrides"] == wanted
+            stack.visitor_says(34, 604, HOURS)
+            assert stack.chatwoot.public_messages(34) == []
+        finally:
+            stack.parts.store.close()
+
+    def test_no_host_override_shows_none(self, tmp_path: Path) -> None:
+        stack = build_stack(tmp_path, mode="")
+        try:
+            assert get(stack, SETTINGS).json()["overrides"] == {}
+        finally:
+            stack.parts.store.close()
+
     def test_a_category_can_be_removed_and_the_assistant_stops_answering_it(
         self, live: Stack
     ) -> None:

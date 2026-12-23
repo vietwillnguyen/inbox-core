@@ -40,7 +40,7 @@ from typing import Any
 
 from inbox_core.alerts import OperatorAlerts
 from inbox_core.config import ClientConfig, ConfigError
-from inbox_core.delivery import Delivery
+from inbox_core.delivery import Delivery, ModeSettings
 from inbox_core.evals.judge import Judge
 from inbox_core.golden_runs import GoldenBusy, GoldenRuns
 from inbox_core.handlers import Handler, HandlerRegistry, HandlerRequest, HandlerResult
@@ -153,6 +153,7 @@ class LiveSettings:
         judge: Callable[[ClientConfig], Judge | None],
         knowledge: Mapping[str, KnowledgeEntry],
         golden_runs: GoldenRuns | None = None,
+        overrides: ModeSettings | None = None,
         running: int = 0,
         failed: int = 0,
     ) -> None:
@@ -168,6 +169,7 @@ class LiveSettings:
         self._alerts: OperatorAlerts | None = None
         self._lock = threading.Lock()
         self._golden_runs = golden_runs
+        self._overrides = overrides or ModeSettings()
 
     # ---- what is running -------------------------------------------------------------
 
@@ -263,12 +265,28 @@ class LiveSettings:
             "note": current.note if current else "",
             "source": current.source if current else "",
             "golden_set": bool(golden),
+            "overrides": self.overrides(),
         }
 
     def _golden_of(self, number: int) -> tuple[Mapping[str, Any], ...]:
         """The golden cases of version ``number``; none for the unversioned file."""
         version = self._versions.get(number) if number else None
         return version.golden if version else ()
+
+    def overrides(self) -> dict[str, Any]:
+        """The host's delivery-mode override, which wins over every version and is read-only.
+
+        Only what the host set: ``mode`` for every channel, and ``channels`` and
+        ``inboxes`` entries. Empty when the host overrides nothing.
+        """
+        shown: dict[str, Any] = {}
+        if self._overrides.mode is not None:
+            shown["mode"] = self._overrides.mode.value
+        tables = (("channels", self._overrides.channels), ("inboxes", self._overrides.inboxes))
+        for name, table in tables:
+            if table:
+                shown[name] = {key: mode.value for key, mode in sorted(table.items())}
+        return shown
 
     def versions(self, limit: int = 200) -> list[dict[str, Any]]:
         """The versions newest first, without their settings."""

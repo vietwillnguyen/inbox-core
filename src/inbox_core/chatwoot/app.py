@@ -740,6 +740,7 @@ def build_service(
                 judge=lambda cfg: judge_for(cfg, source, kind, model_name, api_base),
                 knowledge={entry.id: entry for entry in entries},
                 golden_runs=GoldenRuns(engine, clock=now),
+                overrides=pipeline.modes.override,
                 running=running,
                 failed=versions.latest_number() if running != versions.latest_number() else 0,
             )

@@ -250,11 +250,17 @@ class Expect:
         return bool(self.phrases)
 
 
-def expectations(client_toml: str, mode: str) -> list[Expect]:
+def expectations(
+    client_toml: str, mode: str, questions: list[dict[str, Any]] | None = None
+) -> list[Expect]:
     """What to ask, in order, from the client's configuration and the bundle's delivery mode.
 
-    The [smoke] table's own question, then each of its [[smoke.questions]]
-    (the service validates the table when it starts: inbox_core.config).
+    ``questions`` are the known questions the running service gave
+    (:func:`service_questions`): the settings it runs now, which a console
+    change may have moved from the file. Without them they come from the
+    client's file: the [smoke] table's own question, then each of its
+    [[smoke.questions]] (the service validates the table when it starts:
+    inbox_core.config). The mode comes from the file's [delivery] when none is given.
     """
     data: dict[str, Any] = {}
     if client_toml:
@@ -263,9 +269,9 @@ def expectations(client_toml: str, mode: str) -> list[Expect]:
     found = data.get("delivery")
     delivery: dict[str, Any] = found if isinstance(found, dict) else {}
     mode = mode or str(delivery.get("mode") or "off")
+    tables: list[Any] = questions if questions is not None else []
     smoke = data.get("smoke")
-    tables: list[Any] = []
-    if isinstance(smoke, dict):
+    if questions is None and isinstance(smoke, dict):
         listed = smoke.get("questions")
         tables = [smoke, *(listed if isinstance(listed, list) else [])]
     asked = [
@@ -421,6 +427,27 @@ def service_modes(
         return None
     report = json.loads(lines[-1])
     return report if isinstance(report, dict) else None
+
+
+def service_questions(project: str, env_file: str) -> list[dict[str, Any]] | None:
+    """The known questions of the settings the running service runs, or None when it cannot say.
+
+    Read through ``python -m inbox_core.chatwoot questions`` in its container,
+    so a question changed in the console is the one asked, and a file the
+    deploy brought that the service has not taken up (a version that does not
+    build) is not.
+    """
+    try:
+        done = compose_exec(
+            project, env_file, SERVICE_PYTHON, "-m", "inbox_core.chatwoot", "questions"
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = [line for line in done.stdout.splitlines() if line.startswith("[")]
+    if done.returncode != 0 or not lines:
+        return None
+    report = json.loads(lines[-1])
+    return report if isinstance(report, list) else None
 
 
 def audit_records(project: str, env_file: str, conversation_id: int | None) -> list[dict[str, Any]]:
@@ -980,8 +1007,17 @@ def main() -> int:
     results.append(route("Chatwoot's super admin is not public", f"{args.chat}/super_admin", 404))
 
     owner = owner_of(args)
+    live_questions = service_questions(args.compose_project, args.compose_env_file)
+    results.append(
+        check(
+            "the service says its known questions",
+            live_questions is not None,
+            "python -m inbox_core.chatwoot questions failed; asking the client's file instead",
+        )
+    )
     questions = [
-        replace(expect, models=args.models) for expect in expectations(args.client_toml, args.mode)
+        replace(expect, models=args.models)
+        for expect in expectations(args.client_toml, args.mode, live_questions)
     ]
     run = Run(args, questions[0], owner, questions=tuple(questions))
     inboxes = owner.inboxes() if owner is not None else []
