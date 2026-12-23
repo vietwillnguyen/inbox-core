@@ -88,16 +88,18 @@ def test_the_seed_attaches_the_bot_to_a_whatsapp_inbox_and_prints_its_id(
 def whatsapp(tokens: dict[str, str]) -> Iterator[tuple[ChatwootApi, dict[str, int]]]:
     """A WhatsApp conversation, and no bot attached."""
     tag = secrets.token_hex(4)
+    # Chatwoot keeps one contact per phone number and one channel per business number.
+    number = 1000 + secrets.randbelow(9000)
     made = ruby_json(
         NO_META
-        + make_inbox(int(tokens["CHATWOOT_ACCOUNT_ID"]), tag, 2)
-        + """
-contact = account.contacts.create!(name: 'Example Customer', phone_number: '+61255500002')
-link = ContactInbox.create!(contact: contact, inbox: inbox, source_id: '61255500002')
+        + make_inbox(int(tokens["CHATWOOT_ACCOUNT_ID"]), tag, number)
+        + f"""
+contact = account.contacts.create!(name: 'Example Customer', phone_number: '+61255510{number}')
+link = ContactInbox.create!(contact: contact, inbox: inbox, source_id: '61255510{number}')
 conversation = Conversation.create!(account: account, inbox: inbox, contact: contact,
                                     contact_inbox: link, status: :pending)
-puts({ inbox: inbox.id, conversation: conversation.display_id,
-        conversation_pk: conversation.id }.to_json)
+puts({{ inbox: inbox.id, conversation: conversation.display_id,
+        conversation_pk: conversation.id, contact: contact.id }}.to_json)
 """
     )
     assert isinstance(made, dict)
@@ -110,7 +112,9 @@ puts({ inbox: inbox.id, conversation: conversation.display_id,
     )
     yield api, made
     transport.close()
-    rails(NO_META + f"Inbox.find({made['inbox']}).destroy!")
+    rails(
+        NO_META + f"Inbox.find({made['inbox']}).destroy!; Contact.find({made['contact']}).destroy!"
+    )
 
 
 def incoming(made: dict[str, int], body: str) -> dict[str, int]:
