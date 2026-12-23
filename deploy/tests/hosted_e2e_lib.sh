@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Shared setup of the hosted end-to-end scripts (hosted_e2e.sh, hosted_ops_e2e.sh), which
+# Shared setup of the hosted end-to-end scripts (hosted_e2e.sh, hosted_ops_e2e.sh,
+# hosted_models_e2e.sh), which
 # source it. It makes a client list of made-up organisations (the caller sets
 # E2E_CLIENT_SPECS, "name:Organisation name:FACT" each, before sourcing), a release of this
 # checkout, a folder of parameters read as Parameter Store would be, and the agent's
@@ -46,6 +47,8 @@ cleanup() {
   for background in "${prober:-}" "${listener:-}"; do
     [ -z "$background" ] || kill "$background" 2>/dev/null || true
   done
+  # A stand-in container a script put on the network, which would keep the network from being removed.
+  [ -z "${provider:-}" ] || docker rm -f "$provider" >/dev/null 2>&1 || true
   if [ -n "${HOSTED_E2E_KEEP:-}" ]; then echo "kept: $work (HOSTED_E2E_KEEP)" >&2; exit "$rc"; fi
   if [ "$rc" -ne 0 ]; then
     # What the containers said, for whoever reads the failure (no message text is in these logs).
