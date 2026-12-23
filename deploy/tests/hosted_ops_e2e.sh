@@ -119,7 +119,7 @@ in_client e2ealpha 'echo ALPHA-DATA-1 > /data/marker'
 in_client e2ealpha 'mkdir -p /data/audit && echo "{\"at\": \"2026-01-01T00:00:00\", \"decision\": \"answered\"}" > /data/audit/audit.jsonl'
 in_client e2ebravo 'echo BRAVO-DATA-1 > /data/marker'
 hostcmd set-mode e2ealpha auto || fail "set-mode failed"
-hostcmd follow-client e2ealpha main || fail "follow-client failed"
+hostcmd set-mode e2ealpha default || fail "set-mode failed"
 cp "$state/clients/e2ealpha/secrets.env" "$work/alpha-secrets.before"
 for name in e2ealpha e2ebravo; do
   rails "Contact.create!(account: Account.find($(token $name CHATWOOT_ACCOUNT_ID)), name: 'Before-backup contact')" >/dev/null
@@ -254,6 +254,25 @@ for name in e2ealpha e2ebravo; do
 done
 [ "$(find "$state" -maxdepth 1 -name 'before-restore-chatwoot-*.tar' -size +0 | wc -l)" = 1 ] || fail "the earlier copy was overwritten or a copy was invented"
 ok "a restore with Chatwoot's database down goes on, and never overwrites an earlier copy"
+# When the restored accounts cannot be read nothing is started on unchecked ids: a docker shim
+# fails that one query.
+mkdir -p "$work/shim"
+cat > "$work/shim/docker" <<SH
+#!/usr/bin/env bash
+case "\$*" in *'select id, name from accounts'*) exit 1 ;; esac
+exec $(command -v docker) "\$@"
+SH
+chmod +x "$work/shim/docker"
+if PATH=$work/shim:$PATH hostcmd restore chatwoot latest --yes 2>/dev/null; then fail "a restore went on although its accounts could not be read"; fi
+for name in e2ealpha e2ebravo; do
+  [ "$(status "$name.$domain" /tab)" != 200 ] || fail "$name was started although the restored accounts could not be read"
+done
+grep -q 'accounts could not be read, so every client is left stopped' <<<"$(hook vnlabs)" || fail "VN Labs was not told the clients were left stopped"
+hostcmd restore chatwoot latest --yes || fail "the restore that follows failed"
+for name in e2ealpha e2ebravo; do
+  [ "$(status "$name.$domain" /tab)" = 200 ] || fail "$name does not answer after the restore that followed"
+done
+ok "restored accounts that cannot be read leave every client stopped and VN Labs told, and a restore after it brings them back"
 
 # --- checks: daily, after a change, and a failing client alone ------------------------------
 echo "--- check: the daily channel check of every client"
@@ -314,6 +333,18 @@ grep -Eq '^inbox-core e2ealpha: monthly report for 2026-12: [0-9]+ messages, [0-
   || fail "the monthly report: $(hook client-e2ealpha)"
 grep -Eq ': [5-9] messages|: [1-9][0-9]+ messages' <<<"$(hook client-e2ealpha | grep -E 'monthly report')" || fail "the monthly report lacks the five messages of the 21st"
 ok "a monthly report of the month before goes out once, with its cost"
+# An alert address that is not Discord's is told to VN Labs once, however many alerts follow and
+# whatever deploy outcome comes between.
+slack=https://hooks.slack.com/services/T0/B0/XXXX
+refuse() { sed -i "s|^INBOX_CORE_ALERT_URL=.*|INBOX_CORE_ALERT_URL=$slack|" "$state/clients/e2ealpha/service.env"; }
+refusals() { grep -c 'client e2ealpha: alert-address-refused\.' <<<"$(hook vnlabs)" || true; }
+export HOST_NOW=2027-01-03T08:00:00Z
+refuse; hostcmd watch || fail "watch failed"
+[ "$(refusals)" = 1 ] || fail "VN Labs did not hear the refused address once: $(refusals)"
+hostcmd set-mode e2ealpha default || fail "set-mode failed"
+refuse; hostcmd watch || fail "watch failed"
+[ "$(refusals)" = 1 ] || fail "the refused address was told again after a deploy outcome: $(refusals)"
+ok "an alert address that is not Discord's is told to VN Labs once and nothing is sent to it"
 unset HOST_NOW
 
 # Hook bodies never hold what a visitor wrote, nor a client's fact.
@@ -358,4 +389,5 @@ hostcmd backup || fail "the backup after a removal failed"
 grep -q 'client e2ebravo: removed\..*backups expire' <<<"$(hook vnlabs)" || fail "VN Labs did not hear the removal: $(hook vnlabs | tail -n 3)"
 ok "a removed client is backed up no more; its earlier backups stay for the bucket's lifecycle rule to expire"
 
+[ "$failures" = 0 ] || { echo "$failures checks failed" >&2; exit 1; }
 echo "$passed checks passed"
