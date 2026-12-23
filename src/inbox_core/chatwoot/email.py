@@ -120,6 +120,7 @@ def read_email(content_attributes: Mapping[str, object]) -> EmailMessage | None:
         details=EmailDetails(
             rfc_message_id=message_id if isinstance(message_id, str) else "",
             references=_strings(email.get("references")),
+            in_reply_to=_strings(email.get("in_reply_to")),
             headers=_headers(email),
         ),
     )

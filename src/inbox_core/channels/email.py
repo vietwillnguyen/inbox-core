@@ -51,10 +51,13 @@ class EmailDetails(ChannelExtension):
     ``headers`` holds the headers email guards read, by lower-case name.
     They are hidden from ``repr`` because ``From`` and ``Subject`` are
     among them. ``from`` holds the sender's addresses, comma-separated.
+    ``in_reply_to`` and ``references`` are the threading headers: either
+    one set means the sender is answering an earlier email, not writing first.
     """
 
     rfc_message_id: str
     references: tuple[str, ...] = ()
+    in_reply_to: tuple[str, ...] = ()
     headers: Mapping[str, str] = field(default_factory=dict, repr=False)
     label_ids: tuple[str, ...] = ()
 

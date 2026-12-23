@@ -107,6 +107,10 @@ class IncomingMessage:
     the message's delivery mode (:class:`inbox_core.delivery.DeliveryModes`);
     ``channel`` stays the adapter's name, which the store groups by.
 
+    ``person_replied`` is the channel's own word that a person already sent a
+    public reply in this conversation, for one the store cannot see (a reply
+    from a mail client never reaches the store).
+
     ``check`` marks a deployment check's own message (the demo bundle's smoke
     test): it is handled like any other, but a hand-off or held draft it
     causes sends no notification and is assigned to no one by the pipeline.
@@ -136,6 +140,7 @@ class IncomingMessage:
     channel_kind: str = ""
     inbox: str = ""
     history: tuple[HistoryTurn, ...] = field(default=(), repr=False)
+    person_replied: bool = False
 
     def __post_init__(self) -> None:
         _require(

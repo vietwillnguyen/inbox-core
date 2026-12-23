@@ -55,16 +55,21 @@ def email_attributes(
     subject: str = "Re: Opening hours",
     auto_reply: bool = False,
     sender: str = "visitor@example.org",
+    in_reply_to: list[str] | None = None,
+    references: list[str] | None = None,
 ) -> dict[str, Any]:
-    """``content_attributes`` as Chatwoot's mailbox stores them (``MailPresenter``)."""
+    """``content_attributes`` as Chatwoot's mailbox stores them (``MailPresenter``).
+
+    A first email carries neither threading header, as a real one does not.
+    """
     text_content: dict[str, Any] = {"full": full, "reply": full}
     if quoted is not None:
         text_content["quoted"] = quoted
     return {
         "email": {
             "message_id": "visitor-reply@mail.example.org",
-            "in_reply_to": ["hello@example.org"],
-            "references": ["first@mail.example.org"],
+            "in_reply_to": in_reply_to or [],
+            "references": references or [],
             "subject": subject,
             "from": [sender],
             "to": ["hello@example.org"],
@@ -443,6 +448,61 @@ class TestOtherChannelsKeepTheirStatus:
         assert statuses(stack, 91) == []
 
 
+class TestNoHoldingMessageForAReply:
+    """A reply to earlier mail, or one in a thread a person answered, is handed off quietly."""
+
+    DAMAGE = "The drill I borrowed stopped working and burned my hand"
+
+    def handed_off(self, stack: Stack, conversation_id: int, attributes: dict[str, Any]) -> None:
+        by_email(stack, conversation_id, conversation_id * 10, self.DAMAGE, attributes)
+        assert record(stack)[0] == "handed_off"
+
+    def test_a_first_email_still_gets_the_holding_message(self, stack: Stack) -> None:
+        self.handed_off(stack, 90, email_attributes(quoted=self.DAMAGE, full=self.DAMAGE))
+        assert len(stack.chatwoot.public_messages(90)) == 1
+
+    @pytest.mark.parametrize(
+        "headers", [{"in_reply_to": ["a@m.example"]}, {"references": ["a@m.example"]}]
+    )
+    def test_a_threaded_email_gets_the_hand_off_and_note_but_no_holding_message(
+        self, stack: Stack, headers: dict[str, list[str]]
+    ) -> None:
+        self.handed_off(
+            stack, 91, email_attributes(quoted=self.DAMAGE, full=self.DAMAGE, **headers)
+        )
+        assert stack.chatwoot.public_messages(91) == []
+        assert stack.chatwoot.conversations[91]["status"] == "open"
+        assert stack.chatwoot.notes(91)
+
+    def test_a_thread_a_person_answered_gets_no_holding_message(self, stack: Stack) -> None:
+        by_email(stack, 92, 920, QUESTION, email_attributes(quoted=QUESTION, full=QUESTION))
+        stack.chatwoot.message(921, 92, "Hello from a person", message_type=1, sender_type="User")
+        stack.webhook(message_payload(92, 921, "x", message_type="outgoing", sender_type="user"))
+        stack.chatwoot.conversations[92]["status"] = "resolved"
+        stack.webhook(resolved_payload(92))
+        stack.chatwoot.conversations[92]["status"] = "pending"
+        before = len(stack.chatwoot.public_messages(92))
+        self.handed_off_again(stack)
+        assert len(stack.chatwoot.public_messages(92)) == before
+
+    def handed_off_again(self, stack: Stack) -> None:
+        by_email(
+            stack, 92, 922, self.DAMAGE, email_attributes(quoted=self.DAMAGE, full=self.DAMAGE)
+        )
+        assert record(stack)[0] == "handed_off"
+
+    def test_another_channel_keeps_its_holding_message(self, stack: Stack) -> None:
+        stack.chatwoot.conversation(93)
+        stack.chatwoot.message(930, 93, self.DAMAGE)
+        payload = message_payload(93, 930, self.DAMAGE)
+        payload["content_attributes"] = email_attributes(
+            quoted=self.DAMAGE, full=self.DAMAGE, in_reply_to=["a@m.example"]
+        )
+        stack.webhook(payload)
+        assert record(stack)[0] == "handed_off"
+        assert len(stack.chatwoot.public_messages(93)) == 1
+
+
 class TestTheSubject:
     def test_a_question_only_in_the_subject_is_not_dropped(self, stack: Stack) -> None:
         by_email(
@@ -466,12 +526,21 @@ class TestReadEmail:
 
     def test_reads_the_trimmed_text_subject_and_threading_ids(self) -> None:
         full = QUESTION + QUOTED_THREAD
-        found = read_email(email_attributes(quoted=QUESTION, full=full, subject="Hours"))
+        found = read_email(
+            email_attributes(
+                quoted=QUESTION,
+                full=full,
+                subject="Hours",
+                in_reply_to=["hello@example.org"],
+                references=["first@mail.example.org"],
+            )
+        )
         assert found is not None
         assert (found.text, found.subject) == (QUESTION, "Hours")
         assert found.details == EmailDetails(
             rfc_message_id="visitor-reply@mail.example.org",
             references=("first@mail.example.org",),
+            in_reply_to=("hello@example.org",),
             headers={"from": "visitor@example.org"},
         )
 

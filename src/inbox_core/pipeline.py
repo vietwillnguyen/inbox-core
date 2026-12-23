@@ -115,6 +115,7 @@ from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from inbox_core.alerts import OperatorAlerts, model_failure_kind
+from inbox_core.channels.email import EmailDetails
 from inbox_core.checks import check_reply
 from inbox_core.config import ClientConfig, ConfigError
 from inbox_core.delivery import (
@@ -1398,6 +1399,26 @@ class Pipeline:
         )
         return result
 
+    def _already_in_conversation(
+        self, message: IncomingMessage, conversation: Conversation
+    ) -> bool:
+        """Whether an email is a reply to earlier mail, or in a thread a person answered.
+
+        Only in an email inbox. A person's answer is known from Chatwoot's flag
+        or from a draft a person sent; a reply typed in Gmail leaves neither,
+        which is why In-Reply-To and References count on their own.
+        """
+        if message.channel_kind != "email":
+            return False
+        details = message.extension_as(EmailDetails)
+        if details is not None and (details.in_reply_to or details.references):
+            return True
+        if message.person_replied:
+            return True
+        return any(
+            m.review_outcome in SENT_BY_A_PERSON for m in self._store.messages_in(conversation.id)
+        )
+
     def _hand_off(
         self,
         message: IncomingMessage,
@@ -1427,6 +1448,11 @@ class Pipeline:
                 f"{draft.reason}"
             )
         draft.delivery = "none"
+        if text and kind == HOLDING_KIND and self._already_in_conversation(message, conversation):
+            # The sender is mid-conversation with the team: a fixed "we got
+            # your message" would read as a stranger's auto-reply. The note and
+            # the notification still go out below.
+            text = None
         if text:
             holding = OutboundReply(
                 thread_key=message.thread_key,

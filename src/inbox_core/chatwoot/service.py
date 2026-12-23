@@ -491,6 +491,7 @@ class ChatwootService:
                 check=conversation.contact_name.startswith(CHECK_CONTACT_PREFIX),
                 channel_kind=channel_kind(conversation.channel),
                 inbox=str(conversation.inbox_id),
+                person_replied=conversation.person_replied,
             )
         )
         if record.decision == "left_for_person" and conversation.status == "pending":
