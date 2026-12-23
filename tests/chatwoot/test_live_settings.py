@@ -171,7 +171,42 @@ class TestStart:
         finally:
             second.parts.store.close()
 
-    def test_a_newest_version_that_validates_but_does_not_build_starts_on_the_file(
+    def test_a_newest_version_that_does_not_build_starts_on_the_newest_one_that_does(
+        self, tmp_path: Path
+    ) -> None:
+        first = build_stack(tmp_path)
+        try:
+            versions = SqlAlchemySettingsVersions(first.parts.store._engine)
+            good = example()
+            good["delivery"]["daily_send_cap"] = 12
+            versions.save(good, base=1, author="Dana", note="", source="console")
+            invalid = example()
+            invalid["triage"]["confidence_threshold"] = 7
+            versions.save(invalid, base=2, author="Dana", note="", source="console")
+            broken = example()
+            broken["history"] = {"turns": 4}
+            broken["delivery"]["daily_send_cap"] = 5
+            versions.save(broken, base=3, author="Dana", note="", source="console")
+        finally:
+            first.parts.store.close()
+        RECEIVED.clear()
+        second = build_stack(tmp_path, env={"INBOX_CORE_ALERT_URL": "inboxcoretest://staff/"})
+        try:
+            (alert,) = RECEIVED
+            assert (
+                alert["title"] == "Brambleford Tool Library: settings version 4 could not be built"
+            )
+            assert "still running on version 2" in alert["body"]
+            view = get(second, SETTINGS).json()
+            assert view["version"] == 2
+            assert view["newest"] == 4
+            assert second.parts.service._config.delivery.daily_send_cap == 12
+            second.visitor_says(50, 750, JOIN)
+            assert "Thank you for your interest" in " ".join(second.chatwoot.public_messages(50))
+        finally:
+            second.parts.store.close()
+
+    def test_when_only_the_imported_file_version_builds_the_service_starts_on_it(
         self, tmp_path: Path
     ) -> None:
         first = build_stack(tmp_path)
@@ -182,22 +217,14 @@ class TestStart:
             SqlAlchemySettingsVersions(first.parts.store._engine).save(
                 broken, base=1, author="Dana", note="", source="console"
             )
+            versions = SqlAlchemySettingsVersions(first.parts.store._engine)
+            assert versions.latest_number() == 2
         finally:
             first.parts.store.close()
-        RECEIVED.clear()
-        second = build_stack(tmp_path, env={"INBOX_CORE_ALERT_URL": "inboxcoretest://staff/"})
+        second = build_stack(tmp_path)
         try:
-            (alert,) = RECEIVED
-            assert (
-                alert["title"] == "Brambleford Tool Library: settings version 2 could not be built"
-            )
-            assert "running on the settings file" in alert["body"]
-            view = get(second, SETTINGS).json()
-            assert view["version"] == 0
-            assert view["newest"] == 2
+            assert get(second, SETTINGS).json()["version"] == 1
             assert second.parts.service._config.delivery.daily_send_cap == 40
-            second.visitor_says(50, 750, JOIN)
-            assert "Thank you for your interest" in " ".join(second.chatwoot.public_messages(50))
         finally:
             second.parts.store.close()
 

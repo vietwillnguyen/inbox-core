@@ -46,7 +46,7 @@ import logging
 import math
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -125,6 +125,7 @@ __all__ = [
     "operator_alert_env",
     "operator_alerts",
     "running_config",
+    "settings_candidates",
     "settings_to_run",
 ]
 
@@ -383,31 +384,41 @@ def model_console_from_env(
     return ModelConsole(store, Path(snapshot) if snapshot else None)
 
 
+def settings_candidates(
+    versions: SqlAlchemySettingsVersions, file_config: ClientConfig
+) -> Iterator[tuple[ClientConfig, int]]:
+    """The settings to try running, best first, each with its version number (0 for the file).
+
+    The saved versions from the newest down, skipping any that no longer
+    validates (a newer release can reject an older version), then the client
+    file. A restart therefore keeps the console's newest settings that work
+    instead of falling back to the file.
+    """
+    for version in versions.history():
+        try:
+            yield (
+                ClientConfig.from_mapping(version.mapping, f"settings version {version.number}"),
+                version.number,
+            )
+        except ConfigError as exc:
+            logger.warning(
+                "settings version %d no longer validates (%d problems); skipping it",
+                version.number,
+                len(exc.problems),
+            )
+    yield file_config, 0
+
+
 def settings_to_run(
     versions: SqlAlchemySettingsVersions, file_config: ClientConfig
 ) -> tuple[ClientConfig, int]:
-    """The settings the service runs, and their version number (0 for the file).
+    """The first of :func:`settings_candidates`: what ``remind`` and ``modes`` read.
 
-    The newest saved version, or the client file when there is none or the
-    newest no longer validates (a newer release can reject an older version).
-    The service, ``remind`` and ``modes`` all read settings through this, so
-    they agree.
+    Those commands build nothing, so they cannot know a version fails to build
+    on this host; the service skips such a version and these may differ from it
+    until that version is restored or replaced.
     """
-    newest = versions.current()
-    if newest is None:
-        return file_config, 0
-    try:
-        return (
-            ClientConfig.from_mapping(newest.mapping, f"settings version {newest.number}"),
-            newest.number,
-        )
-    except ConfigError as exc:
-        logger.warning(
-            "settings version %d no longer validates (%d problems); using the file",
-            newest.number,
-            len(exc.problems),
-        )
-        return file_config, 0
+    return next(settings_candidates(versions, file_config))
 
 
 def running_config(path: Path, database_url: str) -> ClientConfig:
@@ -423,12 +434,12 @@ def running_config(path: Path, database_url: str) -> ClientConfig:
         engine.dispose()
 
 
-def tell_operator_of(version: int, alerts: OperatorAlerts | None) -> None:
-    """Tell the operator that ``version`` could not be built, once; a failed alert is logged."""
+def tell_operator_of(version: int, live: int, alerts: OperatorAlerts | None) -> None:
+    """Tell the operator that ``version`` could not be built and ``live`` runs, once."""
     if alerts is None:
         return
     try:
-        alerts.settings_failed(version, 0)
+        alerts.settings_failed(version, live)
     except Exception as exc:
         logger.warning("settings alert failed (%s)", type(exc).__name__)
 
@@ -613,28 +624,30 @@ def build_service(
                 # The file is valid or it would not have loaded; a screen that
                 # refuses it must not stop the service.
                 logger.warning("the client file was not imported (%s)", "; ".join(exc.problems))
-            config, running = settings_to_run(versions, file_config)
-        fallback_caps.retune(config.delivery)
-        try:
-            built = assemble(config)
-            pipeline = make_pipeline(config, built, audit)
-        except Exception as exc:
-            if running == 0 or file_config is None:
-                raise
-            # A version that validates but does not build here (a token this
-            # host lacks, a handler that no longer fits) changes nothing: run
-            # the file, tell the operator once, and leave the version to be
-            # restored or replaced.
-            logger.warning(
-                "settings version %d could not be built (%s); using the file",
-                running,
-                type(exc).__name__,
-            )
-            tell_operator_of(running, operator_alerts(file_config, source, store))
-            config, running = file_config, 0
+        candidates: Iterable[tuple[ClientConfig, int]] = (
+            settings_candidates(versions, file_config) if file_config is not None else [(config, 0)]
+        )
+        unbuilt: list[int] = []
+        for config, running in candidates:
             fallback_caps.retune(config.delivery)
-            built = assemble(config)
-            pipeline = make_pipeline(config, built, audit)
+            try:
+                built = assemble(config)
+                pipeline = make_pipeline(config, built, audit)
+            except Exception as exc:
+                if running == 0:
+                    raise
+                # A version that validates but does not build here (a token this
+                # host lacks, a handler that no longer fits) changes nothing: try
+                # the next newest version that builds, else the file, and leave it
+                # to be restored or replaced.
+                logger.warning(
+                    "settings version %d could not be built (%s)", running, type(exc).__name__
+                )
+                unbuilt.append(running)
+                continue
+            break
+        for number in unbuilt:
+            tell_operator_of(number, running, built.alerts)
         modes = pipeline.modes
         service = ChatwootService(
             settings=settings,
