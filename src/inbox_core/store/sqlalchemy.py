@@ -57,7 +57,13 @@ from inbox_core.store import (
 )
 from inbox_core.triage import TriageDecision, TriageSignals
 
-__all__ = ["SqlAlchemyConversationStore", "create_schema", "metadata", "settings_versions"]
+__all__ = [
+    "SqlAlchemyConversationStore",
+    "create_schema",
+    "golden_runs",
+    "metadata",
+    "settings_versions",
+]
 
 metadata = MetaData()
 """The schema, for ``create_all`` or for generating migrations."""
@@ -136,10 +142,23 @@ settings_versions = Table(
 )
 
 
+golden_runs = Table(
+    "inbox_golden_runs",
+    metadata,
+    Column("id", String(16), primary_key=True),
+    Column("created_at", DateTime, nullable=False),
+    # 1 while the run goes, NULL once it ends. Unique, so two workers cannot both
+    # start a run: the database refuses the second row that holds a 1.
+    Column("running", Integer, nullable=True, unique=True),
+    Column("result", JSON, nullable=True),
+)
+
+
 def create_schema(engine: Engine) -> None:
     """Create the tables that do not exist yet.
 
-    An older database gains ``inbox_reminders`` and ``inbox_settings_versions``.
+    An older database gains ``inbox_reminders``, ``inbox_settings_versions`` and
+    ``inbox_golden_runs``.
 
     Safe when several processes open one new database at once, as the service
     and a scheduled job do when they start together: ``create_all`` checks

@@ -421,23 +421,18 @@ class SettingsCheck(BaseModel):
     problems: List[str]
 
 
-class SettingsReport(BaseModel):
-    passed: bool
-    widened: List[str]
-    golden_advised: bool
-    checks: List[SettingsCheck]
-
-
-class SettingsPublished(BaseModel):
-    version: int
-    running: bool = Field(..., description="Whether this worker runs the saved version now")
-    changed: List[str]
-    source: str
-    report: SettingsReport
+class GoldenRun(BaseModel):
+    id: str
+    status: Literal["running", "done"]
+    check: Optional[SettingsCheck] = Field(None, description="The golden set's result, once done")
 
 
 class SettingsRefusal(BaseModel):
     error: str
+    golden_run: Optional[GoldenRun] = Field(
+        None,
+        description="The golden-set test already running, when that is the refusal",
+    )
     base: Optional[int] = None
     current: Optional[int] = None
     changed: Optional[List[str]] = None
@@ -449,3 +444,22 @@ class SettingsRefusal(BaseModel):
 class Asset(StrEnum):
     tab_js = "tab.js"
     tab_css = "tab.css"
+
+
+class SettingsReport(BaseModel):
+    passed: bool
+    widened: List[str]
+    golden_advised: bool
+    checks: List[SettingsCheck]
+    golden_run: Optional[GoldenRun] = Field(
+        None,
+        description="The background golden-set test this check started, when asked for",
+    )
+
+
+class SettingsPublished(BaseModel):
+    version: int
+    running: bool = Field(..., description="Whether this worker runs the saved version now")
+    changed: List[str]
+    source: str
+    report: SettingsReport

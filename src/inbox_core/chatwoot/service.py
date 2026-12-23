@@ -98,7 +98,6 @@ already been recorded. The website widget has no window.
 
 from __future__ import annotations
 
-import functools
 import html
 import json
 import logging
@@ -961,16 +960,33 @@ class ChatwootService:
             return self._refuse(refused)
 
     async def check_settings(self, request: Request, body: Any) -> Any:
-        """Run the checks on a draft, saving nothing."""
+        """Run the checks on a draft, saving nothing; start the golden-set test if asked."""
         try:
             self._origin(request)
             await self._administrator(request)
-            report = await run_in_threadpool(
-                functools.partial(
-                    self._live_settings().check, dict(body.settings), golden=bool(body.golden)
-                )
-            )
-            return report.as_data()
+            live = self._live_settings()
+            report = await run_in_threadpool(live.check, dict(body.settings))
+            data = report.as_data()
+            code = next(c for c in data["checks"] if c["name"] == "code")
+            if body.golden and code["status"] == "passed":
+                try:
+                    data["golden_run"] = await run_in_threadpool(
+                        live.start_golden, dict(body.settings)
+                    )
+                except PublishRefused as refused:
+                    return self._settings_refusal(refused)
+            return data
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def settings_golden(self, request: Request, run: str) -> Any:
+        """The state and result of a golden-set test started by a check."""
+        try:
+            await self._administrator(request)
+            found = self._live_settings().golden_run(str(run))
+            if found is None:
+                raise _Refused(404, "There is no such test run", "no such golden run")
+            return found
         except _Refused as refused:
             return self._refuse(refused)
 

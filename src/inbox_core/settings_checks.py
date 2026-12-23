@@ -51,6 +51,7 @@ __all__ = [
     "DraftRuntime",
     "check_code",
     "check_draft",
+    "check_golden",
     "widened_by",
 ]
 
@@ -303,7 +304,8 @@ def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult
     )
 
 
-def _golden(config: ClientConfig, runtime: DraftRuntime, golden: Path | None) -> CheckResult:
+def check_golden(config: ClientConfig, runtime: DraftRuntime, golden: Path | None) -> CheckResult:
+    """Score the golden set against a draft: the optional test, with real model calls."""
     if golden is None or not golden.is_file():
         return CheckResult(
             "golden_set",
@@ -380,7 +382,7 @@ def check_draft(
     widened = widened_by(live, config)
     known = _known_questions(config, runtime)
     if run_golden:
-        golden_result = _golden(config, runtime, golden)
+        golden_result = check_golden(config, runtime, golden)
     elif widened:
         golden_result = CheckResult(
             "golden_set",

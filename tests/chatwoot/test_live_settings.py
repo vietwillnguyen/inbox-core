@@ -15,8 +15,9 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import threading
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from inbox_core.chatwoot.service import CHANNEL
 from inbox_core.config import ClientConfig, read_config_mapping
 from inbox_core.delivery import InMemorySendCaps
 from inbox_core.examples.demo import EXAMPLE_DIR
+from inbox_core.golden_runs import GoldenRuns
 from inbox_core.settings_versions import SqlAlchemySettingsVersions
 from tests.chatwoot.conftest import PUBLIC_ORIGIN, Stack, build_stack
 from tests.chatwoot.fake import ADMIN_TOKEN, OTHER_AGENT_TOKEN
@@ -86,6 +88,19 @@ def watch_alerts(stack: Stack) -> Transport:
         )
     )
     return transport
+
+
+def when_golden_runs_end(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """An event set each time a background golden-set run records its end."""
+    ended = threading.Event()
+    original = GoldenRuns.finish
+
+    def finish(self: GoldenRuns, run_id: str, result: Mapping[str, Any]) -> None:
+        original(self, run_id, result)
+        ended.set()
+
+    monkeypatch.setattr(GoldenRuns, "finish", finish)
+    return ended
 
 
 @pytest.fixture
@@ -363,16 +378,89 @@ class TestPublishLive:
         assert response.status_code == 200
         assert get(live, SETTINGS).json()["version"] == 2
 
-    def test_the_golden_set_is_an_optional_test_on_the_check_endpoint(self, live: Stack) -> None:
+    def test_the_golden_set_is_an_optional_test_that_runs_in_the_background(
+        self, live: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ended = when_golden_runs_end(monkeypatch)
         wider = example()
         wider["triage"]["confidence_threshold"] = 0.4
         plain = post(live, f"{SETTINGS}/check", {"settings": wider}).json()
         assert plain["golden_advised"] is True
+        assert plain.get("golden_run") is None
         assert next(c for c in plain["checks"] if c["name"] == "golden_set")["status"] == "skipped"
-        asked = post(live, f"{SETTINGS}/check", {"settings": wider, "golden": True}).json()
-        golden = next(c for c in asked["checks"] if c["name"] == "golden_set")
-        assert golden["status"] == "failed"
-        assert "no golden set" in golden["detail"]
+        asked = post(live, f"{SETTINGS}/check", {"settings": wider, "golden": True})
+        assert asked.status_code == 200
+        started = asked.json()["golden_run"]
+        assert started["status"] == "running"
+        assert ended.wait(timeout=10)
+        done = get(live, f"{SETTINGS}/golden/{started['id']}").json()
+        assert done["status"] == "done"
+        assert done["check"]["name"] == "golden_set"
+        assert done["check"]["status"] == "failed"
+        assert "no golden set" in done["check"]["detail"]
+
+    def test_the_check_returns_while_the_golden_test_is_still_running_and_allows_one_at_a_time(
+        self, live: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from inbox_core.chatwoot import live as live_module
+        from inbox_core.settings_checks import CheckResult
+
+        ended = when_golden_runs_end(monkeypatch)
+        release = threading.Event()
+
+        def slow(*_args: Any) -> CheckResult:
+            release.wait(timeout=10)
+            return CheckResult("golden_set", "passed", "43 cases: made-up result.")
+
+        monkeypatch.setattr(live_module, "check_golden", slow)
+        draft = example()
+        first = post(live, f"{SETTINGS}/check", {"settings": draft, "golden": True})
+        assert first.status_code == 200
+        started = first.json()["golden_run"]
+        assert started["status"] == "running"
+        assert get(live, f"{SETTINGS}/golden/{started['id']}").json() == started
+        second = post(live, f"{SETTINGS}/check", {"settings": draft, "golden": True})
+        assert second.status_code == 409
+        assert second.json()["golden_run"]["id"] == started["id"]
+        release.set()
+        assert ended.wait(timeout=10)
+        done = get(live, f"{SETTINGS}/golden/{started['id']}").json()
+        assert done["status"] == "done"
+        assert done["check"]["status"] == "passed"
+        ended.clear()
+        third = post(live, f"{SETTINGS}/check", {"settings": draft, "golden": True})
+        assert third.status_code == 200
+        assert ended.wait(timeout=10)
+
+    def test_another_worker_answers_the_poll_for_a_run_it_did_not_start(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ended = when_golden_runs_end(monkeypatch)
+        a = build_stack(tmp_path)
+        b = build_stack(tmp_path)
+        try:
+            started = post(a, f"{SETTINGS}/check", {"settings": example(), "golden": True}).json()
+            assert ended.wait(timeout=10)
+            seen = get(b, f"{SETTINGS}/golden/{started['golden_run']['id']}").json()
+            assert seen["status"] == "done"
+            assert seen["check"]["name"] == "golden_set"
+        finally:
+            a.parts.store.close()
+            b.parts.store.close()
+
+    def test_a_draft_that_fails_its_code_checks_starts_no_golden_test(self, live: Stack) -> None:
+        bad = example()
+        bad["nonsense"] = 1
+        response = post(live, f"{SETTINGS}/check", {"settings": bad, "golden": True})
+        assert response.status_code == 200
+        assert response.json().get("golden_run") is None
+
+    def test_an_unknown_golden_run_is_not_found_and_only_an_administrator_reads_one(
+        self, live: Stack
+    ) -> None:
+        assert get(live, f"{SETTINGS}/golden/nosuchrun").status_code == 404
+        other = get(live, f"{SETTINGS}/golden/nosuchrun", OTHER_AGENT_TOKEN)
+        assert other.status_code == 403
 
 
 class TestEveryWorkerCatchesUp:

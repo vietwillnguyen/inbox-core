@@ -87,6 +87,7 @@ from inbox_core.delivery import (
     parse_mode_list,
 )
 from inbox_core.evals.judge import Judge
+from inbox_core.golden_runs import GoldenRuns
 from inbox_core.guards import default_guards
 from inbox_core.handlers import (
     ExtractiveGenerator,
@@ -705,6 +706,7 @@ def build_service(
                 judge=lambda cfg: judge_for(cfg, source, kind, model_name, api_base),
                 knowledge={entry.id: entry for entry in entries},
                 golden=golden_path(source),
+                golden_runs=GoldenRuns(engine, clock=now),
                 running=running,
                 failed=versions.latest_number() if running != versions.latest_number() else 0,
             )

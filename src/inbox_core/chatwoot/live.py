@@ -41,12 +41,19 @@ from inbox_core.alerts import OperatorAlerts
 from inbox_core.config import ClientConfig, ConfigError
 from inbox_core.delivery import Delivery
 from inbox_core.evals.judge import Judge
+from inbox_core.golden_runs import GoldenBusy, GoldenRuns
 from inbox_core.handlers import Handler, HandlerRegistry, HandlerRequest, HandlerResult
 from inbox_core.history import HistoryReader
 from inbox_core.knowledge import KnowledgeEntry
 from inbox_core.notify import Notifications
 from inbox_core.pipeline import Pipeline
-from inbox_core.settings_checks import CheckReport, check_code, check_draft
+from inbox_core.settings_checks import (
+    CheckReport,
+    CheckResult,
+    check_code,
+    check_draft,
+    check_golden,
+)
 from inbox_core.settings_versions import (
     SettingsConflict,
     SettingsRejected,
@@ -58,7 +65,13 @@ from inbox_core.settings_versions import (
 from inbox_core.triage import TriageClassifier
 from inbox_core.trial import Trial
 
-__all__ = ["Assembled", "LiveSettings", "PublishRefused", "RegistryHandler", "file_digest"]
+__all__ = [
+    "Assembled",
+    "LiveSettings",
+    "PublishRefused",
+    "RegistryHandler",
+    "file_digest",
+]
 
 logger = logging.getLogger("inbox_core.chatwoot")
 
@@ -122,6 +135,7 @@ class LiveSettings:
         judge: Callable[[ClientConfig], Judge | None],
         knowledge: Mapping[str, KnowledgeEntry],
         golden: Path | None = None,
+        golden_runs: GoldenRuns | None = None,
         running: int = 0,
         failed: int = 0,
     ) -> None:
@@ -137,6 +151,7 @@ class LiveSettings:
         self._failed = failed
         self._alerts: OperatorAlerts | None = None
         self._lock = threading.Lock()
+        self._golden_runs = golden_runs
 
     # ---- what is running -------------------------------------------------------------
 
@@ -271,16 +286,58 @@ class LiveSettings:
 
     # ---- changing -------------------------------------------------------------------------
 
-    def check(self, mapping: Mapping[str, Any], *, golden: bool = False) -> CheckReport:
-        """Run the checks on a draft against the running settings. Saves nothing.
-
-        ``golden`` also runs the golden set, the optional test; a publish never does.
-        """
+    def check(self, mapping: Mapping[str, Any]) -> CheckReport:
+        """Run the code checks and known questions on a draft. Saves nothing."""
         self.catch_up()
-        _, report = check_draft(
-            mapping, live=self.config, runtime=self, golden=self._golden, run_golden=golden
-        )
+        _, report = check_draft(mapping, live=self.config, runtime=self, golden=self._golden)
         return report
+
+    def start_golden(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
+        """Start the optional golden-set test on a draft in the background; one at a time.
+
+        The test takes minutes and a tunnel in front of the service ends a
+        request after about 100 seconds, so the console starts it here and polls
+        :meth:`golden_run`. The record is in the database, so any worker answers
+        the poll; one test goes at a time for the whole client.
+        """
+        config, code = check_code(mapping, self)
+        if config is None:
+            raise PublishRefused(
+                422, "The draft does not pass its code checks", CheckReport((code,)).as_data()
+            )
+        runs = self._golden_runs
+        if runs is None:
+            raise PublishRefused(404, "This service keeps no golden-set test runs")
+        try:
+            run_id = runs.start()
+        except GoldenBusy as busy:
+            raise PublishRefused(
+                409, "A golden-set test is already running", {"golden_run": busy.run}
+            ) from None
+        threading.Thread(
+            target=self._run_golden, args=(runs, run_id, config), name="golden-test", daemon=True
+        ).start()
+        return {"id": run_id, "status": "running"}
+
+    def _run_golden(self, runs: GoldenRuns, run_id: str, config: ClientConfig) -> None:
+        try:
+            result = check_golden(config, self, self._golden)
+        except Exception as exc:  # the run must end, or the next test is refused until it expires
+            logger.warning("golden-set test stopped (%s)", type(exc).__name__)
+            result = CheckResult("golden_set", "failed", "The golden-set test stopped.")
+        runs.finish(
+            run_id,
+            {
+                "name": result.name,
+                "status": result.status,
+                "detail": result.detail,
+                "problems": list(result.problems),
+            },
+        )
+
+    def golden_run(self, run_id: str) -> dict[str, Any] | None:
+        """A background golden-set run's state and result, or None for an unknown id."""
+        return self._golden_runs.get(run_id) if self._golden_runs else None
 
     def try_message(
         self, mapping: Mapping[str, Any], text: str, *, channel_kind: str = "", inbox: str = ""

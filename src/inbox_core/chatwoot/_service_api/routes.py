@@ -22,6 +22,7 @@ from .models import (
     Asset,
     DiscardRequest,
     DraftList,
+    GoldenRun,
     Health,
     IdentityRequest,
     IdentityRequestRecord,
@@ -185,6 +186,14 @@ class ServiceApi(Protocol):
         body: SettingsDraft,
     ) -> Response | Any:
         """Run the checks on a draft, saving nothing"""
+        ...
+
+    async def settings_golden(
+        self,
+        request: Request,
+        run: str,
+    ) -> Response | Any:
+        """A golden-set test's state and result"""
         ...
 
     async def save_settings(
@@ -578,6 +587,7 @@ def build_router(api: ServiceApi) -> APIRouter:
         summary="Run the checks on a draft, saving nothing",
         response_model=SettingsReport,
         responses={
+            409: {"model": SettingsRefusal},
             401: {"model": Problem},
             403: {"model": Problem},
         },
@@ -587,6 +597,24 @@ def build_router(api: ServiceApi) -> APIRouter:
         return await api.check_settings(
             request,
             body=body,
+        )
+
+    @router.get(
+        "/tab/assistant/settings/golden/{run}",
+        operation_id="settings_golden",
+        summary="A golden-set test's state and result",
+        response_model=GoldenRun,
+        responses={
+            404: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def settings_golden(request: Request, run: str) -> Any:
+        return await api.settings_golden(
+            request,
+            run=run,
         )
 
     @router.post(

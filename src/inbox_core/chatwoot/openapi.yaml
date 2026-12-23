@@ -813,8 +813,10 @@ paths:
       description: >-
         For Chatwoot administrators only, from the tab's own origin. Validates the
         draft whole and asks the client's known questions of it. With golden
-        true it also scores the client's golden set, an optional test that a
-        publish never requires. The model calls are real.
+        true it also starts the client's golden set as a test in the
+        background, an optional test that a publish never requires, and returns
+        its run id in golden_run; poll the golden run for the result. One test
+        runs at a time. The model calls are real.
       security:
         - tabSession: []
       requestBody:
@@ -828,6 +830,48 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SettingsReport"}
+        "409":
+          description: A golden-set test is already running; its run is in golden_run
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsRefusal"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/golden/{run}:
+    parameters:
+      - name: run
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      operationId: settings_golden
+      tags: [console]
+      summary: A golden-set test's state and result
+      description: >-
+        For Chatwoot administrators only. The run id comes from a check that
+        asked for the golden set; poll until the status is done. A run lives in
+        the process that started it.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The run, with its result once done
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GoldenRun"}
+        "404":
+          description: There is no such run
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
         "401":
           description: No valid session
           content:
@@ -1567,6 +1611,22 @@ components:
         checks:
           type: array
           items: {$ref: "#/components/schemas/SettingsCheck"}
+        golden_run:
+          description: The background golden-set test this check started, when asked for
+          allOf:
+            - $ref: "#/components/schemas/GoldenRun"
+    GoldenRun:
+      type: object
+      required: [id, status]
+      properties:
+        id: {type: string}
+        status:
+          type: string
+          enum: [running, done]
+        check:
+          description: The golden set's result, once done
+          allOf:
+            - $ref: "#/components/schemas/SettingsCheck"
     SettingsPublished:
       type: object
       required: [version, running, changed, source, report]
@@ -1585,6 +1645,10 @@ components:
       required: [error]
       properties:
         error: {type: string}
+        golden_run:
+          description: The golden-set test already running, when that is the refusal
+          allOf:
+            - $ref: "#/components/schemas/GoldenRun"
         base: {type: integer}
         current: {type: integer}
         changed:
