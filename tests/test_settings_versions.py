@@ -201,6 +201,23 @@ class TestGoldenCasesKeptWithAVersion:
             )
         assert versions.latest_number() == 1
 
+    def test_a_stale_publish_names_the_cases_changed_since_its_base(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        _, cases = moved()
+        versions.save(example(), base=1, author="Dana", note="", golden=cases, source="console")
+        edited = example()
+        edited["delivery"]["daily_send_cap"] = 12
+        with pytest.raises(SettingsConflict) as refused:
+            versions.save(edited, base=1, author="Eli", note="", source="console")
+        assert refused.value.changed == (
+            "golden.cases[reservation-en-cancel]",
+            "golden.cases[reservation-en-reserve]",
+            "golden.cases[reservation-es-change]",
+            "golden.cases[reservation-es-reserve]",
+        )
+
     def test_a_version_saved_before_cases_were_kept_reads_as_having_none(
         self, versions: SqlAlchemySettingsVersions
     ) -> None:

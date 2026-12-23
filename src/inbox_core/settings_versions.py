@@ -127,8 +127,8 @@ class SettingsVersion:
 class SettingsConflict(Exception):  # noqa: N818 - the established name for a refused publish
     """A publish named a base that is no longer the newest version.
 
-    ``changed`` holds the names of the settings the versions after ``base``
-    changed, so the author can see what they would overwrite.
+    ``changed`` holds the names of the settings and golden cases the versions
+    after ``base`` changed, so the author can see what they would overwrite.
     """
 
     def __init__(self, base: int, current: int, changed: tuple[str, ...]) -> None:
@@ -546,8 +546,12 @@ class SqlAlchemySettingsVersions:
         newer = self.since(base)
         before = self.get(base) if base > 0 else None
         latest = newer[-1] if newer else None
-        keys = changed_keys(before.mapping if before else {}, latest.mapping) if latest else ()
-        return SettingsConflict(base, latest.number if latest else base, keys)
+        if latest is None:
+            return SettingsConflict(base, base, ())
+        keys = changed_keys(before.mapping if before else {}, latest.mapping) + golden_changes(
+            before.golden if before else (), latest.golden
+        )
+        return SettingsConflict(base, latest.number, tuple(sorted(keys)))
 
     def check_base(self, base: int) -> None:
         """Raise :class:`SettingsConflict` unless ``base`` is the newest version."""
