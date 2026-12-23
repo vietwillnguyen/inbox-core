@@ -41,12 +41,14 @@ CONF
 # Every word of a one-entry knowledge file is in every entry, so no question scores enough to be
 # answered; a question answers only by naming the entry's title. The lib's "## Opening hours" is
 # the entry "Opening" titled "hours", which no question the stand-in model calls a FAQ names.
+# An answer is sent in auto mode only in a language the client signed off, and the lib's sign none.
 cd "$list"
 for pair in "${E2E_CLIENT_SPECS[@]}"; do
   IFS=: read -r name _ fact <<<"$pair"
   printf '## hours Opening hours\n%s: always open.\n' "$fact" > "clients/$name/knowledge.md"
+  printf '\n[delivery]\nauto_languages = ["en"]\n' >> "clients/$name/client.toml"
 done
-git commit --quiet -am "an entry the customers' question names"
+git commit --quiet -am "answers the customers' question names, sent in English"
 git push --quiet "$work/list.git" main
 cd "$src"
 
