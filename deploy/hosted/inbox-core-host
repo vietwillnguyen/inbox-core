@@ -2203,7 +2203,7 @@ do_watch() {
 # --- main -------------------------------------------------------------------
 cmd=${1:-help}
 case "$cmd" in
-  help|-h|--help) sed -n '2,75p' "$0"; exit 0 ;;
+  help|-h|--help) sed -n '2,72p' "$0"; exit 0 ;;
   status|sign-in) ;;
   # The EXIT work (pending checks, the watch) is set only once the lock is held.
   *) mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"

@@ -86,7 +86,7 @@ CHECK_TIMEOUT=600
 CONF
 put inbox-core/hosted/host/ALERT_URL "http://127.0.0.1:$hookport/vnlabs"
 for name in e2ealpha e2ebravo e2echarlie e2edelta; do
-  [ "$name" = e2edelta ] || put "inbox-core/hosted/clients/$name/INBOX_CORE_MODEL_API_KEY" "made-up-key-$name"
+  [ "$name" = e2edelta ] || put "inbox-core/hosted/clients/$name/INBOX_CORE_MODEL_API_KEY" "sk-e2e-gateway-key-${name}-0000000000"
   put "inbox-core/hosted/clients/$name/INBOX_CORE_ALERT_URL" "http://127.0.0.1:$hookport/client-$name"
 done
 # Alpha has a daily cap, which the spend alerts are measured against.
@@ -199,7 +199,7 @@ for name in e2ealpha e2ebravo; do
 done
 charlie_account=$(token e2echarlie CHATWOOT_ACCOUNT_ID)
 hostcmd remove e2echarlie --yes || fail "the removal of charlie failed"
-put inbox-core/hosted/clients/e2edelta/INBOX_CORE_MODEL_API_KEY "made-up-key-e2edelta"
+put inbox-core/hosted/clients/e2edelta/INBOX_CORE_MODEL_API_KEY "sk-e2e-gateway-key-e2edelta-0000000000"
 hostcmd add e2edelta || fail "adding delta failed"
 delta_account=$(token e2edelta CHATWOOT_ACCOUNT_ID)
 [ -n "$delta_account" ] && [ "$delta_account" -gt "$charlie_account" ] || fail "setup: delta's account $delta_account, charlie's $charlie_account"

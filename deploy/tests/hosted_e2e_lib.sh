@@ -139,6 +139,10 @@ put inbox-core/hosted/host/TUNNEL off
 put inbox-core/hosted/host/SUPER_ADMIN_EMAIL owner@example.com
 put inbox-core/hosted/host/PRODUCT_NAME "Example Inbox"
 put inbox-core/hosted/host/LIST_BRANCH main
+# The gateway answers from its stand-in route: no provider key and no network. Live
+# clients may not use it unless the host says so, as a test host does.
+put inbox-core/hosted/host/STAND_IN_ROUTES on
+put inbox-core/hosted/host/DEFAULT_ROUTES stand-in
 cat > "$work/params.sh" <<'SH'
 #!/usr/bin/env bash
 # The test's stand-in for read-params.sh: get NAME (exit 3 when missing), list PATH.
