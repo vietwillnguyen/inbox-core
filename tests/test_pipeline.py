@@ -392,6 +392,18 @@ class TestHandingOff:
         assert [r.kind for r in h.sink.held] == ["grounded_answer"]
         assert [r.text for r in h.sink.sent] == [HOLDING]
 
+    def test_the_reply_cap_counts_from_the_last_resume_so_a_returning_chat_is_answered(
+        self,
+    ) -> None:
+        # A conversation resolved and reopened is a new stretch; a loop inside one still stops.
+        cap = "bot reply cap reached (1 per conversation)"
+        h = harness(client=config("auto", max_bot_replies_per_conversation=1))
+        assert h.pipeline.process(message(QUESTION, message_id="m1")).decision == "answered"
+        assert h.pipeline.process(message(QUESTION, message_id="m2")).reason == cap
+        assert h.pipeline.resume("web", "conv-1") is True
+        assert h.pipeline.process(message(QUESTION, message_id="m3")).decision == "answered"
+        assert h.pipeline.process(message(QUESTION, message_id="m4")).reason == cap
+
     def test_off_mode_hands_off_an_answerable_message_and_delivers_nothing(self) -> None:
         h = harness(mode="off")
         record = h.pipeline.process(message(QUESTION))

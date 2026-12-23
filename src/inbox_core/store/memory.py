@@ -361,8 +361,11 @@ class InMemoryConversationStore:
         self._set_status(conversation_id, "paused_manual", "a person replied in this conversation")
 
     def resume(self, conversation_id: int) -> None:
-        """Give the conversation back to the assistant. The reply count is kept."""
-        self._set_status(conversation_id, "bot", None)
+        """Give the conversation back to the assistant and restart its reply count."""
+        with self._lock:
+            self._set_status(conversation_id, "bot", None)
+            conversation = self._conversation(conversation_id)
+            self._conversations[conversation_id] = replace(conversation, bot_reply_count=0)
 
     def replies_sent_between(self, start: datetime, end: datetime) -> list[tuple[str, str]]:
         """``(sender_key, thread_key)`` for each reply sent in ``[start, end)``."""

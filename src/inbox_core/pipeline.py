@@ -1582,8 +1582,8 @@ class Pipeline:
     def resume(self, channel: str, thread_key: str) -> bool:
         """Give a conversation back to the bot. A person's decision; False if it is unknown.
 
-        The bot reply count is kept, so resuming does not reset the
-        per-conversation cap.
+        The bot reply count restarts, so the per-conversation cap counts
+        from the last resume (a resolved conversation resumes) and still stops loops.
         """
         found = self._store.find_conversation(channel, thread_key)
         if found is None:
