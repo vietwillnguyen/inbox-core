@@ -56,7 +56,13 @@ hookport=${HOSTED_E2E_HOOK_PORT:-18090}
 python3 "$work/listener.py" "$hookport" "$hooks" &
 listener=$!
 # cleanup reads the script's own exit status, which the kill and its `|| true` would replace.
-trap 'exit_status=$?; kill "$listener" 2>/dev/null || true; (exit "$exit_status"); cleanup' EXIT
+stop_listener_and_clean() {
+  local exit_status=$?
+  kill "$listener" 2>/dev/null || true
+  (exit "$exit_status")
+  cleanup
+}
+trap stop_listener_and_clean EXIT
 hook() { cat "$hooks/$1.log" 2>/dev/null || true; }
 hook_count() { hook "$1" | grep -c . || true; }
 spend_count() { hook "$1" | grep -c "model spend" || true; }
