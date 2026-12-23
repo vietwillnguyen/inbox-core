@@ -150,12 +150,12 @@ note() {
   history "$1 $2 $3"
   log "$1: $2: $3"
   case "$2" in
-    added|updated|reverted|released|rolled-back|rollback-failed|failed|waiting|paused|resumed|mode-set|client-set|follow-set|seeded)
+    added|updated|reverted|released|rolled-back|rollback-failed|failed|waiting|paused|resumed|mode-set|client-set|follow-set|seeded|models)
       vn_outcome "$1" "$2" "$3" || true ;;
   esac
   case "$2" in
     # A change that left the client running is followed by a check of it (finish).
-    added|updated|released|rolled-back|resumed|mode-set|client-set)
+    added|updated|released|rolled-back|resumed|mode-set|client-set|models)
       [ "$CHECK_AFTER_CHANGE" != on ] || printf '%s\n' "$1" >> "$STATE_DIR/check-pending" ;;
   esac
 }
@@ -1657,7 +1657,7 @@ client_post() {
   local rc=0
   post_to "$(env_get "$(cdir "$1")/service.env" INBOX_CORE_ALERT_URL)" "$2" || rc=$?
   if [ "$rc" -eq 3 ]; then
-    vn_outcome "$1" alert-address-refused "its alert address is not a Discord webhook, so its spend alerts and reports are not sent" || true
+    vn_outcome "$1" alert-address-refused "its alert address is not a Discord webhook, so its daily summary, monthly report and host spend alerts are not sent" || true
   fi
   return "$rc"
 }
@@ -2163,14 +2163,15 @@ client_report() { docker exec "$(project_of "$1")" /app/.venv/bin/python -m inbo
 # client_watch NAME: spend alerts at 50 and 80 percent of the daily cap, the daily summary of the
 # day before and the monthly report of the month before, each once, to the client's own webhook.
 client_watch() {
-  local name=$1 d w today month spent percent cost counts first
+  local name=$1 d w today month spent percent cost counts first cap
   d=$(cdir "$name"); w=$d/watch
   mkdir -p "$w"
   load_hosting "$name"
   today=$(utc %Y-%m-%d); month=$(utc %Y-%m)
-  if [ -n "${H_DAILY_CAP_USD:-}" ] && spent=$(client_cost "$name" today); then
-    for percent in $(ops spend-due "$w/spend.json" "$today" "$H_DAILY_CAP_USD" "$spent"); do
-      client_post "$name" "$(ops spend-text "$name" "$percent" "$H_DAILY_CAP_USD" "$spent")" && ops spend-mark "$w/spend.json" "$today" "$percent"
+  cap=$(client_cap)
+  if spent=$(client_cost "$name" today); then
+    for percent in $(ops spend-due "$w/spend.json" "$today" "$cap" "$spent"); do
+      client_post "$name" "$(ops spend-text "$name" "$percent" "$cap" "$spent")" && ops spend-mark "$w/spend.json" "$today" "$percent"
     done
   fi
   # A client seen for the first time has nothing to summarise yet: its first day is only marked.

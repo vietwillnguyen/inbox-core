@@ -7,7 +7,7 @@ Nothing about a client is in Terraform, in an image or in the server's user data
 
 This is the third of four parts.
 It adds the shared model gateway (each client has its own model key, routes and daily cap) and the backups, checks and alerts of each client.
-The spend alerts and the cost in reports read each client's spend through a command the host is given (`SPEND_COMMAND`); the host's own `spend` command does not yet feed it ([Spend and cost](#spend-and-cost)).
+The gateway's spend watch sends each client's spend alerts; the host's own spend alerts and the cost in its reports wait for a command (`SPEND_COMMAND`) that nothing sets yet ([Spend and cost](#spend-and-cost)).
 It does not yet move the public demo and the Vietnam Hearts Portal onto the gateway.
 
 ## What runs where
@@ -209,7 +209,7 @@ Until that is built, a lost server means adding the clients again from the list.
 
 ### Checks
 
-Each client has a check of its channels every day (07:00 UTC) and after each change to it (a new release, a changed mode, a changed commit or a restore).
+Each client has a check of its channels every day (07:00 UTC) and after each change to it (a new release, a changed mode, a changed commit, a changed model route, cap or key, or a restore).
 The check is the demo's smoke test, run for that client alone against its own Chatwoot account.
 VN Labs hears an outcome again only when its words change, so the same failure, or the same pass, is told once.
 The other clients are still checked.
@@ -218,7 +218,8 @@ The other clients are still checked.
 
 | To | What |
 | --- | --- |
-| the client's own webhook, the parameter `clients/<name>/INBOX_CORE_ALERT_URL` | hand-offs and held drafts (sent by the service itself), spend at 50 and 80 percent of its daily cap, a daily summary, and a monthly report |
+| the client's own webhook, the parameter `clients/<name>/INBOX_CORE_ALERT_URL` | hand-offs and held drafts (sent by the service itself), a daily summary and a monthly report of messages (sent by the host), and spend at 50 and 80 percent of its daily cap, only once `SPEND_COMMAND` is set |
+| the client's `clients/<name>/SPEND_ALERT_URL`, else `host/SPEND_ALERT_URL` | what the gateway's spend watch sends: 50 and 80 percent alerts, its own daily summary with the cost and, on the first day of a month, the month's cost |
 | VN Labs' webhook, the secret parameter `host/ALERT_URL` | each client's deploy, backup, restore and check outcome, and the host's memory or disk above 80 percent, and when it recovers |
 
 Put `host/ALERT_URL` in Parameter Store by hand; it is a secret and Terraform does not write it.
@@ -233,7 +234,7 @@ An alert carries a fixed phrase, a name and numbers; it never carries message te
 The host reads spend through `SPEND_COMMAND NAME today|YYYY-MM-DD|YYYY-MM`, which prints US dollars.
 The shared gateway keeps the records, but until a command that reads them into this form is set, a client gets no spend alerts here and its reports say the cost is not available.
 The cost is the spend as the command reads it, so it includes what the host's own checks cost; the message counts leave the checks out.
-The demo's `spend_report.py` already sends 50 and 80 percent alerts for the demo; a client runs one alert path or the other, never both.
+The gateway's spend watch already sends each client's 50 and 80 percent alerts, so the host's own spend alerts stay off until one reading of spend serves both and the two do not tell the client twice.
 
 ### Uptime
 
@@ -251,7 +252,8 @@ Say so to anyone who asks.
 ## Tests
 
 - `terraform test` in `deploy/hosted/aws`: fixed user data, no per-client resource, region, role and the bucket's rules.
-- `tests/hosted`: the `hosting.toml` checks, the alert and report decisions, the archives, and that no workflow names a client address.
+- `tests/hosted`: the `hosting.toml` checks, the gateway's admin module (`gateway.py`) against a fake of LiteLLM's stored-model and key API, the alert and report decisions, the archives, and that no workflow names a client address.
+- `deploy/tests/hosted_gateway_test.sh`: the real LiteLLM gateway (v1.108.33), Postgres and Redis with a stand-in provider: each client's key limited to its group, a cap per client that fails closed with Redis down, a route and key change with no restart, a refused change that puts the old order back, records by client with a forged tag moving no cost, and no text or key in logs, records or output.
 - `deploy/tests/hosted_backup_s3_test.sh`: the backup command against a fake `aws`.
 - `deploy/tests/hosted_ops_e2e.sh`: real Docker; backups, a client restored alone, Chatwoot restored, checks, alerts, reports and removal.
 - `deploy/tests/hosted_bootstrap_test.sh`: the bootstrap's files.

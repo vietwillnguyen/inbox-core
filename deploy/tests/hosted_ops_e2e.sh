@@ -55,7 +55,8 @@ PY
 hookport=${HOSTED_E2E_HOOK_PORT:-18090}
 python3 "$work/listener.py" "$hookport" "$hooks" &
 listener=$!
-trap 'kill "$listener" 2>/dev/null || true; cleanup' EXIT
+# cleanup reads the script's own exit status, which the kill and its `|| true` would replace.
+trap 'exit_status=$?; kill "$listener" 2>/dev/null || true; (exit "$exit_status"); cleanup' EXIT
 hook() { cat "$hooks/$1.log" 2>/dev/null || true; }
 hook_count() { hook "$1" | grep -c . || true; }
 spend_count() { hook "$1" | grep -c "model spend" || true; }
@@ -314,8 +315,11 @@ hostcmd watch || fail "watch failed"
 grep -qx 'inbox-core e2ealpha: model spend has reached 80 percent of the daily cap (6.50 of 8.00 US dollars)' <<<"$(hook client-e2ealpha)" \
   || fail "the 80 percent alert's words: $(hook client-e2ealpha)"
 [ "$(spend_count client-e2ealpha)" = 2 ] || fail "the 80 percent alert was not sent once"
-[ "$(spend_count client-e2ebravo)" = 0 ] || fail "bravo has no cap and heard a spend alert: $(hook client-e2ebravo)"
-ok "a client with a daily cap hears 50 and 80 percent once each on its own webhook; another client hears nothing"
+# Bravo sets no cap, so the gateway's default of 1 US dollar is the cap its alerts are measured against.
+[ "$(spend_count client-e2ebravo)" = 2 ] || fail "bravo did not hear 50 and 80 percent of the default cap once each: $(hook client-e2ebravo)"
+grep -qx 'inbox-core e2ebravo: model spend has reached 80 percent of the daily cap (4.00 of 1.00 US dollars)' <<<"$(hook client-e2ebravo)" \
+  || fail "the alert for a client with the default cap: $(hook client-e2ebravo)"
+ok "a client with a daily cap hears 50 and 80 percent once each on its own webhook; one without a cap of its own is measured against the gateway's default"
 
 # shellcheck disable=SC2016 # the shell inside the container expands $d and $RANDOM
 in_client e2ealpha 'mkdir -p /data/audit && for d in answered answered answered answer_held handed_off; do printf "{\"at\": \"2026-12-21T10:00:00\", \"decision\": \"$d\", \"handoff_failures\": [], \"channel\": \"chatwoot\", \"thread_key\": \"1\", \"message_id\": \"m-$d-$RANDOM\", \"conversation_id\": 1}\n" >> /data/audit/audit.jsonl; done'

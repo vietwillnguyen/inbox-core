@@ -4,8 +4,9 @@
 # running stack (docs/hosted.md). Real containers, real routes, real Chatwoot
 # accounts; the client list is a local git repository of made-up organisations,
 # the parameters a folder of files, and the release an image tagged by hand.
-# No cloud, no tunnel, no model: nothing leaves this machine. The backups,
-# checks and alerts have their own script, hosted_ops_e2e.sh.
+# No cloud, no tunnel, no provider: nothing leaves this machine. The shared gateway
+# runs, answering from its stand-in route (deploy/tests/hosted_gateway_test.sh covers it).
+# The backups, checks and alerts have their own script, hosted_ops_e2e.sh.
 #
 #   ./deploy/tests/hosted_e2e.sh
 #
@@ -18,7 +19,8 @@
 E2E_CLIENT_SPECS=("e2ealpha:Alpine Hiking Club:ALPHA-FACT" "e2ebravo:Bravo Bike Hire:BRAVO-FACT" "e2echarlie:Charlie Choir:CHARLIE-FACT")
 # shellcheck source=deploy/tests/hosted_e2e_lib.sh
 . "$(dirname "$0")/hosted_e2e_lib.sh"
-# The agent's check after each change asks a model nobody gave this test: it has its own script.
+# The agent's check after each change is exercised by hosted_ops_e2e.sh; it is off here so it
+# does not run beside this script's own probes.
 echo "CHECK_AFTER_CHANGE=off" >> "$work/host.conf"
 
 # --- the stack, and the first client ---------------------------------------------
