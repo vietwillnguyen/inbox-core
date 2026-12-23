@@ -44,7 +44,8 @@
 #   inbox-core-host reload-models NAME    apply the client's model routes, daily cap and gateway
 #                                         key now, through the shared gateway's stored models:
 #                                         nothing restarts but, for a new key, this client's
-#                                         service; its routes are checked and put back on failure
+#                                         service; its routes, then its channels (the smoke test
+#                                         with --models), are checked, and put back on failure
 #   inbox-core-host spend NAME           the model spend in the cap's current window (and the
 #                                         last 7 days) for one client; `spend --monthly [YYYY-MM]`
 #                                         is every client's cost in a month
@@ -68,6 +69,9 @@
 # that client alone: its service is recreated, its health and its public routes
 # are checked, and if they fail the change is put back and the client is brought
 # up as it was, with the outcome recorded and nothing done to any other client.
+# A change to its model routes or key, by reload-models or by run, is also gated
+# on its channels: a model route must classify each one's message, or the model
+# settings that last passed are put back (client_models).
 # Everything is read from the checked-out release and from Parameter Store (or
 # whatever PARAMS_COMMAND reads); no cloud is known to this script.
 set -euo pipefail
@@ -150,7 +154,7 @@ note() {
   history "$1 $2 $3"
   log "$1: $2: $3"
   case "$2" in
-    added|updated|reverted|released|rolled-back|rollback-failed|failed|waiting|paused|resumed|mode-set|client-set|follow-set|seeded|models)
+    added|updated|reverted|revert-failed|released|rolled-back|rollback-failed|failed|waiting|paused|resumed|mode-set|client-set|follow-set|seeded|models)
       vn_outcome "$1" "$2" "$3" || true ;;
   esac
   case "$2" in
@@ -829,35 +833,38 @@ gateway_unaccept() {
 gateway_settle() { printf '%s' "$1" | gateway_run settle >/dev/null; }
 gateway_abort() { gateway_payload "$1" "$2" | gateway_run abort >/dev/null || log "could not drop what the gateway was given for this change; run tries again"; }
 
-# client_models NAME [restart]: bring the gateway's routes, daily cap and key for this client to
-# what its settings and parameters say, while the gateway runs. The new routes are added beside the
-# old, each is called once by itself and the group once with the client's key; only then does a
-# new key reach the service (recreated, gated) and the old routes and key go. Any failure drops
-# what was added and puts the service back on the old key, so the client serves exactly as before.
-# restart: bring the service up even when the key is not new (a client being added). 0: applied
-# (or nothing to do). 1: refused, everything put back.
-client_models() {
-  local name=$1 restart=${2:-} d spec state routes_changed key_changed cap_changed pending=false old_key
+# gateway_change NAME SPEC [restart]: bring the gateway's routes, daily cap and key for this client to
+# SPEC (gateway_spec's JSON) while the gateway runs. The new routes are added beside the old, each is
+# called once by itself and the group once with the client's key; only then does a new key reach the
+# service (recreated, gated) and the old routes and key go. Any failure drops what was added and puts
+# the service back on the old key, so the client serves exactly as before. restart: bring the service
+# up even when the key is not new (a client being added).
+# 0: applied, or nothing to do (GATEWAY_CHANGED false); GATEWAY_GATED is true when which model answers
+# may have changed: new routes, a new key, or a change an earlier run left unfinished. The pending
+# marker stays for the caller, which removes it once the change is judged. 1: refused, everything put
+# back (but for a failed settle, which run finishes); GATEWAY_OUTCOME and GATEWAY_WHY say how, and an
+# empty outcome is a failure that records none.
+gateway_change() {
+  local name=$1 spec=$2 restart=${3:-} d state routes_changed key_changed cap_changed pending=false old_key
   d=$(cdir "$name")
-  gateway_running || { note "$name" waiting "the model gateway is not running: run inbox-core-host install"; return 1; }
-  spec=$(gateway_spec "$name") || { note "$name" failed "its model settings could not be read or are not usable"; return 1; }
+  GATEWAY_CHANGED=false GATEWAY_GATED=false GATEWAY_OUTCOME=failed GATEWAY_WHY=""
   [ ! -f "$d/gateway.pending" ] || pending=true
   : > "$d/gateway.pending"
   state=$(printf '%s' "$spec" | gateway_run apply) \
-    || { rm -f "$d/gateway.pending"; note "$name" failed "the gateway refused its model routes or key"; return 1; }
+    || { rm -f "$d/gateway.pending"; GATEWAY_WHY="the gateway refused its model routes or key"; return 1; }
   routes_changed=$(json_field "$state" routes_changed)
   key_changed=$(json_field "$state" key_changed)
   cap_changed=$(json_field "$state" cap_changed)
   if [ "$routes_changed" = false ] && [ "$key_changed" = false ] && [ "$cap_changed" = false ] \
     && [ "$pending" = false ] && [ -z "$restart" ]; then
-    rm -f "$d/gateway.pending"
     gateway_accept "$name" "$spec"
     return 0
   fi
+  GATEWAY_CHANGED=true
   if ! gateway_payload "$spec" "$state" | gateway_run check; then
     gateway_abort "$spec" "$state"
     rm -f "$d/gateway.pending"
-    note "$name" reverted "its new model routes did not answer; the routes it had are serving as before"
+    GATEWAY_OUTCOME=reverted GATEWAY_WHY="its new model routes did not answer; the routes it had are serving as before"
     return 1
   fi
   if [ "$key_changed" = true ] || [ -n "$restart" ]; then
@@ -866,7 +873,7 @@ client_models() {
     old_key=$(cat "$d/gateway.key" 2>/dev/null || true)
     gateway_accept "$name" "$spec"
     if paused "$name"; then
-      write_client_env "$name" || { gateway_unaccept "$name" "$old_key"; gateway_abort "$spec" "$state"; rm -f "$d/gateway.pending" "$env_before"; return 1; }
+      write_client_env "$name" || { gateway_unaccept "$name" "$old_key"; gateway_abort "$spec" "$state"; rm -f "$d/gateway.pending" "$env_before"; GATEWAY_OUTCOME=""; return 1; }
     elif ! { write_client_env "$name" && client_up "$name"; }; then
       gateway_unaccept "$name" "$old_key"
       gateway_abort "$spec" "$state"
@@ -877,26 +884,120 @@ client_models() {
       fi
       rm -f "$env_before"
       if [ -n "$restart" ]; then
-        note "$name" failed "the service did not pass the gate; it is down, and run will try again"
+        GATEWAY_WHY="the service did not pass the gate; it is down, and run will try again"
       else
-        note "$name" reverted "the service did not pass the gate on its new model key; it is on the old one"
+        GATEWAY_OUTCOME=reverted GATEWAY_WHY="the service did not pass the gate on its new model key; it is on the old one"
       fi
       return 1
     fi
     rm -f "$env_before"
   fi
-  gateway_settle "$spec" || { note "$name" failed "the gateway kept the earlier routes; run tries again"; return 1; }
+  gateway_settle "$spec" || { GATEWAY_WHY="the gateway kept the earlier routes; run tries again"; return 1; }
   gateway_accept "$name" "$spec"
-  rm -f "$d/gateway.pending"
-  note "$name" models "routes $(json_field "$spec" routes | paste -sd,), cap $(client_cap)"
+  if [ "$routes_changed" = true ] || [ "$key_changed" = true ] || [ "$pending" = true ]; then GATEWAY_GATED=true; fi
   return 0
+}
+
+# spec_digest: a digest of the gateway spec on stdin, so a refused one is known again without keeping it.
+spec_digest() {
+  python3 -I -c 'import hashlib, json, sys; print(hashlib.sha256(json.dumps(json.load(sys.stdin), sort_keys=True).encode()).hexdigest())'
+}
+spec_routes() { json_field "$1" routes | paste -sd,; }
+# models_keep NAME SPEC: SPEC is what a later model change that fails its check puts back. It holds the
+# provider keys and the client's key, as service.env and the gateway's database do, so root only.
+models_keep() { printf '%s\n' "$2" | write_atomic "$(cdir "$1")/gateway.kept"; }
+# models_before NAME SPEC: the kept settings with SPEC's cap and stand-in permission: a revert puts
+# back which models answer, and the cap stays as it is set now, so a revert never raises a cap
+# someone lowered. Nothing, and failure, when none is kept.
+models_before() {
+  local kept
+  kept=$(cdir "$1")/gateway.kept
+  [ -s "$kept" ] || return 1
+  KEPT_FILE=$kept GW_SPEC=$2 python3 -I -c '
+import json, os
+with open(os.environ["KEPT_FILE"], encoding="utf-8") as handle:
+    kept = json.load(handle)
+spec = json.loads(os.environ["GW_SPEC"])
+kept["cap_usd"], kept["allow_stand_in"] = spec["cap_usd"], spec["allow_stand_in"]
+print(json.dumps(kept))
+'
+}
+
+# client_models NAME [restart|reload]: bring the gateway to the client's model settings
+# (gateway_change), then gate a change to which model answers - new routes or a new key - on the
+# client's own channels: the smoke test with --models (client_check NAME models) must find every
+# channel's message classified by a model route. It runs once the earlier routes are gone, since
+# until then they answer behind the new ones and would hide routes that answer the gateway's own
+# check but classify nothing. When it fails, the settings kept from the last change that passed are
+# put back the same way and checked again: outcome reverted, or revert-failed when they fail too, or
+# when there are none. run then leaves the refused settings alone until they change; reload (the
+# reload-models command) tries them again at once, and checks the channels even when nothing changed.
+# A cap alone is not gated, and a client being added (restart) or paused has no channels to check.
+# 0: applied, or nothing to do. 1: refused, or failed its check and put back.
+client_models() {
+  local name=$1 how=${2:-} d spec digest restart=""
+  d=$(cdir "$name")
+  gateway_running || { note "$name" waiting "the model gateway is not running: run inbox-core-host install"; return 1; }
+  spec=$(gateway_spec "$name") || { note "$name" failed "its model settings could not be read or are not usable"; return 1; }
+  digest=$(printf '%s' "$spec" | spec_digest)
+  if [ -z "$how" ] && [ "$(cat "$d/gateway.refused" 2>/dev/null || true)" = "$digest" ]; then return 0; fi
+  [ "$how" != restart ] || restart=restart
+  if ! gateway_change "$name" "$spec" "$restart"; then
+    [ -z "$GATEWAY_OUTCOME" ] || note "$name" "$GATEWAY_OUTCOME" "$GATEWAY_WHY"
+    return 1
+  fi
+  if [ -n "$restart" ] || paused "$name" || { [ "$GATEWAY_GATED" = false ] && [ "$how" != reload ]; }; then
+    models_keep "$name" "$spec"
+    rm -f "$d/gateway.pending"
+    [ "$GATEWAY_CHANGED" = false ] || note "$name" models "routes $(spec_routes "$spec"), cap $(client_cap)"
+    return 0
+  fi
+  if client_check "$name" models; then
+    models_keep "$name" "$spec"
+    rm -f "$d/gateway.pending" "$d/gateway.refused"
+    note "$name" models "routes $(spec_routes "$spec"), cap $(client_cap); a model route answered on every channel"
+    return 0
+  fi
+  models_revert "$name" "$spec" "$digest"
+  return 1
+}
+
+# models_revert NAME SPEC DIGEST: SPEC failed its check; put the kept settings back and check them.
+# Nothing is put back when they are SPEC's (a reload that changed nothing, or a cap alone). The
+# refused marker is written last, so a run stopped half way tries the change, and its revert, again.
+models_revert() {
+  local name=$1 spec=$2 digest=$3 d before outcome detail
+  d=$(cdir "$name")
+  local why="the smoke test with --models failed on its channels"
+  local held="run leaves these settings until they change; reload-models ${name} tries them again"
+  if ! before=$(models_before "$name" "$spec"); then
+    outcome=revert-failed detail="${why}, and no earlier model settings are kept to put back; ${held}"
+  elif [ "$(printf '%s' "$before" | spec_digest)" = "$digest" ]; then
+    rm -f "$d/gateway.pending"
+    note "$name" failed "${why}; its routes and key are the ones kept, so nothing is put back"
+    return 0
+  else
+    log "${name}: ${why}; putting back the model settings before it, routes $(spec_routes "$before")"
+    if ! gateway_change "$name" "$before"; then
+      outcome=revert-failed detail="${why}, and the settings before it could not be put back (${GATEWAY_WHY:-the service settings could not be written}); ${held}"
+    elif client_check "$name" models; then
+      models_keep "$name" "$before"
+      outcome=reverted detail="${why}; the settings before it, routes $(spec_routes "$before"), are back and passed; ${held}"
+    else
+      outcome=revert-failed detail="${why}; the settings before it, routes $(spec_routes "$before"), are back but failed the same check; ${held}"
+    fi
+  fi
+  rm -f "$d/gateway.pending"
+  printf '%s\n' "$digest" | write_atomic "$d/gateway.refused"
+  note "$name" "$outcome" "$detail"
 }
 
 # client_reload_models NAME: reload-models for one client, in demo.sh reload-models' words.
 client_reload_models() {
   local name=$1 spec routes
   enrolled "$name" || die "${name} is not added"
-  client_models "$name" || die "${name}'s model routes were not changed"
+  ! paused "$name" || die "${name} is paused, and a model change is checked on its channels: resume it first"
+  client_models "$name" reload || die "${name}'s model change was not kept (the line above says what serves)"
   spec=$(gateway_spec "$name")
   routes=$(printf '%s' "$spec" | gateway_run routes) || die "could not read what the gateway serves"
   printf '%s: %s\n' "$(model_group "$name")" "$(awk '{print $3}' <<<"$routes" | paste -sd, | sed 's/,/, then /g')"
@@ -2056,10 +2157,12 @@ chatwoot_reconcile_accounts() {
 }
 
 # --- checks -----------------------------------------------------------------
-# client_check NAME strict|loose: the demo's smoke test (deploy/demo/smoke.py) against the client's
-# own service, Chatwoot account and public routes, through the proxy. It asks the client's question
-# on the website chat and on each connected Messenger and Instagram inbox, and leaves no
+# client_check NAME strict|loose|models: the demo's smoke test (deploy/demo/smoke.py) against the
+# client's own service, Chatwoot account and public routes, through the proxy. It asks the client's
+# question on the website chat and on each connected Messenger and Instagram inbox, and leaves no
 # conversation behind. Strict (the daily check) also fails on an inbox Chatwoot needs reconnected.
+# Models (a model change's gate, client_models) also fails a message no model route classified,
+# which is otherwise handed to a person and passes; its outcome is the change's, not a check's.
 client_check() {
   local name=$1 mode=${2:-loose} d out failures total rc=0 chat
   d=$(cdir "$name")
@@ -2078,6 +2181,7 @@ client_check() {
     export SMOKE_COMPOSE_FILE SMOKE_CONNECT_TO=$PROXY_ADDR
     flags=()
     [ "$mode" != strict ] || flags+=(--strict)
+    [ "$mode" != models ] || flags+=(--models)
     timeout "$CHECK_TIMEOUT" python3 -I "$(hosted_dir)/../demo/smoke.py" --no-page \
       --chat "${PUBLIC_SCHEME}://${chat}" --bot "${PUBLIC_SCHEME}://${H_TAB_HOST}" \
       --website-token "$(env_get "$d/tokens.env" CHATWOOT_WEBSITE_TOKEN)" \
@@ -2089,12 +2193,13 @@ client_check() {
   total=$(grep -cE '^(ok  |FAIL)' "$out" || true)
   if [ "$rc" -eq 0 ]; then
     rm -f "$out"
-    check_note "$name" check-passed "every channel answered and ${total} checks passed"
+    [ "$mode" = models ] || check_note "$name" check-passed "every channel answered and ${total} checks passed"
     return 0
   fi
   # The smoke test prints its own phrases only, no message text, so its lines may be read in the journal.
   sed 's/^/  | /' "$out" >&2 || true
   rm -f "$out"
+  [ "$mode" != models ] || { log "${name}: ${failures} of ${total} checks of the model change failed"; return 1; }
   check_note "$name" check-failed "${failures} of ${total} checks failed; read the journal (journalctl -u inbox-core-host-check, or inbox-core-host for a check after a change)"
   return 1
 }
@@ -2204,7 +2309,7 @@ do_watch() {
 # --- main -------------------------------------------------------------------
 cmd=${1:-help}
 case "$cmd" in
-  help|-h|--help) sed -n '2,72p' "$0"; exit 0 ;;
+  help|-h|--help) sed -n '2,76p' "$0"; exit 0 ;;
   status|sign-in) ;;
   # The EXIT work (pending checks, the watch) is set only once the lock is held.
   *) mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"

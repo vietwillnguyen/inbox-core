@@ -114,6 +114,12 @@ The key is the client's `INBOX_CORE_MODEL_API_KEY` from Parameter Store, so a cl
   A change is added before anything is taken away: the new routes are added ahead of the old ones, each new route is called once by itself, then the group is called once with the client's key.
   If a route does not answer, the new routes and key are removed and the old order serves as before; if it does, the old ones are removed.
   A partial update of a stored model drops its order, which is why a change is a new set of routes and not an edit.
+- **A model change is checked on the client's channels.** Once the old routes are gone, a change to a client's routes or key, by `run` or by `reload-models`, is followed by the smoke test with `--models` for that client alone, which fails a message no model route classified.
+  It runs after the old routes are gone because until then they answer behind the new ones, and a route can answer the gateway's call yet classify nothing.
+  If the test fails, the model settings that last passed (routes and key) are put back the same way and checked again: the outcome is `reverted`, or `revert-failed`, which VN Labs hears, when they fail too or none are kept.
+  The cap stays as it is set now, so putting settings back never raises a cap.
+  `run` then leaves the refused settings alone until they change; `reload-models` tries them again at once.
+  A change to the cap alone is not checked, and a paused client's change waits until it is resumed.
 - **A daily cap per client.** `spend_cap.py` counts the cost of every call under the client named in its key's metadata, in a Redis key of its own, and refuses calls once the client's cap is reached.
   The window starts at the client's first spend and lasts 24 hours.
   If Redis cannot be read, the call is refused: the cap never lets spend through unseen.
@@ -124,7 +130,7 @@ The key is the client's `INBOX_CORE_MODEL_API_KEY` from Parameter Store, so a cl
 - **Only billed routes for live bots.** A client may use `gemini` or `openrouter`; a free model is refused.
   Free models are for evals on test cases, never for a client's visitors.
 
-`inbox-core-host reload-models NAME` applies one client's routes, cap and key now and prints, as the demo's `reload-models` does, `assistant-<name>: <routes in order>` then `the gateway serves, first route first:` and one `  order N  <route>  <model>` line per route.
+`inbox-core-host reload-models NAME` applies one client's routes, cap and key now, checks its channels with the smoke test with `--models` even when nothing changed, ends non-zero when the change is put back, and prints, as the demo's `reload-models` does, `assistant-<name>: <routes in order>` then `the gateway serves, first route first:` and one `  order N  <route>  <model>` line per route.
 `inbox-core-host spend NAME` prints a client's spend in the cap's window and the last 7 days, and `spend --monthly [YYYY-MM]` every client's cost in a month.
 A call refused at the gateway's door (a key asking for another client's group) never reaches a route, so it is recorded under no client.
 
@@ -146,7 +152,7 @@ The demo's routes still accept free OpenRouter slugs until then.
 | `follow-client NAME BRANCH\|off\|default` | runs the newest commit of a branch, checked on every run |
 | `set-list COMMIT`, `follow-list BRANCH\|default` | which commit of the list to read |
 | `release TAG [--client NAME]`, `rollback NAME` | releases client by client, or one client alone as a canary (the host's own release is left as it was); rolls one client back alone. A canary that fails holds its tag: `run` does not roll it out to the other clients, `status` shows the hold, and `release TAG` for every client or a newer tag lifts it |
-| `reload-models NAME` | applies the client's routes, cap and key at once through the gateway's stored models; the routes are checked and the old order is put back on failure |
+| `reload-models NAME` | applies the client's routes, cap and key at once through the gateway's stored models; the routes, then the client's channels (the smoke test with `--models`), are checked, and the settings that last passed are put back on failure; refused for a paused client |
 | `spend NAME`, `spend --monthly [YYYY-MM]` | the model spend of one client, or every client's cost in a month |
 | `status [NAME]`, `sign-in NAME` | what runs and at which commit, mode, release and model routes |
 
@@ -211,6 +217,7 @@ Until that is built, a lost server means adding the clients again from the list.
 
 Each client has a check of its channels every day (07:00 UTC) and after each change to it (a new release, a changed mode, a changed commit, a changed model route, cap or key, or a restore).
 The check is the demo's smoke test, run for that client alone against its own Chatwoot account.
+A change to a client's model routes or key is checked on its own, with `--models` ([the model gateway](#the-model-gateway)), and its outcome is the change's, not a check's.
 VN Labs hears an outcome again only when its words change, so the same failure, or the same pass, is told once.
 The other clients are still checked.
 
@@ -257,4 +264,5 @@ Say so to anyone who asks.
 - `deploy/tests/hosted_backup_s3_test.sh`: the backup command against a fake `aws`.
 - `deploy/tests/hosted_ops_e2e.sh`: real Docker; backups, a client restored alone, Chatwoot restored, checks, alerts, reports and removal.
 - `deploy/tests/hosted_bootstrap_test.sh`: the bootstrap's files.
+- `deploy/tests/hosted_models_e2e.sh`: real Docker and a stand-in for OpenRouter; a model change that answers the gateway but classifies nothing is put back, held by `run` and tried again by `reload-models`, a new key put back, a change that classifies kept, and `revert-failed`.
 - `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; releases, rollbacks, followed and pinned files, a client dropped from the list.
