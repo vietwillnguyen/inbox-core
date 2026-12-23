@@ -66,8 +66,11 @@ jobs:
         run: ./deploy/demo/demo.sh up
       - name: Smoke test
         run: ./deploy/demo/demo.sh smoke
+      - name: A browser for the Settings entry check
+        # tests/demo_e2e/test_17_settings_entry.py skips without it; Chatwoot's sidebar changes with its releases.
+        run: uv run --with playwright playwright install --with-deps chromium
       - name: End-to-end suite
-        run: uv run pytest -m demo_e2e tests/demo_e2e -p no:cacheprovider
+        run: uv run --with playwright pytest -m demo_e2e tests/demo_e2e -p no:cacheprovider
       - name: Memory in use
         if: always()
         run: ./deploy/demo/demo.sh memory || true
@@ -189,6 +192,8 @@ jobs:
         run: ./deploy/tests/uptime_test.sh
       - name: The release script, against a local remote
         run: ./deploy/tests/release_test.sh
+      - name: The inbox-core settings entry, in a container and a DOM
+        run: ./deploy/tests/dashboard_entry_test.sh
       - name: The multi-client host's S3 backup command, against a fake aws
         run: ./deploy/tests/hosted_backup_s3_test.sh
       - name: The multi-client host's bootstrap, in a container
@@ -204,6 +209,13 @@ jobs:
           fetch-depth: 0
       - name: Build the service image
         run: docker build -f deploy/chatwoot/Dockerfile --build-arg EXTRAS="--extra chatwoot --extra litellm --extra notify" -t inboxcore/inbox-core:demo .
+      - name: A browser for the Settings entry check
+        # hosted_e2e.sh runs tests/browser_entry.py when python3 has Playwright; without it the check is skipped.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright
+          "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/browser/bin" >> "$GITHUB_PATH"
       - name: Add two clients, remove one, release and roll back
         run: ./deploy/tests/hosted_e2e.sh
       - name: Back up, restore, check and alert for two clients

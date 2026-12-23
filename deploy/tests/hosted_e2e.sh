@@ -171,8 +171,10 @@ for _ in $(seq 30); do [ "$(rails "puts Account.exists?($a_account)")" = false ]
 [ "$(rails "puts SuperAdmin.exists?(email: 'owner@example.com')")" = true ] || fail "the installation's super admin went with alpha's account"
 [ -f "$state/clients/e2ealpha/removed" ] || fail "no removed marker"
 ok "a removed client's service, volume, route and Chatwoot account are gone"
-[ "$(entries)" = "$b_account=http://e2ebravo.$domain/tab?console=1" ] || fail "a removed client's console address is still in the dashboard script: $(entries)"
-ok "a removed client's entry is out of the dashboard script, and the others stay"
+c_account=$(account e2echarlie)
+[ "$(entries)" = "$b_account=http://e2ebravo.$domain/tab?console=1 $c_account=http://e2echarlie.$domain/tab?console=1" ] \
+  || fail "a removed client's console address is still in the dashboard script, or another's is gone: $(entries)"
+ok "a removed client's entry is out of the dashboard script, and the clients that stayed keep theirs"
 codes=$(tr ' ' '\n' < "$probe" | sort | uniq -c | tr '\n' ' ')
 [ "$(tr ' ' '\n' < "$probe" | grep -v '^$' | grep -cv '^200$' || true)" = 0 ] || fail "bravo stopped answering during the change: $codes"
 [ "$(tr ' ' '\n' < "$probe" | grep -c '^200$')" -ge 10 ] || fail "bravo was not probed often enough"

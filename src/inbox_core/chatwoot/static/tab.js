@@ -5,8 +5,8 @@
 // are for Chatwoot administrators: the server refuses them to anyone else, so hiding their
 // buttons is only a courtesy. No view shows message text a person did not open.
 //
-// The same page also opens from the "inbox-core" entry in Chatwoot's Settings list
-// (deploy/chatwoot/dashboard_entry.js), framed over the main area with ?console=1. It then
+// The same page also opens from the "inbox-core settings" entry in Chatwoot's Settings list
+// (DashboardEntry in deploy/chatwoot/seed_common.rb), framed over the main area with ?console=1. It then
 // opens on the administrator views, has no conversation to show, and tells anyone who is not
 // an administrator that the console is for administrators; the server refuses them either way.
 //

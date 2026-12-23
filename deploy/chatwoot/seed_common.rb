@@ -1,7 +1,7 @@
-# Helpers shared by seed_installation.rb and seed_account.rb. stack.sh and
-# demo.sh run the three files as one script (cat), the hosted stack runs the
-# installation seed once and the account seed once per client, each with this
-# file in front; the definitions are the same either way.
+# Helpers shared by seed_installation.rb, seed_account.rb and account_destroy.rb. stack.sh
+# and demo.sh run the first two as one script (cat), the hosted stack runs the
+# installation seed once and the account seed once per client, and removes a client with
+# account_destroy.rb, each with this file in front; the definitions are the same either way.
 def person(email, password, name, type = nil)
   user = User.find_by(email: email)
   return user if user
@@ -34,7 +34,7 @@ end
 # "Agent bots", and a click frames the account's console over the main area. It holds
 # one console address for each account that has inbox-core, so accounts added later
 # are merged into what is stored and an account removed is taken out, never replacing
-# the others. tests/chatwoot/test_dashboard_entry.py reads SCRIPT from this file.
+# the others. deploy/tests/dashboard_entry_test.sh evaluates this file and runs SCRIPT in a DOM.
 module DashboardEntry
   NAME = 'DASHBOARD_SCRIPTS'.freeze
   ENTRIES = %r{/\*inbox-core-entries\*/(.*?)/\*end-inbox-core-entries\*/}m
@@ -70,14 +70,32 @@ module DashboardEntry
           return main;
         }
 
+        // Chatwoot's own classes for the open leaf, which its sidebar puts on the row of the
+        // page shown and which a copy of a row must not keep.
+        var STATE = ["text-n-slate-12", "bg-n-alpha-2", "active", "router-link-active", "router-link-exact-active"];
+
+        function highlight(on) {
+          var link = document.querySelector("#" + ITEM + " a");
+          if (!link) return;
+          for (var i = 0; i < STATE.length; i++) {
+            if (on) link.classList.add(STATE[i]);
+            else link.classList.remove(STATE[i]);
+          }
+        }
+
+        // Chatwoot hides every leaf of a closed Settings group with an inline display:none; the
+        // entry shows and hides with the Agent bots row it follows.
+        function follow() {
+          var item = document.getElementById(ITEM);
+          var anchor = agentBots();
+          var row = anchor && anchor.closest("li");
+          if (item && row && item.style.display !== row.style.display) item.style.display = row.style.display;
+        }
+
         function close() {
           var frame = document.getElementById(FRAME);
           if (frame) frame.remove();
-          var item = document.getElementById(ITEM);
-          if (item) {
-            var link = item.querySelector("a");
-            if (link) link.classList.remove("active");
-          }
+          highlight(false);
         }
 
         function open() {
@@ -94,8 +112,7 @@ module DashboardEntry
           frame.setAttribute("referrerpolicy", "no-referrer");
           frame.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;z-index:20;background:Canvas";
           main.appendChild(frame);
-          var link = document.querySelector("#" + ITEM + " a");
-          if (link) link.classList.add("active");
+          highlight(true);
         }
 
         function sync() {
@@ -110,10 +127,11 @@ module DashboardEntry
           if (!row || !row.parentNode) return;
           var item = row.cloneNode(true);
           item.id = ITEM;
+          item.removeAttribute("style");
           var link = item.querySelector("a");
           link.setAttribute("href", HASH);
           link.setAttribute("title", "inbox-core settings");
-          link.classList.remove("active", "router-link-active", "router-link-exact-active");
+          for (var s = 0; s < STATE.length; s++) link.classList.remove(STATE[s]);
           link.removeAttribute("aria-current");
           var label = link.querySelector("div");
           if (label) label.textContent = "inbox-core settings";
@@ -127,6 +145,7 @@ module DashboardEntry
             sync();
           });
           row.parentNode.insertBefore(item, row.nextSibling);
+          follow();
           sync();
         }
 
@@ -144,10 +163,11 @@ module DashboardEntry
             timer = null;
             try {
               addLink();
+              follow();
               if (window.location.hash !== HASH) close();
             } catch (_) { /* leave Chatwoot as it is */ }
           }, 100);
-        }).observe(document.documentElement, { childList: true, subtree: true });
+        }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
         addLink();
       } catch (_) {
         // Whatever went wrong, Chatwoot's page is left as it was.

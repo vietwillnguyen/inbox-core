@@ -9,13 +9,16 @@ const html = readFileSync(process.argv[2], "utf8");
 const source = html.replace(/^<script>\n/, "").replace(/<\/script>$/, "");
 const CONSOLE_3 = "https://bot.example/tab?console=1";
 
-const leaf = (path, label, icon) =>
-  `<li class="py-0.5 ps-2 ms-3 relative"><a href="/app/accounts/3/settings/${path}" title="${label}" class="flex h-8 items-center">` +
+// hidden: a closed Settings group (Chatwoot's v-show writes display:none on every leaf);
+// active: the leaf of the page shown, with the classes Chatwoot gives it.
+const leaf = (path, label, icon, { hidden = false, active = false } = {}) =>
+  `<li class="py-0.5 ps-2 ms-3 relative"${hidden ? ' style="display: none;"' : ""}>` +
+  `<a href="/app/accounts/3/settings/${path}" title="${label}" class="flex h-8 items-center${active ? " text-n-slate-12 bg-n-alpha-2 active" : ""}">` +
   `<span class="size-4 grid place-content-center rounded-full"><span class="${icon} size-4 inline-block"></span></span>` +
   `<div class="flex-1 truncate min-w-0 text-sm">${label}</div></a></li>`;
-const settings = () =>
-  `<ul id="settings">${leaf("automation/list", "Automation", "i-lucide-repeat")}${leaf("agent-bots", "Agent bots", "i-lucide-bot")}` +
-  `${leaf("macros", "Macros", "i-lucide-toy-brick")}</ul>`;
+const settings = (state = {}) =>
+  `<ul id="settings">${leaf("automation/list", "Automation", "i-lucide-repeat", state)}` +
+  `${leaf("agent-bots", "Agent bots", "i-lucide-bot", state)}${leaf("macros", "Macros", "i-lucide-toy-brick", state)}</ul>`;
 const page = (inner) => `<!doctype html><body><div id="app"><aside>${inner}</aside><main class="relative"><p>Chatwoot</p></main></div></body>`;
 
 let failures = 0;
@@ -63,6 +66,31 @@ check("clicking another sidebar link removes the frame", !dom.window.document.ge
 dom.window.document.getElementById("settings").innerHTML = leaf("agent-bots", "Agent bots", "i-lucide-bot");
 await wait(250);
 check("a redrawn sidebar gets the link again", dom.window.document.querySelectorAll("#inbox-core-entry").length === 1);
+dom.window.close();
+
+// 4b. Chatwoot's state is not copied: a page loaded at Agent bots, with its leaf highlighted.
+dom = open("https://chat.example/app/accounts/3/settings/agent-bots", page(settings({ active: true })));
+await wait(50);
+const highlighted = (document) => ["text-n-slate-12", "bg-n-alpha-2", "active"].some((name) => document.querySelector("#inbox-core-entry a").classList.contains(name));
+check("the entry does not inherit Agent bots' highlight", !highlighted(dom.window.document));
+dom.window.document.querySelector("#inbox-core-entry a").click();
+check("an open console highlights the entry as Chatwoot does", ["text-n-slate-12", "bg-n-alpha-2", "active"].every((name) => dom.window.document.querySelector("#inbox-core-entry a").classList.contains(name)));
+dom.window.location.hash = "";
+await wait(150);
+check("a closed console takes the highlight off", !highlighted(dom.window.document));
+dom.window.close();
+
+// 4c. A page loaded outside Settings: the list is drawn and hidden, and opening Settings shows the entry too.
+dom = open("https://chat.example/app/accounts/3/dashboard", page(settings({ hidden: true })));
+await wait(50);
+const entryRow = () => dom.window.document.getElementById("inbox-core-entry");
+check("while the Settings group is closed the entry is hidden with it", Boolean(entryRow()) && entryRow().style.display === "none");
+for (const li of dom.window.document.querySelectorAll("#settings li:not(#inbox-core-entry)")) li.style.display = "";
+await wait(250);
+check("when Settings opens the entry shows", entryRow().style.display === "");
+for (const li of dom.window.document.querySelectorAll("#settings li:not(#inbox-core-entry)")) li.style.display = "none";
+await wait(250);
+check("when Settings closes the entry hides again", entryRow().style.display === "none");
 dom.window.close();
 
 // 5. a reload on #inbox-core returns to the frame, even when the list draws late.

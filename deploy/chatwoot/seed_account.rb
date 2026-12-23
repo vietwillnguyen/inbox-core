@@ -4,8 +4,9 @@
 #
 # The hosted stack (deploy/hosted) runs it once per client against the shared
 # Chatwoot. The demo (stack.sh, demo.sh) runs it right after the installation
-# seed, in one script. It never changes an installation setting, another
-# account or the super admin.
+# seed, in one script. It changes one installation setting, only to add this
+# account's console address to DASHBOARD_SCRIPTS (DashboardEntry in seed_common.rb), and
+# never another account or the super admin.
 #
 # Prints KEY=VALUE lines on stdout: the CHATWOOT_ ones, which the scripts write
 # to their gitignored tokens file, and SEED_ADMIN_PASSWORD=kept when the

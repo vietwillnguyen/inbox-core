@@ -57,9 +57,15 @@ def check_entry(
             page.locator('button[type="submit"]').click()
             page.wait_for_url(f"**/app/accounts/{account}/**", timeout=60000)
 
-            page.goto(f"{chatwoot}/app/accounts/{account}/settings/agent-bots")
+            # The usual way in: the conversation view after sign-in, where Chatwoot keeps the
+            # Settings list drawn but hidden, then Settings opened from the sidebar.
+            page.goto(f"{chatwoot}/app/accounts/{account}/dashboard")
             entry = page.locator("#inbox-core-entry")
-            entry.wait_for(timeout=30000)
+            entry.wait_for(state="attached", timeout=30000)
+            assert not entry.is_visible(), "the entry shows while the Settings list is closed"
+            page.locator("aside").get_by_text("Settings", exact=True).first.click()
+            entry.wait_for(state="visible", timeout=15000)
+            assert "active" not in (entry.locator("a").get_attribute("class") or "").split()
             labels = page.locator("aside li:has(a)").all_inner_texts()
             names = [text.strip() for text in labels]
             after = names.index("Agent bots") + 1
