@@ -128,6 +128,21 @@ export TEST_MODELS=$work/models TEST_MODELS_SEEN=$work/models-seen TEST_BAD_MODE
 : > "$TEST_MODE_SEEN"
 : > "$TEST_ALERT_URL"
 
+# The console's request, as the settings command reports it: the id in
+# $TEST_REQUEST_ID, and a line for each restore and result the agent asked for.
+cat > "$work/settings.sh" <<'SETTINGS_STUB'
+#!/usr/bin/env bash
+case "$1" in
+  request-id) cat "$TEST_REQUEST_ID" ;;
+  restore) echo restore >> "$TEST_SETTINGS_CALLS" ;;
+  result) echo "result $2 $3" >> "$TEST_SETTINGS_CALLS" ;;
+esac
+SETTINGS_STUB
+chmod +x "$work/settings.sh"
+export TEST_REQUEST_ID=$work/request-id TEST_SETTINGS_CALLS=$work/settings-calls
+: > "$TEST_REQUEST_ID"
+: > "$TEST_SETTINGS_CALLS"
+
 # A stand-in curl, first on PATH: records where each alert went and what it said.
 mkdir -p "$work/bin"
 cat > "$work/bin/curl" <<'CURL'
@@ -156,6 +171,7 @@ TAG_PATTERN='demo-v*'
 INITIAL_TAG=$initial
 SETTINGS_FILE=$work/etc/demo.settings
 SECRETS_COMMAND=$work/secrets.sh
+SETTINGS_COMMAND=$work/settings.sh
 ENV_FILE=$work/etc/demo.env
 STATE_DIR=$work/$name/state
 SMOKE_ATTEMPTS=2
@@ -669,6 +685,59 @@ cmp -s "$work/etc/demo.env" "$work/demo.env.before" || fail "reload-models witho
 )
 : > "$TEST_MODELS"
 ok "a reload whose smoke test fails is reverted, one without its secrets or beside a deploy changes nothing"
+
+# apply-settings: a change the console asked for is applied once, and told back.
+echo openrouter,gemini > "$TEST_MODELS"
+run_agent apply-settings
+expect_eq "$status" 0 "apply-settings with no request"
+expect_eq "$calls" "" "no request restarts nothing"
+echo req-1 > "$TEST_REQUEST_ID"
+run_agent apply-settings
+expect_eq "$status" 0 "apply-settings with a request"
+expect_eq "$calls" "${tag} reload-models,${tag} smoke" "a request restarts the gateway alone, gated on the smoke test"
+expect_eq "$(cat "$TEST_MODELS_SEEN")" openrouter,gemini "the routes the console wrote"
+expect_eq "$(cat "$TEST_SETTINGS_CALLS")" "result req-1 applied" "the console is told it was applied"
+run_agent apply-settings
+expect_eq "$calls" "" "a request already applied is not applied again"
+ok "apply-settings reloads the models once for a console request and reports it applied"
+
+: > "$TEST_SETTINGS_CALLS"
+echo gemini,openrouter > "$TEST_MODELS"
+echo gemini,openrouter > "$TEST_BAD_MODELS"
+echo req-2 > "$TEST_REQUEST_ID"
+run_agent apply-settings
+expect_eq "$status" 1 "apply-settings whose smoke test fails"
+expect_eq "$calls" "${tag} reload-models,${tag} smoke,${tag} smoke,${tag} reload-models,${tag} smoke" "a failed change is reverted, as reload-models does"
+expect_eq "$(cat "$TEST_SETTINGS_CALLS")" "restore
+result req-2 reverted" "the console's values are put back in the secret store and it is told"
+expect_eq "$(field outcome)" reverted "status after a reverted console change"
+run_agent apply-settings
+expect_eq "$calls" "" "a reverted request is not retried every minute"
+: > "$TEST_BAD_MODELS"
+: > "$TEST_MODELS"
+ok "a console change that fails the smoke test is reverted, the store restored, and not retried"
+
+: > "$TEST_SETTINGS_CALLS"
+echo req-3 > "$TEST_REQUEST_ID"
+touch "$TEST_SECRETS_FAIL"
+run_agent apply-settings
+rm -f "$TEST_SECRETS_FAIL"
+expect_eq "$calls" "" "apply-settings without its secrets restarts nothing"
+expect_eq "$(cat "$TEST_SETTINGS_CALLS")" "restore
+result req-3 failed" "an unreadable store is reported failed, with the values put back"
+(
+  exec 9>"$STATE/lock"
+  flock -n 9
+  echo req-4 > "$TEST_REQUEST_ID"
+  run_agent apply-settings
+  expect_eq "$status" 0 "apply-settings while a deploy runs"
+  [[ "$out" == *"skipping"* ]] || fail "apply-settings while locked: $out"
+  expect_eq "$calls" "" "apply-settings beside a deploy restarts nothing"
+  true
+)
+: > "$TEST_REQUEST_ID"
+: > "$TEST_SETTINGS_CALLS"
+ok "apply-settings reports a failure, and waits for a deploy rather than restarting beside it"
 
 echo auto > "$STATE/mode"
 cat > "$STATE/client-commit" <<<"not-a-commit"
@@ -1349,5 +1418,31 @@ printf '%s' "$store" > "$TEST_SSM_STORE"
 if out=$(TEST_AWS_FAIL_CALL=2 PATH="$work/bin:$PATH" "$fetch" 2>/dev/null); then fail "a failed batch passed"; fi
 expect_eq "$out" "" "output when a batch fails"
 ok "a failed batch fails the fetch and prints nothing"
+
+# --- letting the console change the model on a host ---------------------------------
+enable_settings=$src/deploy/gitops/enable-settings.sh
+host=$work/settings-host
+mkdir -p "$host/etc/inbox-core"
+printf 'CHECKOUT_DIR=/opt/inbox-core\nSTATE_DIR=/var/lib/inbox-core-deploy\n' > "$host/etc/inbox-core/deploy.conf"
+"$enable_settings" --root "$host" --settings-command /usr/local/libexec/inbox-core/ssm-settings >/dev/null
+cmp -s "$host/usr/local/sbin/inbox-core-deploy" "$agent" || fail "enable-settings: the agent was not installed"
+for unit in inbox-core-apply-settings.service inbox-core-apply-settings.timer; do
+  cmp -s "$host/etc/systemd/system/$unit" "$src/deploy/gitops/systemd/$unit" || fail "$unit was not installed from this clone"
+done
+grep -qx 'ExecStart=/usr/local/libexec/inbox-core/ssm-settings serve' "$host/etc/systemd/system/inbox-core-settings.service" || fail "the broker unit's command"
+grep -qx 'WantedBy=multi-user.target' "$host/etc/systemd/system/inbox-core-settings.service" || fail "the broker unit is not enabled at boot"
+grep -qx 'ExecStart=/usr/local/sbin/inbox-core-deploy apply-settings' "$host/etc/systemd/system/inbox-core-apply-settings.service" || fail "the apply unit's command"
+grep -qx 'OnUnitActiveSec=1min' "$host/etc/systemd/system/inbox-core-apply-settings.timer" || fail "the apply timer runs every minute"
+expect_eq "$(grep -c '^SETTINGS_COMMAND=' "$host/etc/inbox-core/deploy.conf")" 1 "SETTINGS_COMMAND lines"
+"$enable_settings" --root "$host" --settings-command /usr/local/bin/other >/dev/null
+expect_eq "$(grep -c '^SETTINGS_COMMAND=' "$host/etc/inbox-core/deploy.conf")" 1 "SETTINGS_COMMAND lines after a second run"
+grep -qx "SETTINGS_COMMAND='/usr/local/bin/other'" "$host/etc/inbox-core/deploy.conf" || fail "the second run's command"
+grep -qx 'CHECKOUT_DIR=/opt/inbox-core' "$host/etc/inbox-core/deploy.conf" || fail "the rest of deploy.conf was changed"
+for args in "" "--settings-command x'y" "--settings-command x --nope"; do
+  # shellcheck disable=SC2086 # the arguments' words
+  if "$enable_settings" --root "$host" $args >/dev/null 2>&1; then fail "enable-settings ${args} passed"; fi
+done
+if "$enable_settings" --root "$work/nohost" --settings-command x >/dev/null 2>&1; then fail "a host without deploy.conf passed"; fi
+ok "enable-settings installs the broker and apply timer and sets SETTINGS_COMMAND once; it refuses a quoted command and an unprepared host"
 
 echo "all ${passed} agent and secrets checks passed"

@@ -331,3 +331,46 @@ class TestWatch:
         watcher.calls_on = lambda day: []
         watcher.step(NOW, 60)
         assert len(sent) == 1
+
+
+class TestSnapshot:
+    """The figures the inbox-core console reads: names, counts and cost, never text."""
+
+    def test_the_week_by_route_channel_and_purpose_and_the_route_that_answered(self) -> None:
+        week = calls(
+            row(NOW - timedelta(days=3), cost=0.5),
+            row(NOW - timedelta(days=1), model_id="assistant-openrouter", cost=0.2, fallbacks="1"),
+            row(
+                NOW,
+                model_id="assistant-gemini",
+                status="failure",
+                cost=0,
+                tags=["client:quillmoor", "channel:messenger", "inbox:4", "purpose:answer"],
+            ),
+        )
+        window = spend.Window(0.7, 1.0, NOW + timedelta(hours=5))
+        data = spend.snapshot(week, window, NOW)
+        assert data["answering"] == "openrouter"  # the failed call, though newest, answered no one
+        assert data["budget"] == 1.0
+        assert data["spent"] == 0.7
+        assert data["today"] == {"calls": 1, "cost": 0.0}
+        assert data["fallbacks_week"] == 1
+        assert data["week"]["route"] == {
+            "gemini": {"calls": 2, "failed": 1, "fallbacks": 0, "cost": 0.5},
+            "openrouter": {"calls": 1, "failed": 0, "fallbacks": 1, "cost": 0.2},
+        }
+        assert set(data["week"]["channel"]) == {"web_widget", "messenger"}
+        assert set(data["week"]["purpose"]) == {"triage", "answer"}
+
+    def test_nothing_is_a_snapshot_that_names_no_route(self) -> None:
+        data = spend.snapshot([], spend.Window(0.0, 1.0), NOW)
+        assert data["answering"] == ""
+        assert data["renews"] == ""
+        assert data["week"] == {"route": {}, "channel": {}, "purpose": {}}
+
+    def test_the_file_is_replaced_whole_and_leaves_no_partial_one(self, tmp_path: Path) -> None:
+        path = tmp_path / "spend.json"
+        spend.write_snapshot(str(path), {"a": 1})
+        spend.write_snapshot(str(path), {"a": 2})
+        assert json.loads(path.read_text(encoding="utf-8")) == {"a": 2}
+        assert [p.name for p in tmp_path.iterdir()] == ["spend.json"]

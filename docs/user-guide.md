@@ -202,6 +202,7 @@ The first line is the setting, the lines below it are what the model gateway act
 The order is one setting in AWS Parameter Store, `/inbox-core/demo/models`, such as `gemini,openrouter` or `openrouter,gemini`; `gemini` or `openrouter` alone turns fallback off.
 Changing it needs no new server, no rebuild and no deploy: change the parameter, then, in a shell on the server, `sudo inbox-core-deploy reload-models`, which restarts only the model gateway and checks every channel, in about a minute.
 If the check fails, the order before it is put back by itself.
+An administrator can also do it from the inbox-core tab's **Model and cost** view, where a key is entered once in a masked field and only its last four characters show afterwards ([aws.md, "Change the model from the console"](aws.md#change-the-model-from-the-console)).
 [aws.md, "Switch or reorder the model"](aws.md#switch-or-reorder-the-model) has the commands.
 
 Switch when one provider is down or out of money for longer than a day, or when you want to spend from the other account first.

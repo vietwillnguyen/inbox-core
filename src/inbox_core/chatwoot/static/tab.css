@@ -50,12 +50,12 @@ p { margin: 0; }
 .form { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 label, .draft__label { font-size: 13px; font-weight: 500; }
-input, textarea {
+input, textarea, select {
   width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--bg); color: var(--text); font: inherit;
 }
 textarea { resize: vertical; min-height: 120px; line-height: 1.5; }
-input:focus, textarea:focus, button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); border-color: var(--accent); }
+input:focus, textarea:focus, select:focus, button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); border-color: var(--accent); }
 button {
   padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--soft);
   color: var(--text); font: inherit; font-weight: 500; cursor: pointer; min-height: 34px;
@@ -106,6 +106,13 @@ button.link { border: 0; background: none; padding: 0; min-height: 0; color: var
 .after-form { margin-top: 14px; }
 .pill--result-ok, .pill--mode-auto { color: var(--ok); }
 .pill--result-failed, .pill--result-gate_refused { color: var(--danger); }
+.pill--tier-free { color: var(--danger); }
+.pill--tier-billed { color: var(--ok); }
+.grid { width: 100%; border-collapse: collapse; font-size: 13px; }
+.grid th, .grid td { padding: 3px 6px; text-align: left; border-bottom: 1px solid var(--line); }
+.grid th:not(:first-child), .grid td.num { text-align: right; font-variant-numeric: tabular-nums; }
+progress { width: 100%; height: 10px; }
+select { font: inherit; min-height: 36px; }
 @media (max-width: 520px) {
   .tab { padding: 12px; }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

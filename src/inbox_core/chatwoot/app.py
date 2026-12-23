@@ -65,6 +65,11 @@ from inbox_core.chatwoot.console import (
     memory_audit_reader,
 )
 from inbox_core.chatwoot.history import ChatwootHistory
+from inbox_core.chatwoot.model_console import (
+    BrokerParameterStore,
+    ModelConsole,
+    ParameterStore,
+)
 from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
 from inbox_core.chatwoot.sink import ChatwootHandOff, ChatwootReplySink
@@ -313,6 +318,24 @@ def default_handlers(
     return HandlerRegistry(handlers)
 
 
+def model_console_from_env(
+    env: Mapping[str, str],
+    store: ParameterStore | None = None,
+) -> ModelConsole:
+    """The Model and cost view's sources; changes need a secret store.
+
+    ``INBOX_CORE_MODEL_STORE_SOCKET`` is the Unix socket of the host's settings
+    broker (``deploy/aws/files/ssm-settings.py``), which holds the permission to
+    write the secret store; ``INBOX_CORE_SPEND_SNAPSHOT`` is the file the spend
+    watch writes. With neither, the view shows what it has and changes nothing.
+    """
+    path = env.get("INBOX_CORE_MODEL_STORE_SOCKET", "").strip()
+    if store is None and path:
+        store = BrokerParameterStore(path)
+    snapshot = env.get("INBOX_CORE_SPEND_SNAPSHOT", "").strip()
+    return ModelConsole(store, Path(snapshot) if snapshot else None)
+
+
 def build_service(
     settings: ChatwootSettings,
     *,
@@ -325,6 +348,7 @@ def build_service(
     submit: Submit | None = None,
     sleep: Callable[[float], object] | None = None,
     clock: Callable[[], float] | None = None,
+    parameter_store: ParameterStore | None = None,
 ) -> ServiceParts:
     """Every part of the service, from settings and the ``INBOX_CORE_*`` environment."""
     source = operator_alert_env(os.environ if env is None else env)
@@ -416,6 +440,7 @@ def build_service(
         status_path = source.get("INBOX_CORE_KNOWLEDGE_STATUS", "").strip()
         requests_path = source.get("INBOX_CORE_SOURCE_REQUESTS", "").strip()
         identity_path = source.get("INBOX_CORE_IDENTITY_REQUESTS", "").strip()
+        model_console = model_console_from_env(source, parameter_store)
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
 
         sink = ChatwootReplySink(api, sleep=sleep or time.sleep)
@@ -472,6 +497,7 @@ def build_service(
             identity_requests=(
                 IdentityRequests(Path(identity_path), config=config) if identity_path else None
             ),
+            model_console=model_console,
             submit=submit or thread_submit,
             sleep=sleep or time.sleep,
             clock=seconds,

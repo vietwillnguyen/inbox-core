@@ -26,12 +26,16 @@ from .models import (
     IdentityRequest,
     IdentityRequestRecord,
     IdentityView,
+    KeyReplacement,
     KnowledgeView,
     Metrics,
+    ModelChange,
+    ModelView,
     Overview,
     Problem,
     ResponsesView,
     ReviewOutcome,
+    RouteOrder,
     SendRequest,
     Session,
     SessionRequest,
@@ -119,6 +123,29 @@ class ServiceApi(Protocol):
         body: SourceRequest,
     ) -> Response | Any:
         """Ask for a source to be added, by link"""
+        ...
+
+    async def assistant_models(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """The model routes in order, which one answered, spend against the cap, and each key's tier"""
+        ...
+
+    async def replace_model_key(
+        self,
+        request: Request,
+        body: KeyReplacement,
+    ) -> Response | Any:
+        """Replace one route's key, applied at run time"""
+        ...
+
+    async def reorder_model_routes(
+        self,
+        request: Request,
+        body: RouteOrder,
+    ) -> Response | Any:
+        """Put the model routes in a new order, applied at run time"""
         ...
 
     async def assistant_overview(
@@ -355,6 +382,66 @@ def build_router(api: ServiceApi) -> APIRouter:
     )
     async def request_knowledge_source(request: Request, body: SourceRequest) -> Any:
         return await api.request_knowledge_source(
+            request,
+            body=body,
+        )
+
+    @router.get(
+        "/tab/assistant/models",
+        operation_id="assistant_models",
+        summary="The model routes in order, which one answered, spend against the cap, and each key's tier",
+        response_model=ModelView,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def assistant_models(
+        request: Request,
+    ) -> Any:
+        return await api.assistant_models(
+            request,
+        )
+
+    @router.post(
+        "/tab/assistant/models/key",
+        operation_id="replace_model_key",
+        summary="Replace one route's key, applied at run time",
+        response_model=ModelChange,
+        responses={
+            409: {"model": Problem},
+            422: {"model": Problem},
+            502: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def replace_model_key(request: Request, body: KeyReplacement) -> Any:
+        return await api.replace_model_key(
+            request,
+            body=body,
+        )
+
+    @router.post(
+        "/tab/assistant/models/order",
+        operation_id="reorder_model_routes",
+        summary="Put the model routes in a new order, applied at run time",
+        response_model=ModelChange,
+        responses={
+            409: {"model": Problem},
+            422: {"model": Problem},
+            502: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def reorder_model_routes(request: Request, body: RouteOrder) -> Any:
+        return await api.reorder_model_routes(
             request,
             body=body,
         )

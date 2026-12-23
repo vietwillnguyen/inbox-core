@@ -478,6 +478,136 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/models:
+    get:
+      operationId: assistant_models
+      tags: [console]
+      summary: The model routes in order, which one answered, spend against the cap, and each key's tier
+      description: >-
+        For Chatwoot administrators only. Route and channel names, counts,
+        costs and the last four characters of each key; never a key or a message.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The Model and cost view
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ModelView"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: The agent is not an administrator
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/models/order:
+    post:
+      operationId: reorder_model_routes
+      tags: [console]
+      summary: Put the model routes in a new order, applied at run time
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Writes the
+        order to the secret store and asks the host to restart the model
+        gateway alone; the old order comes back if a channel check fails.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RouteOrder"}
+      responses:
+        "200":
+          description: Written; the host applies it next
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ModelChange"}
+        "409":
+          description: The last change is still being applied
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: Not an order the gateway can serve
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "502":
+          description: The secret store refused the change
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service has no secret store to change
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/models/key:
+    post:
+      operationId: replace_model_key
+      tags: [console]
+      summary: Replace one route's key, applied at run time
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The key is
+        written to the secret store once and is never returned; the answer
+        carries only its last four characters.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/KeyReplacement"}
+      responses:
+        "200":
+          description: Written; the host applies it next
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ModelChange"}
+        "409":
+          description: The last change is still being applied
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: Not a key, route or tier this service accepts
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "502":
+          description: The secret store refused the change
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service has no secret store to change
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/assistant/knowledge:
     get:
       operationId: assistant_knowledge
@@ -912,6 +1042,102 @@ components:
           type: array
           items: {$ref: "#/components/schemas/IdentityRequestRecord"}
         can_request: {type: boolean}
+    Tally:
+      type: object
+      required: [name, calls, failed, fallbacks, cost]
+      properties:
+        name: {type: string}
+        calls: {type: integer}
+        failed: {type: integer}
+        fallbacks: {type: integer}
+        cost: {type: number}
+    ModelSpend:
+      type: object
+      required: [kept, fresh, at]
+      properties:
+        kept: {type: boolean}
+        fresh: {type: boolean}
+        at: {type: string}
+        budget: {type: number}
+        spent: {type: number}
+        renews: {type: string}
+        answering: {type: string}
+        today:
+          type: object
+          required: [calls, cost]
+          properties:
+            calls: {type: integer}
+            cost: {type: number}
+        by:
+          type: object
+          required: [route, channel, purpose]
+          properties:
+            route:
+              type: array
+              items: {$ref: "#/components/schemas/Tally"}
+            channel:
+              type: array
+              items: {$ref: "#/components/schemas/Tally"}
+            purpose:
+              type: array
+              items: {$ref: "#/components/schemas/Tally"}
+        fallbacks: {type: integer}
+    ModelRoute:
+      type: object
+      required: [route, order, answered, needs_key, present, last_four, tier, credit, expires]
+      properties:
+        route: {type: string}
+        order: {type: integer}
+        answered: {type: boolean}
+        needs_key: {type: boolean}
+        present: {type: boolean}
+        last_four: {type: string}
+        tier: {type: string}
+        credit: {type: string}
+        expires: {type: string}
+    ModelChangeState:
+      type: object
+      required: [state, what, at, id]
+      properties:
+        state: {type: string}
+        what: {type: string}
+        at: {type: string}
+        id: {type: string}
+    ModelView:
+      type: object
+      required: [can_change, spend, routes, change, store_error]
+      properties:
+        can_change: {type: boolean}
+        store_error: {type: boolean}
+        spend: {$ref: "#/components/schemas/ModelSpend"}
+        routes:
+          type: array
+          items: {$ref: "#/components/schemas/ModelRoute"}
+        change: {$ref: "#/components/schemas/ModelChangeState"}
+    RouteOrder:
+      type: object
+      required: [routes]
+      properties:
+        routes:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items: {type: string, maxLength: 16}
+    KeyReplacement:
+      type: object
+      required: [route, key, tier]
+      properties:
+        route: {type: string, maxLength: 16}
+        key: {type: string, maxLength: 1024}
+        tier: {type: string, maxLength: 16}
+        expires: {type: string, maxLength: 10}
+    ModelChange:
+      type: object
+      required: [id, state]
+      properties:
+        id: {type: string}
+        state: {type: string}
+        last_four: {type: string}
     SendRequest:
       type: object
       required: [text, action_token]

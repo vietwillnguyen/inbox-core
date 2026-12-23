@@ -336,6 +336,7 @@ What the records keep, and for how long:
   A restore keeps the records already on the server, a new server starts them afresh, and `destroy` deletes them with the volume.
 
 The `spend-watch` container runs `deploy/demo/litellm/spend_report.py watch` in the gateway's image, with the database, Redis, the budget and the alert URL, never the master key.
+It also writes the figures the inbox-core console's Model and cost view reads (`SPEND_SNAPSHOT`, a file in memory that every pass replaces whole; counts, costs and names only).
 With `DEMO_ALERT_URL` a Discord webhook, it sends the [budget alerts and the daily summary](#alerts).
 
 ### Delivery mode
