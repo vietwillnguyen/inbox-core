@@ -478,7 +478,9 @@ class SettingsRefusal(BaseModel):
     passed: Optional[bool] = None
     digest: Optional[str] = None
     checks: Optional[List[SettingsCheck]] = None
-    golden_fit: Optional[GoldenFit] = None
+    golden_fit: Optional[GoldenFit] = Field(
+        None, description="Null unless the draft's code checks passed"
+    )
 
 
 class Asset(StrEnum):
@@ -495,7 +497,9 @@ class SettingsReport(BaseModel):
         description="Identifies the draft checked; a golden run with the same digest tests this draft. Present on a check, not on a publish report.",
     )
     checks: List[SettingsCheck]
-    golden_fit: Optional[GoldenFit] = None
+    golden_fit: Optional[GoldenFit] = Field(
+        None, description="Null unless the draft's code checks passed"
+    )
     golden_run: Optional[GoldenRun] = Field(
         None,
         description="The background golden-set test this check started, when asked for",

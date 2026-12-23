@@ -1651,7 +1651,8 @@ components:
       type: object
       description: >-
         How each golden case fits a draft, worked out in code with no model
-        call; a report leaves it out when the draft's code checks failed
+        call; a report holds null in its place when the draft's code checks
+        failed
       required: [fits, cases, uncovered]
       properties:
         fits:
@@ -1681,7 +1682,10 @@ components:
         checks:
           type: array
           items: {$ref: "#/components/schemas/SettingsCheck"}
-        golden_fit: {$ref: "#/components/schemas/GoldenFit"}
+        golden_fit:
+          allOf: [{$ref: "#/components/schemas/GoldenFit"}]
+          nullable: true
+          description: Null unless the draft's code checks passed
         golden_run:
           description: The background golden-set test this check started, when asked for
           allOf:
@@ -1739,4 +1743,7 @@ components:
         checks:
           type: array
           items: {$ref: "#/components/schemas/SettingsCheck"}
-        golden_fit: {$ref: "#/components/schemas/GoldenFit"}
+        golden_fit:
+          allOf: [{$ref: "#/components/schemas/GoldenFit"}]
+          nullable: true
+          description: Null unless the draft's code checks passed
