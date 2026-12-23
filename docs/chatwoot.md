@@ -229,6 +229,8 @@ Chatwoot keeps the access Google grants (a refresh token for the whole mailbox) 
    A host mode for every channel (such as the demo's `set-mode auto`) would otherwise apply to the new inbox too.
    On AWS, `set-mode` redeploys, which runs the seed, so setting it after the mailbox is connected would attach the bot first.
    `draft` still sends the client's fixed texts by itself, such as the hand-off's holding message ([design.md](design.md#delivery)); only `off` (`set-mode off --inbox <id>`) sends nothing.
+
+   In an email inbox a hand-off sends no holding message for an email that carries `In-Reply-To` or `References`, or that is in a thread a person already answered (Chatwoot says so, or a person sent a held draft there): the sender is already writing with the team, and a reply typed in Gmail is invisible to Chatwoot. The note, labels and notification still happen.
 4. **Connect the mailbox.** In the dashboard, **Settings, Inboxes, Add Inbox, Email, Google**, and sign in to Google as the mailbox.
    On "Google hasn't verified this app", choose **Advanced**, then **Go to ... (unsafe)**: the app is the organisation's own client from step 1.
    Allow access to Gmail; Chatwoot creates the inbox, named after the account.
