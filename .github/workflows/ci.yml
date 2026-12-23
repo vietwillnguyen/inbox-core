@@ -303,6 +303,19 @@ jobs:
       - name: Change a client's routes and key, check them and put them back
         run: ./deploy/tests/hosted_models_e2e.sh
 
+  hosted-zalo-e2e:
+    name: multi-client host Zalo relay end to end (clients join at run time, a stand-in Zalo over TLS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Build the service image
+        run: docker build -f deploy/chatwoot/Dockerfile --build-arg EXTRAS="--extra chatwoot --extra litellm --extra notify" -t inboxcore/inbox-core:demo .
+      - name: Join two clients, relay messages both ways, change, release, remove and restore
+        run: ./deploy/tests/hosted_zalo_e2e.sh
+
   tunnel-e2e:
     name: tunnel mode end to end (deploy agent, smoke test through a stand-in edge, rollback)
     needs: plan

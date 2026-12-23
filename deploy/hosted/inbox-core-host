@@ -63,7 +63,19 @@
 #   inbox-core-host check [NAME]          ask the client's question on every channel of what
 #                                         runs; a timer runs it daily for every client
 #   inbox-core-host watch                 spend alerts, the daily summary, the monthly report,
-#                                         host memory and disk alerts (run does this too)
+#                                         host memory and disk alerts, the Zalo relay's health
+#                                         (run does this too)
+#   inbox-core-host zalo status           the Zalo relay (docs/zalo.md), its health and its clients
+#   inbox-core-host zalo add NAME bot|oa  the client joins the relay now: a Zalo inbox in its
+#                                         Chatwoot account, answered by its assistant; a bot's
+#                                         token is the parameter clients/NAME/ZALO_BOT_TOKEN, and
+#                                         an Official Account gets an approval link to open
+#   inbox-core-host zalo approval NAME    a new approval link for an Official Account
+#   inbox-core-host zalo pause NAME       stop or restart relaying one client
+#   inbox-core-host zalo resume NAME
+#   inbox-core-host zalo retry            try every message that gave up again
+#   inbox-core-host zalo reset [--yes]    delete the relay's clients, tokens and queue and start
+#                                         it empty (after a Chatwoot restore holds it)
 #
 # A change to one client (a release, a commit of its files, a mode) is gated on
 # that client alone: its service is recreated, its health and its public routes
@@ -72,6 +84,8 @@
 # A change to its model routes or key, by reload-models or by run, is also gated
 # on its channels: a model route must classify each one's message, or the model
 # settings that last passed are put back (client_models).
+# The Zalo relay is gated the same way, alone: recreated, then checked inside, from
+# Chatwoot and through the proxy, and put back as it was when it fails.
 # Everything is read from the checked-out release and from Parameter Store (or
 # whatever PARAMS_COMMAND reads); no cloud is known to this script.
 set -euo pipefail
@@ -114,6 +128,9 @@ HOST_READINGS_COMMAND=${HOST_READINGS_COMMAND:-}
 CHECK_TIMEOUT=${CHECK_TIMEOUT:-900}
 CHECK_AFTER_CHANGE=${CHECK_AFTER_CHANGE:-on}
 SUMMARY_HOUR_UTC=${SUMMARY_HOUR_UTC:-7}
+# The Zalo relay's compose project and container; its port inside the shared network.
+ZALO_PROJECT=${ZALO_PROJECT:-inbox-core-zalo}
+ZALO_PORT=8091
 
 # The scripts and files of the release checked out; the agent itself may be an
 # older copy, so nothing here assumes its own directory is the checkout.
@@ -123,8 +140,8 @@ log() { printf '%s inbox-core-host: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*";
 die() { log "error: $*"; exit 1; }
 usage() { echo "inbox-core-host: usage: inbox-core-host $*" >&2; exit 2; }
 
-# "chatwoot" is the shared Chatwoot's own name in status, backups and VN Labs messages.
-client_name() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,30}$ ]] && [ "$1" != chatwoot ]; }
+# "chatwoot" is the shared Chatwoot's own name in status, backups and VN Labs messages, and "zalo" the relay's.
+client_name() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,30}$ ]] && [ "$1" != chatwoot ] && [ "$1" != zalo ]; }
 full_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 mode_word() { case "$1" in off|draft|auto) return 0 ;; *) return 1 ;; esac; }
 channel_kind() { case "$1" in web_widget|messenger|instagram|email|zalo) return 0 ;; *) return 1 ;; esac; }
@@ -186,6 +203,24 @@ param_env() {
   done <<<"$names"
 }
 env_get() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1; }
+# keep_last FROM TO: an env file with one line per name, the last of each, mode 600. Compose reads
+# each line of an env file, so a repeated name would leave which one wins to its reading order.
+keep_last() {
+  python3 -I - "$1" "$2" <<'PYTHON'
+import os, sys
+seen = {}
+with open(sys.argv[1], encoding="utf-8") as handle:
+    for line in handle:
+        if "=" in line:
+            key, value = line.rstrip("\n").split("=", 1)
+            seen[key] = value
+descriptor = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(descriptor, "w", encoding="utf-8") as out:
+    for key, value in seen.items():
+        out.write(f"{key}={value}\n")
+os.chmod(sys.argv[2], 0o600)
+PYTHON
+}
 
 # --- git: the client list, and a client's source ---------------------------
 list_git() { printf '%s/git/list' "$STATE_DIR"; }
@@ -476,6 +511,8 @@ install_stack() {
   seed_installation
   : > "$STATE_DIR/installation.done"
   history "installed"
+  # The relay runs the host's release, which a first install has not chosen yet (install_if_needed).
+  zalo_converge || true
 }
 
 # shellcheck disable=SC2034 # the seed reads its settings by name, from variables set under set -a
@@ -588,7 +625,12 @@ hosting_value() { bash -c '. "$1"; printf "%s" "${!2}"' _ "$1" "$2"; }
 # administrator or tab host. The seed finds an account by its name and an administrator
 # by email, so a copied hosting.toml would otherwise hand one client's account to another.
 check_unique() {
-  local name=$1 file=$2 other key mine theirs
+  local name=$1 file=$2 other key mine theirs zalo_host
+  zalo_host=$(host_setting ZALO_HOST)
+  if [ -n "$zalo_host" ] && [ "$(hosting_value "$file" TAB_HOST)" = "$zalo_host" ]; then
+    log "${name}: its tab host is the Zalo relay's (the host setting ZALO_HOST)"
+    return 1
+  fi
   for other in $(client_names); do
     [ "$other" != "$name" ] && [ -f "$(cdir "$other")/hosting.env" ] || continue
     for key in ACCOUNT_NAME ADMIN_EMAIL TAB_HOST; do
@@ -727,20 +769,7 @@ ENV
     # of the gateway until client_models has checked it.
     [ ! -s "$d/gateway.key" ] || printf 'INBOX_CORE_MODEL_API_KEY=%s\n' "$(cat "$d/gateway.key")"
   } | write_atomic "$d/service.env.new"
-  # With a repeated name the last line wins in an env file; keep one of each.
-  python3 -I - "$d/service.env.new" "$d/service.env" <<'PYTHON'
-import sys
-seen = {}
-with open(sys.argv[1], encoding="utf-8") as handle:
-    for line in handle:
-        if "=" in line:
-            key, value = line.rstrip("\n").split("=", 1)
-            seen[key] = value
-with open(sys.argv[2], "w", encoding="utf-8") as out:
-    for key, value in seen.items():
-        out.write(f"{key}={value}\n")
-PYTHON
-  chmod 600 "$d/service.env"
+  keep_last "$d/service.env.new" "$d/service.env"
   rm -f "$d/service.env.new"
   # The retention job holds the administrator's token; the service never does.
   {
@@ -1401,6 +1430,8 @@ client_remove() {
     [ "$answer" = "$name" ] || die "nothing was deleted"
   fi
   drop_route "$name"
+  # Zalo's events for it stop before its Chatwoot account, which the relay writes into, is gone.
+  zalo_forget "$name"
   # The service stops first, then the Chatwoot account goes, and the service's volume last:
   # a failure in between loses nothing the client cannot be run again from.
   [ ! -f "$d/image" ] || client_compose "$name" stop || true
@@ -1601,6 +1632,374 @@ client_rollback() {
   note "$name" rolled-back "to ${previous}; ${current} is not tried again for this client until release ${current} --client ${name}"
 }
 
+# --- the Zalo relay (docs/zalo.md) ------------------------------------------
+# One relay for every client, a compose project of its own (compose.zalo.yaml) on the shared
+# network, running the host's release. The host setting ZALO_HOST, one name under DOMAIN that the
+# wildcard record already covers, turns it on; the parameters under zalo/ are its settings. Its
+# admin token and encryption keys are made here once and kept, as a client's own keys are.
+zalo_dir() { printf '%s/zalo' "$STATE_DIR"; }
+zalo_supported() { [ -f "$(hosted_dir)/compose.zalo.yaml" ]; }
+zalo_compose() {
+  # The project's name is the file's own (name: ${ZALO_PROJECT}).
+  ZALO_PROJECT=$ZALO_PROJECT ZALO_DIR=$(zalo_dir) ZALO_IMAGE=$(cat "$(zalo_dir)/image" 2>/dev/null || echo none) \
+    HOSTED_NETWORK=$NETWORK docker compose -f "$(hosted_dir)/compose.zalo.yaml" "$@"
+}
+# Read by container name, so a release checked out without compose.zalo.yaml still sees it.
+zalo_running() { [ "$(docker inspect -f '{{.State.Running}}' "$ZALO_PROJECT" 2>/dev/null)" = true ]; }
+zalo_stop() { docker rm -f "$ZALO_PROJECT" >/dev/null 2>&1 || true; }
+zalo_note() {
+  printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" > "$(zalo_dir)/outcome"
+  history "zalo $1 $2"
+  log "zalo: $1: $2"
+  vn_outcome zalo "$1" "$2" || true
+}
+# zalo_host_ok HOST: one label under DOMAIN (the wildcard's certificate covers no deeper name), and
+# neither the chat host nor any client's tab host.
+zalo_host_ok() {
+  local host=$1 domain label other
+  domain=$(host_setting DOMAIN)
+  [ -n "$domain" ] || { log "zalo: the host setting DOMAIN is not set"; return 1; }
+  label=${host%".${domain}"}
+  if [ "$label" = "$host" ] || ! [[ "$label" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+    log "zalo: ZALO_HOST must be one lowercase name under ${domain}, which the wildcard record covers"
+    return 1
+  fi
+  [ "$host" != "$(host_setting CHAT_HOST)" ] || { log "zalo: ZALO_HOST is the chat host"; return 1; }
+  for other in $(client_names); do
+    [ -f "$(cdir "$other")/hosting.env" ] || continue
+    [ "$(hosting_value "$(cdir "$other")/hosting.env" TAB_HOST)" != "$host" ] \
+      || { log "zalo: ZALO_HOST is ${other}'s tab host"; return 1; }
+  done
+}
+# write_zalo_env HOST: relay.env.new, from the defaults for this host, the relay's kept secrets and the
+# parameters under zalo/, which win over both (a client's own parameters do the same). Fails, writing
+# nothing, when a parameter cannot be read.
+write_zalo_env() {
+  local d=$1 host=$2 params
+  if [ ! -f "$d/secrets.env" ]; then
+    { printf 'INBOX_CORE_ZALO_ADMIN_TOKEN=%s\n' "$(rand 32)"
+      printf 'INBOX_CORE_ZALO_ENCRYPTION_KEYS=k1:%s\n' "$(python3 -I -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())")"
+    } | write_atomic "$d/secrets.env"
+  fi
+  params=$(param_env "${PARAM_PREFIX}/zalo") || return 1
+  {
+    # Zalo calls only https addresses, and the relay refuses any other public origin, so this is https
+    # whatever PUBLIC_SCHEME says; the tunnel's edge holds the certificate.
+    cat <<ENV
+CHATWOOT_URL=http://rails:3000
+INBOX_CORE_ZALO_PUBLIC_ORIGIN=https://${host}
+INBOX_CORE_ZALO_CHATWOOT_HOOK_ORIGIN=http://zalo-relay:${ZALO_PORT}
+INBOX_CORE_ZALO_DATABASE_URL=sqlite:////data/zalo.db
+INBOX_CORE_ZALO_PORT=${ZALO_PORT}
+ENV
+    cat "$d/secrets.env"
+    [ -z "$params" ] || printf '%s\n' "$params"
+  } | write_atomic "$d/relay.env.all"
+  keep_last "$d/relay.env.all" "$d/relay.env.new"
+  rm -f "$d/relay.env.all"
+}
+# zalo_probe_internal: the relay answers its /healthz, ok or not: a client waiting for its approval
+# or a message that gave up makes it answer 503, which is for status and the watch, not the gate.
+zalo_probe_internal() {
+  docker exec "$ZALO_PROJECT" /app/.venv/bin/python -c '
+import json, sys, urllib.error, urllib.request
+try:
+    body = urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/healthz", timeout=5).read()
+except urllib.error.HTTPError as error:
+    body = error.read()
+sys.exit(0 if "ok" in json.loads(body) else 1)
+' "$ZALO_PORT" >/dev/null 2>&1
+}
+probe_post() { # HOST PATH -> HTTP status of an empty JSON POST through the proxy
+  curl -s -o /dev/null -m 10 -w '%{http_code}' -X POST -H "Host: $1" -H 'Content-Type: application/json' \
+    --data '{}' "http://${PROXY_ADDR}$2" 2>/dev/null || true
+}
+# zalo_gate HOST: the relay answers inside and from Chatwoot's container, Zalo's three routes reach it
+# through the proxy (its own 403 and 400, never the 404 page), and nothing else of it is public: its
+# private paths answer as the 404 page does, which is 404 to a GET and its own refusal to a POST.
+zalo_gate() {
+  local host=$1 attempt from_chatwoot page_post
+  for attempt in $(seq "$GATE_ATTEMPTS"); do
+    if zalo_probe_internal; then
+      from_chatwoot=$(shared exec -T rails ruby -rnet/http -e \
+        'print Net::HTTP.post(URI(ARGV[0]), "{}", "Content-Type" => "application/json").code' \
+        "http://zalo-relay:${ZALO_PORT}/zalo/chatwoot/gate/check" 2>/dev/null || true)
+      if [ "$(probe_post "$host" /zalo/oa/webhook)" = 403 ] && [ "$(probe_post "$host" /zalo/bot/gate)" = 403 ] \
+        && [ "$(probe_public "$host" /zalo/oa/callback)" = 400 ] && [ "$from_chatwoot" = 403 ]; then
+        page_post=$(probe_post "$host" /zalo/no-such-route)
+        if [ "$(probe_public "$host" /healthz)" = 404 ] && [ "$(probe_public "$host" /admin/clients)" = 404 ] \
+          && [[ "$page_post" =~ ^[45][0-9][0-9]$ ]] && [ "$page_post" != 403 ] \
+          && [ "$(probe_post "$host" /admin/retry)" = "$page_post" ] \
+          && [ "$(probe_post "$host" /zalo/chatwoot/gate/check)" = "$page_post" ]; then
+          return 0
+        fi
+        log "zalo: the relay's administration, health or Chatwoot webhook is public through the proxy"
+        return 1
+      fi
+    fi
+    [ "$attempt" -lt "$GATE_ATTEMPTS" ] && sleep "$GATE_SECONDS"
+  done
+  log "zalo: the gate failed (the relay did not answer, Chatwoot could not reach it, or its routes are wrong)"
+  # The relay's own last lines say why; it logs no message text or token.
+  docker logs --tail 15 "$ZALO_PROJECT" 2>&1 | sed 's/^/  | /' >&2 || true
+  return 1
+}
+zalo_route() {
+  sed -e "s|@ZALO_HOST@|$1|g" -e "s|@ZALO_PORT@|${ZALO_PORT}|g" "$(hosted_dir)/zalo.routes.yaml.tmpl" \
+    | write_atomic "$(routes_dir)/zalo.yaml" 644
+}
+zalo_up() { # HOST: recreate the relay with the env and image now in place, then the gate
+  zalo_compose up -d --force-recreate || { log "zalo: the relay could not be started"; return 1; }
+  zalo_route "$1"
+  zalo_gate "$1"
+}
+# zalo_converge: the relay as Parameter Store and the host's release say, changing only the relay.
+# A change (release, host name or setting) recreates it and is gated; a refused one puts the relay
+# back as it was and is not tried again until something changes. ZALO_HOST unset stops it and takes
+# its route away; its data stays for when it is set again. 0: as it should be; 1: refused or unread.
+zalo_converge() {
+  local d host release image digest before_host
+  d=$(zalo_dir)
+  # A release from before the relay was wired in has nothing to run.
+  zalo_supported || return 0
+  host=$(host_setting ZALO_HOST)
+  if [ -z "$host" ]; then
+    if [ -f "$(routes_dir)/zalo.yaml" ] || zalo_running; then
+      rm -f "$(routes_dir)/zalo.yaml"
+      zalo_stop
+      rm -f "$d/applied"
+      zalo_note off "the host setting ZALO_HOST is not set; the relay is stopped and its data kept"
+    fi
+    return 0
+  fi
+  if [ -f "$d/held" ]; then
+    log "zalo: held since $(cat "$d/held"); inbox-core-host zalo reset starts it again with no clients"
+    return 0
+  fi
+  release=$(current_release)
+  [ -n "$release" ] || return 0
+  mkdir -p "$d"
+  chmod 700 "$d"
+  zalo_host_ok "$host" || { zalo_note failed "ZALO_HOST ${host} cannot be used; nothing was changed"; return 1; }
+  image=$(image_of "$release")
+  write_zalo_env "$d" "$host" || { log "zalo: the relay's parameters could not be read; nothing was changed"; return 1; }
+  digest=$({ printf '%s\n%s\n' "$image" "$host"; cat "$d/relay.env.new"; } | sha256sum | cut -c1-64)
+  if [ "$digest" = "$(cat "$d/applied" 2>/dev/null || true)" ] && zalo_running; then
+    rm -f "$d/relay.env.new"
+    [ -f "$(routes_dir)/zalo.yaml" ] || zalo_route "$host"
+    return 0
+  fi
+  if [ "$digest" = "$(cat "$d/refused" 2>/dev/null || true)" ]; then
+    rm -f "$d/relay.env.new"
+    log "zalo: these settings and this release failed the gate before; the relay stays as it was until one changes"
+    return 1
+  fi
+  before_host=$(cat "$d/host" 2>/dev/null || true)
+  cp "$d/relay.env" "$d/relay.env.prev" 2>/dev/null || rm -f "$d/relay.env.prev"
+  cp "$d/image" "$d/image.prev" 2>/dev/null || rm -f "$d/image.prev"
+  mv "$d/relay.env.new" "$d/relay.env"
+  printf '%s\n' "$image" > "$d/image"
+  if zalo_up "$host"; then
+    printf '%s\n' "$digest" > "$d/applied"
+    printf '%s\n' "$host" > "$d/host"
+    printf '%s\n' "$release" > "$d/release"
+    rm -f "$d/relay.env.prev" "$d/image.prev" "$d/refused"
+    zalo_note updated "release ${release} at https://${host}"
+    return 0
+  fi
+  printf '%s\n' "$digest" > "$d/refused"
+  if [ -f "$d/relay.env.prev" ] && [ -f "$d/image.prev" ] && [ -n "$before_host" ]; then
+    mv "$d/relay.env.prev" "$d/relay.env"
+    mv "$d/image.prev" "$d/image"
+    if zalo_up "$before_host"; then
+      zalo_note reverted "release ${release} at https://${host} failed the gate; the relay runs as it was"
+    else
+      zalo_note revert-failed "release ${release} at https://${host} failed the gate, and the relay as it was did not pass it either"
+    fi
+  else
+    rm -f "$(routes_dir)/zalo.yaml" "$d/relay.env.prev" "$d/image.prev"
+    zalo_stop
+    zalo_note failed "release ${release} at https://${host} failed the gate; the relay is not running"
+  fi
+  return 1
+}
+
+# zalo_admin METHOD PATH: the relay's administration, called inside its container with the relay's own
+# admin token. A POST's JSON body, which may hold tokens, comes on stdin, never on a command line.
+# Prints the relay's answer; fails when it refused.
+zalo_admin() {
+  zalo_running || die "the Zalo relay is not running (the host setting ZALO_HOST turns it on; see status)"
+  docker exec -i "$ZALO_PROJECT" /app/.venv/bin/python -c '
+import os, sys, urllib.error, urllib.request
+method, path = sys.argv[1], sys.argv[2]
+body = sys.stdin.buffer.read() or b"{}" if method == "POST" else None
+request = urllib.request.Request(
+    "http://127.0.0.1:" + os.environ["INBOX_CORE_ZALO_PORT"] + path, data=body, method=method,
+    headers={"Authorization": "Bearer " + os.environ["INBOX_CORE_ZALO_ADMIN_TOKEN"],
+             "Content-Type": "application/json"})
+try:
+    with urllib.request.urlopen(request, timeout=60) as response:
+        print(response.read().decode())
+except urllib.error.HTTPError as error:
+    print(error.read().decode())
+    sys.exit(1)
+' "$1" "$2"
+}
+# zalo_field JSON KEY: one top-level field of the relay's answer, as text.
+zalo_field() { printf '%s' "$1" | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get(sys.argv[1], ""))' "$2" 2>/dev/null || true; }
+# zalo_agent_bot NAME: the id of the client's assistant in its Chatwoot account, the bot of its website inbox.
+zalo_agent_bot() {
+  local inbox
+  inbox=$(env_get "$(cdir "$1")/tokens.env" CHATWOOT_INBOX_ID)
+  inbox_id "$inbox" || return 1
+  INBOX_ID=$inbox chatwoot_runner INBOX_ID <<'RUBY' 2>/dev/null | grep -E '^[1-9][0-9]*$' | tail -n 1
+puts AgentBotInbox.find_by(inbox_id: ENV.fetch('INBOX_ID').to_i)&.agent_bot_id
+RUBY
+}
+# zalo_add NAME bot|oa: the client joins the relay at run time and nothing restarts. The relay makes a
+# Zalo inbox in the client's own Chatwoot account with its administrator's token and gives it the
+# client's assistant; a bot's token is read from Parameter Store, never typed. For an Official Account
+# it prints the approval link for the account's administrator. The account seed then runs again, so
+# the history reader (when the client reads history) is a member of the new inbox too.
+zalo_add() {
+  local name=$1 route=$2 d bot_token="" agent_bot body answer
+  enrolled "$name" || die "${name} is not added"
+  ! removed "$name" || die "${name} is removed"
+  d=$(cdir "$name")
+  agent_bot=$(zalo_agent_bot "$name") || die "${name}'s assistant could not be found in its Chatwoot account"
+  [ -n "$agent_bot" ] || die "${name}'s assistant could not be found in its Chatwoot account"
+  if [ "$route" = bot ]; then
+    bot_token=$(param_get "${PARAM_PREFIX}/clients/${name}/ZALO_BOT_TOKEN" 2>/dev/null) \
+      || die "put ${name}'s Zalo bot token in ${PARAM_PREFIX}/clients/${name}/ZALO_BOT_TOKEN first"
+  fi
+  body=$(NAME=$name ACCOUNT=$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID) BOT=$agent_bot \
+    CHATWOOT_TOKEN=$(env_get "$d/tokens.env" CHATWOOT_ADMIN_TOKEN) BOT_TOKEN=$bot_token python3 -I -c '
+import json, os
+body = {"name": os.environ["NAME"], "account_id": int(os.environ["ACCOUNT"]),
+        "chatwoot_token": os.environ["CHATWOOT_TOKEN"], "agent_bot_id": int(os.environ["BOT"])}
+if os.environ["BOT_TOKEN"]:
+    body["bot_token"] = os.environ["BOT_TOKEN"]
+print(json.dumps(body))
+')
+  if ! answer=$(printf '%s' "$body" | zalo_admin POST "/admin/clients/${route}"); then
+    die "${name}: the relay refused: $(zalo_field "$answer" error)"
+  fi
+  history "zalo ${name} joined (${route})"
+  log "${name}: joined the Zalo relay (${route}): $(zalo_field "$answer" status)"
+  [ "$route" != oa ] || printf 'approval link for the Official Account administrator (30 minutes, one use):\n%s\n' "$(zalo_field "$answer" approval_url)"
+  ( client_reseed "$name" >/dev/null ) || log "${name}: the account seed did not run again; run inbox-core-host seed ${name}"
+}
+zalo_clients() {
+  zalo_admin GET /admin/clients </dev/null | python3 -I -c '
+import json, sys
+for client in json.load(sys.stdin)["clients"]:
+    print("  {name}: {route}, {status}, Chatwoot inbox {inbox_id}".format(**client))
+'
+}
+# zalo_health: the relay's /healthz, as one line: ok or not, and its counts.
+zalo_health() {
+  zalo_running || { echo "not running"; return 1; }
+  docker exec "$ZALO_PROJECT" /app/.venv/bin/python -c '
+import json, sys, urllib.error, urllib.request
+try:
+    body = json.loads(urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/healthz", timeout=5).read())
+except urllib.error.HTTPError as error:
+    body = json.loads(error.read())
+print("{} ({} clients, {} waiting for a webhook or an approval, {} messages that gave up)".format(
+    "ok" if body["ok"] else "needs attention", body["clients"], body["needs_attention"], body["given_up"]))
+sys.exit(0 if body["ok"] else 3)
+' "$ZALO_PORT" 2>/dev/null || { [ $? -eq 3 ] || echo "does not answer"; return 1; }
+}
+zalo_status() {
+  local d
+  d=$(zalo_dir)
+  if [ -z "$(host_setting ZALO_HOST)" ] && ! zalo_running; then printf 'zalo:    off (the host setting ZALO_HOST is not set)\n'; return 0; fi
+  printf 'zalo:    %s\n' "$(zalo_running && echo running || echo stopped)"
+  printf '  host:     https://%s\n' "$(cat "$d/host" 2>/dev/null || host_setting ZALO_HOST)"
+  printf '  release:  %s\n' "$(cat "$d/release" 2>/dev/null || echo -)"
+  printf '  health:   %s\n' "$(zalo_health || true)"
+  [ ! -f "$d/outcome" ] || printf '  last:     %s\n' "$(cat "$d/outcome")"
+}
+# zalo_watch: VN Labs hears when the relay stops answering, a client waits for its webhook or approval,
+# or a message gave up, and when that clears; told once each time the words change.
+zalo_watch() {
+  local health
+  zalo_supported && [ -n "$(host_setting ZALO_HOST)" ] && [ -f "$(zalo_dir)/applied" ] || return 0
+  if health=$(zalo_health); then vn_outcome zalo check-passed "$health" || true
+  else vn_outcome zalo check-failed "$health; see inbox-core-host zalo status" || true; fi
+}
+# zalo_forget NAME: a client removed from the host is paused in the relay, which has no other way to
+# drop it; Zalo's events for it are refused from then on.
+zalo_forget() {
+  zalo_running || return 0
+  zalo_admin GET /admin/clients </dev/null 2>/dev/null | python3 -I -c '
+import json, sys
+sys.exit(0 if any(c["name"] == sys.argv[1] for c in json.load(sys.stdin)["clients"]) else 1)
+' "$1" || return 0
+  zalo_admin POST "/admin/clients/${1}/pause" </dev/null >/dev/null 2>&1 \
+    || log "${1}: could not be paused in the Zalo relay; run inbox-core-host zalo pause ${1}"
+}
+# zalo_hold WHY: the relay stops and stays stopped. A Chatwoot restore holds it: the relay's record
+# of each client's inbox and of each customer's conversation is newer than the restored Chatwoot,
+# whose ids it would reuse, so a customer's message could land in someone else's conversation.
+zalo_hold() {
+  # A relay that never ran has no record to hold.
+  docker volume inspect "${ZALO_PROJECT}_relay_data" >/dev/null 2>&1 || return 0
+  mkdir -p "$(zalo_dir)"
+  printf '%s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" > "$(zalo_dir)/held"
+  rm -f "$(routes_dir)/zalo.yaml"
+  zalo_stop
+  zalo_note held "$1; inbox-core-host zalo reset starts it again with no clients, and each client joins again"
+}
+# zalo_reset [--yes]: the relay's data (its clients, their encrypted Zalo tokens, its queue and its record
+# of conversations) is deleted and the relay starts again empty; each client then joins again. Its own
+# admin token and keys are kept. A bot's Zalo webhook is set again when it joins; an Official Account's
+# administrator approves the app again.
+zalo_reset() {
+  local d
+  d=$(zalo_dir)
+  confirm "Delete the Zalo relay's clients, their Zalo tokens and any message still queued?" zalo "${1:-}" \
+    || die "nothing was deleted"
+  rm -f "$(routes_dir)/zalo.yaml"
+  zalo_stop
+  docker volume rm "${ZALO_PROJECT}_relay_data" >/dev/null 2>&1 || true
+  ! docker volume inspect "${ZALO_PROJECT}_relay_data" >/dev/null 2>&1 \
+    || die "the relay's data could not be deleted; it is stopped"
+  rm -f "$d/held" "$d/applied" "$d/refused"
+  history "zalo reset"
+  log "zalo: its data is deleted; each client joins again with inbox-core-host zalo add"
+  zalo_converge
+}
+do_zalo() {
+  local sub=${1:-status} answer
+  case "$sub" in
+    status)
+      [ $# -le 1 ] || usage "zalo status"
+      zalo_status
+      ! zalo_running || { echo "  clients:"; zalo_clients; } ;;
+    add)
+      { [ $# -eq 3 ] && { [ "$3" = bot ] || [ "$3" = oa ]; }; } || usage "zalo add NAME bot|oa"
+      zalo_add "$2" "$3" ;;
+    approval)
+      [ $# -eq 2 ] || usage "zalo approval NAME"
+      answer=$(zalo_admin POST "/admin/clients/${2}/approval" </dev/null) || die "${2}: the relay refused: $(zalo_field "$answer" error)"
+      printf 'approval link for the Official Account administrator (30 minutes, one use):\n%s\n' "$(zalo_field "$answer" approval_url)" ;;
+    pause|resume)
+      [ $# -eq 2 ] || usage "zalo ${sub} NAME"
+      answer=$(zalo_admin POST "/admin/clients/${2}/${sub}" </dev/null) || die "${2}: the relay refused: $(zalo_field "$answer" error)"
+      history "zalo ${2} ${sub}"
+      log "${2}: $(zalo_field "$answer" status) in the Zalo relay" ;;
+    retry)
+      [ $# -eq 1 ] || usage "zalo retry"
+      answer=$(zalo_admin POST /admin/retry </dev/null) || die "the relay refused the retry"
+      log "zalo: $(zalo_field "$answer" retried) messages that gave up are tried again" ;;
+    reset)
+      { [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = --yes ]; }; } || usage "zalo reset [--yes]"
+      zalo_reset "${2:-}" ;;
+    *) usage "zalo status | zalo add NAME bot|oa | zalo approval NAME | zalo pause NAME | zalo resume NAME | zalo retry | zalo reset [--yes]" ;;
+  esac
+}
+
 # --- run, release, status ---------------------------------------------------
 # rollout TAG [NAME [force]]: client by client; a failing client is rolled back and the
 # rest go on. Without force only a client on an older release, and not one this tag
@@ -1682,6 +2081,8 @@ do_run() {
       log "the image of ${tag} could not be built; nothing was changed"
     fi
   fi
+  # The relay follows the host's release once a client runs it, and its settings at every run.
+  zalo_converge || true
   for name in $listed; do
     removed "$name" && continue
     if ! enrolled "$name"; then
@@ -1711,6 +2112,7 @@ install_if_needed() {
     ensure_image "$tag" || die "the image of ${tag} could not be built"
     checkout_tag "$tag"
     printf '%s\n' "$tag" > "$STATE_DIR/release"
+    zalo_converge || true
   fi
 }
 
@@ -1754,6 +2156,7 @@ do_status() {
     "$(cat "$STATE_DIR/list-branch" 2>/dev/null || cat "$STATE_DIR/list-pinned" 2>/dev/null || echo "followed")" \
     "$(installed && echo yes || echo no)"
   [ ! -f "$STATE_DIR/chatwoot-backup-status" ] || printf 'chatwoot backup: %s\n' "$(cat "$STATE_DIR/chatwoot-backup-status")"
+  zalo_status
   for name in $(client_names); do client_status "$name"; done
   return 0
 }
@@ -2052,6 +2455,7 @@ restore_chatwoot() {
       || { rm -rf "$staging"; die "nothing was restored"; }
   fi
   log "restoring the shared Chatwoot to ${BACKUP_CREATED}; every client's Chatwoot data goes back with it"
+  zalo_hold "Chatwoot was restored to ${BACKUP_CREATED}, and the relay's record of inboxes and conversations is newer"
   for name in $(client_names); do
     if ! enrolled "$name" || paused "$name"; then continue; fi
     clients+=("$name")
@@ -2322,6 +2726,7 @@ client_watch() {
 do_watch() {
   local name
   host_watch || true
+  zalo_watch || true
   for name in $(client_names); do
     if ! enrolled "$name" || paused "$name"; then continue; fi
     client_watch "$name" || log "${name}: its alerts and reports could not be worked out this time"
@@ -2331,7 +2736,7 @@ do_watch() {
 # --- main -------------------------------------------------------------------
 cmd=${1:-help}
 case "$cmd" in
-  help|-h|--help) sed -n '2,76p' "$0"; exit 0 ;;
+  help|-h|--help) sed -n '2,90p' "$0"; exit 0 ;;
   status|sign-in) ;;
   # The EXIT work (pending checks, the watch) is set only once the lock is held.
   *) mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
@@ -2388,16 +2793,17 @@ case "$cmd" in
     if [ -n "$only" ] && [ "$(cat "$(cdir "$only")/release")" != "$tag" ]; then hold_release "$tag" "$only"; exit 1; fi
     [ "$ROLLOUT_TRIED" -eq 0 ] || [ "$ROLLOUT_ON_TAG" -gt 0 ] || exit 1
     # A release to every client is the person's own word that the tag is good.
-    [ -n "$only" ] || rm -f "$STATE_DIR/held-release"
+    [ -n "$only" ] || { rm -f "$STATE_DIR/held-release"; zalo_converge || exit 1; }
     exit 0 ;;
   rollback) [ $# -eq 2 ] || usage "rollback NAME"; client_rollback "$2" ;;
   reload-models) [ $# -eq 2 ] || usage "reload-models NAME"; client_reload_models "$2" ;;
   spend) [ $# -ge 2 ] || usage "spend NAME | spend --monthly [YYYY-MM]"; client_spend "${@:2}" ;;
   status) do_status "${2:-}" ;;
+  zalo) do_zalo "${@:2}" ;;
   sign-in)
     [ $# -eq 2 ] || usage "sign-in NAME"
     d=$(cdir "$2"); [ -f "$d/hosting.env" ] || die "${2} is not known"
     load_hosting "$2"
     printf 'Chatwoot %s://%s: %s, password in %s/people.env\n' "$PUBLIC_SCHEME" "$(host_setting CHAT_HOST)" "$H_ADMIN_EMAIL" "$d" ;;
-  *) usage "run | install | add | seed | pause | resume | remove | backup | backups | restore | check | watch | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in" ;;
+  *) usage "run | install | add | seed | pause | resume | remove | backup | backups | restore | check | watch | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in | zalo" ;;
 esac

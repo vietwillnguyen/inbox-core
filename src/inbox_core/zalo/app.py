@@ -60,6 +60,7 @@ class ZaloSettings:
     app_secret: str = field(default="", repr=False)
     oa_secret: str = field(default="", repr=False)
     media_hosts: tuple[str, ...] = DEFAULT_MEDIA_HOSTS
+    hook_origin: str = ""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ZaloSettings:
@@ -84,6 +85,17 @@ class ZaloSettings:
         hosts = tuple(
             h.strip().lower() for h in source.get("ZALO_MEDIA_HOSTS", "").split(",") if h.strip()
         )
+        hook = source.get("INBOX_CORE_ZALO_CHATWOOT_HOOK_ORIGIN", "").strip()
+        hook_origin = ""
+        if hook:
+            # Only Chatwoot calls it, so plain http on a private network is allowed. An origin
+            # alone: the relay serves the hook at its root, and a path would miss that route.
+            parts = urlsplit(hook)
+            if parts.scheme not in ("http", "https") or not parts.netloc or parts.path.strip("/"):
+                raise SettingsError(
+                    "INBOX_CORE_ZALO_CHATWOOT_HOOK_ORIGIN must be an http or https origin"
+                )
+            hook_origin = f"{parts.scheme}://{parts.netloc}"
         return cls(
             chatwoot_url=need("CHATWOOT_URL").rstrip("/"),
             public_origin=f"{origin.scheme}://{origin.netloc}",
@@ -94,6 +106,7 @@ class ZaloSettings:
             app_secret=app[1],
             oa_secret=app[2],
             media_hosts=hosts or DEFAULT_MEDIA_HOSTS,
+            hook_origin=hook_origin,
         )
 
     def build(self, http: httpx.Client) -> Relay:
@@ -113,6 +126,7 @@ class ZaloSettings:
             chatwoot_url=self.chatwoot_url,
             public_origin=self.public_origin,
             http=http,
+            hook_origin=self.hook_origin or None,
             oa_app=oa_app,
             media_hosts=self.media_hosts,
         )

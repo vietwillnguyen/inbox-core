@@ -25,6 +25,7 @@ All of them use one image per release.
 A proxy (Traefik) reads its routes from a watched folder, so a client's route appears and disappears without a restart.
 Only the client's tab and console page are public; its webhook, `/healthz` and `/metrics` are not.
 One LiteLLM gateway, shared by every client and never published outside the network, serves the models (see [the model gateway](#the-model-gateway)).
+One Zalo relay, its own Compose project on the same network, carries Zalo for every client that joins it (see [the Zalo relay](#the-zalo-relay)).
 
 Chatwoot's Settings list carries one **inbox-core** entry that opens the signed-in account's own console ([the Settings entry](chatwoot.md#the-settings-entry)).
 There is one Chatwoot, so one dashboard script serves every account: each client's seed adds that account's console address (`https://<tab host>/tab?console=1`) to the installation setting `DASHBOARD_SCRIPTS`, keeping the others, and `remove` takes it out.
@@ -67,6 +68,9 @@ The wildcard also sends any other name under the zone to the stack, which answer
 | `installation/*` | Meta, Instagram, Google and mail settings for the installation seed and Chatwoot, plus the tunnel token |
 | `clients/<name>/INBOX_CORE_*` | that client's service settings; `INBOX_CORE_MODEL_API_KEY` is required before it can be added: it is the client's gateway key and must look like `sk-...` (at least 16 characters) |
 | `clients/<name>/GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `SPEND_ALERT_URL` | optional: this client's own provider keys (so its spend is billed to them) and the Discord webhook for its spend alerts |
+| `clients/<name>/ZALO_BOT_TOKEN` | optional: the client's Zalo Bot token, read by `zalo add NAME bot` and never given to the client's service |
+| `host/ZALO_HOST` | the Zalo relay's public name, one label under `DOMAIN`; unset, the relay does not run |
+| `zalo/*` | the relay's settings ([docs/zalo.md](zalo.md#settings)): `ZALO_APP_ID`, `ZALO_APP_SECRET` and `ZALO_OA_SECRET` for the Official Account app, `ZALO_MEDIA_HOSTS`; they win over the host's defaults |
 | `client-repo-deploy-key` | the read-only deploy key of the client repository |
 
 A client whose model key is not set yet waits; nothing is made for it.
@@ -162,6 +166,34 @@ A call refused at the gateway's door (a key asking for another client's group) n
 The public demo and the Vietnam Hearts Portal are not on this gateway yet: the demo keeps its own, and both become clients of this gateway when the demo moves onto the host.
 The demo's routes still accept free OpenRouter slugs until then.
 
+## The Zalo relay
+
+One [Zalo relay](zalo.md) carries Zalo for every client that joins it.
+It is a Compose project of its own ([`compose.zalo.yaml`](../deploy/hosted/compose.zalo.yaml)) on the shared network, runs the host's release image, and keeps its clients, their encrypted Zalo tokens and its queue in its own volume.
+The host setting `ZALO_HOST` turns it on: one name under `DOMAIN`, such as `zalo.example.com`, that is neither the chat host nor a client's tab host.
+The wildcard record and tunnel rule already send that name to the proxy, so it needs no DNS or Terraform change.
+
+Only Zalo's three routes are public on that name: `POST /zalo/bot/<client>`, `POST /zalo/oa/webhook` and `GET /zalo/oa/callback`.
+Chatwoot posts to the relay's inbox webhook inside the network, and the relay's `/admin/...` and `/healthz` are reached only from inside its container; every other path on the name gets the 404 page.
+The host makes the relay's admin token and encryption keys once and keeps them in its state folder, as it does a client's.
+The parameters under `zalo/` are the relay's settings.
+
+`run`, `install` and `release` keep the relay as Parameter Store and the host's release say, and restart nothing else for it.
+A changed setting, host name or release recreates the relay and checks it: it answers inside, Chatwoot reaches its webhook, Zalo's three routes reach it through the proxy, and nothing else of it is public.
+A change that fails the check is put back at once and is not tried again until something changes; VN Labs hears either way.
+With `ZALO_HOST` unset the relay is stopped and its routes are removed; its data stays for when it is set again.
+
+A client joins while everything runs.
+`inbox-core-host zalo add NAME bot` reads the client's Zalo Bot token from `clients/<name>/ZALO_BOT_TOKEN`; `zalo add NAME oa` prints the approval link for the Official Account's administrator, which works for 30 minutes and once.
+The relay makes an inbox named Zalo in the client's own Chatwoot account and gives it the client's assistant; `set-mode NAME MODE --channel zalo` sets how the assistant answers there.
+Before the first Official Account joins, set the app's webhook address to `https://<ZALO_HOST>/zalo/oa/webhook` and its callback address to `https://<ZALO_HOST>/zalo/oa/callback` in Zalo's developer console, and put the app's three settings under `zalo/`.
+`zalo status` shows the relay's health and clients, and `watch` tells VN Labs when the relay stops answering, a client waits for its webhook or approval, or a message gave up, and when that clears.
+
+Changing `ZALO_HOST` later does not move what Zalo already has: a bot's webhook moves to the new name with `zalo resume NAME`, and the Official Account app's addresses are changed in Zalo's console.
+The relay's data is not backed up; if it is lost, each client joins again.
+`restore chatwoot` holds the relay stopped, because the relay's record of each client's inbox and of each customer's conversation is newer than the restored Chatwoot, whose ids it could reuse for other conversations.
+`zalo reset --yes` deletes the relay's data and starts it empty, keeping its admin token and keys; each client then joins again, and its earlier Zalo inbox stays in Chatwoot with its conversations.
+
 ## Commands
 
 `inbox-core-host` runs as root on the server; a timer runs `run` every five minutes.
@@ -180,6 +212,8 @@ The demo's routes still accept free OpenRouter slugs until then.
 | `reload-models NAME` | applies the client's routes, cap and key at once through the gateway's stored models; the routes, then the client's channels (the smoke test with `--models`), are checked, and the settings that last passed are put back on failure; refused for a paused client |
 | `spend NAME`, `spend --monthly [YYYY-MM]` | the model spend of one client, or every client's cost in a month |
 | `status [NAME]`, `sign-in NAME` | what runs and at which commit, mode, release and model routes |
+| `zalo status`, `zalo add NAME bot\|oa`, `zalo approval NAME` | the Zalo relay's health and clients; a client joins it by its Zalo Bot or its Official Account, whose administrator's approval link is printed (`approval` prints a fresh one) |
+| `zalo pause NAME`, `zalo resume NAME`, `zalo retry`, `zalo reset [--yes]` | one client in the relay; every message that gave up tried again; the relay's data deleted and the relay started empty (asks first) |
 
 Every change to one client is gated on that client alone: its service is recreated, its health is checked inside, and its public routes are checked through the proxy.
 If the gate fails, the files, settings and image are put back, the client is brought up as it was, and nothing is done to any other client.
@@ -232,6 +266,7 @@ A backup from a newer Chatwoot than the host's is refused before anything is sto
 Each restore first keeps what was there in a file of its own, `before-restore-<time>.tar` (a client's folder) or `before-restore-chatwoot-<time>.tar` (the state folder), never over an earlier one.
 When what is there cannot be kept (a damaged database is the usual reason to restore) the host asks again, and `--yes` answers it; a restore that then fails its gate cannot be undone.
 A restore that fails after the clients were stopped leaves them stopped and tells VN Labs.
+It also holds the Zalo relay stopped until `zalo reset` ([the Zalo relay](#the-zalo-relay)).
 
 Recovery onto a replacement server is not supported yet.
 Both restores put a backup back on the host that made it.
@@ -259,7 +294,7 @@ The other clients are still checked.
 Put `host/ALERT_URL` in Parameter Store by hand; it is a secret and Terraform does not write it.
 Both addresses must be Discord webhooks (the address or the `discord://` form); the host posts Discord's JSON to them.
 A client's address of another kind is told to VN Labs once and nothing is sent to it.
-The name `chatwoot` is reserved for the shared Chatwoot and cannot be a client's.
+The names `chatwoot` and `zalo` are reserved for the shared Chatwoot and the Zalo relay and cannot be a client's.
 The daily summary and the monthly report count messages, answered, held, handed off and drafts sent as written, from the client's audit records and its own store, leaving the host's own check messages out, and give the cost as the spend reading gives it.
 An alert carries a fixed phrase, a name and numbers; it never carries message text or a client's knowledge.
 
@@ -282,6 +317,7 @@ Run [`deploy/uptime/check.sh`](../deploy/uptime/check.sh) from a private runner 
 Its earlier archives and the shared database's archives stay in the bucket until the 30 days are over, which the bucket's rule does and the server cannot shorten.
 The shared Chatwoot database is backed up as a whole, so a removed client's conversations stay in the whole backups for their retention (about 38 days, counting the host's schedule) before they are gone.
 Say so to anyone who asks.
+In the Zalo relay a removed client is paused, not deleted: its encrypted Zalo tokens stay in the relay's data until `zalo reset`, and its name cannot join the relay again before then.
 
 ## Tests
 
@@ -294,3 +330,4 @@ Say so to anyone who asks.
 - `deploy/tests/hosted_models_e2e.sh`: real Docker and a stand-in for OpenRouter; a model change that answers the gateway but classifies nothing is put back, held by `run` and tried again by `reload-models`, a new key put back, a change that classifies kept, and `revert-failed`.
 - `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; releases, rollbacks, followed and pinned files, a client dropped from the list; the dashboard script holding each client's own console address and, in a browser when Playwright is installed, the Settings entry and its frame.
 - `deploy/tests/dashboard_entry_test.sh`: the dashboard script's text as the seed merges accounts into it (a stand-in for Chatwoot's settings table in a Ruby container), and the script in a DOM built from Chatwoot v4.20.3's sidebar markup.
+- `deploy/tests/hosted_zalo_e2e.sh`: real Docker and a stand-in Zalo over TLS (the relay's unit-test fakes); the relay's public and private routes, a client joining by its bot and one by its Official Account with nothing restarted, messages both ways, a refused setting put back, `ZALO_HOST` off and on, a release, a removal and a Chatwoot restore holding the relay until `zalo reset`.

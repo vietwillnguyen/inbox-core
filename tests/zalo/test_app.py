@@ -332,6 +332,11 @@ class TestSettings:
             ({"INBOX_CORE_ZALO_PUBLIC_ORIGIN": "http://relay.example.com"}, "https"),
             ({"INBOX_CORE_ZALO_ADMIN_TOKEN": "short"}, "32 characters"),
             ({"CHATWOOT_URL": ""}, "CHATWOOT_URL is not set"),
+            ({"INBOX_CORE_ZALO_CHATWOOT_HOOK_ORIGIN": "zalo-relay:8091"}, "http or https origin"),
+            (
+                {"INBOX_CORE_ZALO_CHATWOOT_HOOK_ORIGIN": "http://zalo-relay:8091/hooks"},
+                "http or https origin",
+            ),
         ],
     )
     def test_a_weak_or_missing_setting_names_the_variable_not_the_value(
@@ -339,6 +344,30 @@ class TestSettings:
     ) -> None:
         with pytest.raises(SettingsError, match=message):
             ZaloSettings.from_env({**self.ENV, **change})
+
+    def test_chatwoot_gets_the_internal_hook_origin_while_zalo_keeps_the_public_one(
+        self, tmp_path: Any
+    ) -> None:
+        # The multi-client host (docs/hosted.md) keeps every webhook Chatwoot calls off the
+        # internet: Chatwoot reaches the relay on the shared network, Zalo on its public name.
+        world = FakeWorld()
+        env = {
+            **self.ENV,
+            "INBOX_CORE_ZALO_DATABASE_URL": f"sqlite:///{tmp_path / 'r.db'}",
+            "INBOX_CORE_ZALO_CHATWOOT_HOOK_ORIGIN": "http://zalo-relay:8091/",
+        }
+        relay = ZaloSettings.from_env(env).build(world.client())
+        try:
+            relay.add_bot_client(
+                "alpine", account_id=ACCOUNT, chatwoot_token=CHATWOOT_TOKEN, bot_token=BOT_TOKEN
+            )
+        finally:
+            relay.store._engine.dispose()
+        inbox = next(iter(world.chatwoot.inboxes.values()))
+        assert inbox["channel"]["webhook_url"].startswith(
+            "http://zalo-relay:8091/zalo/chatwoot/alpine/"
+        )
+        assert world.bot.webhook["url"] == "https://relay.example.com/zalo/bot/alpine"
 
     def test_the_settings_build_a_working_relay_with_its_tables(self, tmp_path: Any) -> None:
         env = {**self.ENV, "INBOX_CORE_ZALO_DATABASE_URL": f"sqlite:///{tmp_path / 'r.db'}"}

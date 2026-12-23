@@ -60,7 +60,8 @@ A message that gave up stays in the queue, encrypted, until `POST /admin/retry` 
 | Variable | Holds |
 | --- | --- |
 | `CHATWOOT_URL` | The Chatwoot API address the relay calls |
-| `INBOX_CORE_ZALO_PUBLIC_ORIGIN` | The relay's public `https` origin, where Zalo and Chatwoot reach it |
+| `INBOX_CORE_ZALO_PUBLIC_ORIGIN` | The relay's public `https` origin, where Zalo reaches it, and Chatwoot too unless the next one is set |
+| `INBOX_CORE_ZALO_CHATWOOT_HOOK_ORIGIN` | Optional: the origin Chatwoot's inbox webhook calls instead, such as `http://zalo-relay:8091` when Chatwoot reaches the relay on a private network; plain `http` is allowed there |
 | `INBOX_CORE_ZALO_DATABASE_URL` | The relay's database (its own tables) |
 | `INBOX_CORE_ZALO_ENCRYPTION_KEYS` | Keys for stored tokens and queued text, as `python -m inbox_core.crypto generate-key` makes them |
 | `INBOX_CORE_ZALO_ADMIN_TOKEN` | At least 32 characters; the bearer token for adding and pausing clients |
@@ -68,9 +69,10 @@ A message that gave up stays in the queue, encrypted, until `POST /admin/retry` 
 | `ZALO_MEDIA_HOSTS` | Optional comma-separated host suffixes customers' files may be fetched from (default: Zalo's) |
 
 Run it with `python -m inbox_core.zalo` from the same image as the service.
-The relay needs a public address for four routes: `/zalo/bot/<client>`, `/zalo/oa/webhook`, `/zalo/oa/callback` and `/zalo/chatwoot/<client>/<token>`.
+Zalo needs a public address for three routes: `/zalo/bot/<client>`, `/zalo/oa/webhook` and `/zalo/oa/callback`.
+Chatwoot needs to reach `/zalo/chatwoot/<client>/<token>`, at the public origin or at `INBOX_CORE_ZALO_CHATWOOT_HOOK_ORIGIN`.
 Keep `/admin/...` and `/healthz` private if you can.
-Wiring the relay into the hosted server's compose project and routes is a deployment step that is not part of this change.
+The multi-client host runs the relay for every client, with only Zalo's three routes public: see [the Zalo relay](hosted.md#the-zalo-relay).
 
 ## Adding a client at run time
 
@@ -109,6 +111,7 @@ The assistant replies only as its mode allows; the relay carries whatever reache
 
 `uv run pytest tests/zalo` runs the relay over a fake of each Zalo API and a fake Chatwoot API inbox, with no network.
 `uv run pytest -m e2e tests/e2e/test_13_zalo.py` runs it against the real local Chatwoot stack (`deploy/chatwoot/stack.sh up`), with only Zalo faked.
+`deploy/tests/hosted_zalo_e2e.sh` runs it on the multi-client host in Docker, through the proxy, with the same fakes served over TLS as Zalo's hosts.
 
 ## What only a live test shows
 
