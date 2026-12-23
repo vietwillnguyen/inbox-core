@@ -119,7 +119,7 @@ in_client e2ealpha 'echo ALPHA-DATA-1 > /data/marker'
 in_client e2ealpha 'mkdir -p /data/audit && echo "{\"at\": \"2026-01-01T00:00:00\", \"decision\": \"answered\"}" > /data/audit/audit.jsonl'
 in_client e2ebravo 'echo BRAVO-DATA-1 > /data/marker'
 hostcmd set-mode e2ealpha auto || fail "set-mode failed"
-hostcmd set-mode e2ealpha default || fail "set-mode failed"
+hostcmd follow-client e2ealpha main || fail "follow-client failed"
 cp "$state/clients/e2ealpha/secrets.env" "$work/alpha-secrets.before"
 for name in e2ealpha e2ebravo; do
   rails "Contact.create!(account: Account.find($(token $name CHATWOOT_ACCOUNT_ID)), name: 'Before-backup contact')" >/dev/null
