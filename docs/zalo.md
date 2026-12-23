@@ -25,7 +25,8 @@ Only Zalo's two official APIs are used.
 | Limits | A used-up monthly quota is error 429 | A reply is refused 7 days after the customer's last message |
 | Customer's first contact | The customer starts a chat with the bot | The customer follows or messages the OA |
 
-Both routes are free of per-message fees in this relay, but the bot's quota and the OA's package are Zalo's.
+The bot's monthly quota and the OA's package are Zalo's, and Zalo's prices apply.
+An OA reply sent more than 48 hours after the customer's last message costs 55 VND each beyond the first 500 a month, while the relay sends replies up to 168 hours after it, so a slow reply can cost money.
 Prices are as Zalo's pages showed them in December 2026; check them before quoting a client.
 
 The bot route is built to be tested live first, on a free bot.
@@ -38,11 +39,14 @@ inbox-core's hosted server runs in Sydney.
 The relay keeps customers' messages only until they are in Chatwoot, encrypted, and keeps no text afterwards, but Chatwoot and the assistant are in Sydney.
 Whether that satisfies Zalo is not settled by this code.
 Settle it with Zalo before a client's customers write on Zalo, and add Zalo's operator and the model provider as recipients in the client's privacy notice and transfer assessment.
-The bot route also requires telling people before they start talking to the bot that it is automated: the assistant's disclosure setting does this.
+The bot route also requires telling people before they start talking to the bot that it is automated.
+The assistant's disclosure line comes only before its first automatic reply, which is after the customer has written, so it does not meet that rule alone.
+Telling people beforehand, for example in the bot's description, is a step of the Zalo Bot go-live that this code does not do.
 
 ## What the relay does
 
-- **Inbound:** the webhook handler checks the request, writes the event, encrypted, to a queue and answers at once. Zalo's OA webhook needs an answer within 2 seconds. A worker then writes the message into the client's Chatwoot inbox, creating the contact and conversation on a customer's first message. A failed attempt is retried after 10 seconds, 30 seconds and so on, six times; `/healthz` counts events that gave up.
+- **Inbound:** the webhook handler checks the request, writes the event, encrypted, to a queue and answers at once. Zalo's OA webhook needs an answer within 2 seconds. A worker then writes the message into the client's Chatwoot inbox, creating the contact and conversation on a customer's first message. A failed attempt is retried after 10 seconds, 30 seconds and so on, six times; `/healthz` answers 503 while any event has given up or any client waits for a webhook or an approval.
+A message that gave up stays in the queue, encrypted, until `POST /admin/retry` gives every one a fresh start or someone deals with it.
 - **Message kinds:** text and links arrive as text. Images, files, stickers, voice and anything else Zalo does not pass on arrive as a placeholder such as `[Image]`, marked so the assistant never reads it as a question and a person sees it. Images and files are downloaded only from Zalo's own hosts over HTTPS (`ZALO_MEDIA_HOSTS`) and attached.
 - **Outbound:** Chatwoot's inbox webhook reaches the relay for every outgoing public message from a person or the assistant. Replies longer than 2,000 characters are cut at a paragraph, line, sentence or word and sent in order. Files written in Chatwoot are not sent to Zalo; a private note says so. Group chats are not relayed.
 - **A person's reply typed in Zalo:** the OA's `oa_send_*` events, from a reply typed in the Zalo app, are written into Chatwoot as an outgoing message marked `external_echo`, which the service counts as a person's reply and pauses the assistant. The echo of a reply the relay itself sent is recognised and not written twice.
@@ -91,7 +95,7 @@ curl -X POST "$RELAY/admin/clients/oa" -H "Authorization: Bearer $ADMIN" \
 ```
 
 The answer holds `approval_url`. The OA's administrator opens it and approves the app; Zalo sends them back to the callback and the client is active. An approval link is good for 30 minutes and one use; `POST /admin/clients/<name>/approval` makes another.
-`POST /admin/clients/<name>/pause` and `/resume` stop and restart a client; `GET /admin/clients` lists them.
+`POST /admin/clients/<name>/pause` and `/resume` stop and restart a client (a resumed bot sets its webhook again); `GET /admin/clients` lists them.
 
 ## Delivery mode
 

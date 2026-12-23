@@ -182,6 +182,17 @@ def test_a_persons_reply_in_chatwoot_reaches_the_customer_and_stops_the_assistan
         ),
         timeout=20,
     )
+    answers = [t for chat, t in world.bot.sent if chat == "u-200"]
+    audited = len(audit_for(conversation_id))
+    customer_says(relay, bot_secret, "u-200", "m-201", "And a saw?")
+    # The service has looked at the second question once it audits it; the person has the
+    # conversation, so that look must not end in an answer sent to Zalo.
+    records = until(
+        lambda: audit_for(conversation_id) if len(audit_for(conversation_id)) > audited else None,
+        timeout=45,
+    )
+    assert records[-1]["decision"] != "answered"
+    assert [t for chat, t in world.bot.sent if chat == "u-200"] == answers
 
 
 def test_a_used_up_quota_hands_the_conversation_to_a_person(

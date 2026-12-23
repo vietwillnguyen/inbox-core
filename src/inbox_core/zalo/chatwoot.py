@@ -88,43 +88,35 @@ class ChatwootInbox:
             json={"agent_bot": agent_bot_id},
         )
 
-    def point_webhook(self, inbox_id: int, webhook_url: str) -> None:
-        """Change where Chatwoot sends the inbox's events."""
-        self._call(
-            "update inbox",
-            "PATCH",
-            f"/inboxes/{inbox_id}",
-            json={"channel": {"webhook_url": webhook_url}},
-        )
-
     # -- contacts and conversations ---------------------------------------
 
     def open_conversation(
         self, inbox_id: int, user_id: str, display_name: str, *, client: str
     ) -> tuple[int, int]:
-        """A new contact and conversation for a Zalo user: ``(contact_id, conversation_id)``."""
+        """A contact and a new conversation for a Zalo user: ``(contact_id, conversation_id)``.
+
+        Chatwoot refuses a second contact with the same identifier (HTTP 422),
+        which is what a retry after a half-finished first try, or a customer
+        whose conversation was deleted, meets; the contact made before is
+        found and used again.
+        """
         identifier = f"{CONTACT_PREFIX}{client}:{user_id}"
-        contact = self._call(
-            "create contact",
-            "POST",
-            "/contacts",
-            json={
-                "inbox_id": inbox_id,
-                "name": display_name or "Zalo customer",
-                "identifier": identifier,
-            },
-        )
-        payload = contact.get("payload")
-        data = payload if isinstance(payload, Mapping) else contact
-        inner = data.get("contact")
-        contact_data = inner if isinstance(inner, Mapping) else data
-        contact_id = contact_data.get("id")
-        source_id = ""
-        for link in data.get("contact_inboxes") or contact_data.get("contact_inboxes") or []:
-            if isinstance(link, Mapping) and _inbox_of(link) == inbox_id:
-                source_id = str(link.get("source_id", ""))
-        if not isinstance(contact_id, int) or not source_id:
-            raise ChatwootInboxError("create contact", 0)
+        try:
+            contact = self._call(
+                "create contact",
+                "POST",
+                "/contacts",
+                json={
+                    "inbox_id": inbox_id,
+                    "name": display_name or "Zalo customer",
+                    "identifier": identifier,
+                },
+            )
+            contact_id, source_id = _contact_in(contact, inbox_id)
+        except ChatwootInboxError as exc:
+            if exc.status != 422:
+                raise
+            contact_id, source_id = self._existing_contact(identifier, inbox_id)
         conversation = self._call(
             "create conversation",
             "POST",
@@ -135,6 +127,38 @@ class ChatwootInbox:
         if not isinstance(conversation_id, int):
             raise ChatwootInboxError("create conversation", 0)
         return contact_id, conversation_id
+
+    def _existing_contact(self, identifier: str, inbox_id: int) -> tuple[int, str]:
+        found = self._call("find contact", "GET", "/contacts/search", params={"q": identifier})
+        payload = found.get("payload")
+        for item in payload if isinstance(payload, list) else []:
+            if not isinstance(item, Mapping) or item.get("identifier") != identifier:
+                continue
+            contact_id = item.get("id")
+            if not isinstance(contact_id, int):
+                continue
+            try:
+                return contact_id, _contact_in(item, inbox_id)[1]
+            except ChatwootInboxError:
+                linked = self._call(
+                    "link contact",
+                    "POST",
+                    f"/contacts/{contact_id}/contact_inboxes",
+                    json={"inbox_id": inbox_id},
+                )
+                source_id = linked.get("source_id")
+                if isinstance(source_id, str) and source_id:
+                    return contact_id, source_id
+        raise ChatwootInboxError("find contact", 0)
+
+    def get_message(self, conversation_id: int, message_id: int) -> Mapping[str, Any] | None:
+        """Chatwoot's own copy of a recent message, or None when it is not there."""
+        listed = self._call("read messages", "GET", f"/conversations/{conversation_id}/messages")
+        payload = listed.get("payload")
+        for item in payload if isinstance(payload, list) else []:
+            if isinstance(item, Mapping) and item.get("id") == message_id:
+                return item
+        return None
 
     def post_message(
         self,
@@ -200,6 +224,25 @@ class ChatwootInbox:
             f"/conversations/{conversation_id}/toggle_status",
             json={"status": status},
         )
+
+
+def _contact_in(body: Mapping[str, Any], inbox_id: int) -> tuple[int, str]:
+    """``(contact id, source id in this inbox)`` from a contact Chatwoot returned."""
+    payload = body.get("payload")
+    data = payload if isinstance(payload, Mapping) else body
+    inner = data.get("contact")
+    contact = inner if isinstance(inner, Mapping) else data
+    contact_id = contact.get("id")
+    links = data.get("contact_inboxes") or contact.get("contact_inboxes") or []
+    for link in links:
+        if (
+            isinstance(link, Mapping)
+            and _inbox_of(link) == inbox_id
+            and link.get("source_id")
+            and isinstance(contact_id, int)
+        ):
+            return contact_id, str(link["source_id"])
+    raise ChatwootInboxError("read contact", 0)
 
 
 def _inbox_of(link: Mapping[str, Any]) -> int | None:

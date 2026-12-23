@@ -9,8 +9,10 @@ Routes (the webhook routes never log a body, a token or a path token):
 - ``GET /zalo/oa/callback``: where an Official Account administrator lands
   after approving the app.
 - ``POST /zalo/chatwoot/{client}/{token}``: Chatwoot's inbox webhook.
-- ``POST /admin/clients`` and friends: join, pause, resume and remove a
-  client at run time, with the administrator's bearer token.
+- ``/admin/clients/...``: join (bot or Official Account), pause and resume a
+  client at run time, and ``POST /admin/retry`` to retry events that gave up,
+  all with the administrator's bearer token.
+- ``GET /healthz``: 200 when every client works and nothing has given up, else 503.
 """
 
 from __future__ import annotations
@@ -135,9 +137,18 @@ class OaClientBody(BaseModel):
     agent_bot_id: int | None = None
 
 
-def run_worker(relay: Relay, stop: threading.Event, *, idle: float = 0.5) -> None:
-    """Relay queued events until ``stop`` is set."""
+def run_worker(
+    relay: Relay, stop: threading.Event, *, idle: float = 0.5, refresh_every: float = 600.0
+) -> None:
+    """Relay queued events until ``stop`` is set, refreshing Official Account tokens as due."""
+    waited = refresh_every  # refresh once at start
     while not stop.is_set():
+        if waited >= refresh_every:
+            waited = 0.0
+            try:
+                relay.refresh_due()
+            except Exception:
+                logger.exception("zalo token refresh error")
         try:
             busy = relay.work_once()
         except Exception:
@@ -145,6 +156,7 @@ def run_worker(relay: Relay, stop: threading.Event, *, idle: float = 0.5) -> Non
             busy = False
         if not busy:
             stop.wait(idle)
+            waited += idle
 
 
 def create_app(
@@ -194,12 +206,15 @@ def create_app(
         return (raw, data) if isinstance(data, dict) else None
 
     @app.get("/healthz")
-    def healthz() -> dict[str, Any]:
-        return {
-            "ok": True,
-            "clients": len(relay.store.list_clients()),
-            "given_up": relay.store.given_up(),
-        }
+    def healthz() -> Response:
+        listed = relay.store.list_clients()
+        stuck = sum(1 for c in listed if c.status in ("needs_webhook", "needs_oa"))
+        given_up = relay.store.given_up()
+        ok = stuck == 0 and given_up == 0
+        return JSONResponse(
+            {"ok": ok, "clients": len(listed), "needs_attention": stuck, "given_up": given_up},
+            status_code=200 if ok else 503,
+        )
 
     @app.post("/zalo/bot/{client}")
     async def bot_webhook(
@@ -224,9 +239,9 @@ def create_app(
         return JSONResponse({"message": "Success"})
 
     @app.get("/zalo/oa/callback")
-    def oa_callback(code: str = "", state: str = "", oa_id: str = "") -> Response:
+    def oa_callback(code: str = "", state: str = "") -> Response:
         try:
-            relay.finish_oa(code, state, oa_id)
+            relay.finish_oa(code, state)
         except RelayError:
             return PlainTextResponse("This approval link is not valid or has expired.", 400)
         except Exception:
@@ -313,10 +328,21 @@ def create_app(
             return JSONResponse({"message": "Unauthorized"}, status_code=403)
         if relay.store.get_client(client) is None or action not in ("pause", "resume"):
             return JSONResponse({"error": "no such client or action"}, status_code=404)
-        relay.store.set_status(client, "paused" if action == "pause" else "active")
-        return JSONResponse(
-            {"client": client, "status": "paused" if action == "pause" else "active"}
-        )
+        if action == "pause":
+            relay.store.set_status(client, "paused")
+        else:
+            try:
+                relay.resume(client)
+            except RelayError as exc:
+                return refused(exc)
+        found = relay.store.get_client(client)
+        return JSONResponse({"client": client, "status": found.status if found else "paused"})
+
+    @app.post("/admin/retry")
+    def retry(authorization: str | None = Header(default=None)) -> Response:
+        if not allowed(authorization):
+            return JSONResponse({"message": "Unauthorized"}, status_code=403)
+        return JSONResponse({"retried": relay.store.retry_given_up()})
 
     return app
 

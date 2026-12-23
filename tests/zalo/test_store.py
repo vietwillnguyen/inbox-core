@@ -131,6 +131,42 @@ def test_an_event_that_fails_every_attempt_is_given_up_and_counted(
     assert store.given_up() == 1
 
 
+def test_an_event_given_up_can_be_retried_and_keeps_its_text_until_then(
+    store: ZaloStore, clock: Clock
+) -> None:
+    add(store)
+    store.enqueue(
+        "alpine",
+        InboundEvent(kind="text", user_id="u", message_id="m", sent_at_ms=1, text=SECRET_WORDS),
+    )
+    for _ in range(6):
+        clock.now += timedelta(hours=1)
+        queued = store.next_event()
+        assert queued is not None
+        store.finish_event(queued.id, failed=True)
+    assert store.retry_given_up() == 1
+    assert store.given_up() == 0
+    again = store.next_event()
+    assert again is not None
+    assert again.event.text == SECRET_WORDS
+
+
+def test_a_delayed_event_is_not_due_until_its_time(store: ZaloStore, clock: Clock) -> None:
+    add(store)
+    event = InboundEvent(kind="text", user_id="u", message_id="m", sent_at_ms=1, echo=True)
+    store.enqueue("alpine", event, delay=timedelta(seconds=5))
+    assert store.next_event() is None
+    clock.now += timedelta(seconds=6)
+    assert store.next_event() is not None
+
+
+def test_a_dropped_thread_is_forgotten(store: ZaloStore) -> None:
+    add(store)
+    store.save_thread("alpine", "u-1", 500, 40)
+    store.drop_thread("alpine", "u-1")
+    assert store.get_thread("alpine", "u-1") is None
+
+
 def test_an_oauth_state_works_once_and_only_for_thirty_minutes(
     store: ZaloStore, clock: Clock
 ) -> None:

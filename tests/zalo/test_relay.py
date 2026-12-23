@@ -26,14 +26,12 @@ from tests.zalo.fakes import (
     BOT_TOKEN,
     CHATWOOT_TOKEN,
     OA_ID,
-    OA_SECRET,
     FakeWorld,
+    oa_signature,
 )
 
 # 2026-12-20 09:00:00 UTC in milliseconds, the fake clock's start.
 STAMP = str(int(datetime(2026, 12, 20, 9, 0, tzinfo=UTC).timestamp() * 1000))
-
-pytestmark = pytest.mark.filterwarnings("ignore")
 
 
 def bot_message(
@@ -244,20 +242,12 @@ class TestFilesAndStickers:
         assert classify_event(payload).attachments == 1
 
 
-def reply_payload(
-    world: FakeWorld, text: str, *, sender: str = "user", **changes: Any
-) -> dict[str, Any]:
+def reply_payload(world: FakeWorld, text: str, **written: Any) -> dict[str, Any]:
+    """Chatwoot's webhook for a reply written in its own app (``written``: see ``add_reply``)."""
     inbox_id = next(iter(world.chatwoot.inboxes))
     conversation_id = next(iter(world.chatwoot.conversations))
-    message = {
-        "id": 9000 + len(text),
-        "conversation_id": conversation_id,
-        "content": text,
-        "message_type": "outgoing",
-        "private": False,
-        "content_attributes": {},
-    }
-    return {**world.chatwoot.webhook(inbox_id, message, sender=sender), **changes}
+    message = world.chatwoot.add_reply(conversation_id, text, **written)
+    return world.chatwoot.webhook(inbox_id, message)
 
 
 class TestAReplyGoesBackToZalo:
@@ -291,24 +281,56 @@ class TestAReplyGoesBackToZalo:
         assert " ".join(parts).split() == text.split()
 
     @pytest.mark.parametrize(
-        "changes",
+        "written",
         [
             {"private": True},
-            {"message_type": "incoming"},
-            {"event": "message_updated"},
-            {"content_attributes": {RELAY_MARK: True}},
-            {"sender": {"id": 1, "type": "contact"}},
-            {"inbox": {"id": 999}, "conversation": {"id": 40, "inbox_id": 999}},
-            {"conversation": {"id": 4040, "inbox_id": 10}},
-            {"content": "  "},
+            {"incoming": True, "sender": "contact"},
+            {"attributes": {RELAY_MARK: True}},
+            {"sender": "contact"},
+            {"files": []},  # empty text below
         ],
     )
-    def test_only_a_public_reply_from_a_person_or_the_bot_in_this_inbox_is_sent(
+    def test_only_a_public_reply_from_a_person_or_the_bot_is_sent(
+        self, relay: Relay, world: FakeWorld, written: dict[str, Any]
+    ) -> None:
+        hook = self.started(relay, world)
+        text = "" if written == {"files": []} else "text"
+        assert relay.send_reply("alpine", hook, reply_payload(world, text, **written)) == "ignored"
+        assert world.bot.sent == []
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"event": "message_updated"},
+            {"inbox": {"id": 999}, "conversation": {"id": 40, "inbox_id": 999}},
+            {"conversation": {"id": 4040, "inbox_id": 10}},
+        ],
+    )
+    def test_an_event_for_another_inbox_or_conversation_is_ignored(
         self, relay: Relay, world: FakeWorld, changes: dict[str, Any]
     ) -> None:
         hook = self.started(relay, world)
-        result = relay.send_reply("alpine", hook, reply_payload(world, "text", **changes))
-        assert result == "ignored"
+        payload = {**reply_payload(world, "text"), **changes}
+        assert relay.send_reply("alpine", hook, payload) == "ignored"
+        assert world.bot.sent == []
+
+    def test_what_is_sent_is_chatwoots_stored_text_not_the_webhook_bodys(
+        self, relay: Relay, world: FakeWorld
+    ) -> None:
+        hook = self.started(relay, world)
+        payload = {**reply_payload(world, "Nội dung thật"), "content": "Nội dung giả"}
+        assert relay.send_reply("alpine", hook, payload) == "sent"
+        assert world.bot.sent == [("u-1", "Nội dung thật")]
+
+    def test_a_body_claiming_a_reply_that_chatwoot_does_not_have_sends_nothing(
+        self, relay: Relay, world: FakeWorld
+    ) -> None:
+        hook = self.started(relay, world)
+        payload = {**reply_payload(world, "thật"), "id": 777777, "message_type": "outgoing"}
+        assert relay.send_reply("alpine", hook, payload) == "ignored"
+        incoming = world.chatwoot.messages[0]  # the customer's own message
+        forged = {**reply_payload(world, "x"), "id": incoming["id"]}
+        assert relay.send_reply("alpine", hook, forged) == "ignored"
         assert world.bot.sent == []
 
     def test_chatwoot_sending_the_same_event_twice_sends_once(
@@ -329,7 +351,7 @@ class TestAReplyGoesBackToZalo:
         self, relay: Relay, world: FakeWorld
     ) -> None:
         hook = self.started(relay, world)
-        payload = reply_payload(world, "", attachments=[{"data_url": "https://x"}])
+        payload = reply_payload(world, "", files=["a.pdf"])
         assert relay.send_reply("alpine", hook, payload) == "refused"
         note = world.chatwoot.messages[-1]
         assert note["private"] is True
@@ -351,7 +373,7 @@ class TestAReplyGoesBackToZalo:
 class TestAUsedUpQuotaHandsTheConversationToAPerson:
     @pytest.mark.parametrize("status", [200, 429])
     def test_the_conversation_is_labelled_opened_and_explained(
-        self, relay: Relay, world: FakeWorld, store: ZaloStore, status: int
+        self, relay: Relay, world: FakeWorld, status: int
     ) -> None:
         join_bot(relay)
         receive(relay, world)
@@ -364,12 +386,9 @@ class TestAUsedUpQuotaHandsTheConversationToAPerson:
         note = world.chatwoot.messages[-1]
         assert note["private"] is True
         assert "monthly message quota" in note["content"]
-        client = store.get_client("alpine")
-        assert client is not None
-        assert client.quota_hit_at is not None
 
-    def test_a_send_that_works_again_clears_the_quota_mark(
-        self, relay: Relay, world: FakeWorld, store: ZaloStore
+    def test_a_send_that_works_again_after_the_quota_renews_is_sent(
+        self, relay: Relay, world: FakeWorld
     ) -> None:
         join_bot(relay)
         receive(relay, world)
@@ -377,9 +396,6 @@ class TestAUsedUpQuotaHandsTheConversationToAPerson:
         relay.send_reply("alpine", hook_of(world), reply_payload(world, "một"))
         world.bot.quota_left = None
         assert relay.send_reply("alpine", hook_of(world), reply_payload(world, "hai hai")) == "sent"
-        client = store.get_client("alpine")
-        assert client is not None
-        assert client.quota_hit_at is None
 
 
 class TestInboxFailuresDoNotLoseTheMessage:
@@ -409,10 +425,7 @@ class TestTheOfficialAccountRoute:
             "message": {"msg_id": "o-1", "text": "Cho tôi hỏi giá", **message},
         }
         raw = json.dumps(body).encode()
-        import hashlib
-
-        sig = hashlib.sha256((APP_ID + raw.decode() + STAMP + OA_SECRET).encode()).hexdigest()
-        return raw, sig
+        return raw, oa_signature(raw.decode(), STAMP)
 
     def approve(self, relay: Relay, world: FakeWorld) -> None:
         url = relay.start_oa_client("river", account_id=ACCOUNT, chatwoot_token=CHATWOOT_TOKEN)
@@ -420,7 +433,7 @@ class TestTheOfficialAccountRoute:
 
         query = parse_qs(urlsplit(url).query)
         world.openapi.challenges["river"] = query["code_challenge"][0]
-        relay.finish_oa("good-code", query["state"][0], OA_ID)
+        relay.finish_oa("good-code", query["state"][0])
 
     def test_the_administrators_approval_activates_the_client_with_encrypted_tokens(
         self, relay: Relay, world: FakeWorld, store: ZaloStore
@@ -447,7 +460,31 @@ class TestTheOfficialAccountRoute:
 
         query = parse_qs(urlsplit(url).query)
         world.openapi.challenges["river"] = query["code_challenge"][0]
-        relay.finish_oa("good-code", query["state"][0], OA_ID)
+        relay.finish_oa("good-code", query["state"][0])
+
+    def test_the_account_is_the_one_zalo_names_for_the_token_not_the_return_address(
+        self, relay: Relay, world: FakeWorld, store: ZaloStore
+    ) -> None:
+        world.openapi.oa_id = "4440002"
+        self.approve(relay, world)
+        client = store.get_client("river")
+        assert client is not None
+        assert client.oa_id == "4440002"
+
+    def test_an_account_that_already_belongs_to_another_client_is_refused(
+        self, relay: Relay, world: FakeWorld, store: ZaloStore
+    ) -> None:
+        self.approve(relay, world)
+        url = relay.start_oa_client("second", account_id=ACCOUNT, chatwoot_token=CHATWOOT_TOKEN)
+        from urllib.parse import parse_qs, urlsplit
+
+        query = parse_qs(urlsplit(url).query)
+        world.openapi.challenges["second"] = query["code_challenge"][0]
+        with pytest.raises(RelayError, match="another client"):
+            relay.finish_oa("good-code", query["state"][0])
+        second = store.get_client("second")
+        assert second is not None
+        assert second.status == "needs_oa"
 
     def test_an_approval_link_works_once_and_a_made_up_state_never(
         self, relay: Relay, world: FakeWorld
@@ -457,7 +494,7 @@ class TestTheOfficialAccountRoute:
         with pytest.raises(RelayError, match="not valid"):
             self.approve_from(relay, world, url)
         with pytest.raises(RelayError, match="not valid"):
-            relay.finish_oa("good-code", "made-up", OA_ID)
+            relay.finish_oa("good-code", "made-up")
 
     def test_a_signed_message_is_queued_then_relayed_for_the_account_it_names(
         self, relay: Relay, world: FakeWorld
@@ -485,8 +522,6 @@ class TestTheOfficialAccountRoute:
         assert relay.drain() == 0
 
     def echo(self, relay: Relay, mid: str, text: str = "Đã có hàng") -> None:
-        import hashlib
-
         body = {
             "app_id": APP_ID,
             "event_name": "oa_send_text",
@@ -496,38 +531,44 @@ class TestTheOfficialAccountRoute:
             "message": {"msg_id": mid, "text": text},
         }
         raw = json.dumps(body).encode()
-        sig = hashlib.sha256(
-            (APP_ID + raw.decode() + str(int(STAMP) + 100) + OA_SECRET).encode()
-        ).hexdigest()
-        assert relay.accept_oa(raw, sig, body)
+        assert relay.accept_oa(raw, oa_signature(raw.decode(), str(int(STAMP) + 100)), body)
 
     def test_a_reply_typed_in_the_zalo_app_arrives_as_a_persons_reply(
-        self, relay: Relay, world: FakeWorld
+        self, relay: Relay, world: FakeWorld, clock: Clock
     ) -> None:
         self.approve(relay, world)
         raw, sig = self.event()
         relay.accept_oa(raw, sig, json.loads(raw))
         self.echo(relay, "typed-by-admin")
+        clock.now += timedelta(seconds=6)
         relay.drain()
         echo = world.chatwoot.messages[-1]
         assert (echo["message_type"], echo["content"]) == ("outgoing", "Đã có hàng")
         assert echo["content_attributes"]["external_echo"] is True
-        # The service reads an outgoing echo with no sender as a person's reply.
+        # What the service reads as a person's reply, with the sender Chatwoot gives it.
         payload = world.chatwoot.webhook(10, echo)
-        payload["sender"] = None
+        assert payload["sender"]["type"] == "user"
         assert classify_event(payload).kind == "agent_reply"
 
+    @pytest.mark.parametrize("echo_first", [False, True])
     def test_the_echo_of_a_reply_the_relay_sent_is_not_posted_again(
-        self, relay: Relay, world: FakeWorld
+        self, relay: Relay, world: FakeWorld, clock: Clock, echo_first: bool
     ) -> None:
         self.approve(relay, world)
         raw, sig = self.event()
         relay.accept_oa(raw, sig, json.loads(raw))
         relay.drain()
         hook = hook_of(world)
-        assert relay.send_reply("river", hook, reply_payload(world, "Giá là 100k")) == "sent"
+        payload = reply_payload(world, "Giá là 100k")
         before = len(world.chatwoot.messages)
-        self.echo(relay, "om1", "Giá là 100k")  # Zalo's id for the message just sent
+        if echo_first:
+            # Zalo can deliver the echo before the send call has returned.
+            self.echo(relay, "om1", "Giá là 100k")
+            relay.drain()
+        assert relay.send_reply("river", hook, payload) == "sent"
+        if not echo_first:
+            self.echo(relay, "om1", "Giá là 100k")  # Zalo's id for the message just sent
+        clock.now += timedelta(seconds=6)
         relay.drain()
         assert len(world.chatwoot.messages) == before
 
@@ -637,3 +678,110 @@ class TestNoTextAndNoTokenInALog:
         for secret in secrets_:
             assert secret not in logged
         assert "zalo" in logged  # something was logged, so the check could fail
+
+
+class TestARelayThatCannotReachChatwootRecovers:
+    def test_a_deleted_conversation_is_made_again_and_the_message_still_arrives(
+        self, relay: Relay, world: FakeWorld
+    ) -> None:
+        join_bot(relay)
+        receive(relay, world, mid="m-1")
+        (old,) = world.chatwoot.conversations
+        world.chatwoot.delete_conversation(old)
+        receive(relay, world, mid="m-2", text="Còn đó không?")
+        (new,) = world.chatwoot.conversations
+        assert new != old
+        assert world.chatwoot.messages[-1]["conversation_id"] == new
+        assert world.chatwoot.messages[-1]["content"] == "Còn đó không?"
+        assert len(world.chatwoot.contacts) == 1  # the same customer, not a second contact
+
+    def test_a_contact_chatwoot_already_has_is_reused_not_refused(
+        self, relay: Relay, world: FakeWorld, store: ZaloStore
+    ) -> None:
+        join_bot(relay)
+        receive(relay, world, mid="m-1")
+        store.drop_thread("alpine", "u-1")  # a first try that died before saving its thread
+        receive(relay, world, mid="m-2", text="Lần hai")
+        assert len(world.chatwoot.contacts) == 1
+        assert len(world.chatwoot.conversations) == 2
+        assert world.chatwoot.messages[-1]["content"] == "Lần hai"
+
+
+class TestAnOfficialAccountWhoseTokenStopsWorking:
+    def approved(self, relay: Relay, world: FakeWorld) -> None:
+        TestTheOfficialAccountRoute().approve(relay, world)
+
+    def test_a_network_error_on_refresh_does_not_stop_the_client(
+        self, relay: Relay, world: FakeWorld, store: ZaloStore, clock: Clock
+    ) -> None:
+        self.approved(relay, world)
+        clock.now += timedelta(hours=26)
+        world.openapi.network_down = True
+        raw, sig = TestTheOfficialAccountRoute().event()
+        relay.accept_oa(raw, sig, json.loads(raw))
+        relay.drain()
+        assert relay.send_reply("river", hook_of(world), reply_payload(world, "x")) == "refused"
+        client = store.get_client("river")
+        assert client is not None
+        assert client.status == "active"
+
+    def test_customers_keep_arriving_while_the_account_waits_for_an_approval(
+        self, relay: Relay, world: FakeWorld, store: ZaloStore
+    ) -> None:
+        self.approved(relay, world)
+        store.set_status("river", "needs_oa")
+        raw, sig = TestTheOfficialAccountRoute().event()
+        assert relay.accept_oa(raw, sig, json.loads(raw))
+        relay.drain()
+        assert world.chatwoot.messages[0]["content"] == "Cho tôi hỏi giá"
+
+    def test_the_tokens_are_refreshed_before_they_run_out_and_only_then(
+        self, relay: Relay, world: FakeWorld, store: ZaloStore, clock: Clock
+    ) -> None:
+        self.approved(relay, world)
+        relay.refresh_due()
+        assert world.openapi.issued == 1  # a day of life left: nothing to do
+        clock.now += timedelta(hours=24, minutes=30)
+        relay.refresh_due()
+        client = store.get_client("river")
+        assert client is not None
+        assert (client.oa_access, client.oa_refresh) == ("access-2", "refresh-2")
+
+    def test_a_failed_scheduled_refresh_is_logged_and_never_raised(
+        self, relay: Relay, world: FakeWorld, clock: Clock
+    ) -> None:
+        self.approved(relay, world)
+        clock.now += timedelta(hours=25)
+        world.openapi.network_down = True
+        relay.refresh_due()  # no exception
+
+
+class TestResumingAClient:
+    def test_a_bot_whose_webhook_was_refused_works_again_once_zalo_accepts_it(
+        self, relay: Relay, world: FakeWorld, store: ZaloStore
+    ) -> None:
+        world.bot.refuse_set_webhook = True
+        with pytest.raises(RelayError):
+            join_bot(relay)
+        with pytest.raises(RelayError, match="webhook"):
+            relay.resume("alpine")
+        world.bot.refuse_set_webhook = False
+        relay.resume("alpine")
+        client = store.get_client("alpine")
+        assert client is not None
+        assert client.status == "active"
+        assert world.bot.webhook["secret_token"] == client.bot_secret
+
+    def test_an_account_without_tokens_stays_waiting_for_its_approval(
+        self, relay: Relay, store: ZaloStore
+    ) -> None:
+        relay.start_oa_client("river", account_id=ACCOUNT, chatwoot_token=CHATWOOT_TOKEN)
+        store.set_status("river", "paused")
+        relay.resume("river")
+        client = store.get_client("river")
+        assert client is not None
+        assert client.status == "needs_oa"
+
+    def test_an_unknown_client_cannot_be_resumed(self, relay: Relay) -> None:
+        with pytest.raises(RelayError, match="no such client"):
+            relay.resume("ghost")

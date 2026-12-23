@@ -123,7 +123,7 @@ usage() { echo "inbox-core-host: usage: inbox-core-host $*" >&2; exit 2; }
 client_name() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,30}$ ]] && [ "$1" != chatwoot ]; }
 full_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 mode_word() { case "$1" in off|draft|auto) return 0 ;; *) return 1 ;; esac; }
-channel_kind() { case "$1" in web_widget|messenger|instagram|email) return 0 ;; *) return 1 ;; esac; }
+channel_kind() { case "$1" in web_widget|messenger|instagram|email|zalo) return 0 ;; *) return 1 ;; esac; }
 inbox_id() { [[ "$1" =~ ^[1-9][0-9]{0,17}$ ]]; }
 branch_word() {
   local part='[A-Za-z0-9_][A-Za-z0-9._-]*'
@@ -1319,7 +1319,7 @@ client_set_mode() {
     '')
       if [ "$mode" = default ]; then rm -f "$d/mode"; else printf '%s\n' "$mode" > "$d/mode"; fi ;;
     --channel)
-      channel_kind "$target" || die "the kind of channel is web_widget, messenger, instagram or email"
+      channel_kind "$target" || die "the kind of channel is web_widget, messenger, instagram, email or zalo"
       set_entry "$d/mode-channels" "$target" "$mode" ;;
     --inbox)
       inbox_id "$target" || die "the inbox is its number in Chatwoot"

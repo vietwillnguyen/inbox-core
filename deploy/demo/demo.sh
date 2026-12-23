@@ -260,8 +260,8 @@ load_settings() {
   DEMO_MODE=${DEMO_MODE:-}
   case "$DEMO_MODE" in ''|off|draft|auto) ;; *) die "DEMO_MODE must be off, draft or auto (or empty for the client's own)" ;; esac
   # Empty: the client's own [delivery.channels] and [delivery.inboxes].
-  DEMO_MODE_CHANNELS=$(mode_list DEMO_MODE_CHANNELS "${DEMO_MODE_CHANNELS:-}" '^(web_widget|messenger|instagram|email)$' \
-    "a kind of channel: web_widget, messenger, instagram or email")
+  DEMO_MODE_CHANNELS=$(mode_list DEMO_MODE_CHANNELS "${DEMO_MODE_CHANNELS:-}" '^(web_widget|messenger|instagram|email|zalo)$' \
+    "a kind of channel: web_widget, messenger, instagram, email or zalo")
   DEMO_MODE_INBOXES=$(mode_list DEMO_MODE_INBOXES "${DEMO_MODE_INBOXES:-}" '^[1-9][0-9]{0,17}$' \
     "a Chatwoot inbox id, the number in its settings page's address")
   DEMO_ALERT_URL=${DEMO_ALERT_URL:-}

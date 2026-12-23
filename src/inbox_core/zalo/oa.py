@@ -34,6 +34,7 @@ __all__ = [
     "OaClient",
     "TokenPair",
     "authorize_url",
+    "challenge_for",
     "new_pkce",
     "parse_event",
     "signature_matches",
@@ -123,17 +124,23 @@ def parse_event(body: Mapping[str, Any]) -> InboundEvent | None:
         return InboundEvent(kind="text", text=text, **common)
     if kind == "link":
         return InboundEvent(kind="link", text=text, media_urls=_urls(message), **common)
-    media = _MEDIA.get(name) or ("image" if kind == "image" else "unsupported")
     if echo:
         media = kind if kind in {"image", "file", "sticker", "gif", "video"} else "unsupported"
+    else:
+        media = _MEDIA.get(name, "unsupported")
     return InboundEvent(kind=media, text=text, media_urls=_urls(message), **common)
 
 
-def new_pkce() -> tuple[str, str]:
-    """A PKCE ``(verifier, challenge)`` pair, the challenge being S256 of the verifier."""
-    verifier = secrets.token_urlsafe(48)
+def challenge_for(verifier: str) -> str:
+    """The PKCE S256 challenge of a verifier: unpadded base64url of its SHA-256 (RFC 7636)."""
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
-    return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def new_pkce() -> tuple[str, str]:
+    """A PKCE ``(verifier, challenge)`` pair."""
+    verifier = secrets.token_urlsafe(48)
+    return verifier, challenge_for(verifier)
 
 
 def authorize_url(app_id: str, redirect_uri: str, challenge: str, state: str) -> str:
@@ -215,6 +222,21 @@ class OaClient:
 
     def __repr__(self) -> str:
         return "OaClient()"
+
+    def account_id(self) -> str:
+        """The id of the Official Account this token belongs to, as Zalo says it."""
+        try:
+            response = self._http.get(
+                f"{self._base}/v2.0/oa/getoa", headers={"access_token": self._token}, timeout=15
+            )
+            body = _mapping(response.json())
+        except (httpx.HTTPError, ValueError):
+            raise ZaloError("oa profile", 0) from None
+        found = _mapping(body.get("data")).get("oa_id")
+        if body.get("error") != 0 or not found:
+            code = body.get("error")
+            raise ZaloError("oa profile", code if isinstance(code, int) else response.status_code)
+        return str(found)
 
     def send_text(self, user_id: str, text: str) -> str:
         """Send one message of 1 to 2,000 characters; returns Zalo's message id."""

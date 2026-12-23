@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,7 +10,7 @@ import pytest
 
 from inbox_core.zalo import oa
 from inbox_core.zalo.model import ZaloError
-from tests.zalo.fakes import APP_ID, APP_SECRET, OA_ID, OA_SECRET, FakeOpenApi
+from tests.zalo.fakes import APP_ID, APP_SECRET, OA_ID, OA_SECRET, FakeOpenApi, oa_signature, s256
 
 BODY = json.dumps(
     {
@@ -26,9 +24,13 @@ BODY = json.dumps(
 ).encode()
 
 
+# Computed once, outside the code, from Zalo's rule (sha256 over app id, raw body, timestamp and the
+# OA secret key) for the made-up values above; the code and the fake are both held to it.
+KNOWN_SIGNATURE = "e55c3b96ef5fea9bcd2788f27d7b4a332483624b129526286cb7d4bfb9fc5c4a"
+
+
 def sign(raw: bytes, stamp: str = "1750316131602") -> str:
-    # Zalo's rule: sha256 over app id, raw body, timestamp, OA secret key.
-    return hashlib.sha256((APP_ID + raw.decode() + stamp + OA_SECRET).encode()).hexdigest()
+    return oa_signature(raw.decode(), stamp)
 
 
 class TestTheWebhookSignature:
@@ -36,6 +38,10 @@ class TestTheWebhookSignature:
         return oa.signature_matches(
             header, app_id=APP_ID, raw_body=raw, timestamp=stamp, oa_secret=OA_SECRET
         )
+
+    def test_a_fixed_vector_is_the_digest_both_the_code_and_the_fake_use(self) -> None:
+        assert oa.signature_for(APP_ID, BODY, "1750316131602", OA_SECRET) == KNOWN_SIGNATURE
+        assert sign(BODY) == KNOWN_SIGNATURE
 
     def test_the_documented_digest_passes_with_or_without_a_mac_prefix(self) -> None:
         assert self.check(sign(BODY))
@@ -109,11 +115,16 @@ class TestReadingAnEvent:
 
 
 class TestSignInWithPkce:
-    def test_the_challenge_is_the_unpadded_s256_of_the_verifier(self) -> None:
+    def test_the_challenge_matches_the_rfc_7636_example_in_the_code_and_the_fake(self) -> None:
+        verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        assert oa.challenge_for(verifier) == challenge
+        assert s256(verifier) == challenge
+
+    def test_a_new_pair_is_a_valid_length_verifier_with_its_challenge(self) -> None:
         verifier, challenge = oa.new_pkce()
-        digest = hashlib.sha256(verifier.encode()).digest()
-        assert challenge == base64.urlsafe_b64encode(digest).decode().rstrip("=")
         assert 43 <= len(verifier) <= 128
+        assert challenge == oa.challenge_for(verifier)
 
     def test_the_approval_page_names_the_app_the_return_address_and_the_challenge(self) -> None:
         url = oa.authorize_url(APP_ID, "https://relay.example.com/zalo/oa/callback", "chal", "st")

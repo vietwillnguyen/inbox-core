@@ -41,6 +41,12 @@ MAX_MEDIA_BYTES = 10 * 1024 * 1024
 DEFAULT_MEDIA_HOSTS = ("zdn.vn", "zadn.vn", "zalo.me", "zaloapp.com")
 """Host suffixes the relay will download a customer's file from: Zalo's own."""
 REFRESH_BEFORE = timedelta(minutes=5)
+REFRESH_AHEAD = timedelta(hours=1)
+"""How long before an access token ends the worker refreshes it, so a quiet account's
+refresh token, good for about three months, is renewed too."""
+ECHO_DELAY = timedelta(seconds=5)
+"""How long an ``oa_send`` echo waits in the queue, so the id of a reply the relay sent
+is stored before the echo is read and the reply is not written into Chatwoot twice."""
 _PLACEHOLDERS = {
     "image": "[Image]",
     "file": "[File]",
@@ -95,7 +101,6 @@ class Relay:
         oauth_base: str = oa.OAUTH,
         clock: Callable[[], datetime] = _now,
     ) -> None:
-        self._store = store
         self._chatwoot_url = chatwoot_url
         self._origin = public_origin.rstrip("/")
         self._http = http
@@ -150,21 +155,20 @@ class Relay:
         inbox_id = self._make_inbox(
             name, account_id, chatwoot_token, hook_token, agent_bot_id, reply_window_hours=None
         )
-        self._store.add_client(
+        self.store.add_client(
             name,
             "bot",
             account_id=account_id,
             chatwoot_token=chatwoot_token,
             hook_token=hook_token,
-            agent_bot_id=agent_bot_id,
             bot_token=bot_token,
             bot_secret=secret,
         )
-        self._store.set_inbox(name, inbox_id)
+        self.store.set_inbox(name, inbox_id)
         try:
             bot_client.set_webhook(self.bot_webhook_url(name), secret)
         except ZaloError as exc:
-            self._store.set_status(name, "needs_webhook")
+            self.store.set_status(name, "needs_webhook")
             raise RelayError(f"Zalo refused the webhook (code {exc.code})") from None
 
     def start_oa_client(
@@ -188,38 +192,45 @@ class Relay:
             agent_bot_id,
             reply_window_hours=oa.REPLY_WINDOW_HOURS,
         )
-        self._store.add_client(
+        self.store.add_client(
             name,
             "oa",
             account_id=account_id,
             chatwoot_token=chatwoot_token,
             hook_token=hook_token,
-            agent_bot_id=agent_bot_id,
             status="needs_oa",
         )
-        self._store.set_inbox(name, inbox_id)
+        self.store.set_inbox(name, inbox_id)
         return self.oa_authorize_url(name)
 
     def oa_authorize_url(self, name: str) -> str:
         """A fresh approval page for a client; each is good for 30 minutes and one use."""
-        client = self._store.get_client(name)
+        client = self.store.get_client(name)
         if self._oa_app is None or client is None or client.route != "oa":
             raise RelayError("no such Official Account client")
         verifier, challenge = oa.new_pkce()
         state = secrets.token_urlsafe(24)
-        self._store.begin_oauth(name, state, verifier)
+        self.store.begin_oauth(name, state, verifier)
         return oa.authorize_url(self._oa_app.app_id, self.oa_callback_url(), challenge, state)
 
-    def finish_oa(self, code: str, state: str, oa_id: str) -> str:
-        """Complete an administrator's approval; returns the client's name."""
+    def finish_oa(self, code: str, state: str) -> str:
+        """Complete an administrator's approval; returns the client's name.
+
+        The account's id is read from Zalo with the new token: the address
+        the administrator's browser came back to is theirs to edit.
+        """
         if self._oa_app is None:
             raise RelayError("the Official Account app is not configured")
-        found = self._store.finish_oauth(state)
-        if found is None or not code or not oa_id:
+        found = self.store.finish_oauth(state)
+        if found is None or not code:
             raise RelayError("this approval link is not valid or has expired")
         name, verifier = found
         pair = self._oauth().exchange(code, verifier)
-        self._store.replace_oa_tokens(
+        oa_id = oa.OaClient(pair.access_token, self._http, base=self._oa_base).account_id()
+        owner = self.store.client_for_oa(oa_id)
+        if owner is not None and owner.name != name:
+            raise RelayError("that Official Account already belongs to another client")
+        self.store.replace_oa_tokens(
             name,
             oa_id=oa_id,
             access=pair.access_token,
@@ -232,7 +243,7 @@ class Relay:
     def _need_new_name(self, name: str) -> None:
         if not valid_name(name):
             raise RelayError("a client name is lower-case letters, digits and hyphens")
-        if self._store.get_client(name) is not None:
+        if self.store.get_client(name) is not None:
             raise RelayError("that client already exists")
 
     def _make_inbox(
@@ -270,14 +281,14 @@ class Relay:
 
     def accept_bot(self, name: str, secret_header: str | None, body: Mapping[str, Any]) -> bool:
         """Queue a Bot Platform event; False when the secret does not match this client's."""
-        client = self._store.get_client(name)
-        if client is None or client.route != "bot" or client.status != "active":
+        client = self.store.get_client(name)
+        if client is None or client.route != "bot" or client.status == "paused":
             return False
         if not bot.secret_matches(secret_header, client.bot_secret):
             return False
         event = bot.parse_event(body)
         if event is not None:
-            self._store.enqueue(name, event)
+            self.store.enqueue(name, event)
         return True
 
     def accept_oa(self, raw_body: bytes, signature: str | None, body: Mapping[str, Any]) -> bool:
@@ -297,9 +308,9 @@ class Relay:
         event = oa.parse_event(body)
         if event is None:
             return True
-        client = self._store.client_for_oa(event.oa_id)
-        if client is not None and client.status == "active":
-            self._store.enqueue(client.name, event)
+        client = self.store.client_for_oa(event.oa_id)
+        if client is not None and client.status != "paused":
+            self.store.enqueue(client.name, event, delay=ECHO_DELAY if event.echo else timedelta(0))
         else:
             logger.info("zalo oa event for an unknown or paused account kind=%s", event.kind)
         return True
@@ -308,7 +319,7 @@ class Relay:
 
     def work_once(self) -> bool:
         """Relay the oldest queued event into Chatwoot; False when none is waiting."""
-        queued = self._store.next_event()
+        queued = self.store.next_event()
         if queued is None:
             return False
         try:
@@ -321,9 +332,9 @@ class Relay:
                 queued.attempts + 1,
                 type(exc).__name__,
             )
-            self._store.finish_event(queued.id, failed=True)
+            self.store.finish_event(queued.id, failed=True)
         else:
-            self._store.finish_event(queued.id, failed=False)
+            self.store.finish_event(queued.id, failed=False)
         return True
 
     def drain(self) -> int:
@@ -334,12 +345,23 @@ class Relay:
         return tried
 
     def _relay_in(self, name: str, event: InboundEvent) -> None:
-        client = self._store.get_client(name)
-        if client is None or client.status != "active" or client.inbox_id is None:
+        client = self.store.get_client(name)
+        if client is None or client.status == "paused" or client.inbox_id is None:
             return
-        if event.echo and self._store.seen(name, f"zmsg:{event.message_id}"):
+        if event.echo and self.store.seen(name, f"zmsg:{event.message_id}"):
             return
         api = self._chatwoot(client)
+        try:
+            self._post_in(api, client, event)
+        except ChatwootInboxError as exc:
+            if exc.status != 404:
+                raise
+            # Chatwoot no longer has the conversation: make it again once.
+            self.store.drop_thread(client.name, event.user_id)
+            self._post_in(api, client, event)
+
+    def _post_in(self, api: ChatwootInbox, client: Client, event: InboundEvent) -> None:
+        name = client.name
         thread = self._thread(api, client, event)
         if event.echo:
             # A reply typed in the Zalo app counts as a person's reply: the
@@ -351,7 +373,7 @@ class Relay:
                 attributes={"external_echo": True},
             )
             return
-        self._store.touch_inbound(
+        self.store.touch_inbound(
             name,
             event.user_id,
             self._moment(event.sent_at_ms),
@@ -377,15 +399,15 @@ class Relay:
         return datetime.fromtimestamp(sent_ms / 1000, tz=UTC).replace(tzinfo=None)
 
     def _thread(self, api: ChatwootInbox, client: Client, event: InboundEvent) -> Thread:
-        thread = self._store.get_thread(client.name, event.user_id)
+        thread = self.store.get_thread(client.name, event.user_id)
         if thread is not None:
             return thread
         assert client.inbox_id is not None  # noqa: S101 - checked by the caller
         contact_id, conversation_id = api.open_conversation(
             client.inbox_id, event.user_id, event.display_name, client=client.name
         )
-        self._store.save_thread(client.name, event.user_id, contact_id, conversation_id)
-        found = self._store.get_thread(client.name, event.user_id)
+        self.store.save_thread(client.name, event.user_id, contact_id, conversation_id)
+        found = self.store.get_thread(client.name, event.user_id)
         assert found is not None  # noqa: S101 - saved a line above
         return found
 
@@ -416,21 +438,32 @@ class Relay:
         that is not a reply to send, ``"sent"``, ``"refused"`` (Zalo or the
         window said no; a private note says so) or ``"handed_off"``.
         """
-        if not self._store.hook_matches(name, hook_token):
+        if not self.store.hook_matches(name, hook_token):
             return "forbidden"
-        client = self._store.get_client(name)
+        client = self.store.get_client(name)
         reply = _reply_of(payload)
-        if client is None or client.status != "active" or reply is None:
+        if client is None or client.status == "paused" or reply is None:
             return "ignored"
-        conversation_id, message_id, text, has_files = reply
-        if not text and not has_files:
-            return "ignored"
+        conversation_id, message_id = reply
         if client.inbox_id is None or _inbox_of(payload) != client.inbox_id:
             return "ignored"
-        thread = self._store.thread_for_conversation(name, conversation_id)
-        if thread is None or not self._store.first_time(name, f"cw:{message_id}"):
+        thread = self.store.thread_for_conversation(name, conversation_id)
+        if thread is None or not self.store.first_time(name, f"cw:{message_id}"):
             return "ignored"
         api = self._chatwoot(client)
+        # The webhook body is only a pointer: what is sent is Chatwoot's own
+        # stored copy, so a forged or altered body cannot choose the words.
+        try:
+            stored = api.get_message(conversation_id, message_id)
+        except ChatwootInboxError:
+            logger.warning("zalo reply not read back client=%s", name)
+            return "ignored"
+        content = _stored_reply(stored)
+        if content is None:
+            return "ignored"
+        text, has_files = content
+        if not text and not has_files:
+            return "ignored"
         if has_files and not text:
             self._note(api, conversation_id, "Files are not sent to Zalo from Chatwoot yet.")
             return "refused"
@@ -446,7 +479,7 @@ class Relay:
             for part in reply_parts(text):
                 zalo_id = self._send_part(client, thread.user_id, part)
                 if zalo_id:
-                    self._store.first_time(name, f"zmsg:{zalo_id}")
+                    self.store.first_time(name, f"zmsg:{zalo_id}")
         except ZaloQuotaError:
             self._hand_off(client, api, conversation_id)
             return "handed_off"
@@ -469,14 +502,7 @@ class Relay:
     def _send_part(self, client: Client, user_id: str, text: str) -> str:
         if client.route == "bot":
             bot_client = bot.BotClient(client.bot_token, self._http, base=self._bot_base)
-            try:
-                sent = bot_client.send_text(user_id, text)
-            except ZaloQuotaError:
-                self._store.set_quota_hit(client.name, True)
-                raise
-            if client.quota_hit_at is not None:
-                self._store.set_quota_hit(client.name, False)
-            return sent
+            return bot_client.send_text(user_id, text)
         for attempt in (0, 1):
             token = self._oa_token(client.name, force=attempt == 1)
             try:
@@ -493,7 +519,7 @@ class Relay:
         the old refresh token can never be used again.
         """
         with self._token_lock:
-            client = self._store.get_client(name)
+            client = self.store.get_client(name)
             if client is None:
                 raise ZaloError("oa token", 0)
             expires = client.oa_expires_at
@@ -506,10 +532,13 @@ class Relay:
                 return client.oa_access
             try:
                 pair = self._oauth().refresh(client.oa_refresh)
-            except ZaloError:
-                self._store.set_status(name, "needs_oa")
+            except ZaloError as exc:
+                # Only Zalo's refusal means the approval is gone; a network
+                # error leaves the refresh token valid for the next try.
+                if exc.code != 0:
+                    self.store.set_status(name, "needs_oa")
                 raise
-            self._store.replace_oa_tokens(
+            self.store.replace_oa_tokens(
                 name,
                 oa_id=client.oa_id,
                 access=pair.access_token,
@@ -517,6 +546,36 @@ class Relay:
                 expires_at=self._clock() + timedelta(seconds=pair.expires_in),
             )
             return pair.access_token
+
+    def refresh_due(self) -> None:
+        """Refresh each OA client's tokens ahead of expiry; errors are logged, never raised."""
+        for client in self.store.list_clients():
+            if client.route != "oa" or client.status != "active" or not client.oa_refresh:
+                continue
+            expires = client.oa_expires_at
+            if expires is not None and expires - self._clock() > REFRESH_AHEAD:
+                continue
+            try:
+                self._oa_token(client.name, force=True)
+            except ZaloError as exc:
+                logger.warning("zalo token refresh failed client=%s code=%s", client.name, exc.code)
+
+    def resume(self, name: str) -> None:
+        """Make a paused or stuck client work again, or raise ``RelayError`` saying why not."""
+        client = self.store.get_client(name)
+        if client is None:
+            raise RelayError("no such client")
+        if client.route == "bot":
+            try:
+                bot.BotClient(client.bot_token, self._http, base=self._bot_base).set_webhook(
+                    self.bot_webhook_url(name), client.bot_secret
+                )
+            except ZaloError as exc:
+                self.store.set_status(name, "needs_webhook")
+                raise RelayError(f"Zalo refused the webhook (code {exc.code})") from None
+            self.store.set_status(name, "active")
+            return
+        self.store.set_status(name, "active" if client.oa_refresh else "needs_oa")
 
     def _hand_off(self, client: Client, api: ChatwootInbox, conversation_id: int) -> None:
         """Give a conversation to a person: label, open, and a note saying why."""
@@ -554,33 +613,38 @@ def _inbox_of(payload: Mapping[str, Any]) -> int | None:
     return found if isinstance(found, int) else None
 
 
-def _reply_of(payload: Mapping[str, Any]) -> tuple[int, int, str, bool] | None:
-    """``(conversation, message, text, has files)`` of a reply to send, else None.
+def _reply_of(payload: Mapping[str, Any]) -> tuple[int, int] | None:
+    """``(conversation, message)`` the webhook points at, else None.
 
-    A reply is an outgoing, public message from a person or the assistant's
-    bot that the relay did not write itself.
+    Only a pointer: ``send_reply`` reads the message back from Chatwoot.
     """
     if payload.get("event") != "message_created" or payload.get("private") is True:
-        return None
-    if payload.get("message_type") != "outgoing":
-        return None
-    attributes = payload.get("content_attributes")
-    if isinstance(attributes, Mapping) and attributes.get(RELAY_MARK):
-        return None
-    sender = payload.get("sender")
-    sender_type = sender.get("type") if isinstance(sender, Mapping) else None
-    if sender_type not in ("user", "agent_bot"):
         return None
     conversation = payload.get("conversation")
     conversation_id = conversation.get("id") if isinstance(conversation, Mapping) else None
     message_id = payload.get("id")
     if not isinstance(conversation_id, int) or not isinstance(message_id, int):
         return None
-    content = payload.get("content")
-    files = payload.get("attachments")
+    return conversation_id, message_id
+
+
+def _stored_reply(message: Mapping[str, Any] | None) -> tuple[str, bool] | None:
+    """``(text, has files)`` of a stored message that is a reply to send, else None.
+
+    A reply is an outgoing, public message from a person or the assistant's
+    bot that the relay did not write itself.
+    """
+    if message is None or message.get("message_type") != 1 or message.get("private") is True:
+        return None
+    attributes = message.get("content_attributes")
+    if isinstance(attributes, Mapping) and attributes.get(RELAY_MARK):
+        return None
+    sender = message.get("sender")
+    sender_type = sender.get("type") if isinstance(sender, Mapping) else None
+    if sender_type not in ("user", "agent_bot"):
+        return None
+    content = message.get("content")
     return (
-        conversation_id,
-        message_id,
         content.strip() if isinstance(content, str) else "",
-        bool(files),
+        bool(message.get("attachments")),
     )

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlsplit
 
@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from inbox_core.crypto import generate_key_entry
 from inbox_core.zalo.app import SettingsError, ZaloSettings, create_app
 from inbox_core.zalo.relay import Relay
+from tests.zalo.conftest import Clock
 from tests.zalo.fakes import (
     ACCOUNT,
     APP_ID,
@@ -23,6 +24,7 @@ from tests.zalo.fakes import (
     OA_ID,
     OA_SECRET,
     FakeWorld,
+    oa_signature,
 )
 from tests.zalo.test_relay import STAMP, hook_of, reply_payload
 
@@ -156,6 +158,53 @@ class TestTheBotWebhook:
         assert web.get("/healthz").headers["cache-control"] == "no-store"
 
 
+class TestHealthAndGivenUpMessages:
+    def test_a_healthy_relay_answers_200(self, web: TestClient) -> None:
+        add_bot(web)
+        response = web.get("/healthz")
+        assert (response.status_code, response.json()["ok"]) == (200, True)
+
+    def test_a_client_waiting_for_its_webhook_makes_the_relay_unhealthy_until_resumed(
+        self, web: TestClient, world: FakeWorld
+    ) -> None:
+        world.bot.refuse_set_webhook = True
+        assert add_bot(web).status_code == 400
+        sick = web.get("/healthz")
+        assert (sick.status_code, sick.json()["needs_attention"]) == (503, 1)
+        assert web.post("/admin/clients/alpine/resume", headers=AUTH).status_code == 400
+        world.bot.refuse_set_webhook = False
+        resumed = web.post("/admin/clients/alpine/resume", headers=AUTH)
+        assert resumed.json() == {"client": "alpine", "status": "active"}
+        assert web.get("/healthz").status_code == 200
+
+    def test_a_message_that_gave_up_is_reported_and_retried_on_the_administrators_word(
+        self, web: TestClient, world: FakeWorld, relay: Relay, clock: Clock
+    ) -> None:
+        add_bot(web)
+        world.chatwoot.fail_messages = True
+        headers = {"X-Bot-Api-Secret-Token": world.bot.webhook["secret_token"]}
+        message = {
+            "message_id": "m-1",
+            "date": 1,
+            "from": {"id": "u-1", "display_name": "Lan", "is_bot": False},
+            "chat": {"id": "u-1", "chat_type": "PRIVATE"},
+            "text": "Chào",
+        }
+        body = {"event_name": "message.text.received", "message": message}
+        assert web.post("/zalo/bot/alpine", headers=headers, json=body).status_code == 200
+        for _ in range(6):
+            clock.now += timedelta(hours=1)
+            relay.drain()
+        assert web.get("/healthz").json()["given_up"] == 1
+        assert web.get("/healthz").status_code == 503
+        assert web.post("/admin/retry").status_code == 403
+        world.chatwoot.fail_messages = False
+        assert web.post("/admin/retry", headers=AUTH).json() == {"retried": 1}
+        relay.drain()
+        assert world.chatwoot.messages[0]["content"] == "Chào"
+        assert web.get("/healthz").status_code == 200
+
+
 class TestTheOfficialAccountWebhookAndApproval:
     def approve(self, web: TestClient, world: FakeWorld) -> None:
         added = web.post(
@@ -168,7 +217,10 @@ class TestTheOfficialAccountWebhookAndApproval:
         world.openapi.challenges["river"] = query["code_challenge"][0]
         landed = web.get(
             "/zalo/oa/callback",
-            params={"code": "good-code", "state": query["state"][0], "oa_id": OA_ID},
+            params={
+                "code": "good-code",
+                "state": query["state"][0],
+            },
         )
         assert landed.status_code == 200
 
@@ -185,7 +237,7 @@ class TestTheOfficialAccountWebhookAndApproval:
             "message": {"msg_id": "o-1", "text": "Giá bao nhiêu?"},
         }
         raw = json.dumps(body).encode()
-        signature = hashlib.sha256((APP_ID + raw.decode() + STAMP + OA_SECRET).encode()).hexdigest()
+        signature = oa_signature(raw.decode(), STAMP)
         bad = web.post("/zalo/oa/webhook", content=raw, headers={"X-ZEvent-Signature": "0" * 64})
         assert bad.status_code == 403
         good = web.post("/zalo/oa/webhook", content=raw, headers={"X-ZEvent-Signature": signature})
@@ -195,7 +247,7 @@ class TestTheOfficialAccountWebhookAndApproval:
         assert world.chatwoot.messages[0]["content"] == "Giá bao nhiêu?"
 
     def test_a_used_or_made_up_approval_link_gets_a_plain_400(self, web: TestClient) -> None:
-        response = web.get("/zalo/oa/callback", params={"code": "c", "state": "s", "oa_id": "o"})
+        response = web.get("/zalo/oa/callback", params={"code": "c", "state": "s"})
         assert response.status_code == 400
         assert "expired" in response.text
 

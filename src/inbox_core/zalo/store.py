@@ -50,7 +50,6 @@ clients = Table(
     Column("status", String(16), nullable=False),
     Column("account_id", Integer, nullable=False),
     Column("inbox_id", Integer, nullable=True),
-    Column("agent_bot_id", Integer, nullable=True),
     Column("chatwoot_token", Text, nullable=False),
     Column("hook_hash", String(64), nullable=False),
     Column("bot_token", Text, nullable=True),
@@ -59,7 +58,6 @@ clients = Table(
     Column("oa_access", Text, nullable=True),
     Column("oa_refresh", Text, nullable=True),
     Column("oa_expires_at", DateTime, nullable=True),
-    Column("quota_hit_at", DateTime, nullable=True),
 )
 threads = Table(
     "zalo_threads",
@@ -127,7 +125,6 @@ class Client:
     status: str
     account_id: int
     inbox_id: int | None
-    agent_bot_id: int | None
     hook_hash: str = field(repr=False)
     chatwoot_token: str = field(repr=False)
     bot_token: str = field(default="", repr=False)
@@ -136,7 +133,6 @@ class Client:
     oa_access: str = field(default="", repr=False)
     oa_refresh: str = field(default="", repr=False)
     oa_expires_at: datetime | None = None
-    quota_hit_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -186,7 +182,6 @@ class ZaloStore:
             status=row["status"],
             account_id=row["account_id"],
             inbox_id=row["inbox_id"],
-            agent_bot_id=row["agent_bot_id"],
             hook_hash=row["hook_hash"],
             chatwoot_token=self._open(row["chatwoot_token"], "chatwoot_token", name),
             bot_token=self._open(row["bot_token"], "bot_token", name),
@@ -195,7 +190,6 @@ class ZaloStore:
             oa_access=self._open(row["oa_access"], "oa_access", name),
             oa_refresh=self._open(row["oa_refresh"], "oa_refresh", name),
             oa_expires_at=row["oa_expires_at"],
-            quota_hit_at=row["quota_hit_at"],
         )
 
     # -- clients ---------------------------------------------------------
@@ -208,7 +202,6 @@ class ZaloStore:
         account_id: int,
         chatwoot_token: str,
         hook_token: str,
-        agent_bot_id: int | None = None,
         bot_token: str = "",
         bot_secret: str = "",
         status: str = "active",
@@ -219,7 +212,6 @@ class ZaloStore:
             "route": route,
             "status": status,
             "account_id": account_id,
-            "agent_bot_id": agent_bot_id,
             "chatwoot_token": self._seal(chatwoot_token, "chatwoot_token", name),
             "hook_hash": _hash(hook_token),
             "bot_token": self._seal(bot_token, "bot_token", name) if bot_token else None,
@@ -286,15 +278,6 @@ class ZaloStore:
                     oa_expires_at=expires_at,
                     status="active",
                 )
-            )
-
-    def set_quota_hit(self, name: str, hit: bool) -> None:
-        """Record that the bot's monthly quota is used up, or that a send worked again."""
-        with self._engine.begin() as connection:
-            connection.execute(
-                update(clients)
-                .where(clients.c.name == name)
-                .values(quota_hit_at=self._clock() if hit else None)
             )
 
     def hook_matches(self, name: str, hook_token: str) -> bool:
@@ -375,6 +358,13 @@ class ZaloStore:
                 )
             )
 
+    def drop_thread(self, client: str, user_id: str) -> None:
+        """Forget a user's thread, after Chatwoot no longer has its conversation."""
+        with self._engine.begin() as connection:
+            connection.execute(
+                delete(threads).where(threads.c.client == client, threads.c.user_id == user_id)
+            )
+
     def touch_inbound(self, client: str, user_id: str, when: datetime) -> None:
         """Record when the customer last wrote, for the OA's seven-day reply window."""
         with self._engine.begin() as connection:
@@ -386,8 +376,8 @@ class ZaloStore:
 
     # -- queue -------------------------------------------------------------
 
-    def enqueue(self, client: str, event: InboundEvent) -> bool:
-        """Queue an event; False when this client already queued one with its message id."""
+    def enqueue(self, client: str, event: InboundEvent, *, delay: timedelta = timedelta(0)) -> bool:
+        """Queue an event, to be relayed after ``delay``; False when its message id is queued."""
         payload = json.dumps(
             {
                 "kind": event.kind,
@@ -410,6 +400,7 @@ class ZaloStore:
                         dedupe_key=key,
                         payload=self._seal(payload, "payload", client),
                         received_at=self._clock(),
+                        retry_at=self._clock() + delay if delay else None,
                         attempts=0,
                         done=False,
                     )
@@ -472,6 +463,16 @@ class ZaloStore:
             if not failed:
                 # Done events keep only their dedupe key; the text goes at once.
                 connection.execute(update(events).where(events.c.id == event_id).values(payload=""))
+
+    def retry_given_up(self) -> int:
+        """Give every event that failed all its attempts a fresh start; returns how many."""
+        with self._engine.begin() as connection:
+            result = connection.execute(
+                update(events)
+                .where(events.c.done.is_(False), events.c.attempts >= MAX_ATTEMPTS)
+                .values(attempts=0, retry_at=None)
+            )
+        return int(result.rowcount)
 
     def given_up(self) -> int:
         """How many events failed every attempt and wait for a person."""
