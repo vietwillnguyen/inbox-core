@@ -725,6 +725,8 @@ The holding message of a hand-off is the configuration's own fixed text, so it i
 
 `smoke` follows the client the bundle was brought up with, and asks the questions in that client's own `[smoke]` table, with the same checks as for the shop.
 For a client without the table it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode an answer is not sent until you send it, while the holding message is.
+So a hand-off passes, even one made because no model route answered, as when a key is wrong.
+`demo.sh smoke --models`, the gate of a model change on AWS ([aws.md](aws.md#switch-or-reorder-the-model)), also fails on each channel whose audit record names no model as the classifier ("a model route classified the message"): `unavailable` when every route failed, or none when a guard or the identity answer took the message first.
 
 Use its own `DEMO_PROJECT`, on every command, so its conversations are not mixed into the shop's Chatwoot account.
 `up` refuses a project already brought up for another organisation, and says how to start afresh.

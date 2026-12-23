@@ -51,10 +51,13 @@
 #                   second administrator with the new email)
 #   modes           the delivery mode the running service gives each kind of channel
 #                   and each inbox in Chatwoot, and where it was set
-#   smoke [--strict] check every public route, and ask each of the client's [smoke]
+#   smoke [--strict] [--models]
+#                   check every public route, and ask each of the client's [smoke]
 #                   questions on the website chat and every Messenger and Instagram
 #                   inbox: the answer, its audit record and its conversation (then deleted);
-#                   an inbox to reconnect or with no app secret warns, or fails with --strict
+#                   an inbox to reconnect or with no app secret warns, or fails with --strict;
+#                   --models (a model change's gate) also fails a message no model
+#                   route classified, which is otherwise handed to a person and passes
 #   models          the routes behind the model name "assistant", first route first,
 #                   and what the running gateway serves
 #   reload-models   apply DEMO_MODELS (the routes and their order) and the model keys
@@ -1243,12 +1246,13 @@ case "${1:-help}" in
     smoke_toml=${smoke_toml:-client/client.toml}
     # And the delivery mode the service runs with: draft and off hold answers.
     smoke_mode=$(sed -n 's/^INBOX_CORE_MODE=//p' .local/service.env 2>/dev/null | tail -n 1 || true)
-    smoke_strict=()
-    case "${2:-}" in
-      "") ;;
-      --strict) smoke_strict=(--strict) ;;
-      *) die "usage: demo.sh smoke [--strict]" ;;
-    esac
+    smoke_flags=()
+    for flag in "${@:2}"; do
+      case "$flag" in
+        --strict|--models) smoke_flags+=("$flag") ;;
+        *) die "usage: demo.sh smoke [--strict] [--models]" ;;
+      esac
+    done
     # The administrator's token and Meta's app secrets (the Messenger and
     # Instagram checks sign their webhooks with them) go by environment only,
     # never on a command line other processes can read.
@@ -1258,7 +1262,7 @@ case "${1:-help}" in
       python3 smoke.py --page "$PAGE_ORIGIN" --chat "$CHAT_ORIGIN" --bot "$BOT_ORIGIN" \
       --website-token "$CHATWOOT_WEBSITE_TOKEN" --mode "$smoke_mode" --client-toml "$smoke_toml" \
       --account-id "$CHATWOOT_ACCOUNT_ID" --inbox-id "$CHATWOOT_INBOX_ID" \
-      --compose-project "$PROJECT" --compose-env-file .local/bundle.env "${smoke_strict[@]}"
+      --compose-project "$PROJECT" --compose-env-file .local/bundle.env "${smoke_flags[@]}"
     ;;
   modes)
     [ -f .local/tokens.env ] || die "the demo is not running: run ./deploy/demo/demo.sh up first"
