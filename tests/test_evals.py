@@ -639,6 +639,25 @@ def test_the_litellm_judge_sends_its_key_to_the_gateway() -> None:
     assert "api_key" not in calls[1]
 
 
+def test_the_litellm_judge_gives_every_call_a_time_limit() -> None:
+    """A golden-set run once sat for half an hour on one judge call with no limit."""
+    from inbox_core.evals.judge import LiteLLMJudge
+
+    calls: list[dict[str, Any]] = []
+
+    def completion(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        content = '{"mentions": {}, "grounded": true, "violations": []}'
+        return {"choices": [{"message": {"content": content}}]}
+
+    judge = LiteLLMJudge(CONFIG, model="gemini/judge", completion=completion)
+    judge(question="q", answer="a", context="c", must_mention=(), must_not_answer=())
+    slow = LiteLLMJudge(CONFIG, model="gemini/judge", completion=completion, timeout=7.5)
+    slow(question="q", answer="a", context="c", must_mention=(), must_not_answer=())
+    assert calls[0]["timeout"] == 30.0
+    assert calls[1]["timeout"] == 7.5
+
+
 @pytest.mark.parametrize(
     ("model", "tagged"), [("litellm_proxy/assistant", True), ("gemini/judge", False)]
 )
