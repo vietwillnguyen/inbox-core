@@ -17,6 +17,7 @@ from sqlalchemy import create_engine
 from inbox_core.golden_runs import KEPT_RUNS, STALE_AFTER, GoldenBusy, GoldenRuns
 from inbox_core.store.sqlalchemy import create_schema
 
+DIGEST = "a" * 64
 RESULT = {"name": "golden_set", "status": "passed", "detail": "43 cases.", "problems": []}
 
 
@@ -42,10 +43,17 @@ def runs(tmp_path: object, clock: Clock) -> Iterator[GoldenRuns]:
 
 
 def test_a_run_is_running_until_it_finishes_and_then_holds_its_result(runs: GoldenRuns) -> None:
-    run_id = runs.start()
-    assert runs.get(run_id) == {"id": run_id, "status": "running"}
+    started = runs.start(DIGEST)
+    run_id = started["id"]
+    assert started == {
+        "id": run_id,
+        "status": "running",
+        "digest": DIGEST,
+        "started_at": "2026-12-01T09:00:00+00:00",
+    }
+    assert runs.get(run_id) == started
     runs.finish(run_id, RESULT)
-    assert runs.get(run_id) == {"id": run_id, "status": "done", "check": RESULT}
+    assert runs.get(run_id) == {**started, "status": "done", "check": RESULT}
 
 
 def test_an_unknown_run_is_none(runs: GoldenRuns) -> None:
@@ -53,43 +61,44 @@ def test_an_unknown_run_is_none(runs: GoldenRuns) -> None:
 
 
 def test_a_second_run_is_refused_while_one_goes_and_names_it(runs: GoldenRuns) -> None:
-    first = runs.start()
+    first = runs.start(DIGEST)
+    other_draft = "b" * 64
     with pytest.raises(GoldenBusy) as busy:
-        runs.start()
-    assert busy.value.run == {"id": first, "status": "running"}
-    runs.finish(first, RESULT)
-    assert runs.start() != first
+        runs.start(other_draft)
+    assert busy.value.run == first
+    runs.finish(first["id"], RESULT)
+    assert runs.start(other_draft)["id"] != first["id"]
 
 
 def test_another_worker_on_the_same_database_sees_the_run_and_the_guard(
     runs: GoldenRuns, clock: Clock
 ) -> None:
     other = GoldenRuns(runs._engine, clock=clock)
-    run_id = runs.start()
-    assert other.get(run_id) == {"id": run_id, "status": "running"}
+    started = runs.start(DIGEST)
+    assert other.get(started["id"]) == started
     with pytest.raises(GoldenBusy):
-        other.start()
+        other.start(DIGEST)
 
 
 def test_a_run_that_never_finishes_is_lost_after_a_while_and_no_longer_blocks(
     runs: GoldenRuns, clock: Clock
 ) -> None:
-    lost = runs.start()
+    lost = runs.start(DIGEST)["id"]
     clock.now += STALE_AFTER + timedelta(seconds=1)
     gone = runs.get(lost)
     assert gone is not None
     assert gone["status"] == "done"
     assert gone["check"]["status"] == "failed"
-    assert runs.start() != lost
+    assert runs.start(DIGEST)["id"] != lost
 
 
 def test_only_the_newest_finished_runs_are_kept(runs: GoldenRuns, clock: Clock) -> None:
     ids = []
     for _ in range(KEPT_RUNS + 3):
-        run_id = runs.start()
+        run_id = runs.start(DIGEST)["id"]
         runs.finish(run_id, RESULT)
         ids.append(run_id)
         clock.now += timedelta(minutes=1)
-    runs.start()
+    runs.start(DIGEST)
     assert runs.get(ids[0]) is None
     assert runs.get(ids[-1]) is not None

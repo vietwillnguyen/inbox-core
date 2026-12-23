@@ -857,8 +857,8 @@ paths:
       summary: A golden-set test's state and result
       description: >-
         For Chatwoot administrators only. The run id comes from a check that
-        asked for the golden set; poll until the status is done. A run lives in
-        the process that started it.
+        asked for the golden set; poll until the status is done. The run is kept in
+        the service's database, so any worker answers.
       security:
         - tabSession: []
       responses:
@@ -1608,6 +1608,11 @@ components:
           type: array
           items: {type: string}
         golden_advised: {type: boolean}
+        digest:
+          type: string
+          description: >-
+            Identifies the draft checked; a golden run with the same digest
+            tests this draft. Present on a check, not on a publish report.
         checks:
           type: array
           items: {$ref: "#/components/schemas/SettingsCheck"}
@@ -1617,12 +1622,18 @@ components:
             - $ref: "#/components/schemas/GoldenRun"
     GoldenRun:
       type: object
-      required: [id, status]
+      required: [id, status, digest, started_at]
       properties:
         id: {type: string}
         status:
           type: string
           enum: [running, done]
+        digest:
+          type: string
+          description: Identifies the draft under test, as the check report's digest does
+        started_at:
+          type: string
+          description: When the test started, in UTC
         check:
           description: The golden set's result, once done
           allOf:
@@ -1658,6 +1669,7 @@ components:
           type: array
           items: {type: string}
         passed: {type: boolean}
+        digest: {type: string}
         checks:
           type: array
           items: {$ref: "#/components/schemas/SettingsCheck"}

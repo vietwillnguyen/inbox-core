@@ -392,6 +392,8 @@ class TestPublishLive:
         assert asked.status_code == 200
         started = asked.json()["golden_run"]
         assert started["status"] == "running"
+        assert started["digest"] == asked.json()["digest"] == plain["digest"]
+        assert [c["name"] for c in asked.json()["checks"]] == ["code", "known_questions"]
         assert ended.wait(timeout=10)
         done = get(live, f"{SETTINGS}/golden/{started['id']}").json()
         assert done["status"] == "done"
@@ -421,7 +423,19 @@ class TestPublishLive:
         assert get(live, f"{SETTINGS}/golden/{started['id']}").json() == started
         second = post(live, f"{SETTINGS}/check", {"settings": draft, "golden": True})
         assert second.status_code == 409
-        assert second.json()["golden_run"]["id"] == started["id"]
+        running = second.json()["golden_run"]
+        assert (running["id"], running["digest"], running["started_at"]) == (
+            started["id"],
+            started["digest"],
+            started["started_at"],
+        )
+        assert second.json()["passed"] is True
+        assert [c["name"] for c in second.json()["checks"]][:2] == ["code", "known_questions"]
+        edited = example()
+        edited["triage"]["confidence_threshold"] = 0.4
+        other = post(live, f"{SETTINGS}/check", {"settings": edited, "golden": True})
+        assert other.status_code == 409
+        assert other.json()["digest"] != other.json()["golden_run"]["digest"]
         release.set()
         assert ended.wait(timeout=10)
         done = get(live, f"{SETTINGS}/golden/{started['id']}").json()

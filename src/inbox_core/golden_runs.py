@@ -57,20 +57,32 @@ class GoldenRuns:
 
     @staticmethod
     def _data(row: Any) -> dict[str, Any]:
-        data: dict[str, Any] = {"id": row.id, "status": "running" if row.running else "done"}
+        data: dict[str, Any] = {
+            "id": row.id,
+            "status": "running" if row.running else "done",
+            "digest": row.digest,
+            "started_at": row.created_at.replace(tzinfo=UTC).isoformat(),
+        }
         if row.result is not None:
             data["check"] = row.result
         return data
 
-    def start(self) -> str:
-        """Record a new running run and return its id; raise :class:`GoldenBusy` if one goes."""
+    def start(self, digest: str) -> dict[str, Any]:
+        """Record a new running run of the draft with this digest and return it.
+
+        Raises :class:`GoldenBusy` if one goes.
+        """
         self._expire_lost()
         run_id = secrets.token_hex(6)
+        began = as_naive_utc(self._clock())
         try:
             with self._engine.begin() as connection:
                 connection.execute(
                     insert(golden_runs).values(
-                        id=run_id, created_at=as_naive_utc(self._clock()), running=1
+                        id=run_id,
+                        created_at=began,
+                        digest=digest,
+                        running=1,
                     )
                 )
                 kept = connection.execute(
@@ -87,7 +99,12 @@ class GoldenRuns:
             if going is None:
                 raise
             raise GoldenBusy(going) from None
-        return run_id
+        return {
+            "id": run_id,
+            "status": "running",
+            "digest": digest,
+            "started_at": began.replace(tzinfo=UTC).isoformat(),
+        }
 
     def finish(self, run_id: str, result: Mapping[str, Any]) -> None:
         """Record the result and end the run."""

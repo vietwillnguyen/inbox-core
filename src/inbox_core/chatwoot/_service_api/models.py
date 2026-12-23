@@ -424,6 +424,11 @@ class SettingsCheck(BaseModel):
 class GoldenRun(BaseModel):
     id: str
     status: Literal["running", "done"]
+    digest: str = Field(
+        ...,
+        description="Identifies the draft under test, as the check report's digest does",
+    )
+    started_at: str = Field(..., description="When the test started, in UTC")
     check: Optional[SettingsCheck] = Field(None, description="The golden set's result, once done")
 
 
@@ -438,6 +443,7 @@ class SettingsRefusal(BaseModel):
     changed: Optional[List[str]] = None
     problems: Optional[List[str]] = None
     passed: Optional[bool] = None
+    digest: Optional[str] = None
     checks: Optional[List[SettingsCheck]] = None
 
 
@@ -450,6 +456,10 @@ class SettingsReport(BaseModel):
     passed: bool
     widened: List[str]
     golden_advised: bool
+    digest: Optional[str] = Field(
+        None,
+        description="Identifies the draft checked; a golden run with the same digest tests this draft. Present on a check, not on a publish report.",
+    )
     checks: List[SettingsCheck]
     golden_run: Optional[GoldenRun] = Field(
         None,

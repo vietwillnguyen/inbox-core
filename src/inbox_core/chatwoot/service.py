@@ -133,7 +133,7 @@ from inbox_core.chatwoot.console import (
     why_view,
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
-from inbox_core.chatwoot.live import LiveSettings, PublishRefused
+from inbox_core.chatwoot.live import LiveSettings, PublishRefused, file_digest
 from inbox_core.chatwoot.meta import ZALO_CHANNEL, read_message
 from inbox_core.chatwoot.model_console import ModelChangeError, ModelConsole
 from inbox_core.chatwoot.settings import ChatwootSettings
@@ -967,6 +967,7 @@ class ChatwootService:
             live = self._live_settings()
             report = await run_in_threadpool(live.check, dict(body.settings))
             data = report.as_data()
+            data["digest"] = file_digest(body.settings)
             code = next(c for c in data["checks"] if c["name"] == "code")
             if body.golden and code["status"] == "passed":
                 try:
@@ -974,7 +975,11 @@ class ChatwootService:
                         live.start_golden, dict(body.settings)
                     )
                 except PublishRefused as refused:
-                    return self._settings_refusal(refused)
+                    # The checks above were paid for; the refusal carries them beside the run.
+                    return self._settings_refusal(
+                        PublishRefused(refused.status, refused.error, {**data, **refused.data})
+                    )
+                data["checks"] = [c for c in data["checks"] if c["name"] != "golden_set"]
             return data
         except _Refused as refused:
             return self._refuse(refused)
@@ -983,7 +988,7 @@ class ChatwootService:
         """The state and result of a golden-set test started by a check."""
         try:
             await self._administrator(request)
-            found = self._live_settings().golden_run(str(run))
+            found = await run_in_threadpool(self._live_settings().golden_run, str(run))
             if found is None:
                 raise _Refused(404, "There is no such test run", "no such golden run")
             return found

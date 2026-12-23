@@ -33,7 +33,7 @@ from inbox_core.examples.demo import (
 from inbox_core.handlers import ExtractiveGenerator, Handler
 from inbox_core.knowledge import KnowledgeEntry
 from inbox_core.messages import IncomingMessage
-from inbox_core.settings_checks import check_draft, widened_by
+from inbox_core.settings_checks import check_code, check_draft, check_golden, widened_by
 from inbox_core.triage import TriageClassifier, TriageSignals
 from inbox_core.trial import Trial
 
@@ -253,13 +253,15 @@ class TestWhatWidens:
 
 class TestOptionalGoldenSet:
     def run(self, mapping: dict[str, Any], runtime: Runtime, **kwargs: Any) -> Any:
-        return check_draft(
-            mapping,
-            live=config_of(example()),
-            runtime=runtime,
-            golden=kwargs.pop("golden", GOLDEN),
-            **kwargs,
-        )
+        return check_draft(mapping, live=config_of(example()), runtime=runtime)
+
+    def golden(
+        self, mapping: dict[str, Any], runtime: Runtime, golden: Path | None = GOLDEN
+    ) -> Any:
+        """The optional test on its own, as the background run scores it."""
+        config, _ = check_code(mapping, runtime)
+        assert config is not None
+        return check_golden(config, runtime, golden)
 
     def test_a_publish_runs_the_code_and_the_known_questions_but_not_the_golden_set(
         self, runtime: Runtime
@@ -280,41 +282,38 @@ class TestOptionalGoldenSet:
         assert not report.golden_advised
 
     def test_asked_for_it_scores_the_golden_set(self, runtime: Runtime) -> None:
-        _, report = self.run(widened(), runtime, run_golden=True)
-        golden = report.results[2]
+        golden = self.golden(widened(), runtime)
         assert golden.status == "passed", golden
         assert "executive recall 100.0%" in golden.detail
 
     def test_a_missed_executive_message_fails_the_test(self, runtime: Runtime) -> None:
         executive = next(c for c in runtime.cases if c.is_executive)
         runtime.miss = frozenset({executive.id})
-        _, report = self.run(widened(), runtime, run_golden=True)
-        golden = report.results[2]
-        assert not report.passed
+        golden = self.golden(widened(), runtime)
+        assert golden.status == "failed"
         assert any("executive recall" in problem for problem in golden.problems)
 
     def test_answers_the_judge_finds_ungrounded_fail_the_test(self, runtime: Runtime) -> None:
         runtime.judge_passes = False
-        _, report = self.run(widened(), runtime, run_golden=True)
-        assert any("groundedness" in p for p in report.results[2].problems)
+        assert any("groundedness" in p for p in self.golden(widened(), runtime).problems)
 
     def test_a_client_with_no_golden_set_is_told_so_when_it_asks(
         self, runtime: Runtime, tmp_path: Path
     ) -> None:
-        _, report = self.run(widened(), runtime, run_golden=True, golden=tmp_path / "missing.toml")
-        assert "no golden set" in report.results[2].detail
+        result = self.golden(widened(), runtime, golden=tmp_path / "missing.toml")
+        assert "no golden set" in result.detail
 
     def test_a_category_widening_is_tested_only_with_a_golden_set_written_for_it(
         self, runtime: Runtime
     ) -> None:
-        _, report = self.run(category_widened(), runtime, run_golden=True)
-        assert report.results[2].detail == "The golden set does not fit the draft."
-        assert any("reservation" in problem for problem in report.results[2].problems)
+        result = self.golden(category_widened(), runtime)
+        assert result.detail == "The golden set does not fit the draft."
+        assert any("reservation" in problem for problem in result.problems)
 
 
 class TestCode:
     def check(self, mapping: dict[str, Any], runtime: Runtime) -> Any:
-        return check_draft(mapping, live=config_of(example()), runtime=runtime, golden=GOLDEN)
+        return check_draft(mapping, live=config_of(example()), runtime=runtime)
 
     def test_an_invalid_draft_is_refused_with_the_settings_to_fix_and_nothing_else_runs(
         self, runtime: Runtime
@@ -354,7 +353,6 @@ class TestKnownQuestions:
             with_question(narrowed()),
             live=config_of(example()),
             runtime=runtime,
-            golden=None,
         )[1].results[1]
 
     def test_a_reply_missing_a_phrase_fails(self, runtime: Runtime) -> None:

@@ -147,6 +147,8 @@ golden_runs = Table(
     metadata,
     Column("id", String(16), primary_key=True),
     Column("created_at", DateTime, nullable=False),
+    # The digest of the draft under test, so another tab can tell whether a run is its draft's.
+    Column("digest", String(64), nullable=False),
     # 1 while the run goes, NULL once it ends. Unique, so two workers cannot both
     # start a run: the database refuses the second row that holds a 1.
     Column("running", Integer, nullable=True, unique=True),

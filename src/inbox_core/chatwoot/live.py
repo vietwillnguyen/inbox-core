@@ -289,7 +289,7 @@ class LiveSettings:
     def check(self, mapping: Mapping[str, Any]) -> CheckReport:
         """Run the code checks and known questions on a draft. Saves nothing."""
         self.catch_up()
-        _, report = check_draft(mapping, live=self.config, runtime=self, golden=self._golden)
+        _, report = check_draft(mapping, live=self.config, runtime=self)
         return report
 
     def start_golden(self, mapping: Mapping[str, Any]) -> dict[str, Any]:
@@ -298,7 +298,9 @@ class LiveSettings:
         The test takes minutes and a tunnel in front of the service ends a
         request after about 100 seconds, so the console starts it here and polls
         :meth:`golden_run`. The record is in the database, so any worker answers
-        the poll; one test goes at a time for the whole client.
+        the poll; one test goes at a time for the whole client. The run carries
+        the digest of the draft it tests and its start time, so another tab can
+        tell whether it is the draft on screen.
         """
         config, code = check_code(mapping, self)
         if config is None:
@@ -309,15 +311,18 @@ class LiveSettings:
         if runs is None:
             raise PublishRefused(404, "This service keeps no golden-set test runs")
         try:
-            run_id = runs.start()
+            started = runs.start(file_digest(mapping))
         except GoldenBusy as busy:
             raise PublishRefused(
                 409, "A golden-set test is already running", {"golden_run": busy.run}
             ) from None
         threading.Thread(
-            target=self._run_golden, args=(runs, run_id, config), name="golden-test", daemon=True
+            target=self._run_golden,
+            args=(runs, started["id"], config),
+            name="golden-test",
+            daemon=True,
         ).start()
-        return {"id": run_id, "status": "running"}
+        return started
 
     def _run_golden(self, runs: GoldenRuns, run_id: str, config: ClientConfig) -> None:
         try:
@@ -377,7 +382,7 @@ class LiveSettings:
             self._versions.check_base(base)
         except SettingsConflict as conflict:
             raise _stale(conflict) from None
-        config, report = check_draft(mapping, live=self.config, runtime=self, golden=self._golden)
+        config, report = check_draft(mapping, live=self.config, runtime=self)
         if config is None or not report.passed:
             raise PublishRefused(422, "The draft did not pass its checks", report.as_data())
         try:

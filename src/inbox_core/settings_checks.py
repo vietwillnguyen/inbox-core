@@ -359,14 +359,12 @@ def check_draft(
     *,
     live: ClientConfig | None,
     runtime: DraftRuntime,
-    golden: Path | None,
-    run_golden: bool = False,
 ) -> tuple[ClientConfig | None, CheckReport]:
     """Run the checks a draft needs, against the settings now live.
 
-    The code checks and the known questions always run. The golden set runs
-    only when ``run_golden`` asks for it, as an optional test before a publish;
-    a publish never requires it, whatever the draft widens.
+    The code checks and the known questions always run. The golden set is an
+    optional test that :func:`check_golden` runs apart from this report, in the
+    background; a publish never requires it, whatever the draft widens.
 
     Returns the draft as a :class:`~inbox_core.config.ClientConfig` (None when
     the code checks failed) and the report. Later checks do not run on a draft
@@ -381,9 +379,7 @@ def check_draft(
         return None, CheckReport((code, *skipped))
     widened = widened_by(live, config)
     known = _known_questions(config, runtime)
-    if run_golden:
-        golden_result = check_golden(config, runtime, golden)
-    elif widened:
+    if widened:
         golden_result = CheckResult(
             "golden_set",
             "skipped",
