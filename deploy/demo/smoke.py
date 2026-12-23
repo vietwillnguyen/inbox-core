@@ -69,10 +69,10 @@ without it; a WhatsApp inbox's own, which Chatwoot's inbox listing gives the
 administrator), as does the dashboard's administrator token (CHATWOOT_ADMIN_TOKEN):
 never an argument, which other processes can read.
 
-An inbox that Chatwoot needs reconnected to Meta, or whose app secret is not
-in the settings, is not the deployed code's doing: it is a warning ("warn"
-line) that passes, unless --strict (the on-demand and daily check), where it
-fails.
+An inbox that Chatwoot needs reconnected to Meta, or whose app secret is missing
+(from the settings, or for WhatsApp from the inbox), is not the deployed code's
+doing: it is a warning ("warn" line) that passes, unless --strict (the on-demand
+and daily check), where it fails.
 
 Every request carries the smoke test's own User-Agent. Cloudflare's Browser
 Integrity Check refuses Python's default one (Python-urllib/3.x) with 403 and
@@ -532,7 +532,7 @@ class Inbox:
     meta_id: str = ""
     reauthorization_required: bool = False
     phone_number: str = ""
-    app_secret: str = ""
+    app_secret: str = field(default="", repr=False)
 
     @property
     def channel_type(self) -> str:

@@ -487,7 +487,7 @@ The smoke test, on every deploy and whenever asked, asks each of the client's kn
 On each channel it waits for the service's audit record, checks the answer (it must contain each phrase the client expects, name no knowledge source, and keep its sources in the record; in `draft` mode, be held for a person), and checks through Chatwoot's API that the conversation is in the right inbox with the question and the reply.
 Then it deletes the conversation and its contact, so no check is left in the owner's dashboard; a deletion that fails fails the check.
 A failure on any channel stops a deploy like any other smoke failure: the tag is rolled back.
-A Messenger, Instagram or WhatsApp inbox that Chatwoot needs reconnected to Meta, or whose app secret is not in the settings, is not the deployed code's doing.
+A Messenger, Instagram or WhatsApp inbox that Chatwoot needs reconnected to Meta, or whose app secret is missing (from the settings, or for WhatsApp from the inbox), is not the deployed code's doing.
 In a deploy's gate (a deploy, a rollback, `set-mode`, `set-client` or a restore) it is a warning, and the deploy goes on; the warning reaches Discord ([Alerts and uptime](#alerts-and-uptime)) once while it lasts.
 The daily check and `inbox-core-deploy check` (which runs `demo.sh smoke --strict --models`) fail on it, and say so.
 For Instagram, the secret is the one the seed gives Chatwoot: `INSTAGRAM_UNIFIED_APP_SECRET`, or else `FB_APP_SECRET`, with `INSTAGRAM_CONFIGURATION_ID` set; `INSTAGRAM_APP_SECRET` without it.

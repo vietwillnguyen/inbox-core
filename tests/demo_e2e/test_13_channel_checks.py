@@ -401,19 +401,20 @@ def test_a_whatsapp_check_message_is_answered_in_chatwoot_without_a_word_to_meta
     # check_traffic.rb keeps a reply to a fictional number (+1 202 555 01NN) unsent.
     sender = smoke.FICTIONAL_NUMBER + f"{secrets.randbelow(100):02d}"
     name = smoke.CHECK_SENDER_PREFIX + secrets.token_hex(8)
-    inbox = smoke.Inbox(
-        whatsapp_inbox["inbox"],
-        "E2E WhatsApp",
-        "WhatsApp",
-        whatsapp_inbox["phone_number_id"],
-        phone_number=WHATSAPP_NUMBER,
-        app_secret=SECRET,
+    owner = smoke.Owner(
+        bundle["CHAT_ORIGIN"], int(bundle["CHATWOOT_ACCOUNT_ID"]), bundle["CHATWOOT_ADMIN_TOKEN"]
     )
+    # The smoke check signs with what Chatwoot's listing gives the administrator,
+    # so the webhook is signed with that and not with SECRET directly.
+    listed = owner.inboxes()
+    assert isinstance(listed, list), listed
+    (inbox,) = [found for found in listed if found.id == whatsapp_inbox["inbox"]]
+    assert inbox.app_secret == SECRET
     path, body = smoke.whatsapp_webhook(inbox, sender, name, "What are your opening hours?")
     response = httpx.post(
         f"{bundle['CHAT_ORIGIN']}{path}",
         content=body,
-        headers={**smoke.signed(SECRET, body), "Content-Type": "application/json"},
+        headers={**smoke.signed(inbox.app_secret, body), "Content-Type": "application/json"},
         timeout=20,
     )
     assert response.status_code == 200
