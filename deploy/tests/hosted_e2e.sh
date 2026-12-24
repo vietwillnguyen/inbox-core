@@ -353,40 +353,42 @@ hostcmd set-client e2echarlie "$(git -C "$list" rev-parse main)" && fail "set-cl
 hostcmd resume e2echarlie || fail "resuming charlie failed"
 ok "set-client on a paused client is refused and the client stays down until resumed"
 
-# --- the agent's icon reaches the bot, and goes when the client.toml drops it --------------
-cd "$list"
-printf '\n[agent]\nicon = "heart"\n' >> clients/e2ebravo/client.toml
-git commit --quiet -am "bravo names its agent and an icon"
-git push --quiet "$work/list.git" main
-cd "$src"
-hostcmd run || fail "a run with bravo's agent icon failed"
-[ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| b.avatar.attached? }.join(',')")" = true ] || fail "the bot has no avatar: $(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.name, b.avatar.attached?].join(\":\") }.join(\",\")")"
-cd "$list"
-git revert --no-edit HEAD >/dev/null
-git push --quiet "$work/list.git" main
-cd "$src"
-hostcmd run || fail "a run without bravo's agent icon failed"
-[ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| b.avatar.attached? }.join(',')")" = false ] || fail "the avatar stayed after the icon was dropped"
-ok "a client's [agent] icon becomes its bot's avatar, and dropping the icon removes it"
-
-# --- a renamed agent renames its one bot, however often it is renamed ----------------------
+# --- the seed makes the bot once; the console's step broker changes it after that ------------
+# Each client's step broker (compose.client.yaml) holds its administrator's token; the seed, told
+# it runs (BOT_STEP_BROKER), sets the bot's name and icon when it makes the bot and attaches it
+# to an inbox the first time it sees the inbox, and never again. Run from bravo's service
+# container, which mounts the broker's socket.
 bravo_bot=$(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.id, b.access_token.token].join(':') }.join(',')")
-for agent_name in "Bramble helper" "Thistle helper"; do
+bot_commit() { # message, agent name, icon
   cd "$list"
-  if grep -q '^name = "Bramble helper"' clients/e2ebravo/client.toml; then
-    sed -i "s/^name = \"Bramble helper\"/name = \"${agent_name}\"/" clients/e2ebravo/client.toml
-  else
-    printf '\n[agent]\nname = "%s"\n' "$agent_name" >> clients/e2ebravo/client.toml
-  fi
-  git commit --quiet -am "bravo names its agent ${agent_name}"
+  sed -i '/^\[agent\]/,$d' clients/e2ebravo/client.toml
+  printf '\n[agent]\nname = "%s"\nicon = "%s"\n' "$2" "$3" >> clients/e2ebravo/client.toml
+  git commit --quiet -am "$1"
   git push --quiet "$work/list.git" main
   cd "$src"
-  hostcmd run || fail "a run with bravo's agent named ${agent_name} failed"
-  [ "$(rails "puts AgentBot.where(account_id: $b_account).count")" = 1 ] || fail "naming the agent ${agent_name} made a second bot"
-  [ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" = "$agent_name" ] || fail "the bot was not renamed ${agent_name}"
-  [ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.id, b.access_token.token].join(':') }.join(',')")" = "$bravo_bot" ] || fail "the rename changed the bot or its token"
-done
-ok "renaming a client's agent twice renames its one bot in place and keeps its token"
+  hostcmd run || fail "a run after: $1 failed"
+}
+bot_commit "bravo names its agent and an icon in its file" "Bramble helper" heart
+[ "$(rails "puts AgentBot.where(account_id: $b_account).count")" = 1 ] || fail "the seed made a second bot"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" != "Bramble helper" ] || fail "the seed renamed a bot the console owns"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?")" = false ] || fail "the seed set the icon of a bot the console owns"
+docker cp "$src/deploy/tests/step_broker_real.py" ic-e2ebravo:/tmp/step_broker_real.py
+broker_out=$(docker exec ic-e2ebravo python3 /tmp/step_broker_real.py exercise 2>&1) || fail "the step broker against real Chatwoot: $broker_out"
+exit_inbox=$(sed -n 's/^INBOX //p' <<<"$broker_out")
+[ -n "$exit_inbox" ] || fail "the exercise named no inbox: $broker_out"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).count")" = 1 ] || fail "the broker made a second bot"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" = "Thistle broker" ] || fail "the broker's rename did not reach the bot"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?")" = false ] || fail "the broker left the avatar after removing it"
+[ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 0 ] || fail "the bot is still attached to the inbox the broker detached it from"
+bot_commit "bravo names its agent again" "Fern helper" sun
+[ "$(rails "puts AgentBot.where(account_id: $b_account).count")" = 1 ] || fail "the seed made a second bot after the console's changes"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" = "Thistle broker" ] || fail "the seed put back the name the console changed"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?")" = false ] || fail "the seed put back an icon the console removed"
+[ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 0 ] || fail "the seed attached the bot to an inbox the console turned it off for"
+docker exec ic-e2ebravo python3 /tmp/step_broker_real.py attach "$exit_inbox" >/dev/null || fail "attaching the bot again failed"
+[ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 1 ] || fail "the bot is not attached after the broker attached it"
+[ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.id, b.access_token.token].join(':') }.join(',')")" = "$bravo_bot" ] || fail "the bot or its token changed"
+ok "the seed leaves the bot's name, icon and inboxes to the console, and the step broker renames, changes and removes the icon of, detaches and attaches the one bot on a real Chatwoot"
 
 # --- a refused change of administrator costs nobody their sign-in -------------------------
 admin_id=$(rails "puts User.find_by(email: 'admin@e2ebravo.example.com').id")

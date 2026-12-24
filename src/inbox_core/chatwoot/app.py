@@ -69,7 +69,13 @@ from inbox_core.chatwoot.console import (
 )
 from inbox_core.chatwoot.gaps import ChatwootEvidence
 from inbox_core.chatwoot.history import ChatwootHistory
-from inbox_core.chatwoot.host_steps import HISTORY_TOKEN, BrokerHostSteps, HostSteps, SecretLayer
+from inbox_core.chatwoot.host_steps import (
+    HISTORY_TOKEN,
+    BrokerHostSteps,
+    BrokerUnreachableError,
+    HostSteps,
+    SecretLayer,
+)
 from inbox_core.chatwoot.live import Assembled, LiveSettings, file_digest
 from inbox_core.chatwoot.model_console import (
     BrokerParameterStore,
@@ -769,6 +775,8 @@ def build_service(
             if cfg.history.enabled:
                 token = secrets.get(HISTORY_TOKEN, "").strip() or settings.history_token
                 if not token:
+                    if secret_layer.unreachable:
+                        raise BrokerUnreachableError("the step broker could not be reached")
                     raise HistoryTokenMissingError(
                         [
                             "history reading needs its token, CHATWOOT_HISTORY_TOKEN: an agent's, "
@@ -784,10 +792,16 @@ def build_service(
                         transport=transport,
                     )
                 )
+            try:
+                built_notifications = chatwoot_notifications(settings, cfg, secrets)
+            except ConfigError as exc:
+                if secret_layer.unreachable:
+                    raise BrokerUnreachableError("the step broker could not be reached") from exc
+                raise
             return Assembled(
                 classifier=built_classifier,
                 handlers=built_handlers,
-                notifications=chatwoot_notifications(settings, cfg, secrets),
+                notifications=built_notifications,
                 alerts=operator_alerts(cfg, source, store),
                 history=built_history,
                 fallback=Delivery(
@@ -858,6 +872,7 @@ def build_service(
                 # refuses it must not stop the service.
                 logger.warning("the client file was not imported (%s)", "; ".join(exc.problems))
         unusable: list[int] = []
+        outage = False
         candidates: Iterable[tuple[ClientConfig, int]] = (
             settings_candidates(versions, file_config, unusable)
             if file_config is not None
@@ -871,6 +886,8 @@ def build_service(
             except Exception as exc:
                 if running == 0:
                     raise
+                # A broker outage is not a verdict on the version: catch_up tries it again.
+                outage = outage or isinstance(exc, BrokerUnreachableError)
                 # A version that validates but does not build here (a token this
                 # host lacks, a handler that no longer fits) changes nothing: try
                 # the next newest version that builds, else the file, and leave it
@@ -982,7 +999,9 @@ def build_service(
                 golden_runs=GoldenRuns(engine, clock=now),
                 overrides=pipeline.modes.override,
                 running=running,
-                failed=versions.latest_number() if running != versions.latest_number() else 0,
+                failed=versions.latest_number()
+                if running != versions.latest_number() and not outage
+                else 0,
                 host_steps=steps,
                 secret_layer=secret_layer,
             )

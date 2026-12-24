@@ -26,7 +26,7 @@ import json
 import re
 import socket
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -37,6 +37,7 @@ from inbox_core.config import ClientConfig
 __all__ = [
     "HISTORY_TOKEN",
     "BrokerHostSteps",
+    "BrokerUnreachableError",
     "HostSteps",
     "SecretLayer",
     "Step",
@@ -63,6 +64,10 @@ class StepFailed(Exception):  # noqa: N818 - a refusal the console explains, not
         self.step = step
 
 
+class BrokerUnreachableError(Exception):
+    """A version needs a stored secret and the host's step broker could not be reached."""
+
+
 @dataclass(frozen=True)
 class Step:
     """One thing to do in Chatwoot or the secret store.
@@ -79,19 +84,6 @@ class Step:
     inbox: int | None = None
     on: bool | None = None
     value: str = field(default="", repr=False)
-
-    def describe(self) -> str:
-        """What the step does, in words, without a value."""
-        if self.kind == "secret":
-            return f"saving {self.name} to the secret store"
-        if self.kind == "bot_inbox":
-            return f"{'attaching' if self.on else 'detaching'} the assistant for inbox {self.inbox}"
-        parts = []
-        if self.name is not None:
-            parts.append("name")
-        if self.icon is not None:
-            parts.append("icon")
-        return f"changing the assistant's {' and '.join(parts)} in Chatwoot"
 
     def as_request(self) -> dict[str, Any]:
         """The broker's form of the step."""
@@ -187,6 +179,7 @@ class SecretLayer:
     def __init__(self, base: Mapping[str, str], steps: HostSteps | None) -> None:
         self._base = base
         self._steps = steps
+        self.unreachable = False
         self._typed: ContextVar[Mapping[str, str]] = ContextVar(
             "typed_secrets", default=MappingProxyType({})
         )
@@ -195,10 +188,14 @@ class SecretLayer:
         """The process's environment with the stored secrets over it and typed ones over those."""
         merged = dict(self._base)
         if self._steps is not None:
-            # A broker that cannot be reached leaves the process's own values; a version
-            # that needs a stored one then fails to build and changes nothing.
-            with suppress(StepFailed):
+            # A broker that cannot be reached leaves the process's own values and sets
+            # ``unreachable``, so a build that then lacks a secret says the broker is why
+            # (:class:`BrokerUnreachableError`) and is tried again, not recorded as failed.
+            self.unreachable = False
+            try:
                 merged.update(self._steps.secrets())
+            except StepFailed:
+                self.unreachable = True
         merged.update(self._typed.get())
         return merged
 

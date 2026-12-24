@@ -36,6 +36,7 @@ Nothing here logs a setting's value or a message. Errors are logged by type.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -47,6 +48,7 @@ from typing import Any
 
 from inbox_core.alerts import OperatorAlerts
 from inbox_core.chatwoot.host_steps import (
+    BrokerUnreachableError,
     HostSteps,
     SecretLayer,
     StepFailed,
@@ -247,6 +249,14 @@ class LiveSettings:
             return False
         try:
             self.apply(version)
+        except BrokerUnreachableError:
+            logger.warning(
+                "settings version %d needs a secret and the step broker is unreachable; "
+                "will try again, still running version %d",
+                number,
+                self._running,
+            )
+            return False
         except Exception as exc:
             self._failed = number
             logger.warning(
@@ -429,9 +439,11 @@ class LiveSettings:
     ) -> dict[str, Any]:
         """Record a run and score it in a thread. Raises :class:`GoldenBusy` if one goes."""
         started = runs.start(digest)
+        # A new thread starts with an empty context, which would lose the secrets typed
+        # with the draft; the copy carries them.
         threading.Thread(
-            target=self._run_golden,
-            args=(runs, started["id"], config, tuple(cases)),
+            target=contextvars.copy_context().run,
+            args=(self._run_golden, runs, started["id"], config, tuple(cases)),
             name="golden-test",
             daemon=True,
         ).start()
@@ -556,7 +568,14 @@ class LiveSettings:
         if config is None or not report.passed:
             raise PublishRefused(422, "The draft did not pass its checks", report.as_data())
         if report.widened:
-            self._require_golden(mapping, config, cases, report)
+            # The golden run starts a thread, which copies the typed secrets from here.
+            with self.typing(typed):
+                self._require_golden(mapping, config, cases, report)
+        # The checks above can take seconds; look again before a step changes anything.
+        try:
+            self._versions.check_base(base)
+        except SettingsConflict as conflict:
+            raise _stale(conflict) from None
         self._run_steps(config, side, typed)
         try:
             saved = self._versions.save(
@@ -595,12 +614,14 @@ class LiveSettings:
                     {"problems": ["nothing was changed and no version was saved"]},
                 )
             return
-        try:
-            attached = {
-                int(row["id"]): bool(row["on"]) for row in steps_host.view().get("inboxes", [])
-            }
-        except (StepFailed, KeyError, TypeError, ValueError) as exc:
-            raise _step_refusal(exc) from None
+        attached: dict[int, bool] = {}
+        if inboxes:
+            try:
+                attached = {
+                    int(row["id"]): bool(row["on"]) for row in steps_host.view().get("inboxes", [])
+                }
+            except (StepFailed, KeyError, TypeError, ValueError) as exc:
+                raise _step_refusal(exc) from None
         steps = plan_steps(
             live=self.config, draft=config, inboxes=inboxes, attached=attached, typed=typed
         )
@@ -612,7 +633,7 @@ class LiveSettings:
             raise _step_refusal(failed) from None
 
     def chatwoot_view(self) -> dict[str, Any]:
-        """Where the assistant answers, the bot's name and icon, and which secrets are set."""
+        """Where the assistant answers, the bot's name, and which secrets are set."""
         empty: dict[str, Any] = {
             "available": False,
             "problem": "",
@@ -687,7 +708,7 @@ def _step_refusal(failed: Exception) -> PublishRefused:
     ]
     return PublishRefused(
         502,
-        "Chatwoot or the secret store did not change, so nothing was published",
+        "A step in Chatwoot or the secret store failed, so the version was not published",
         {"problems": problems, "step": step},
     )
 

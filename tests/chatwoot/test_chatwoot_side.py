@@ -68,6 +68,7 @@ class Account:
         ]
         self.attached: dict[int, int] = {1: 7, 2: 7}
         self.avatars: list[tuple[int, str]] = []
+        self.avatars_deleted: list[int] = []
         self.calls: list[tuple[str, str]] = []
         self.refuse: str | None = None
         self.on_patch: Callable[[], None] | None = None
@@ -98,7 +99,12 @@ class Account:
             return {"payload": copy.deepcopy(self.inboxes)}
         if tail.endswith("/agent_bot") and method == "GET":
             attached = self.attached.get(int(tail.split("/")[1]))
-            return {"id": attached} if attached else {}
+            # Chatwoot's own shape (v4.20.3 agent_bot.json.jbuilder), null when none.
+            shown: dict[str, Any] | None = next((b for b in self.bots if b["id"] == attached), None)
+            return {"agent_bot": copy.deepcopy(shown)}
+        if tail.startswith("agent_bots/") and tail.endswith("/avatar") and method == "DELETE":
+            self.avatars_deleted.append(int(tail.split("/")[1]))
+            return None
         if tail.endswith("/set_agent_bot"):
             inbox = int(tail.split("/")[1])
             chosen = (body or {}).get("agent_bot")
@@ -199,16 +205,24 @@ class TestTheBotIsRenamedInPlace:
         assert response.status_code == 200, response.text
         assert not [c for c in account.calls if c[0] in ("PATCH", "POST")]
 
-    def test_removing_the_icon_is_refused_with_why_and_nothing_is_published(
+    def test_choosing_no_icon_removes_the_bots_avatar_in_place(
         self, console: Stack, account: Account
     ) -> None:
         first = publish(console, named(example(), "Library assistant", "sun"), versions(console))
         assert first.status_code == 200
         base = versions(console)
         response = publish(console, named(example(), "Library assistant"), base)
-        assert response.status_code == 502
-        assert "cannot remove a bot's icon" in " ".join(response.json()["problems"])
-        assert versions(console) == base
+        assert response.status_code == 200, response.text
+        assert account.avatars_deleted == [7]
+        assert versions(console) == base + 1
+
+    def test_a_publish_that_changes_no_inbox_reads_no_inbox_from_chatwoot(
+        self, console: Stack, account: Account
+    ) -> None:
+        changed = example()
+        changed["delivery"]["daily_send_cap"] = 12
+        assert publish(console, changed, versions(console)).status_code == 200
+        assert not [c for c in account.calls if "inboxes" in c[1] or c[1].endswith("agent_bots")]
 
 
 class TestAFailedStepPublishesNothing:
@@ -220,7 +234,7 @@ class TestAFailedStepPublishesNothing:
         response = publish(console, named(example(), "Thistle helper"), base)
         assert response.status_code == 502
         body = response.json()
-        assert body["error"].endswith("so nothing was published")
+        assert body["error"].endswith("so the version was not published")
         assert "Chatwoot answered 422" in " ".join(body["problems"])
         assert body["step"] == "bot_profile"
         assert versions(console) == base
@@ -252,8 +266,43 @@ class TestAFailedStepPublishesNothing:
         assert response.status_code == 409
         assert not [c for c in account.calls if c[0] == "PATCH"]
 
+    def test_a_publish_passed_by_another_during_the_checks_changes_nothing_in_chatwoot(
+        self, console: Stack, account: Account, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from inbox_core.chatwoot import live as live_module
+
+        base = versions(console)
+        real = live_module.check_draft  # type: ignore[attr-defined]
+        raced: list[int] = []
+
+        def slow(*args: Any, **kwargs: Any) -> Any:
+            answer = real(*args, **kwargs)
+            if not raced:
+                raced.append(1)
+                assert publish(console, example(), base).status_code == 200
+            return answer
+
+        monkeypatch.setattr(live_module, "check_draft", slow, raising=True)
+        response = publish(console, named(example(), "Thistle helper"), base)
+        assert response.status_code == 409
+        assert not [c for c in account.calls if c[0] == "PATCH"]
+
 
 class TestWhereTheAssistantAnswers:
+    def test_an_inbox_named_by_something_other_than_a_number_is_a_422_not_a_500(
+        self, console: Stack
+    ) -> None:
+        response = post(
+            console,
+            f"{SETTINGS}/publish",
+            {
+                "settings": example(),
+                "base": versions(console),
+                "assistant_inboxes": {"website": False},
+            },
+        )
+        assert response.status_code == 422, response.text
+
     def test_the_console_lists_each_inbox_and_whether_the_bot_answers_it(
         self, console: Stack
     ) -> None:
@@ -369,6 +418,7 @@ class TestASecretIsTypedOnce:
         )
         assert len(RECEIVED) == 1
         assert "Event: hand_off" in RECEIVED[0]["body"]
+        assert HOOK in RECEIVED[0]["url"]
 
     def test_a_draft_that_reads_an_unsaved_address_is_refused_naming_the_variable(
         self, console: Stack
@@ -483,3 +533,74 @@ class TestTheBrokerRefusesWhatItShould:
 
         with pytest.raises(StepFailed, match="not reachable"):
             BrokerHostSteps(str(tmp_path / "none.sock")).view()
+
+
+class TestTheBrokerAndTheChecksUnderTheirLimits:
+    def test_two_secrets_stored_at_once_both_stay(self, broker_socket: str, tmp_path: Path) -> None:
+        from inbox_core.chatwoot.host_steps import Step
+
+        errors: list[BaseException] = []
+
+        def store(name: str) -> None:
+            try:
+                for _ in range(20):
+                    steps_for(broker_socket).run(
+                        [Step("secret", name=name, value="a-long-value-1")]
+                    )
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=store, args=(n,)) for n in ("ONE_HOOK", "TWO_HOOK")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert not errors
+        stored = json.loads((tmp_path / "state" / "step-secrets.json").read_text())
+        assert sorted(stored) == ["ONE_HOOK", "TWO_HOOK"]
+
+    def test_the_golden_test_sees_the_secrets_typed_with_the_draft(
+        self, console: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from inbox_core.chatwoot.live import LiveSettings
+
+        seen: list[str] = []
+        done = threading.Event()
+
+        def run(self: LiveSettings, *_args: Any) -> None:
+            layer = self._secret_layer
+            assert layer is not None
+            seen.append(layer.env().get("TEAM_HOOK", ""))
+            done.set()
+
+        monkeypatch.setattr(LiveSettings, "_run_golden", run)
+        response = post(
+            console,
+            f"{SETTINGS}/check",
+            {
+                "settings": with_notifications(example()),
+                "secrets": {"TEAM_HOOK": HOOK},
+                "golden": True,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert done.wait(timeout=10)
+        assert seen == [HOOK]
+
+    def test_an_unreachable_broker_is_not_recorded_as_a_failed_version(
+        self, console: Stack, tmp_path: Path
+    ) -> None:
+        base = versions(console)
+        assert self_publish_hook(console, base).status_code == 200
+        live = console.parts.service._live
+        assert live is not None
+        # A process that is behind, with the broker gone, tries the version again later.
+        live._running = base
+        live._secret_layer._steps = BrokerHostSteps(str(tmp_path / "gone.sock"))  # type: ignore[union-attr]
+        live.catch_up()
+        assert live._failed == 0
+        assert live.running == base
+
+
+def self_publish_hook(stack: Stack, base: int) -> Any:
+    return TestASecretIsTypedOnce().publish_hook(stack, base)

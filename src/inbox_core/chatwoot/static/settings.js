@@ -235,7 +235,9 @@
     };
     const changed = (slices[key] || []).some((path) => !same(get(path), get(path, S.live.settings)));
     if (key === "assistant" && Object.keys(changedInboxes()).length) return true;
-    if ((key === "history" || key === "notifications") && Object.keys(S.secrets).length) return true;
+    const typed = Object.keys(S.secrets);
+    if (key === "history" && typed.includes("CHATWOOT_HISTORY_TOKEN")) return true;
+    if (key === "notifications" && typed.some((name) => notificationVariables().includes(name))) return true;
     return key === "categories" ? changed || !same(S.cases, S.live.golden_cases) : changed;
   }
 
@@ -354,11 +356,11 @@
     const rows = (S.chatwoot && S.chatwoot.inboxes) || [];
     const note = chatwootReady()
       ? "Publishing renames Chatwoot's one assistant bot in place; it never makes a second."
-      : (S.chatwoot && S.chatwoot.problem) || "Chatwoot's own bot takes this name and icon when the team that runs inbox-core runs the seed.";
+      : (S.chatwoot && S.chatwoot.problem) || "The name changes what {agent} says in answers; Chatwoot's own bot keeps the name and icon in the client's file.";
     return [
       h("h2", null, "Assistant"),
       textField(["agent", "name"], "Name", { max: 40, hint: "Visitors see it on every answer. A line such as the AI disclosure can say {agent} for it." }),
-      selectField(["agent", "icon"], "Icon", ["heart", "star", "leaf", "sun"].map((i) => [i, i]), { blank: "None", hint: chatwootReady() ? "Chatwoot cannot remove a bot's icon, so choose another rather than none." : undefined }),
+      selectField(["agent", "icon"], "Icon", ["heart", "star", "leaf", "sun"].map((i) => [i, i]), { blank: "None", hint: chatwootReady() ? "None removes the bot's icon in Chatwoot." : undefined }),
       h("p", { class: "hint" }, note),
       h("h3", null, "Where the assistant answers"),
       h("p", { class: "hint" }, "Turning an inbox off detaches the bot in Chatwoot, so nobody is answered there until a person is. It happens when you publish."),

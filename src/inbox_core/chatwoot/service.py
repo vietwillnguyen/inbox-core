@@ -278,6 +278,18 @@ def _problem(status: int, error: str) -> JSONResponse:
     return JSONResponse({"error": error}, status_code=status, headers=SECURITY_HEADERS)
 
 
+def _inbox_choices(chosen: Mapping[str, Any] | None) -> dict[int, bool]:
+    """The inboxes a publish turns on or off, by Chatwoot's numeric id."""
+    try:
+        return {int(k): bool(v) for k, v in (chosen or {}).items()}
+    except ValueError:
+        raise PublishRefused(
+            422,
+            "An inbox is named by its number",
+            {"problems": ["assistant_inboxes keys are numbers"]},
+        ) from None
+
+
 def _cases(golden_cases: Any) -> list[dict[str, Any]] | None:
     """A draft's golden cases as plain tables; None, for a draft that names none, stays None."""
     return None if golden_cases is None else [dict(case) for case in golden_cases]
@@ -1062,7 +1074,7 @@ class ChatwootService:
             return self._refuse(refused)
 
     async def settings_chatwoot(self, request: Request) -> Any:
-        """Where the assistant answers, the bot's name and icon, and which secrets are set."""
+        """Where the assistant answers, the bot's name, and which secrets are set."""
         try:
             await self._administrator(request)
             return await run_in_threadpool(self._live_settings().chatwoot_view)
@@ -1216,9 +1228,7 @@ class ChatwootService:
                         note=body.note or "",
                         golden_cases=_cases(body.golden_cases),
                         side=SideChanges(
-                            inboxes={
-                                int(k): bool(v) for k, v in (body.assistant_inboxes or {}).items()
-                            },
+                            inboxes=_inbox_choices(body.assistant_inboxes),
                             secrets=dict(body.secrets or {}),
                         ),
                     )

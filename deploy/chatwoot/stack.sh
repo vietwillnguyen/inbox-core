@@ -175,6 +175,7 @@ seed() {
   "${COMPOSE[@]}" exec -T \
     -e CHATWOOT_ADMIN_EMAIL -e CHATWOOT_ADMIN_PASSWORD -e CHATWOOT_AGENT_EMAIL -e CHATWOOT_AGENT_PASSWORD \
     -e BOT_OUTGOING_URL="http://inbox-core:8000/chatwoot/webhook/${INBOX_CORE_WEBHOOK_PATH_TOKEN}" \
+    -e BOT_STEP_BROKER=true \
     -e DASHBOARD_APP_URL="${SERVICE_ORIGIN}/tab" \
     -e WIDGET_ORIGIN="${WIDGET_ORIGIN}" -e FALLBACK_TEXT="${fallback}" \
     -e HANDOFF_ASSIGNEE_EMAIL="${CHATWOOT_ADMIN_EMAIL}" \
@@ -210,12 +211,25 @@ INBOX_CORE_AUDIT_PATH=/data/audit.jsonl
 # administrator) stands down for a conversation the service assigns. The
 # end-to-end suite checks that exactly one of them is notified.
 INBOX_CORE_ASSIGNEE_ID=${CHATWOOT_AGENT_USER_ID}
+INBOX_CORE_HOST_STEP_SOCKET=/run/steps/steps.sock
 INBOX_CORE_CLASSIFIER=${INBOX_CORE_CLASSIFIER:-example-keywords}
 INBOX_CORE_CONFIG=/config/client.toml
 INBOX_CORE_MODE=$(cat .local/mode)
 INBOX_CORE_MODE_CHANNELS=$(cat .local/mode-channels 2>/dev/null || true)
 INBOX_CORE_MODE_INBOXES=$(cat .local/mode-inboxes 2>/dev/null || true)
 ENV
+  # The step broker's own file: the administrator's token is its alone, never the service's.
+  (umask 077 && cat > .local/steps.env <<ENV
+CHATWOOT_URL=http://rails:3000
+CHATWOOT_ACCOUNT_ID=${CHATWOOT_ACCOUNT_ID}
+CHATWOOT_ADMIN_TOKEN=${CHATWOOT_ADMIN_TOKEN}
+BOT_URL=http://inbox-core:8000/chatwoot/webhook/${INBOX_CORE_WEBHOOK_PATH_TOKEN}
+SOCKET=/run/steps/steps.sock
+SOCKET_UID=10001
+STATE_DIR=/var/lib/steps
+ICONS_DIR=/steps/agent_icons
+ENV
+  )
 }
 
 # compose.yaml names env files that up writes only part way through (service.env
@@ -224,7 +238,7 @@ ENV
 case "${1:-help}" in
   logs|status|down|destroy)
     mkdir -p .local
-    for name in chatwoot service; do
+    for name in chatwoot service steps; do
       [ -f ".local/${name}.env" ] || (umask 077 && : > ".local/${name}.env")
     done ;;
 esac

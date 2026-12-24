@@ -66,6 +66,12 @@
 #                           In hours, the widget shows the reply time; out of
 #                           them with nobody online, when a person will be back.
 #
+# BOT_STEP_BROKER=true says the host runs the step broker (deploy/chatwoot/step_broker.py),
+# through which the console renames the bot, changes its icon and turns it on or off for an
+# inbox. The seed then makes those once and leaves them alone afterwards: the bot's name and
+# icon when it makes the bot, and the bot's attachment to an inbox the first time it sees the
+# inbox, so a run again never puts back what an administrator changed in the console.
+#
 # BOT_ON_EVERY_INBOX=true attaches the bot to every inbox of the account, not
 # only the website, Messenger, Instagram, WhatsApp and email ones; off unless set.
 #
@@ -96,6 +102,7 @@ org_name = ENV['ACCOUNT_NAME'].presence || ENV.fetch('ORG_NAME', 'Brambleford To
 tagline = ENV.fetch('WIDGET_TAGLINE', 'Ask about opening hours, borrowing and workshops.')
 bot_name = ENV.fetch('BOT_NAME', 'Library assistant')
 bot_avatar = ENV.fetch('BOT_AVATAR_PATH', nil)
+broker = ENV.fetch('BOT_STEP_BROKER', 'false') == 'true'
 # A missing icon file stops the seed before it changes anything.
 raise "BOT_AVATAR_PATH #{bot_avatar} is not a file" if bot_avatar.present? && !File.file?(bot_avatar)
 category_labels = ENV.fetch('CATEGORY_LABELS',
@@ -213,13 +220,20 @@ end
 # and left the first one's token valid. The name is only the way to find a bot an older
 # seed made, before its address was kept the same.
 bot = AgentBot.where(account: account, outgoing_url: bot_url).order(:id).first ||
-      AgentBot.find_by(account: account, name: ['inbox-core', bot_name]) ||
-      AgentBot.create!(account: account, name: bot_name)
-bot.update!(name: bot_name, outgoing_url: bot_url,
-            description: 'inbox-core: guard, triage, handle, deliver, hand off')
+      AgentBot.find_by(account: account, name: ['inbox-core', bot_name])
+new_bot = bot.nil?
+bot ||= AgentBot.create!(account: account, name: bot_name)
+# With the step broker the console owns the name and the icon once the bot exists.
+bot.update!(name: bot_name) unless broker && !new_bot
+bot.update!(outgoing_url: bot_url, description: 'inbox-core: guard, triage, handle, deliver, hand off')
+# An account the name-based lookup already gave a second bot keeps it (deleting a bot clears
+# the sender of its messages), but only the chosen bot's access token may work.
+AgentBot.where(account: account, outgoing_url: bot_url).where.not(id: bot.id).find_each do |extra|
+  extra.access_token&.regenerate_token
+end
 # The bot's icon, the avatar Chatwoot shows beside its name. Attached only when
 # the file differs from the stored one, so a seed run again uploads nothing.
-if bot_avatar
+if bot_avatar && !(broker && !new_bot)
   if bot_avatar.empty?
     bot.avatar.purge if bot.avatar.attached?
   else
@@ -230,8 +244,17 @@ if bot_avatar
     end
   end
 end
-abi = AgentBotInbox.find_or_initialize_by(inbox: inbox)
-abi.update!(account: account, agent_bot: bot, status: :active)
+# The inboxes the seed has attached the bot to are kept on the account, so that with the step
+# broker an inbox an administrator turned off in the console stays off.
+attached_before = broker ? Array((account.custom_attributes || {})['inbox_core_bot_inboxes']) : []
+attached_now = []
+attach_bot = lambda do |target|
+  next if broker && attached_before.include?(target.id)
+
+  AgentBotInbox.find_or_initialize_by(inbox: target).update!(account: account, agent_bot: bot, status: :active)
+  attached_now << target.id
+end
+attach_bot.call(inbox)
 
 # The client's logo beside its name in the widget's header: the website inbox's
 # avatar, as Settings > Inboxes sets it. Attached only when the file differs
@@ -258,15 +281,20 @@ email_inboxes = account.inboxes.where(channel_type: 'Channel::Email').to_a
 # WhatsApp is Channel::TwilioSms, which is not attached here.
 whatsapp_inboxes = account.inboxes.where(channel_type: 'Channel::Whatsapp').to_a
 (page_inboxes + instagram_inboxes + whatsapp_inboxes + email_inboxes).each do |channel_inbox|
-  AgentBotInbox.find_or_initialize_by(inbox: channel_inbox).update!(account: account, agent_bot: bot, status: :active)
+  attach_bot.call(channel_inbox)
 end
 # On the multi-client host the bot answers in every inbox the account has, of
 # whatever kind (a WhatsApp or API inbox added later too): a client's whole
 # dashboard is one assistant. The demo leaves other inboxes alone.
 if ENV.fetch('BOT_ON_EVERY_INBOX', 'false') == 'true'
   account.inboxes.each do |any_inbox|
-    AgentBotInbox.find_or_initialize_by(inbox: any_inbox).update!(account: account, agent_bot: bot, status: :active)
+    attach_bot.call(any_inbox)
   end
+end
+if broker && attached_now.any?
+  account.update!(custom_attributes: (account.custom_attributes || {}).merge(
+    'inbox_core_bot_inboxes' => (attached_before + attached_now).uniq
+  ))
 end
 # The bot resolves machine mail (an out-of-office reply, a notification from a
 # no-reply address, a newsletter) in an email inbox, and Chatwoot sends a

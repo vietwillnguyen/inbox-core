@@ -1317,7 +1317,7 @@ paths:
       summary: The settings that live in Chatwoot and the secret store
       description: >-
         For Chatwoot administrators only. Where the assistant answers (the bot
-        attached to each inbox), the bot's name and icon as Chatwoot has them,
+        attached to each inbox), the bot's name as Chatwoot has it,
         and which secrets are set, each as its last four characters. Never a
         secret's value. When the host runs no step broker, ``available`` is false
         and ``problem`` says so.
@@ -2553,10 +2553,9 @@ components:
         on: {type: boolean, description: Whether the assistant's bot is attached}
     ChatwootBot:
       type: object
-      required: [name, icon]
+      required: [name]
       properties:
         name: {type: string}
-        icon: {type: string, description: The icon's name, or empty}
     ChatwootSide:
       type: object
       required: [available, problem, inboxes, secrets]

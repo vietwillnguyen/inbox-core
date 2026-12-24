@@ -10,7 +10,7 @@ root beside the client's service and uses only the standard library.
 
 Operations:
 
-  view     the one agent bot (its name and icon), the account's inboxes with
+  view     the one agent bot (its name), the account's inboxes with
            whether the bot answers each, and each stored secret as set with its
            last four characters. No secret's value.
   steps    do each step in order and stop at the first that fails, answering
@@ -40,6 +40,7 @@ import re
 import socketserver
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 import uuid
@@ -126,6 +127,7 @@ class Broker:
         self._bot_url = bot_url
         self._icons = icons_dir
         self._secrets_file = secrets_file
+        self._secrets_lock = threading.Lock()
 
     # ---- Chatwoot ---------------------------------------------------------------------
 
@@ -154,7 +156,9 @@ class Broker:
 
     def _attached(self, inbox: int, bot_id: int) -> bool:
         seen = self._http("GET", self._path(f"inboxes/{inbox}/agent_bot"), None, None)
-        return isinstance(seen, dict) and seen.get("id") == bot_id
+        # Chatwoot wraps the answer as {"agent_bot": {...}}, null when none is attached.
+        bot = seen.get("agent_bot") if isinstance(seen, dict) else None
+        return isinstance(bot, dict) and bot.get("id") == bot_id
 
     # ---- secrets ----------------------------------------------------------------------
 
@@ -183,7 +187,6 @@ class Broker:
     def view(self) -> dict[str, Any]:
         """The bot, the inboxes and each secret's state; never a value."""
         bot = self._bot()
-        icon = self._icon_name(bot)
         rows = [
             {
                 "id": int(row["id"]),
@@ -195,17 +198,13 @@ class Broker:
         ]
         stored = self._stored()
         return {
-            "bot": {"name": str(bot.get("name", "")), "icon": icon},
+            "bot": {"name": str(bot.get("name", ""))},
             "inboxes": rows,
             "secrets": [
                 {"name": name, "set": True, "last_four": value[-4:] if len(value) >= 8 else ""}
                 for name, value in sorted(stored.items())
             ],
         }
-
-    def _icon_name(self, bot: Mapping[str, Any]) -> str:
-        """The icon is not readable back from Chatwoot's answer; the console shows its own."""
-        return ""
 
     def secrets(self) -> dict[str, str]:
         """Every stored value."""
@@ -241,15 +240,18 @@ class Broker:
         icon = step.get("icon")
         if isinstance(icon, str):
             if icon == "":
-                raise StepError("Chatwoot cannot remove a bot's icon; choose another icon")
-            if icon not in ICONS:
-                raise StepError(f"the icon is one of {', '.join(ICONS)}")
-            file = self._icons / f"{icon}.png"
-            try:
-                content = file.read_bytes()
-            except OSError:
-                raise StepError(f"the icon {icon} is not on this host") from None
-            self._http("PATCH", self._path(f"agent_bots/{bot_id}"), None, (f"{icon}.png", content))
+                self._http("DELETE", self._path(f"agent_bots/{bot_id}/avatar"), None, None)
+            else:
+                if icon not in ICONS:
+                    raise StepError(f"the icon is one of {', '.join(ICONS)}")
+                file = self._icons / f"{icon}.png"
+                try:
+                    content = file.read_bytes()
+                except OSError:
+                    raise StepError(f"the icon {icon} is not on this host") from None
+                self._http(
+                    "PATCH", self._path(f"agent_bots/{bot_id}"), None, (f"{icon}.png", content)
+                )
         after = self._bot()
         if int(after["id"]) != bot_id or (isinstance(name, str) and after.get("name") != name):
             raise StepError("Chatwoot did not keep the bot's new name")
@@ -278,9 +280,10 @@ class Broker:
             raise StepError("that is not a name a secret may be kept under")
         if not isinstance(value, str) or not SECRET_VALUE.fullmatch(value):
             raise StepError(f"{name} must be one line of visible characters")
-        current = self._stored()
-        current[name] = value
-        self._store(current)
+        with self._secrets_lock:
+            current = self._stored()
+            current[name] = value
+            self._store(current)
 
     def handle(self, request: Any) -> dict[str, Any]:
         """One request to one answer; a failure carries its reason and never a value."""

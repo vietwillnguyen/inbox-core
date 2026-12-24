@@ -626,7 +626,6 @@ class ChatwootInbox(BaseModel):
 
 class ChatwootBot(BaseModel):
     name: str
-    icon: str = Field(..., description="The icon's name")
 
 
 class ChatwootSide(BaseModel):
