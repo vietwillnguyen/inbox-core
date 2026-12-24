@@ -103,6 +103,24 @@ def test_used_in_replies_counts_this_weeks_sent_replies_that_cited_an_approved_a
     assert overview(stack).json()["gaps"]["used"] == 0
 
 
+def test_removing_an_answer_keeps_the_replies_it_already_served_counted(pair: Any) -> None:
+    # The captain's ruling on review: a count of replies already sent does not shrink when an
+    # administrator removes the answer, and a restored answer keeps its count.
+    stack = pair
+    session = session_of(stack, ADMIN_TOKEN)
+    assert posted(stack, "/tab/assistant/suggestions/1/approve", session).status_code == 200
+    stack.chatwoot.conversation(30, contact=51)
+    stack.visitor_says(30, 3000, "Do you rent out cargo bikes for a weekend?")
+    assert stack.chatwoot.public_messages(30) == [CARGO_ANSWER]
+
+    assert posted(stack, "/tab/assistant/answers/approved-1/remove", session).status_code == 200
+    assert overview(stack).json()["gaps"]["used"] == 1
+
+    assert posted(stack, "/tab/assistant/answers/versions/1/restore", session).status_code == 200
+    kept = stack.client.get("/tab/assistant/answers", headers=bearer(session)).json()
+    assert [(a["id"], a["cited"]) for a in kept["answers"]] == [("approved-1", 1)]
+
+
 def test_a_client_with_suggestions_off_has_no_figures_to_show(tmp_path: Path) -> None:
     stack = build_stack(tmp_path)
     try:

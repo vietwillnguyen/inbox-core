@@ -416,7 +416,6 @@ class ApprovedAnswers:
             return kept, next_id, []
 
         self._apply(change, source="manual", by=by, note=f"removed {answer_id}", check=False)
-        self._versions.forget_uses([answer_id])
 
     def keep(self, answer_id: str, *, by: str) -> None:
         """Say an unused answer stays: the 90 days start again. Saves no version."""

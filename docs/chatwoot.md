@@ -500,6 +500,7 @@ The Markdown export holds the answers only, one entry each, in the same format a
 An answer may carry an expiry date; after it the assistant no longer uses it.
 An answer that no sent reply has cited in 90 days is listed as stale, and an administrator keeps it (which restarts the count) or removes it.
 Citations are recorded when a reply is sent, as the answer's id and a time, never its text.
+They are kept for 400 days, also after the answer is removed, so a removal never lowers a count of replies already sent and a restored answer keeps its count.
 
 ### Endpoints
 

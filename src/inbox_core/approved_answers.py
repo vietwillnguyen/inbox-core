@@ -347,7 +347,7 @@ class SqlAlchemyApprovedAnswers:
         return {answer_id: int(count) for answer_id, count in rows}
 
     def forget_uses(self, answer_ids: Sequence[str]) -> None:
-        """Drop the use rows of removed answers."""
+        """Drop the use rows of these answers."""
         if answer_ids:
             with self._engine.begin() as connection:
                 connection.execute(
