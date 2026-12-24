@@ -152,7 +152,7 @@ from inbox_core.chatwoot.tab_auth import (
     same_origin,
 )
 from inbox_core.chatwoot.webhook import DeliveryLog, WebhookEvent, check_webhook, classify_event
-from inbox_core.config import ClientConfig
+from inbox_core.config import PERSON_WORDS, ClientConfig
 from inbox_core.delivery import Delivery, DeliveryMode, ModeChoice, ReleaseRefusedError
 from inbox_core.handoff import (
     HANDOFF_LABEL,
@@ -169,7 +169,7 @@ from inbox_core.messages import (
     make_sender_key,
 )
 from inbox_core.pipeline import AuditRecord, Pipeline
-from inbox_core.quick_replies import Tap
+from inbox_core.quick_replies import NUMBER_HINT, WELCOME, Tap
 from inbox_core.review import (
     DraftContentUnavailableError,
     DraftNotFoundError,
@@ -1106,7 +1106,20 @@ class ChatwootService:
         """The settings the service runs now, and which version they are."""
         try:
             await self._administrator(request)
-            return await run_in_threadpool(self._live_settings().view)
+            live = self._live_settings()
+
+            def read() -> dict[str, Any]:
+                return {
+                    **live.view(),
+                    "quick_reply_entries": self._quick_reply_entries(live),
+                    "quick_reply_texts": {
+                        "person": dict(PERSON_WORDS),
+                        "number_hint": dict(NUMBER_HINT),
+                        "welcome": dict(WELCOME),
+                    },
+                }
+
+            return await run_in_threadpool(read)
         except _Refused as refused:
             return self._refuse(refused)
 
@@ -1117,6 +1130,23 @@ class ChatwootService:
             return await run_in_threadpool(self._live_settings().chatwoot_view)
         except _Refused as refused:
             return self._refuse(refused)
+
+    def _quick_reply_entries(self, live: LiveSettings) -> list[dict[str, Any]]:
+        """The knowledge entries a button may point at, with each one's replies, read-only."""
+        quick = self._pipeline.quick_replies
+        if quick is None:
+            return []
+        today = self._now().astimezone(live.config.delivery.zone).date()
+        return [
+            {
+                "id": entry.id,
+                "title": entry.title,
+                "current": entry.is_current(today),
+                "expires": entry.expires.isoformat() if entry.expires else None,
+                "replies": dict(entry.replies),
+            }
+            for entry in quick.entries().values()
+        ]
 
     async def settings_versions(self, request: Request) -> Any:
         """Every saved version: who, when, the note, where from and the settings it changed."""

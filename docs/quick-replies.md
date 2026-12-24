@@ -91,9 +91,21 @@ The console's Overview adds "by a quick reply" to the week's answers and a "Most
 
 A publish that turns on quick replies or adds a button, phrase or welcome text is not held for the golden-set test, since that test never reaches the quick-reply step; its checks are the publish checks above and the knowledge gate on each reply.
 
-## Not covered
+## The editor
 
-"Try a message" in the console does not know about quick replies, so it shows what the normal path would do.
+An administrator edits quick replies in the console's Settings view, under "Quick replies", as a draft that is checked and published like any other setting.
+
+- The welcome text and each button's words are written per language, with a count to 20 characters for the words; a language with no words is marked.
+- A button's listed phrases are one list, one per line.
+- A button picks a knowledge entry.
+  The entry's reply in each language is shown read-only, with a link to the Knowledge view; a language with no reply is marked, and the model then answers from that entry alone.
+- A button offers up to three next buttons, and may be in the welcome menu.
+  "Talk to a person" is built in and is on every menu.
+- A phone preview draws the menu as each channel does: website chat and Messenger buttons, WhatsApp reply buttons or, past three, a list behind "Choose an item", and Instagram's numbered lines.
+  Tapping a button in the preview shows its reply and its next buttons.
+- "Try a message" shows the welcome menu for a greeting, and the answer and next buttons for a button's words, with no model call and nothing sent.
+  A button with no reply in the language is shown as answered by the model from its entry, without calling it.
+- Only administrators see the view, as with the rest of Settings.
 
 ## If you used Business Suite's automatic answers
 

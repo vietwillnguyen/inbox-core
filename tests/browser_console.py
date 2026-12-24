@@ -1,4 +1,4 @@
-"""A real browser on the real console: reviewing suggested answers and the Overview.
+"""A real browser on the real console: suggested answers, the Overview and the quick replies editor.
 
 Intent: INC-134's layout A, including the approved answers below the review list with their
 use counts and Remove, and the Overview's Used in replies figure. The service runs for real
@@ -400,8 +400,286 @@ def check_console(shots: str | None = None) -> list[str]:
     return seen
 
 
+QUICK_REPLIES = """
+[quick_replies.welcome]
+en = "Welcome to the Brambleford Tool Library."
+
+[[quick_replies.buttons]]
+id = "hours"
+entry = "TL-01"
+in_welcome = true
+[quick_replies.buttons.words]
+en = "Opening hours"
+vi = "Giờ mở cửa"
+
+[[quick_replies.buttons]]
+id = "where"
+entry = "TL-02"
+in_welcome = true
+[quick_replies.buttons.words]
+en = "Where are you"
+
+[[quick_replies.buttons]]
+id = "person"
+[quick_replies.buttons.words]
+en = "Talk to us"
+vi = "Gặp nhân viên"
+"""
+
+
+@contextmanager
+def running_quick(tmp_path: Path) -> Iterator[tuple[Stack, str]]:
+    """The service with the example library, English and Vietnamese, and two quick replies."""
+    from inbox_core.examples.demo import EXAMPLE_DIR
+
+    port = free_port()
+    origin = f"http://127.0.0.1:{port}"
+    text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+    text = text.replace('es = "Spanish"', 'es = "Spanish"\nvi = "Vietnamese"', 1)
+    config = tmp_path / "client.toml"
+    config.write_text(text + QUICK_REPLIES, encoding="utf-8")
+    stack = build_stack(
+        tmp_path,
+        env={"INBOX_CORE_CONFIG": str(config)},
+        chatwoot_origin=CHATWOOT_ORIGIN,
+        public_origin=origin,
+    )
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(stack.parts.service), port=port, log_level="error")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    with socket.socket() as probe:
+        for _ in range(100):
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                break
+            threading.Event().wait(0.1)
+    try:
+        yield stack, origin
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        stack.parts.store.close()
+
+
+def session_for(origin: str, token: str) -> str:
+    """A console session token for the Chatwoot token, as the console signs in."""
+    signed = httpx.post(
+        f"{origin}/tab/session", json={"chatwoot_token": token}, headers={"Origin": origin}
+    )
+    return str(signed.json()["session_token"])
+
+
+def check_quick_reply_editor(shots: str | None = None) -> list[str]:
+    """Edit, preview, check, publish and try the quick replies as an administrator."""
+    from playwright.sync_api import sync_playwright
+
+    seen: list[str] = []
+
+    def shot(page: Any, name: str) -> None:
+        if shots:
+            page.screenshot(path=f"{shots}/{name}.png")
+
+    def try_card(inside: Any, name: str) -> None:
+        # The console sits in a fixed-height frame; the card's own picture is whole.
+        if shots:
+            inside.locator("#try").screenshot(path=f"{shots}/{name}.png")
+
+    with sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "admin").mkdir()
+        (root / "agent").mkdir()
+        with running_quick(root / "admin") as (_stack, origin):
+            browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            try:
+                inside.locator('[data-view="settings"]').click()
+                inside.locator('[data-section="quick"]').click()
+                outline = inside.locator("[data-outline] > li")
+                outline.first.wait_for(timeout=15000)
+                rows = [r.get_attribute("data-row") for r in outline.all()]
+                assert rows == ["hours", "where", "person"], rows
+                person = inside.locator("[data-row=person]")
+                assert person.count() == 1
+                assert person.inner_text().count("built in") == 1
+                assert "Talk to us" in person.inner_text()
+                assert inside.locator("[data-row=person] button").count() == 0
+                chips = inside.locator("#qr-phone-body [data-menu=chips] button")
+                assert [c.inner_text() for c in chips.all()] == [
+                    "Opening hours",
+                    "Where are you",
+                    "Talk to us",
+                ]
+                shot(page, "q1-outline-and-website-preview")
+                seen.append("outline lists both buttons and the built-in Talk to a person")
+
+                # A button's entry and its reply, read-only, with the missing language marked.
+                inside.locator("[data-row=hours] .qr-row__title").click()
+                editor = inside.locator("[data-editor=hours]")
+                assert editor.locator("[data-entry-select]").input_value() == "TL-01"
+                reply = editor.locator("[data-reply=en]")
+                assert "Wednesdays from 5pm to 8pm" in reply.input_value()
+                assert reply.get_attribute("readonly") is not None
+                assert editor.locator("[data-missing-reply=vi]").is_visible()
+                assert "model answers" in editor.locator("[data-missing-reply=vi]").inner_text()
+                missing = editor.locator("[data-missing-words]").inner_text()
+                assert "missing in es." in missing, missing
+                shot(page, "q2-entry-reply-read-only")
+                seen.append("entry reply shown read-only; the language with no reply is marked")
+                editor.locator("[data-edit-knowledge]").click()
+                inside.locator("#view-knowledge").wait_for(state="visible", timeout=15000)
+                inside.locator('[data-view="settings"]').click()
+                inside.locator('[data-section="quick"]').click()
+                seen.append("Edit in Knowledge opens the Knowledge view; Settings returns")
+
+                # Words: a counter to 20, a refusal past it, then a fixed edit in both languages.
+                en = inside.locator("[data-editor=hours] [data-words=en]")
+                en.fill("Opening hours for everyone")
+                count = inside.locator("[data-editor=hours] .qr-count").first
+                assert count.inner_text() == "26/20"
+                assert "qr-count--over" in count.get_attribute("class")
+                inside.locator("#settings-bar button", has_text="Check").first.click()
+                inside.locator("#settings-report").wait_for(timeout=15000)
+                assert "A check failed" in inside.locator("#settings-report").inner_text()
+                assert "20" in inside.locator("#settings-report").inner_text()
+                seen.append("26 characters count as 26/20 and the check refuses the draft")
+                en.fill("Opening hours")
+                assert count.inner_text() == "13/20"
+                inside.locator("[data-editor=hours] [data-words=vi]").fill("Giờ mở cửa nhé")
+                inside.locator("[data-welcome-text=vi]").fill("Chào mừng bạn đến thư viện.")
+
+                # Up to 3 next buttons: add three more buttons, so a fourth choice is held back.
+                for number in range(3):
+                    inside.locator("[data-add-button]").click()
+                    inside.locator("[data-editor] [data-words=en]").first.fill(f"More {number}")
+                    inside.locator("[data-editor] [data-entry-select]").first.select_option(
+                        f"TL-0{number + 3}"
+                    )
+                inside.locator("[data-row=hours] .qr-row__title").click()
+                boxes = inside.locator("[data-editor=hours] [data-next] input[type=checkbox]")
+                assert boxes.count() == 4, boxes.count()
+                for n in range(3):
+                    boxes.nth(n).check()
+                assert boxes.nth(3).is_disabled()
+                nested = inside.locator("[data-child=where]")
+                assert nested.evaluate("e => getComputedStyle(e).marginLeft") == "18px"
+                shot(page, "q3-next-buttons-limit")
+                seen.append("three next buttons chosen; the fourth is disabled")
+
+                # The preview for each channel, from a welcome menu of six buttons.
+                inside.locator('[data-channel="whatsapp"]').click()
+                assert inside.locator("#qr-phone-body [data-menu=list]").count() == 1
+                assert (
+                    inside.locator("#qr-phone-body [data-menu=list]")
+                    .inner_text()
+                    .startswith("Choose an item")
+                )
+                shot(page, "q4-whatsapp-list")
+                inside.locator('[data-channel="messenger"]').click()
+                assert inside.locator("#qr-phone-body [data-menu=chips] button").count() == 6
+                inside.locator('[data-channel="instagram"]').click()
+                numbered = inside.locator("#qr-phone-body .qr-bubble--bot").last.inner_text()
+                assert numbered.splitlines()[0] == "1. Opening hours", numbered
+                assert numbered.splitlines()[-1] == "Reply with a number."
+                assert len(numbered.splitlines()) == 7
+                shot(page, "q5-instagram-numbered")
+                inside.locator('[data-channel="web_widget"]').click()
+                inside.locator("#qr-language").select_option("vi")
+                vi_chips = inside.locator("#qr-phone-body [data-menu=chips] button")
+                assert vi_chips.first.inner_text() == "Giờ mở cửa nhé"
+                assert vi_chips.last.inner_text() == "Gặp nhân viên"
+                assert "Chào mừng" in inside.locator("#qr-phone-body").inner_text()
+                inside.locator("#qr-language").select_option("en")
+                seen.append(
+                    "WhatsApp draws a list past 3 buttons, Messenger and the website chips, "
+                    "Instagram numbered lines; Vietnamese words and welcome text in the preview"
+                )
+                # A button with no reply in the language: the note, and still its next buttons.
+                inside.locator("#qr-language").select_option("vi")
+                inside.locator("#qr-phone-body [data-menu=chips] [data-button=hours]").click()
+                body = inside.locator("#qr-phone-body")
+                assert "No Vietnamese reply" in body.inner_text(), body.inner_text()
+                assert body.locator("[data-menu=chips] button").count() == 4
+                inside.locator("#qr-language").select_option("en")
+                inside.locator("#qr-phone-back").click()
+                # A tap in the preview shows the entry's reply and the next buttons.
+                inside.locator("#qr-phone-body [data-menu=chips] [data-button=hours]").click()
+                assert "Wednesdays from 5pm to 8pm" in inside.locator("#qr-phone-body").inner_text()
+                assert inside.locator("#qr-phone-body [data-menu=chips] button").count() == 4
+                seen.append("a tap in the preview shows the reply and the next buttons")
+
+                # Publish through the version endpoints, then try a greeting in Try a message.
+                inside.locator("#settings-bar button", has_text="Check").first.click()
+                inside.locator("#settings-report", has_text="The code checks pass").wait_for(
+                    timeout=15000
+                )
+                inside.locator("#settings-bar button.primary").click()
+                inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+                version = httpx.get(
+                    f"{origin}/tab/assistant/settings",
+                    headers={
+                        "Authorization": f"Bearer {session_for(origin, ADMIN_TOKEN)}",
+                        "Origin": origin,
+                    },
+                ).json()
+                assert version["version"] == 2
+                quick = version["settings"]["quick_replies"]
+                assert quick["welcome"]["vi"] == "Chào mừng bạn đến thư viện."
+                hours = next(b for b in quick["buttons"] if b["id"] == "hours")
+                assert hours["words"] == {"en": "Opening hours", "vi": "Giờ mở cửa nhé"}
+                assert hours["next"] == ["where", "button-4", "button-5"]
+                seen.append("Publish saved version 2 with the words, entry and next buttons")
+
+                inside.locator('[data-view="responses"]').click()
+                inside.locator("#try-text").fill("hello")
+                inside.locator("#try-button").click()
+                inside.locator("#try-result").wait_for(state="visible", timeout=30000)
+                steps = inside.locator("#try-steps").inner_text()
+                for expected in ("Quick reply", "Menu sent with it", "Opening hours"):
+                    assert expected in steps, steps
+                assert "Talk to us" in steps
+                assert (
+                    inside.locator("#try-reply").inner_text()
+                    == "Welcome to the Brambleford Tool Library."
+                )
+                try_card(inside, "q5-try-a-message-menu")
+                seen.append("Try a message shows the welcome menu and the buttons")
+
+                # The published Vietnamese words are what version 2 matches.
+                inside.locator("#try-text").fill("Giờ mở cửa nhé")
+                inside.locator("#try-button").click()
+                inside.locator("#try-steps", has_text="TL-01").wait_for(timeout=30000)
+                steps = inside.locator("#try-steps").inner_text()
+                assert "TL-01" in steps, steps
+                assert "Menu sent with it" in steps, steps
+                try_card(inside, "q6-try-published-vietnamese-words")
+                seen.append("Try a message answers the published Vietnamese words from the entry")
+            except Exception:
+                if shots:
+                    page.screenshot(path=f"{shots}/failure.png")
+                raise
+            finally:
+                browser.close()
+
+        with running_quick(root / "agent") as (_stack, origin):
+            browser, page, inside = open_console(playwright, origin, OTHER_AGENT_TOKEN)
+            try:
+                inside.locator("#not-admin").wait_for(state="visible", timeout=15000)
+                assert inside.locator("#view-settings").is_hidden()
+                token = session_for(origin, OTHER_AGENT_TOKEN)
+                refused = httpx.get(
+                    f"{origin}/tab/assistant/settings",
+                    headers={"Authorization": f"Bearer {token}", "Origin": origin},
+                )
+                assert refused.status_code == 403
+                seen.append("an agent who is not an administrator sees no Settings and is refused")
+            finally:
+                browser.close()
+    return seen
+
+
 def main() -> int:
-    for line in check_console(os.environ.get("BROWSER_CONSOLE_SHOTS")):
+    shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
+    for line in [*check_console(shots), *check_quick_reply_editor(shots)]:
         print(line)
     return 0
 

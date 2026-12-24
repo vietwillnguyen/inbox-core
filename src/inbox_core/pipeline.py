@@ -867,6 +867,16 @@ class Pipeline:
                 reason=why,
             )
 
+        if self._quick is not None:
+            # No conversation: a trial has no menu offered before it, so a bare number never
+            # matches. With no inbox chosen it is a website visitor, so a greeting gets its menu.
+            channel_kind = message.channel_kind or "web_widget"
+            matched = self._quick.match(
+                replace(message, channel_kind=channel_kind), self._config, 0
+            )
+            if matched is not None:
+                return self._try_quick(matched, choice, channel_kind)
+
         try:
             found = self._retrying.classify(message)
             decision = decide(found, self._config.triage)
@@ -903,6 +913,57 @@ class Pipeline:
             )
             return replace(triaged, reason=reason)
         return self._try_answer(message, decision, choice, triaged)
+
+    def _try_quick(self, matched: Match, choice: ModeChoice, channel_kind: str) -> Trial:
+        """A trial of a quick reply: its fixed text or a hand-off, and the menu sent with it."""
+        quick = self._quick
+        assert quick is not None  # noqa: S101 - narrowing for the type checker
+        config = self._config
+        plan = quick.plan(matched, config)
+        tag = matched.button.id if matched.button else "welcome"
+        base = Trial(
+            outcome="would_hand_off",
+            mode=choice.mode.value,
+            mode_from=choice.source,
+            category=QUICK_REPLY,
+            language=plan.language,
+            classifier=QUICK_REPLY,
+            tier="needs_admin" if plan.hand_off else "auto_answer",
+            handler=QUICK_REPLY,
+            tags=(f"{QUICK_REPLY}:{tag}",),
+            quick_reply=tag,
+            quick_entry=plan.entry.id if plan.entry else "",
+        )
+        if plan.hand_off:
+            return replace(base, reason="the visitor chose to talk to a person")
+        # The entry's own reply is fixed text; the model's answer from the entry is held in
+        # draft mode and in a language not signed off, like any other model answer.
+        route, why = choose_route(
+            choice.mode,
+            plan.language,
+            config.delivery.auto_languages,
+            fixed_text=plan.text is not None,
+        )
+        if route is Route.NONE:
+            return replace(base, reason=why)
+        text, _, shown = quick.compose(plan, plan.text or "", config, channel_kind)
+        default = config.triage.default_language
+        menu = tuple(button.label(plan.language, default) for button in shown)
+        sent = route is Route.SEND
+        # As in an answer trial, the line a first automatic reply carries; a trial has no
+        # conversation to say whether it is due.
+        disclosure = (config.disclosure_text(plan.language) or "") if sent else ""
+        if plan.text is None:
+            return replace(
+                base,
+                outcome="would_send" if sent else "would_hold",
+                menu=menu,
+                disclosure=disclosure,
+                held_because="" if sent else why,
+                reason=f"entry {base.quick_entry} has no reply in {plan.language}; "
+                "the model would answer from that entry alone",
+            )
+        return replace(base, outcome="would_send", reply=text, menu=menu, disclosure=disclosure)
 
     def _try_answer(
         self,

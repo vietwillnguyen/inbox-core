@@ -11,3 +11,9 @@ def test_an_administrator_reviews_suggested_answers_in_a_browser() -> None:
     from tests.browser_console import check_console
 
     assert check_console()
+
+
+def test_an_administrator_edits_previews_and_publishes_quick_replies_in_a_browser() -> None:
+    from tests.browser_console import check_quick_reply_editor
+
+    assert check_quick_reply_editor()

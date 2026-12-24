@@ -46,6 +46,12 @@ class Trial:
     is the delivery mode the trial ran under and ``mode_from`` where it was set.
     ``reason`` is the pipeline's own short phrase for a hand-off or a hold, with
     no message text in it.
+
+    A message that is a quick reply (:mod:`inbox_core.quick_replies`) sets ``quick_reply`` to
+    its button's id, or ``welcome`` for a greeting, ``quick_entry`` to the knowledge entry it
+    answers from and ``menu`` to the words of the buttons that would go with the reply. The
+    model is never asked for it, so a button with no reply in the language leaves ``reply``
+    empty: the model would answer from the entry alone, which a trial does not spend a call on.
     """
 
     outcome: TrialOutcome
@@ -69,3 +75,6 @@ class Trial:
     disclosure: str = field(default="", repr=False)
     held_because: str = ""
     tags: tuple[str, ...] = ()
+    quick_reply: str = ""
+    quick_entry: str = ""
+    menu: tuple[str, ...] = ()

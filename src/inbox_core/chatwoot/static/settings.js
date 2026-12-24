@@ -20,6 +20,7 @@
     ["history", "History reading"],
     ["notifications", "Notifications"],
     ["known", "Known questions"],
+    ["quick", "Quick replies"],
   ];
   const WHO = [
     ["assistant", "The assistant answers"],
@@ -232,6 +233,7 @@
       history: [["history"]],
       notifications: [["notifications"]],
       known: [["smoke"]],
+      quick: [["quick_replies"]],
     };
     const changed = (slices[key] || []).some((path) => !same(get(path), get(path, S.live.settings)));
     if (key === "assistant" && Object.keys(changedInboxes()).length) return true;
@@ -917,10 +919,392 @@
     ];
   }
 
+  // ---- quick replies ------------------------------------------------------------------------
+  // Buttons that answer a tap from one knowledge entry. Settings hold the words and the entry's
+  // id, never an answer: the entry's own reply is shown read-only, and written in the Knowledge.
+
+  const PERSON = "person";
+  const MAX_WORDS = 20;
+  const MAX_NEXT = 3;
+  const MAX_MENU = 10;
+  const PREVIEW_CHANNELS = [
+    ["web_widget", "Website chat"], ["messenger", "Messenger"], ["whatsapp", "WhatsApp"], ["instagram", "Instagram"],
+  ];
+
+  const Q = { channel: "web_widget", language: "", at: "", open: "" };
+
+  function qrOf() {
+    const q = clone(get(["quick_replies"]) || {});
+    q.welcome = isTable(q.welcome) ? q.welcome : {};
+    q.buttons = Array.isArray(q.buttons) ? q.buttons : [];
+    return q;
+  }
+
+  // Emptied words, phrases and lists leave the draft, so the service's own defaults apply.
+  function writeQr(q) {
+    for (const code of Object.keys(q.welcome)) if (!String(q.welcome[code]).trim()) delete q.welcome[code];
+    for (const b of q.buttons) {
+      b.words = b.words || {};
+      for (const code of Object.keys(b.words)) if (!String(b.words[code]).trim()) delete b.words[code];
+      for (const key of ["phrases", "next"]) if (!b[key] || !b[key].length) delete b[key];
+      if (!b.in_welcome) delete b.in_welcome;
+      if (!b.entry) delete b.entry;
+    }
+    const out = {};
+    if (Object.keys(q.welcome).length) out.welcome = q.welcome;
+    if (q.buttons.length) out.buttons = q.buttons;
+    put(["quick_replies"], Object.keys(out).length ? out : "");
+  }
+
+  // ``typed`` keeps focus where it is: only the preview and the outline's labels redraw.
+  function qrEdit(change, typed) {
+    const q = qrOf();
+    change(q);
+    writeQr(q);
+    touched(!typed);
+    if (typed) qrRefresh();
+  }
+
+  const qrEntries = () => (S.live && S.live.quick_reply_entries) || [];
+  const qrEntry = (id) => qrEntries().find((e) => e.id === id);
+  const qrTexts = () => (S.live && S.live.quick_reply_texts) || { person: {}, number_hint: {}, welcome: {} };
+  const defaultLanguage = () => get(["triage", "default_language"]) || languages()[0] || "en";
+  const previewLanguage = () => (languages().includes(Q.language) ? Q.language : defaultLanguage());
+  const langName = (code) => (get(["triage", "languages", code]) || code);
+
+  function wordsOf(button, language) {
+    const words = button.words || {};
+    if (button.id === PERSON && !Object.keys(words).length) return qrTexts().person[language] || qrTexts().person[defaultLanguage()] || qrTexts().person.en || "Talk to a person";
+    return words[language] || words[defaultLanguage()] || Object.values(words)[0] || "";
+  }
+
+  function allButtons(q) {
+    return q.buttons.some((b) => b.id === PERSON) ? q.buttons : [...q.buttons, { id: PERSON, words: {} }];
+  }
+
+  // The entry is there and today's: what the service shows. "Talk to a person" has no entry.
+  function visibleButton(button) {
+    if (button.id === PERSON) return true;
+    const entry = qrEntry(button.entry);
+    return Boolean(entry && entry.current);
+  }
+
+  function menuOf(q, ids) {
+    const all = allButtons(q);
+    const listed = ids.map((id) => all.find((b) => b.id === id)).filter(Boolean).filter(visibleButton);
+    if (!listed.length) return [];
+    const person = all.find((b) => b.id === PERSON);
+    return listed.some((b) => b.id === PERSON) ? listed : [...listed, person];
+  }
+
+  const welcomeMenu = (q) => (q.buttons.length ? menuOf(q, q.buttons.filter((b) => b.in_welcome).map((b) => b.id)) : []);
+  const menuAfter = (q, button) => (button.next && button.next.length ? menuOf(q, button.next) : []);
+  const onlyPerson = (menu) => menu.every((b) => b.id === PERSON);
+
+  function uniqueId(q) {
+    const taken = new Set(q.buttons.map((b) => b.id));
+    for (let n = q.buttons.length + 1; ; n += 1) if (!taken.has(`button-${n}`)) return `button-${n}`;
+  }
+
+  // ---- the phone preview, as the service sends each channel ----
+
+  function bubble(who, text) {
+    return h("div", { class: `qr-bubble qr-bubble--${who}` }, text);
+  }
+
+  function menuView(menu, language, channel) {
+    const words = menu.map((b) => wordsOf(b, language));
+    if (channel === "instagram") {
+      return bubble("bot", `${words.map((w, i) => `${i + 1}. ${w}`).join("\n")}\n${qrTexts().number_hint[language] || qrTexts().number_hint.en || ""}`);
+    }
+    if (channel === "whatsapp" && menu.length > 3) {
+      return h("div", { class: "qr-wa-list", "data-menu": "list" },
+        h("span", { class: "qr-chip qr-chip--wide" }, "Choose an item"),
+        h("ul", null, menu.map((b) => h("li", { "data-button": b.id, on: { click: () => qrPreviewAt(b.id) } }, wordsOf(b, language)))));
+    }
+    const kind = channel === "whatsapp" ? "reply buttons" : "chips";
+    return h("div", { class: `qr-menu qr-menu--${channel}`, "data-menu": kind },
+      menu.map((b) => h("button", { type: "button", class: "qr-chip" + (channel === "whatsapp" ? " qr-chip--wide" : ""), "data-button": b.id, on: { click: () => qrPreviewAt(b.id) } }, wordsOf(b, language))));
+  }
+
+  function replyOf(q, button, language) {
+    const entry = qrEntry(button.entry);
+    if (!entry) return { note: "This button's entry was not found, so the button is hidden." };
+    if (!entry.current) return { note: "This button's entry has expired, so the button is hidden." };
+    const reply = entry.replies[language];
+    if (reply) return { text: reply };
+    return { note: `No ${langName(language)} reply is written in ${entry.id}. The model answers from that one entry alone.` };
+  }
+
+  function previewBody(q, language, channel) {
+    const rows = [];
+    const welcome = welcomeMenu(q);
+    const at = Q.at ? allButtons(q).find((b) => b.id === Q.at) : null;
+    if (at && at.id !== PERSON) {
+      rows.push(bubble("visitor", wordsOf(at, language)));
+      const reply = replyOf(q, at, language);
+      rows.push(reply.text ? bubble("bot", reply.text) : h("p", { class: "qr-note" }, reply.note));
+      const next = menuAfter(q, at);
+      if (next.length && visibleButton(at)) rows.push(menuView(next, language, channel));
+    } else if (at) {
+      rows.push(bubble("visitor", wordsOf(at, language)));
+      rows.push(h("p", { class: "qr-note" }, "A person takes over the conversation."));
+    } else if (!welcome.length || onlyPerson(welcome)) {
+      rows.push(h("p", { class: "qr-note" }, "No menu yet. A greeting is answered the usual way until a button with a current entry is in the welcome menu."));
+    } else {
+      const text = (q.welcome[language] || q.welcome[defaultLanguage()] || Object.values(q.welcome)[0] || qrTexts().welcome[language] || qrTexts().welcome.en || "");
+      rows.push(bubble("visitor", language === "vi" ? "Xin chào" : "Hi"));
+      rows.push(bubble("bot", text));
+      rows.push(menuView(welcome, language, channel));
+    }
+    return rows;
+  }
+
+  function qrRefresh() {
+    const q = qrOf();
+    const box = S.root.querySelector("#qr-phone-body");
+    if (box) box.replaceChildren(...previewBody(q, previewLanguage(), Q.channel));
+    for (const node of S.root.querySelectorAll("[data-qr-title]")) {
+      const button = allButtons(q).find((b) => b.id === node.dataset.qrTitle);
+      if (button) node.textContent = wordsOf(button, previewLanguage()) || "(no words yet)";
+    }
+    for (const node of S.root.querySelectorAll("[data-qr-menu-count]")) node.textContent = menuCountText(q);
+  }
+
+  function qrPreviewAt(id) {
+    Q.at = id;
+    qrRefresh();
+    syncPreviewControls();
+  }
+
+  function syncPreviewControls() {
+    const back = S.root.querySelector("#qr-phone-back");
+    if (back) back.hidden = !Q.at;
+  }
+
+  function menuCountText(q) {
+    const menu = welcomeMenu(q);
+    return q.buttons.length ? `Welcome menu: ${menu.length} of ${MAX_MENU} buttons, Talk to a person included.` : "No buttons yet.";
+  }
+
+  function phone(q) {
+    const language = previewLanguage();
+    return h("aside", { class: "qr-phone", "aria-label": "Preview" },
+      h("div", { class: "qr-phone__tabs", role: "group", "aria-label": "Preview channel" },
+        PREVIEW_CHANNELS.map(([kind, name]) => h("button", {
+          type: "button", "data-channel": kind, "aria-pressed": String(Q.channel === kind),
+          on: { click: () => { Q.channel = kind; renderSection(); } },
+        }, name))),
+      h("div", { class: "qr-phone__lang" },
+        h("label", { for: "qr-language" }, "Language"),
+        h("select", { id: "qr-language", on: { change: (event) => { Q.language = event.target.value; renderSection(); } } },
+          languages().map((code) => h("option", { value: code, selected: code === language }, `${code} ${langName(code) === code ? "" : langName(code)}`.trim())))),
+      h("div", { class: "qr-phone__screen", id: "qr-phone-body", "aria-live": "polite" }, previewBody(q, language, Q.channel)),
+      h("button", { type: "button", class: "link", id: "qr-phone-back", hidden: !Q.at, on: { click: () => { Q.at = ""; qrRefresh(); syncPreviewControls(); } } }, "Back to the welcome menu"),
+      h("p", { class: "hint" }, Q.channel === "instagram"
+        ? "Instagram draws no buttons: the menu is numbered lines, and a reply of the number is a tap."
+        : Q.channel === "whatsapp"
+          ? "WhatsApp draws up to 3 reply buttons, and a list behind \"Choose an item\" past that."
+          : Q.channel === "messenger" ? "Messenger quick replies, 20 characters each." : "Website chat buttons. Tap one to see its answer."));
+  }
+
+  // ---- the outline and a button's editor ----
+
+  function wordsInput(button, code) {
+    const id = uid();
+    const count = h("span", { class: "qr-count", "aria-live": "polite" });
+    const paint = (text) => {
+      const n = [...text].length;
+      count.textContent = `${n}/${MAX_WORDS}`;
+      count.className = "qr-count" + (n > MAX_WORDS ? " qr-count--over" : "");
+      count.title = n > MAX_WORDS ? `${n - MAX_WORDS} over: Messenger shows at most ${MAX_WORDS} characters` : "";
+    };
+    const current = (button.words || {})[code] || "";
+    paint(current);
+    return h("div", { class: "field" },
+      h("label", { for: id }, `Words in ${langName(code)} (${code})`),
+      h("div", { class: "row" },
+        h("input", {
+          id, type: "text", spellcheck: "false", value: current, "data-words": code,
+          on: { input: (event) => { paint(event.target.value); qrEdit((q) => { const own = q.buttons.find((b) => b.id === button.id); own.words = own.words || {}; own.words[code] = event.target.value; }, true); } },
+        }),
+        count));
+  }
+
+  function replyView(button) {
+    const entry = qrEntry(button.entry);
+    if (!button.entry) return h("p", { class: "hint" }, "Pick the knowledge entry this button answers from.");
+    if (!entry) return h("p", { class: "note note--warn", "data-entry-state": "missing" }, `There is no entry ${button.entry}. The button is hidden and the publish check fails until you pick one that exists.`);
+    return h("div", { class: "stack", "data-entry": entry.id },
+      !entry.current ? h("p", { class: "note note--warn", "data-entry-state": "expired" }, `${entry.id} expired on ${entry.expires}. The button is hidden and the publish check fails.`) : null,
+      languages().map((code) => {
+        const id = uid();
+        const reply = entry.replies[code];
+        return h("div", { class: "field" },
+          h("label", { for: id }, `Reply in ${langName(code)} (${code}), from the entry`),
+          reply
+            ? h("textarea", { id, readonly: true, rows: 2, "data-reply": code, "aria-readonly": "true" }, reply)
+            : h("p", { id, class: "qr-missing", "data-missing-reply": code },
+              h("span", { class: "pill pill--warn" }, `No ${code} reply`),
+              ` The model answers ${langName(code)} visitors from this entry alone.`));
+      }),
+      h("p", { class: "hint" }, "A reply is written in the knowledge, so a fact is kept in one place. ",
+        h("button", { type: "button", class: "link", "data-edit-knowledge": entry.id, on: { click: openKnowledge } }, "Edit in Knowledge")));
+  }
+
+  function openKnowledge() {
+    const tab = document.querySelector('.tab-button[data-view="knowledge"]');
+    if (tab) tab.click();
+  }
+
+  function buttonEditor(q, button) {
+    const idField = uid();
+    const offered = new Set(q.buttons.flatMap((b) => b.next || []));
+    const isChild = offered.has(button.id);
+    const others = q.buttons.filter((b) => b.id !== button.id && b.id !== PERSON);
+    const picked = new Set(button.next || []);
+    const at = (change, typed) => qrEdit((state) => change(state.buttons.find((b) => b.id === button.id), state), typed);
+    return h("div", { class: "qr-editor", "data-editor": button.id },
+      h("div", { class: "grid2" },
+        languages().map((code) => wordsInput(button, code))),
+      languages().length > 1 && languages().some((c) => !(button.words || {})[c]) && Object.keys(button.words || {}).length
+        ? h("p", { class: "note note--warn", "data-missing-words": "" }, `Words are missing in ${languages().filter((c) => !(button.words || {})[c]).join(", ")}. Visitors in that language see ${langName(defaultLanguage())} words instead.`)
+        : null,
+      field(`${button.id}-phrases`, "Phrases that count as a tap", h("textarea", {
+        id: `${button.id}-phrases`, rows: 2, spellcheck: "false", "data-phrases": "",
+        on: { input: (event) => at((b) => { b.phrases = event.target.value.split("\n").map((l) => l.trim()).filter(Boolean); }, true) },
+      }, (button.phrases || []).join("\n")), "One per line, any language. A message that is only one of these gets this button's answer."),
+      field(idField, "Knowledge entry", h("select", {
+        id: idField, "data-entry-select": "",
+        on: { change: (event) => at((b) => { b.entry = event.target.value; }) },
+      },
+      h("option", { value: "", selected: !button.entry }, "Choose an entry"),
+      qrEntries().map((entry) => h("option", { value: entry.id, selected: entry.id === button.entry }, `${entry.id} ${entry.title}${entry.current ? "" : " (expired)"}`)),
+      button.entry && !qrEntry(button.entry) ? h("option", { value: button.entry, selected: true }, `${button.entry} (not found)`) : null)),
+      replyView(button),
+      isChild
+        ? h("p", { class: "hint" }, "This button is offered after another answer, so it offers no buttons of its own: at most two levels.")
+        : h("fieldset", { class: "group", "data-next": "" },
+          h("legend", null, `Buttons to offer after the answer (up to ${MAX_NEXT})`),
+          others.length ? others.map((other) => h("label", { class: "choice" }, h("input", {
+            type: "checkbox", value: other.id, checked: picked.has(other.id),
+            disabled: !picked.has(other.id) && (picked.size >= MAX_NEXT || Boolean((other.next || []).length)),
+            on: { change: (event) => at((b) => {
+              const set = new Set(b.next || []);
+              if (event.target.checked) set.add(other.id); else set.delete(other.id);
+              b.next = q.buttons.map((x) => x.id).filter((id) => set.has(id));
+            }) },
+          }), `${wordsOf(other, previewLanguage()) || other.id}`)) : h("p", { class: "hint" }, "Add another button to offer it here."),
+          h("p", { class: "hint" }, "\"Talk to a person\" is added to every menu.")),
+      h("label", { class: "choice" }, h("input", {
+        type: "checkbox", checked: Boolean(button.in_welcome), "data-in-welcome": "",
+        on: { change: (event) => at((b) => { b.in_welcome = event.target.checked; }) },
+      }), "Show in the welcome menu"),
+      h("div", { class: "row" },
+        h("button", { type: "button", on: { click: () => { Q.at = button.id; qrRefresh(); syncPreviewControls(); } } }, "Show it in the preview"),
+        h("button", { type: "button", class: "link", "aria-label": `Remove button ${button.id}`, on: { click: () => qrEdit((state) => {
+          state.buttons = state.buttons.filter((b) => b.id !== button.id);
+          for (const b of state.buttons) if (b.next) b.next = b.next.filter((id) => id !== button.id);
+          if (Q.open === button.id) Q.open = "";
+          if (Q.at === button.id) Q.at = "";
+        }) } }, "Remove")));
+  }
+
+  function statusPills(button) {
+    const pills = [];
+    const entry = qrEntry(button.entry);
+    if (!button.entry) pills.push(["no entry", true]);
+    else if (!entry) pills.push(["entry not found", true]);
+    else if (!entry.current) pills.push(["entry expired", true]);
+    else if (languages().some((c) => !entry.replies[c])) pills.push([`no ${languages().filter((c) => !entry.replies[c]).join(", ")} reply`, true]);
+    const missing = languages().filter((c) => !(button.words || {})[c]);
+    if (Object.keys(button.words || {}).length && missing.length) pills.push([`no ${missing.join(", ")} words`, true]);
+    return pills.map(([text, warn]) => h("span", { class: "pill" + (warn ? " pill--warn" : "") }, text));
+  }
+
+  function buttonRow(q, button, seen, depth) {
+    const open = Q.open === button.id;
+    const first = !seen.has(button.id);
+    seen.add(button.id);
+    return h("li", { class: "qr-row" + (depth ? " qr-row--child" : ""), "data-row": depth ? undefined : button.id, "data-child": depth ? button.id : undefined },
+      h("div", { class: "category__head" },
+        h("button", {
+          type: "button", class: "link qr-row__title", "aria-expanded": String(open && first), "data-qr-title": button.id,
+          on: { click: () => { Q.open = open ? "" : button.id; renderSection(); } },
+        }, wordsOf(button, previewLanguage()) || "(no words yet)"),
+        h("span", { class: "mono muted" }, button.id),
+        statusPills(button)),
+      open && first ? buttonEditor(q, button) : null);
+  }
+
+  function tree(q) {
+    const seen = new Set();
+    const rows = [];
+    const place = (button, depth) => {
+      rows.push(buttonRow(q, button, seen, depth));
+      if (depth === 0) for (const id of button.next || []) {
+        const child = q.buttons.find((b) => b.id === id);
+        if (child) place(child, 1);
+      }
+    };
+    // A listed "person" button only replaces the built-in words, so it is the locked row, not an editable one.
+    const listed = q.buttons.filter((b) => b.id !== PERSON);
+    listed.filter((b) => b.in_welcome).forEach((b) => place(b, 0));
+    const elsewhere = listed.filter((b) => !b.in_welcome && !listed.some((o) => (o.next || []).includes(b.id)));
+    return { welcome: rows, elsewhere, seen };
+  }
+
+  function personRow(q) {
+    const own = q.buttons.find((b) => b.id === PERSON);
+    return h("li", { class: "qr-row qr-row--built-in", "data-row": PERSON },
+      h("div", { class: "category__head" },
+        h("span", { class: "qr-row__title", "data-qr-title": PERSON }, wordsOf(own || { id: PERSON, words: {} }, previewLanguage())),
+        h("span", { class: "mono muted" }, PERSON),
+        h("span", { class: "pill" }, "built in"),
+        h("span", { class: "muted" }, "On every menu. It hands the conversation to a person.")));
+  }
+
+  function quickSection() {
+    const q = qrOf();
+    const trees = tree(q);
+    const rest = trees.elsewhere.map((b) => buttonRow(q, b, trees.seen, 0));
+    for (const b of q.buttons) if (b.id !== PERSON && !trees.seen.has(b.id)) rest.push(buttonRow(q, b, trees.seen, 0));
+    return [
+      h("h2", null, "Quick replies"),
+      h("p", { class: "hint" }, "Buttons that answer a visitor's tap, or a message that is only the button's words, with the reply written in one knowledge entry and no model. Visitors on every channel see them; Instagram and Zalo get a numbered list."),
+      h("div", { class: "qr" },
+        h("div", { class: "qr__outline stack" },
+          h("fieldset", { class: "group", "data-welcome": "" },
+            h("legend", null, "Welcome text, sent when a visitor says hello"),
+            languages().map((code) => {
+              const id = uid();
+              return field(id, `${langName(code)} (${code})`, h("textarea", {
+                id, rows: 2, maxlength: 1000, "data-welcome-text": code,
+                on: { input: (event) => qrEdit((state) => { state.welcome[code] = event.target.value; }, true) },
+              }, q.welcome[code] || ""));
+            })),
+          h("h3", null, "Menu"),
+          h("p", { class: "hint", "data-qr-menu-count": "" }, menuCountText(q)),
+          h("ul", { class: "rows rows--cards", "data-outline": "" },
+            trees.welcome,
+            personRow(q)),
+          rest.length ? h("div", { "data-not-offered": "" }, h("h3", null, "Not in the welcome menu or offered after an answer"), h("ul", { class: "rows rows--cards" }, rest)) : null,
+          h("div", { class: "row" }, h("button", {
+            type: "button", "data-add-button": "",
+            on: { click: () => qrEdit((state) => {
+              const id = uniqueId(state);
+              state.buttons.push({ id, words: {}, entry: "", in_welcome: true });
+              Q.open = id;
+            }) },
+          }, "Add a button"))),
+        phone(q)),
+    ];
+  }
+
   const BODIES = {
     organisation, assistant, categories: categoriesSection, languages: languagesSection, money, tone, fixed,
     delivery: deliverySection, channels: channelsSection, knowledge: knowledgeSection, history: historySection,
-    notifications: notificationsSection, known: knownSection,
+    notifications: notificationsSection, known: knownSection, quick: quickSection,
   };
 
   // ---- the review panel: checks, golden fit, the golden-set test, publish ----------------
