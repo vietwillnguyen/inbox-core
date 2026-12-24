@@ -385,6 +385,8 @@ bot_commit "bravo names its agent again" "Fern helper" sun
 [ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" = "Thistle broker" ] || fail "the seed put back the name the console changed"
 [ "$(rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?")" = false ] || fail "the seed put back an icon the console removed"
 [ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 0 ] || fail "the seed attached the bot to an inbox the console turned it off for"
+# The seed runs recreated the container, which lost the copied file.
+docker cp "$src/deploy/tests/step_broker_real.py" ic-e2ebravo:/tmp/step_broker_real.py
 docker exec ic-e2ebravo /app/.venv/bin/python /tmp/step_broker_real.py attach "$exit_inbox" >/dev/null || fail "attaching the bot again failed"
 [ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 1 ] || fail "the bot is not attached after the broker attached it"
 [ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.id, b.access_token.token].join(':') }.join(',')")" = "$bravo_bot" ] || fail "the bot or its token changed"
