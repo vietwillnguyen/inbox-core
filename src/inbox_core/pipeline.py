@@ -596,6 +596,7 @@ class Pipeline:
         alerts: OperatorAlerts | None = None,
         history: HistoryReader | None = None,
         suggestions: SuggestionStore | None = None,
+        answer_uses: Callable[[Sequence[str]], None] | None = None,
         sees_person_replies: bool = False,
         lease_ttl: timedelta = timedelta(seconds=120),
         lease_wait: float = 10.0,
@@ -624,6 +625,7 @@ class Pipeline:
         self._actions = handoff_actions if handoff_actions is not None else NoHandOffActions()
         self._sees_person_replies = sees_person_replies
         self._suggestions = suggestions
+        self._answer_uses = answer_uses
         if lease_ttl <= timedelta(0) or lease_wait < 0 or lease_poll <= 0:
             raise ValueError("lease_ttl and lease_poll must be positive, lease_wait not negative")
         self._lease_ttl = lease_ttl
@@ -1568,6 +1570,13 @@ class Pipeline:
             provider_ref=result.provider_ref,
             held_because=result.held_because,
         )
+        if result.action == "sent" and reply.sources and self._answer_uses is not None:
+            # Which answers a sent reply cited, for the list of answers nobody uses. Best effort:
+            # a store that cannot keep it costs one count, never the reply.
+            try:
+                self._answer_uses(reply.sources)
+            except Exception as exc:
+                logger.warning("answer use not kept (%s)", type(exc).__name__)
         return result
 
     def _already_in_conversation(

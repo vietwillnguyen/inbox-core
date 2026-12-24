@@ -43,6 +43,7 @@ __all__ = [
     "DEFAULT_STOPWORDS",
     "FILLER_WORDS",
     "MAX_URL_LENGTH",
+    "WHOLE_LIMIT",
     "InMemoryRetriever",
     "KnowledgeEntry",
     "Passage",
@@ -172,6 +173,9 @@ DEFAULT_STOPWORDS = frozenset((*_ENGLISH_STOPWORDS, *_SPANISH_STOPWORDS, *_VIETN
 the intent of the question (opening hours, location).
 """
 
+
+WHOLE_LIMIT = 100_000
+"""The most entries a whole-knowledge answer asks for: more than any knowledge base has."""
 
 MAX_URL_LENGTH = 2048
 """The longest public URL an entry may carry."""

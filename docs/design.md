@@ -779,7 +779,7 @@ A hand-off for any other reason never counts.
 One billed call, spend purpose `suggestion`, reads the handed-off message from the encrypted store and the person's messages through the history token, and returns a title, keywords and an answer, or one-off.
 `checks.py` then applies the knowledge gate, removes names, requires every amount, date and link to be in the person's own reply, and enforces length and language limits; a failure keeps nothing and logs only its rule.
 Suggestions are stored in their own encrypted table, at most one per conversation, and erased by retention and one-person erasure; a rejected question stays skipped for 90 days by a keyed hash only.
-Approving is refused until approved answers have a home (`AnswerHome`), a separate piece of work.
+Approving moves the entry into the approved answers (`AnswerHome`, `approved_service.py`), kept as versions in the service's database; the checks run once more and a refusal names its rule.
 The stores keep the draft text an edit replaced inside the candidate, because the message store overwrites a draft with the edit when it is sent.
 Staff replies after a hand-off reach the model provider through this call, so the client's published privacy wording must say so.
 `run_suggestion_sweep` is the privacy sweep for this path.

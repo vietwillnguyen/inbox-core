@@ -56,6 +56,8 @@ import httpx
 from sqlalchemy import create_engine
 
 from inbox_core.alerts import ALERT_URL_SETTING, OperatorAlerts, with_operator_alerts
+from inbox_core.approved_answers import SqlAlchemyApprovedAnswers
+from inbox_core.approved_service import ApprovedAnswers
 from inbox_core.channels.email import AutomatedSenderGuard, AutoSubmittedGuard
 from inbox_core.chatwoot.api import ChatwootApi
 from inbox_core.chatwoot.console import (
@@ -100,10 +102,18 @@ from inbox_core.handlers import (
     Template,
 )
 from inbox_core.knowledge import (
+    DEFAULT_STOPWORDS,
     InMemoryRetriever,
     KnowledgeEntry,
     Retriever,
     load_markdown_knowledge,
+)
+from inbox_core.knowledge.live import (
+    KnowledgeView,
+    LiveEntries,
+    LiveKnowledge,
+    LiveTitles,
+    split_layers,
 )
 from inbox_core.notify import LinkBuilder, Notifications, build_notifications
 from inbox_core.pipeline import (
@@ -114,6 +124,7 @@ from inbox_core.pipeline import (
     LoggingAuditSink,
     Pipeline,
 )
+from inbox_core.settings_checks import known_question_problems
 from inbox_core.settings_versions import (
     SettingsRejected,
     SqlAlchemySettingsVersions,
@@ -121,6 +132,7 @@ from inbox_core.settings_versions import (
 )
 from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
 from inbox_core.suggestions import (
+    AnswerHome,
     Suggester,
     SuggestionAdmin,
     SuggestionWriter,
@@ -312,7 +324,7 @@ def model_timeout(raw: str) -> float | None:
 
 def default_handlers(
     config: ClientConfig,
-    retriever: InMemoryRetriever,
+    retriever: InMemoryRetriever | LiveKnowledge | KnowledgeView,
     generator: Generator,
     *,
     min_score: float | None = None,
@@ -324,7 +336,9 @@ def default_handlers(
     with ``knowledge.answering = "whole"`` is answered from every one of the
     retriever's entries instead (:meth:`GroundedAnswer.whole_knowledge`), which
     raises :class:`inbox_core.config.ConfigError` for knowledge over its
-    ``knowledge.whole_max_tokens``, so the service does not start.
+    ``knowledge.whole_max_tokens``, so the service does not start. Given a
+    :class:`inbox_core.knowledge.live.LiveKnowledge`, an answer follows the approved answers as
+    they change, and each message is answered from the knowledge as it was when it began.
 
     The extractive stand-in answers from the best passage alone, so it is given
     only that one: the sources kept for staff must be the ones it was written from.
@@ -341,7 +355,12 @@ def default_handlers(
         if name in config.templates:
             handlers[name] = Template.from_config(config, name)
         elif config.knowledge.answering == "whole":
-            handlers[name] = GroundedAnswer.whole_knowledge(config, retriever.entries, generator)
+            handlers[name] = GroundedAnswer.whole_knowledge(
+                config,
+                retriever.entries,
+                generator,
+                live=retriever.whole() if isinstance(retriever, LiveKnowledge) else None,
+            )
         else:
             handlers[name] = GroundedAnswer(retriever, generator, min_score=min_score, limit=limit)
     return HandlerRegistry(handlers)
@@ -544,6 +563,7 @@ def suggestion_parts_for(
     entries: Callable[[], Sequence[KnowledgeEntry]],
     retriever: Callable[[], Retriever | None],
     trial: Callable[[str, KnowledgeEntry], TrialAnswer],
+    home: AnswerHome | None = None,
 ) -> SuggestionParts:
     """The writer and the administrator's actions.
 
@@ -551,7 +571,9 @@ def suggestion_parts_for(
     token may list messages) and a model to write with. Without any of them there is no writer,
     and the administrator's list is empty.
     """
-    admin = SuggestionAdmin(store, config=current, cipher=cipher, trial=trial, clock=clock)
+    admin = SuggestionAdmin(
+        store, config=current, cipher=cipher, home=home, trial=trial, clock=clock
+    )
     if not suggestions_written(settings, kind, suggester, enabled=enabled):
         logger.info("suggested answers are not written (not turned on, no token or no model)")
         return SuggestionParts(None, admin)
@@ -616,13 +638,16 @@ def build_service(
         )
 
         entries: tuple[KnowledgeEntry, ...] = ()
-        retriever = InMemoryRetriever(())
+        hand_written: Sequence[KnowledgeEntry] = ()
+        synced: Sequence[KnowledgeEntry] = ()
+        stopwords = DEFAULT_STOPWORDS
         versions = SqlAlchemySettingsVersions(engine, clock=now)
+        answer_versions = SqlAlchemyApprovedAnswers(engine, clock=now)
         file_config: ClientConfig | None = None
         settings_mapping: Mapping[str, Any] = {}
         digest = ""
         if config is None or handlers is None:
-            from inbox_core.examples.demo import EXAMPLE_DIR, example_retriever
+            from inbox_core.examples.demo import EXAMPLE_DIR, EXAMPLE_STOPWORDS
 
             config_path = source.get("INBOX_CORE_CONFIG", "").strip()
             knowledge_path = source.get("INBOX_CORE_KNOWLEDGE", "").strip()
@@ -634,12 +659,21 @@ def build_service(
                 digest = file_digest(settings_mapping)
             if knowledge_path:
                 entries = load_markdown_knowledge(Path(knowledge_path))
-                retriever = InMemoryRetriever(entries)
+                hand_written, synced = split_layers(
+                    entries,
+                    knowledge_file=Path(knowledge_path),
+                    sources=config.knowledge.sources if config is not None else (),
+                )
             else:
-                retriever = example_retriever()
                 entries = load_markdown_knowledge(EXAMPLE_DIR / "knowledge.md")
+                hand_written, synced = entries, ()
+                stopwords = EXAMPLE_STOPWORDS
         if config is None:  # pragma: no cover - a config is loaded above when none is given
             raise SettingsError("no client configuration")
+        # The knowledge in three layers, the middle one read from the database on every worker.
+        knowledge = LiveKnowledge(
+            hand_written, synced, answers=answer_versions, stopwords=stopwords
+        )
         # Deploy-time, like the reader token it needs: every settings version must agree,
         # so the counting, the writer and the start-up stop all read this one value.
         suggestions_on = config.suggestions.enabled
@@ -673,11 +707,17 @@ def build_service(
                 client_id=client_id(cfg),
             )
 
-        def assemble(cfg: ClientConfig, extra: Sequence[KnowledgeEntry] = ()) -> Assembled:
+        def assemble(
+            cfg: ClientConfig,
+            extra: Sequence[KnowledgeEntry] = (),
+            approved: Sequence[KnowledgeEntry] | None = None,
+        ) -> Assembled:
             """Everything one version of the settings builds; nothing is started or sent.
 
             ``extra`` entries are added to the knowledge the default handlers answer from, for
-            a trial of a suggested answer; handlers a caller injected are used as they are.
+            a trial of a suggested answer, and ``approved`` replaces the approved answers, for
+            the known questions of a change not saved yet; handlers a caller injected are used
+            as they are.
             """
             if cfg.suggestions.enabled != suggestions_on:
                 raise ConfigError(
@@ -701,11 +741,12 @@ def build_service(
                     api_key=key,
                     timeout=timeout or CLASSIFIER_TIMEOUT,
                 )
-            built_handlers = injected_handlers or default_handlers(
-                cfg,
-                InMemoryRetriever((*retriever.entries, *extra)) if extra else retriever,
-                generator,
-            )
+            answers_from: LiveKnowledge | KnowledgeView = knowledge
+            if extra or approved is not None:
+                answers_from = knowledge.preview(
+                    [*(knowledge.approved if approved is None else approved), *extra]
+                )
+            built_handlers = injected_handlers or default_handlers(cfg, answers_from, generator)
             built_history: ChatwootHistory | None = None
             if cfg.history.enabled:
                 if not settings.history_token:
@@ -773,6 +814,7 @@ def build_service(
                 # Meta's apps as echoes (inbox_core.chatwoot.webhook).
                 sees_person_replies=True,
                 suggestions=store if counts_replies else None,
+                answer_uses=lambda ids: approved_answers.record_citations(ids),
                 clock=now,
             )
 
@@ -833,6 +875,24 @@ def build_service(
                 cited=tuple(e.id for e in found.knowledge if e.used),
             )
 
+        def known_questions(cfg: ClientConfig, approved: Sequence[KnowledgeEntry]) -> list[str]:
+            """The known questions asked with these approved answers: what each found wrong."""
+            return list(
+                known_question_problems(
+                    cfg,
+                    lambda c, text: make_pipeline(
+                        c, assemble(c, approved=approved), InMemoryAuditSink()
+                    ).try_message(text),
+                )
+            )
+
+        approved_answers = ApprovedAnswers(
+            answer_versions,
+            knowledge,
+            config=lambda: service.config,
+            known_questions=known_questions,
+            clock=now,
+        )
         suggestion_parts = suggestion_parts_for(
             settings,
             source,
@@ -846,9 +906,10 @@ def build_service(
             api_base=api_base,
             clock=now,
             current=lambda: service.config,
-            entries=lambda: entries,
-            retriever=lambda: retriever,
+            entries=lambda: knowledge.entries,
+            retriever=lambda: knowledge,
             trial=lambda question, entry: trial_of(question, entry, service.config),
+            home=approved_answers,
         )
         service = ChatwootService(
             settings=settings,
@@ -858,7 +919,7 @@ def build_service(
             api=api,
             handoff=handoff,
             fallback_delivery=built.fallback,
-            source_titles={entry.id: entry.title for entry in entries},
+            source_titles=LiveTitles(knowledge),
             audit_reader=console_audit_reader(audit),
             operator_alerts=built.alerts,
             knowledge_status=Path(status_path) if status_path else None,
@@ -868,6 +929,8 @@ def build_service(
             suggestions=store if counts_replies else None,
             suggestion_writer=suggestion_parts.writer,
             suggestion_admin=suggestion_parts.admin,
+            approved_answers=approved_answers,
+            knowledge=knowledge,
             submit=submit or thread_submit,
             sleep=sleep or time.sleep,
             clock=seconds,
@@ -891,7 +954,7 @@ def build_service(
                 draft_pipeline=lambda cfg, parts: make_pipeline(cfg, parts, InMemoryAuditSink()),
                 apply_to_service=apply_to_service,
                 judge=lambda cfg: judge_for(cfg, source, kind, model_name, api_base),
-                knowledge={entry.id: entry for entry in entries},
+                knowledge=LiveEntries(knowledge),
                 golden_runs=GoldenRuns(engine, clock=now),
                 overrides=pipeline.modes.override,
                 running=running,

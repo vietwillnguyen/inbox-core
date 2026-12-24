@@ -354,3 +354,45 @@ def test_a_backup_carries_every_settings_version_and_a_restore_brings_them_back(
         assert (newer.number, newer.source) == (4, "file")
     finally:
         engine.dispose()
+
+
+def test_a_backup_carries_every_approved_answers_version_and_a_restore_brings_them_back(
+    tmp_path: Path,
+) -> None:
+    """Approved answers live in the service's database, so a backup holds every version."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import create_engine
+
+    from inbox_core.approved_answers import ApprovedAnswer, SqlAlchemyApprovedAnswers
+    from inbox_core.store.sqlalchemy import create_schema
+
+    volume = tmp_path / "volume"
+    volume.mkdir()
+    engine = create_engine(f"sqlite:///{volume / 'inbox-core.db'}")
+    create_schema(engine)
+    store = SqlAlchemyApprovedAnswers(engine)
+    at = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
+    parking = ApprovedAnswer(
+        "approved-1", "Parking", ("parking",), "Guests may park in the yard.", None, "Dana", at
+    )
+    store.save([parking], base=0, next_id=2, author="Dana", note="from a reply", source="approve")
+    store.save([], base=1, next_id=2, author="Dana", note="removed", source="manual")
+    before = store.history()
+    engine.dispose()
+
+    data = _pack(volume)
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    backup_archive.unpack_volume(restored, io.BytesIO(data))
+
+    engine = create_engine(f"sqlite:///{restored / 'inbox-core.db'}")
+    try:
+        after = SqlAlchemyApprovedAnswers(engine)
+        assert after.history() == before
+        assert [(v.number, v.source) for v in after.history()] == [(2, "manual"), (1, "approve")]
+        first = after.get(1)
+        assert first is not None
+        assert [a.title for a in first.answers] == ["Parking"]
+    finally:
+        engine.dispose()

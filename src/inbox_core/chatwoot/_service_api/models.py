@@ -459,6 +459,91 @@ class SettingsVersionView(BaseModel):
     changed: List[str]
 
 
+class ApprovedAnswerEdit(BaseModel):
+    title: constr(min_length=1, max_length=400)
+    keywords: List[Keyword] = Field(..., max_length=20)
+    answer: constr(min_length=1, max_length=4000)
+    expires_on: Optional[date] = Field(
+        None, description="The last day the answer is true; none when it names no date"
+    )
+
+
+class ApprovedAnswer(BaseModel):
+    id: str
+    title: str
+    keywords: List[str]
+    answer: str
+    expires_on: Optional[date] = None
+    by: str = Field(..., description="Who approved or wrote it")
+    at: AwareDatetime
+    suggestion: Optional[int] = Field(
+        None,
+        description="The suggestion it was approved from, none for one written by hand",
+    )
+    last_cited: Optional[AwareDatetime] = Field(None, description="When a sent reply last cited it")
+    unused_days: int = Field(
+        ...,
+        description="Days since a reply cited it, an administrator kept it, or it was saved",
+    )
+    stale: bool = Field(..., description="No reply cited it and nobody kept it for 90 days")
+    expired: bool = Field(..., description="Its last day has passed")
+
+
+class ApprovedAnswerList(BaseModel):
+    version: int
+    answers: List[ApprovedAnswer]
+    stale_after_days: int
+    cited_7_days: int = Field(
+        ..., description="Sent replies in the last 7 days that cited an approved answer"
+    )
+
+
+class ApprovedAnswerVersionRow(BaseModel):
+    version: int
+    author: str
+    at: AwareDatetime
+    note: str
+    source: Literal["approve", "manual", "restore"]
+    changed: List[str]
+    answers: int = Field(..., description="How many answers the version holds")
+
+
+class ApprovedAnswerVersions(BaseModel):
+    versions: List[ApprovedAnswerVersionRow]
+
+
+class Answer(BaseModel):
+    id: str
+    title: str
+    keywords: List[str]
+    answer: str
+    expires_on: Optional[date] = None
+    by: Optional[str] = None
+
+
+class ApprovedAnswerVersion(BaseModel):
+    version: int
+    author: str
+    at: AwareDatetime
+    note: str
+    source: Literal["approve", "manual", "restore"]
+    changed: List[str]
+    answers: List[Answer]
+
+
+class AnswersRestored(BaseModel):
+    version: int
+    restored: int
+
+
+class AnswerRemoved(BaseModel):
+    removed: str
+
+
+class AnswerKept(BaseModel):
+    kept: str
+
+
 class SettingsDraft(BaseModel):
     settings: Dict[str, Any] = Field(
         ...,

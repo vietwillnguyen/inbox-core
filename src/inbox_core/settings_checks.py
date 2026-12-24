@@ -30,9 +30,9 @@ visitor's message or a model's reply.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from inbox_core.config import ClientConfig, ConfigError, DeliveryPolicy, TriagePolicy
 from inbox_core.delivery import DeliveryMode
@@ -60,6 +60,7 @@ __all__ = [
     "check_code",
     "check_draft",
     "check_golden",
+    "known_question_problems",
     "widened_by",
 ]
 
@@ -297,6 +298,24 @@ def check_code(
             (f"build failed ({type(exc).__name__})",),
         )
     return config, CheckResult("code", "passed", "The whole draft validates and builds.")
+
+
+class _TrialOnly:
+    """The one thing the known questions need of a runtime: to try a message."""
+
+    def __init__(self, trial: Callable[[ClientConfig, str], Trial]) -> None:
+        self.trial = trial
+
+
+def known_question_problems(
+    config: ClientConfig, trial: Callable[[ClientConfig, str], Trial]
+) -> tuple[str, ...]:
+    """What the client's known questions find wrong when ``trial`` answers them; empty when fine.
+
+    Used by changes that are not a settings draft, such as an approved answer: each problem names
+    a question's number and what was missing, never a question or a reply.
+    """
+    return _known_questions(config, cast("DraftRuntime", _TrialOnly(trial))).problems
 
 
 def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult:

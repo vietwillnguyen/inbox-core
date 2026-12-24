@@ -71,6 +71,8 @@ from inbox_core.triage import TriageDecision, TriageSignals
 
 __all__ = [
     "SqlAlchemyConversationStore",
+    "approved_answer_uses",
+    "approved_answer_versions",
     "create_schema",
     "golden_runs",
     "handoff_codes",
@@ -250,12 +252,45 @@ settings_golden = Table(
 )
 
 
+approved_answer_versions = Table(
+    "inbox_approved_answer_versions",
+    metadata,
+    # The primary key makes two writers that both build on one version fail in the
+    # database itself, as the settings versions do.
+    Column("version", Integer, primary_key=True, autoincrement=False),
+    # The whole set of approved answers at this version, as plain JSON.
+    Column("answers", JSON, nullable=False),
+    # The next answer number, so a removed answer's id is never given to another one.
+    Column("next_id", Integer, nullable=False),
+    Column("author", String(160), nullable=False),
+    Column("created_at", DateTime, nullable=False),
+    Column("note", String(400), nullable=False, default=""),
+    Column("source", String(16), nullable=False),
+    Column("changed", JSON, nullable=False),
+)
+
+
+approved_answer_uses = Table(
+    "inbox_approved_answer_uses",
+    metadata,
+    # One row per reply that cited an approved answer, or per time an administrator kept
+    # an unused one. Ids and times only, never text.
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("answer_id", String(32), nullable=False, index=True),
+    Column("kind", String(8), nullable=False),
+    Column("at", DateTime, nullable=False, index=True),
+    # The rows one reply wrote share this key, so replies can be counted apart from citations.
+    Column("reply", String(32), nullable=False, default=""),
+)
+
+
 def create_schema(engine: Engine) -> None:
     """Create the tables that do not exist yet.
 
     An older database gains ``inbox_reminders``, ``inbox_settings_versions``,
-    ``inbox_golden_runs``, ``inbox_settings_golden``, ``inbox_suggestions`` and
-    ``inbox_handoff_codes``.
+    ``inbox_golden_runs``, ``inbox_settings_golden``, ``inbox_suggestions``,
+    ``inbox_handoff_codes``, ``inbox_approved_answer_versions`` and
+    ``inbox_approved_answer_uses``.
 
     Safe when several processes open one new database at once, as the service
     and a scheduled job do when they start together: ``create_all`` checks

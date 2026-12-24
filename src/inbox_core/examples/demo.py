@@ -47,6 +47,7 @@ from inbox_core.triage import TriageClassifier, TriageSignals
 
 __all__ = [
     "EXAMPLE_DIR",
+    "EXAMPLE_STOPWORDS",
     "MIN_SCORE",
     "KeywordClassifier",
     "build_pipeline",

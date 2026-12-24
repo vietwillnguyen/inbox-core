@@ -735,3 +735,34 @@ class TestContactDetailsInAnAnswer:
     def test_with_nothing_allowed_no_address_is_sent(self, answerer: GroundedAnswer) -> None:
         result = self.ask(answerer, "Can I email you? How do I contact you?", ())
         assert result.reason == "the answer gives an unlisted email address"
+
+
+class TestKnowledgeThatChangesWhileAnswering:
+    """INC-134, part learned-answers-store: a message in flight keeps its knowledge."""
+
+    def test_one_message_searches_one_fixed_view_whatever_the_live_knowledge_does(self) -> None:
+        class Changing:
+            """A retriever whose knowledge moves on as soon as a message has pinned it."""
+
+            def __init__(self) -> None:
+                self.fixed = InMemoryRetriever(ENTRIES)
+                self.live = InMemoryRetriever(
+                    (*ENTRIES, KnowledgeEntry("A-1", "Flat tyre repair", "Approved: ten minutes."))
+                )
+                self.pinned_calls = 0
+
+            def pinned(self) -> Retriever:
+                self.pinned_calls += 1
+                return self.fixed
+
+            def search(self, query: str, *, limit: int) -> list[Passage]:
+                return self.live.search(query, limit=limit)
+
+        changing = Changing()
+        handler = GroundedAnswer(changing, ExtractiveGenerator(), min_score=0.1, limit=1)
+
+        result = handler.handle(request("Can you fix a flat tyre?"))
+
+        assert isinstance(result, HandlerResult)
+        assert [s.id for s in result.sources] == ["KB-02"]
+        assert changing.pinned_calls == 1

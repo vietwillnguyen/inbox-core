@@ -356,7 +356,7 @@ When history is on and the conversation cannot be read (the token is refused, Ch
 ## Suggested answers from people's replies
 
 When a person answers something the assistant could not, the service can write one suggested question-and-answer entry from that person's own words, check it in code and keep it, encrypted, for an administrator to review.
-It never changes what the assistant says: a suggestion is only a proposal until an administrator approves it, and approving is refused until approved answers have a home to live in.
+It never changes what the assistant says: a suggestion is only a proposal until an administrator approves it, and approving moves it into the approved answers ([Approved answers](#approved-answers)).
 
 ### Turning it on
 
@@ -443,10 +443,53 @@ All of them are for Chatwoot administrators only; the changing ones also check t
 | `GET /tab/assistant/suggestions?status=` | Lists suggestions (`waiting`, `approved` or `rejected`) with their text, and says whether approving is possible. |
 | `POST /tab/assistant/suggestions/{id}/edit` | Replaces the title, keywords and answer; the checks run again, except that an administrator may add facts. |
 | `POST /tab/assistant/suggestions/{id}/try` | Runs Try a message on the suggestion's question over the knowledge plus its entry, sending and keeping nothing; it shares the console's trial limit. |
-| `POST /tab/assistant/suggestions/{id}/approve` | Refused with 409 until approved answers have a home. |
+| `POST /tab/assistant/suggestions/{id}/approve` | Moves the entry into the approved answers (see [Approved answers](#approved-answers)); the checks run once more, and a refusal names the rule. |
 | `POST /tab/assistant/suggestions/{id}/reject` | Rejects with a reason (`wrong`, `one_off` or `already_covered`). |
 
 The review screen that uses these is a separate piece of work; today they are reachable through the API only.
+
+## Approved answers
+
+An approved suggestion becomes an approved answer, kept in the service's database and live seconds later, with no pull request, deploy or restart.
+Synced sources keep the reviewed knowledge pull request ([knowledge-sync.md](knowledge-sync.md)); approved answers skip it, because an administrator approved each one and the checks below ran in code.
+
+### Order and what is refused
+
+The retriever lists the knowledge in this order: the hand-written answers file, then the approved answers, then the synced entries.
+The order breaks ties between equal matches and is the order whole-knowledge answering reads.
+A title equal to a hand-written one is refused, and so is a title another approved answer already has.
+Before every save the service runs the knowledge gate (secrets and the other gate rules), the whole-knowledge size limit and the known questions; a known question that already failed before the change does not block it.
+A removal skips these checks: it only narrows what the assistant says, so a rule that changed since, or a known question a model missed once, never keeps a wrong answer live.
+Every worker reloads when the newest version number moves, once per message; a message already being answered keeps the knowledge it started with.
+
+### Versions, restore and export
+
+Each save is a numbered version in `inbox_approved_answer_versions`, like the settings versions, with who saved it, when, a note and the answers it changed.
+Two administrators saving at once cannot overwrite each other: the second save is retried on the newer version, or refused as busy.
+Restore saves an earlier version as a new one.
+The Markdown export holds the answers only, one entry each, in the same format as the answers file.
+
+### Expiry and answers nobody uses
+
+An answer may carry an expiry date; after it the assistant no longer uses it.
+An answer that no sent reply has cited in 90 days is listed as stale, and an administrator keeps it (which restarts the count) or removes it.
+Citations are recorded when a reply is sent, as the answer's id and a time, never its text.
+
+### Endpoints
+
+Administrators only; the changing ones also check the page's origin.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /tab/assistant/answers` | Lists the answers with their expiry and last citation, and the stale ones. |
+| `POST /tab/assistant/answers` | Adds an answer by hand. |
+| `POST /tab/assistant/answers/{id}/edit` | Replaces an answer's title, keywords, text or expiry. |
+| `POST /tab/assistant/answers/{id}/remove` | Removes an answer. |
+| `POST /tab/assistant/answers/{id}/keep` | Keeps a stale answer for another 90 days. |
+| `GET /tab/assistant/answers/versions` | Lists the versions. |
+| `GET /tab/assistant/answers/versions/{version}` | Reads one version. |
+| `GET /tab/assistant/answers/versions/{version}/export` | Downloads it as Markdown. |
+| `POST /tab/assistant/answers/versions/{version}/restore` | Saves it again as the newest version. |
 
 ## The draft tab
 
