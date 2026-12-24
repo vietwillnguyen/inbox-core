@@ -588,6 +588,11 @@ run_agent set-mode off --inbox 12
 expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=web_widget=auto inboxes=12=off" "an inbox beside a channel"
 run_agent set-mode draft --channel email
 expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=email=draft,web_widget=auto inboxes=12=off" "two channels"
+run_agent set-mode draft --channel whatsapp
+expect_eq "$status" 0 "set-mode for the whatsapp channel"
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=email=draft,web_widget=auto,whatsapp=draft inboxes=12=off" "whatsapp beside two channels"
+run_agent set-mode default --channel whatsapp
+expect_eq "$(cat "$TEST_MODES_SEEN")" "channels=email=draft,web_widget=auto inboxes=12=off" "the whatsapp setting dropped"
 run_agent status
 [[ "$out" == *"set_mode=draft"* ]] || fail "status set_mode: $out"
 [[ "$out" == *"set_mode_channels=email=draft,web_widget=auto"* ]] || fail "status set_mode_channels: $out"

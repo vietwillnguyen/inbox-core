@@ -39,7 +39,7 @@
 #
 #   up              write secrets if missing, start everything, seed, wait
 #                   (first waits while DEMO_MAX_STACKS other demo stacks run, default 2)
-#   seed            run the seed again (after connecting a Messenger or Instagram inbox)
+#   seed            run the seed again (after connecting a Messenger, Instagram or WhatsApp inbox)
 #   settings        the mode and public origins this configuration gives
 #   urls            every address and command to open the running demo (up prints it too)
 #   signin [sync]   when the dashboard refuses the sign-in in .local/people.env: check
@@ -53,8 +53,8 @@
 #                   and each inbox in Chatwoot, and where it was set
 #   smoke [--strict] [--models]
 #                   check every public route, and ask each of the client's [smoke]
-#                   questions on the website chat and every Messenger and Instagram
-#                   inbox: the answer, its audit record and its conversation (then deleted);
+#                   questions on the website chat and every Messenger, Instagram and
+#                   WhatsApp inbox: the answer, its audit record and its conversation (then deleted);
 #                   an inbox to reconnect or with no app secret warns, or fails with --strict;
 #                   --models (a model change's gate) also fails a message no model
 #                   route classified, which is otherwise handed to a person and passes
@@ -260,8 +260,8 @@ load_settings() {
   DEMO_MODE=${DEMO_MODE:-}
   case "$DEMO_MODE" in ''|off|draft|auto) ;; *) die "DEMO_MODE must be off, draft or auto (or empty for the client's own)" ;; esac
   # Empty: the client's own [delivery.channels] and [delivery.inboxes].
-  DEMO_MODE_CHANNELS=$(mode_list DEMO_MODE_CHANNELS "${DEMO_MODE_CHANNELS:-}" '^(web_widget|messenger|instagram|email|zalo)$' \
-    "a kind of channel: web_widget, messenger, instagram, email or zalo")
+  DEMO_MODE_CHANNELS=$(mode_list DEMO_MODE_CHANNELS "${DEMO_MODE_CHANNELS:-}" '^(web_widget|messenger|instagram|whatsapp|email|zalo)$' \
+    "a kind of channel: web_widget, messenger, instagram, whatsapp, email or zalo")
   DEMO_MODE_INBOXES=$(mode_list DEMO_MODE_INBOXES "${DEMO_MODE_INBOXES:-}" '^[1-9][0-9]{0,17}$' \
     "a Chatwoot inbox id, the number in its settings page's address")
   DEMO_ALERT_URL=${DEMO_ALERT_URL:-}
@@ -1258,7 +1258,7 @@ case "${1:-help}" in
     # never on a command line other processes can read.
     CHATWOOT_ADMIN_TOKEN=$CHATWOOT_ADMIN_TOKEN FB_APP_SECRET=${FB_APP_SECRET:-} \
       INSTAGRAM_APP_SECRET=${INSTAGRAM_APP_SECRET:-} INSTAGRAM_UNIFIED_APP_SECRET=${INSTAGRAM_UNIFIED_APP_SECRET:-} \
-      INSTAGRAM_CONFIGURATION_ID=${INSTAGRAM_CONFIGURATION_ID:-} \
+      INSTAGRAM_CONFIGURATION_ID=${INSTAGRAM_CONFIGURATION_ID:-}\
       python3 smoke.py --page "$PAGE_ORIGIN" --chat "$CHAT_ORIGIN" --bot "$BOT_ORIGIN" \
       --website-token "$CHATWOOT_WEBSITE_TOKEN" --mode "$smoke_mode" --client-toml "$smoke_toml" \
       --account-id "$CHATWOOT_ACCOUNT_ID" --inbox-id "$CHATWOOT_INBOX_ID" \

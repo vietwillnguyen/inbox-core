@@ -4,8 +4,8 @@
 
 Standard library only, so it runs on the server without installing anything.
 It asks each question on the website chat, as a new visitor through the
-widget's own API, and on every Messenger and Instagram inbox connected in
-Chatwoot, as a webhook signed with the Meta app secret the way Meta sends one.
+widget's own API, and on every Messenger, Instagram and WhatsApp inbox connected
+in Chatwoot, as a webhook signed with the Meta app secret the way Meta sends one.
 For each it waits for the service's audit record (read from its file on the
 service's data volume, /data/audit/audit.jsonl), checks what the visitor got
 against it, checks through Chatwoot's API that the conversation is in the
@@ -54,7 +54,10 @@ channel and of every inbox in Chatwoot, and checks nothing.
 A Messenger or Instagram check comes from a sender id that starts with
 "inbox-core-check-": Meta's ids are digits, so no real person has it, and
 Chatwoot asks Meta nothing about it (deploy/chatwoot/check_traffic.rb): no
-profile lookup, and the bot's replies stay in Chatwoot, unsent. The website
+profile lookup, and the bot's replies stay in Chatwoot, unsent. A WhatsApp
+check comes from a phone number in the range reserved for fiction (+1 202 555
+0100 to 0199), whose profile name starts with the same prefix; the bot's
+replies stay in Chatwoot, unsent. The website
 check's visitor is named with the same prefix. A check's hand-off or held
 draft sends no Apprise alert from the service, and is assigned to no one: not
 by the service, nor by Chatwoot's automation rules or the inbox's
@@ -62,13 +65,14 @@ auto-assignment, so Chatwoot sends no assignment notification. The app secret
 comes from the environment, chosen as the seed configures Chatwoot
 (FB_APP_SECRET for Messenger; for Instagram, INSTAGRAM_UNIFIED_APP_SECRET or
 else FB_APP_SECRET with INSTAGRAM_CONFIGURATION_ID set, INSTAGRAM_APP_SECRET
-without it), as does the dashboard's administrator token (CHATWOOT_ADMIN_TOKEN): never an argument,
-which other processes can read.
+without it; a WhatsApp inbox's own, which Chatwoot's inbox listing gives the
+administrator), as does the dashboard's administrator token (CHATWOOT_ADMIN_TOKEN):
+never an argument, which other processes can read.
 
-An inbox that Chatwoot needs reconnected to Meta, or whose app secret is not
-in the settings, is not the deployed code's doing: it is a warning ("warn"
-line) that passes, unless --strict (the on-demand and daily check), where it
-fails.
+An inbox that Chatwoot needs reconnected to Meta, or whose app secret is missing
+(from the settings, or for WhatsApp from the inbox), is not the deployed code's
+doing: it is a warning ("warn" line) that passes, unless --strict (the on-demand
+and daily check), where it fails.
 
 Every request carries the smoke test's own User-Agent. Cloudflare's Browser
 Integrity Check refuses Python's default one (Python-urllib/3.x) with 403 and
@@ -111,6 +115,9 @@ USER_AGENT = "inbox-core-smoke/1.0 (+https://github.com/vietwillnguyen/inbox-cor
 """Sent on every request in place of Python's default, which Cloudflare refuses."""
 CHECK_SENDER_PREFIX = "inbox-core-check-"
 """The start of every check's Meta sender id (deploy/chatwoot/check_traffic.rb)."""
+FICTIONAL_NUMBER = "120255501"
+"""A WhatsApp check's phone number up to its last two digits: +1 202 555 0100 to 0199 are
+reserved for fiction, so no real customer has one (deploy/chatwoot/check_traffic.rb)."""
 OUTGOING = 1
 """Chatwoot's message_type of a reply to the visitor."""
 
@@ -524,6 +531,8 @@ class Inbox:
     channel: str
     meta_id: str = ""
     reauthorization_required: bool = False
+    phone_number: str = ""
+    app_secret: str = field(default="", repr=False)
 
     @property
     def channel_type(self) -> str:
@@ -531,7 +540,11 @@ class Inbox:
         return META_TYPES.get(self.channel, "")
 
 
-META_TYPES = {"Messenger": "Channel::FacebookPage", "Instagram": "Channel::Instagram"}
+META_TYPES = {
+    "Messenger": "Channel::FacebookPage",
+    "Instagram": "Channel::Instagram",
+    "WhatsApp": "Channel::Whatsapp",
+}
 """Chatwoot's channel type of each Meta channel the checks write to."""
 WEBSITE_TYPE = "Channel::WebWidget"
 
@@ -548,7 +561,7 @@ class Owner:
         return fetch(method, f"{self.base}{path}", body, self.headers)
 
     def inboxes(self) -> list[Inbox] | Reply:
-        """Every Messenger and Instagram inbox, or the reply that refused to list them."""
+        """Every Messenger, Instagram and WhatsApp inbox, or the reply that refused to list them."""
         reply = self.call("GET", "/inboxes")
         if reply.status != 200 or not isinstance(reply.body, dict):
             return reply
@@ -556,9 +569,17 @@ class Owner:
         for inbox in reply.body.get("payload") or []:
             kind = {chatwoot: name for name, chatwoot in META_TYPES.items()}
             channel = kind.get(str(inbox.get("channel_type")))
-            if channel:
+            # WhatsApp's own webhook only reaches an inbox on Meta's Cloud API;
+            # Chatwoot's other providers (360dialog, Twilio) are not checked here.
+            cloud = channel == "WhatsApp" and inbox.get("provider") == "whatsapp_cloud"
+            if channel and (channel != "WhatsApp" or cloud):
+                config = inbox.get("provider_config")
                 meta_id = (
-                    inbox.get("page_id") if channel == "Messenger" else inbox.get("instagram_id")
+                    inbox.get("page_id")
+                    if channel == "Messenger"
+                    else (config or {}).get("phone_number_id")
+                    if channel == "WhatsApp" and isinstance(config, dict)
+                    else inbox.get("instagram_id")
                 )
                 found.append(
                     Inbox(
@@ -567,6 +588,10 @@ class Owner:
                         channel,
                         str(meta_id or ""),
                         bool(inbox.get("reauthorization_required")),
+                        str(inbox.get("phone_number") or ""),
+                        str((config or {}).get("app_secret") or "")
+                        if channel == "WhatsApp" and isinstance(config, dict)
+                        else "",
                     )
                 )
         return found
@@ -828,7 +853,9 @@ def meta_secret(channel: str) -> tuple[str, str]:
     """The app secret to sign ``channel``'s webhook with, and the setting it came from.
 
     The one deploy/chatwoot/seed_installation.rb gives Chatwoot: for Instagram, Unified
-    Login's when INSTAGRAM_CONFIGURATION_ID is set, else Instagram Login's.
+    Login's when INSTAGRAM_CONFIGURATION_ID is set, else Instagram Login's. A WhatsApp
+    inbox keeps its own app secret in Chatwoot and the administrator's inbox listing
+    returns it, so it has no setting (see ``Inbox.app_secret``).
     """
     if channel == "Messenger":
         names: tuple[str, ...] = ("FB_APP_SECRET",)
@@ -840,6 +867,34 @@ def meta_secret(channel: str) -> tuple[str, str]:
         if os.environ.get(name):
             return os.environ[name], name
     return "", " or ".join(names)
+
+
+def whatsapp_webhook(inbox: Inbox, sender: str, name: str, question: str) -> tuple[str, bytes]:
+    """The path and body Meta's WhatsApp Cloud API posts for one text message.
+
+    ``sender`` is the customer's phone number as digits and ``name`` their profile name.
+    """
+    business = "".join(ch for ch in inbox.phone_number if ch.isdigit())
+    value = {
+        "messaging_product": "whatsapp",
+        "metadata": {"display_phone_number": business, "phone_number_id": inbox.meta_id},
+        "contacts": [{"profile": {"name": name}, "wa_id": sender}],
+        "messages": [
+            {
+                "from": sender,
+                "id": f"wamid.{name}",
+                "timestamp": str(int(time.time())),
+                "type": "text",
+                "text": {"body": question},
+            }
+        ],
+    }
+    body = {
+        "object": "whatsapp_business_account",
+        "entry": [{"id": inbox.meta_id, "changes": [{"field": "messages", "value": value}]}],
+    }
+    path = f"/webhooks/whatsapp/{urllib.parse.quote(inbox.phone_number, safe='')}"
+    return path, json.dumps(body, separators=(",", ":")).encode()
 
 
 def meta_webhook(inbox: Inbox, sender: str, question: str) -> tuple[str, bytes]:
@@ -881,17 +936,20 @@ def meta(run: Run, inbox: Inbox) -> None:
             )
         )
         return
-    secret, setting = meta_secret(inbox.channel)
+    if inbox.channel == "WhatsApp":
+        secret, setting = inbox.app_secret, "app secret in the inbox's settings in Chatwoot"
+    else:
+        secret, setting = meta_secret(inbox.channel)
     if not secret:
         run.results.append(
             warn(
                 f"{channel}: a message can be sent the way Meta does",
-                f"no {setting} in the settings",
+                f"no {setting}" if inbox.channel == "WhatsApp" else f"no {setting} in the settings",
                 strict,
             )
         )
         return
-    if not inbox.meta_id:
+    if not inbox.meta_id or (inbox.channel == "WhatsApp" and not inbox.phone_number):
         run.results.append(
             check(
                 f"{channel}: a message can be sent the way Meta does",
@@ -907,7 +965,12 @@ def meta(run: Run, inbox: Inbox) -> None:
 def meta_once(run: Run, owner: Owner, inbox: Inbox, channel: str, secret: str) -> None:
     """Send ``inbox`` the question being asked, from one new sender."""
     sender = CHECK_SENDER_PREFIX + secrets.token_hex(8)
-    path, body = meta_webhook(inbox, sender, run.expect.question)
+    if inbox.channel == "WhatsApp":
+        path, body = whatsapp_webhook(
+            inbox, FICTIONAL_NUMBER + f"{secrets.randbelow(100):02d}", sender, run.expect.question
+        )
+    else:
+        path, body = meta_webhook(inbox, sender, run.expect.question)
     accepted = fetch("POST", f"{run.args.chat}{path}", headers=signed(secret, body), raw=body)
     run.results.append(
         check(
@@ -1033,14 +1096,21 @@ def main() -> int:
         print(f"     asking {'the client' if run.expect.strict else 'a general'} question")
     website(run)
     if owner is None:
-        skip("Messenger and Instagram", "no CHATWOOT_ADMIN_TOKEN and --account-id to find them")
+        skip(
+            "Messenger, Instagram and WhatsApp",
+            "no CHATWOOT_ADMIN_TOKEN and --account-id to find them",
+        )
     else:
         if isinstance(inboxes, Reply):
             run.results.append(
-                check("Chatwoot lists the Messenger and Instagram inboxes", False, inboxes.why())
+                check(
+                    "Chatwoot lists the Messenger, Instagram and WhatsApp inboxes",
+                    False,
+                    inboxes.why(),
+                )
             )
         elif not inboxes:
-            skip("Messenger and Instagram", "no inbox is connected")
+            skip("Messenger, Instagram and WhatsApp", "no inbox is connected")
         for inbox in inboxes if isinstance(inboxes, list) else []:
             meta(run, inbox)
     results.extend(run.results)

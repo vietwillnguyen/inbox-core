@@ -40,7 +40,7 @@ no public reply by a person there (``first_reply_created_at``), none of the
 hand-off labels, and never paused, handed off, left for a person or answered
 with a draft a person sent, as the store recorded it. Best effort: a failure
 is logged and counted, and the message stays handled. The website chat,
-Messenger and Instagram keep the rule above.
+Messenger, Instagram and WhatsApp keep the rule above.
 
 **Back in the bot's queue means the bot's again.** Every pause is recorded
 after the conversation left ``pending``: a hand-off opens it before pausing,
@@ -78,7 +78,7 @@ draft's own state; each refusal is counted by reason.
 
 **A mode per channel and per inbox.** Every message is given the kind of
 its inbox's channel (:data:`CHANNEL_KINDS_BY_TYPE`: the website chat,
-Messenger, Instagram, email) and the inbox's id, as Chatwoot's re-fetched
+Messenger, Instagram, WhatsApp, email) and the inbox's id, as Chatwoot's re-fetched
 conversation reports them, so the pipeline delivers it under that inbox's mode
 (:class:`inbox_core.delivery.DeliveryModes`). The draft tab shows the
 conversation's mode and where it was set, and a draft is sent, or refused
@@ -86,7 +86,7 @@ because delivery is ``off``, under it. The service-down fallback reads the
 inbox and channel from the signed webhook, since Chatwoot may be what failed;
 unless the webhook names both, it holds back if any mode anywhere is ``off``.
 
-**Reply windows.** Messenger and Instagram refuse a reply sent more
+**Reply windows.** Messenger, Instagram and WhatsApp refuse a reply sent more
 than 24 hours after the visitor's last message. Chatwoot knows when that
 message arrived and reports whether a reply may still go out (``can_reply``).
 A draft is sent with the bot's token, which Chatwoot never tags for Meta's
@@ -228,12 +228,14 @@ ASSET_TYPES = {"tab.js": "text/javascript; charset=utf-8", "tab.css": "text/css;
 WINDOWED_CHANNELS = {
     "Channel::FacebookPage": "Messenger",
     "Channel::Instagram": "Instagram",
+    "Channel::Whatsapp": "WhatsApp",
 }
 """Channel types whose reply window is 24 hours, by the name a reviewer knows them by."""
 CHANNEL_KINDS_BY_TYPE = {
     "Channel::WebWidget": "web_widget",
     "Channel::FacebookPage": "messenger",
     "Channel::Instagram": "instagram",
+    "Channel::Whatsapp": "whatsapp",
     "Channel::Email": "email",
     ZALO_CHANNEL: "zalo",
 }
@@ -241,7 +243,7 @@ CHANNEL_KINDS_BY_TYPE = {
 
 A conversation the Zalo relay (:mod:`inbox_core.zalo`) opened is ``zalo``: it
 carries the relay's mark (:func:`inbox_core.chatwoot.meta.channel_of`), so an
-API inbox someone else made has no kind. Any other type (SMS, WhatsApp, an
+API inbox someone else made has no kind. Any other type (SMS, an
 unmarked API inbox) has no kind: its messages take their inbox's mode, else the
 mode for every channel.
 """
@@ -437,7 +439,9 @@ class ChatwootService:
             content = payload.get("content")
             if email is not None and email.text is not None:
                 content = email.text
-            text, _ = read_message(content, attributes, 0)
+            text, _ = read_message(
+                content, attributes, 0, event.channel_type, payload.get("attachments")
+            )
             self._submit(lambda: self._handle(event, text, email))
             return {"status": "accepted"}
         except Exception as exc:
@@ -898,10 +902,15 @@ class ChatwootService:
             else "This channel only accepts a reply for a limited time after the "
             "visitor's last message"
         )
+        remedy = (
+            "A person can still send an approved template message from Chatwoot, "
+            "or reply there if the visitor writes again."
+            if conversation.channel == "Channel::Whatsapp"
+            else "If the visitor writes again, reply in Chatwoot."
+        )
         raise _Refused(
             409,
-            f"{limit}, and that time has passed. Nothing was sent. "
-            "If the visitor writes again, reply in Chatwoot.",
+            f"{limit}, and that time has passed. Nothing was sent. {remedy}",
             "outside the reply window",
         )
 

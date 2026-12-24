@@ -445,7 +445,7 @@ git push origin demo-v0.2.0
 
 Within about five minutes the agent fetches the tag, checks it out, runs `demo.sh up`, then `demo.sh smoke` (up to three attempts) as the gate.
 Tags are compared in version order (`demo-v0.10.0` comes after `demo-v0.9.0`); only tags newer than the current one are deployed.
-The smoke test asks each of the client's known questions on every channel: the website chat and each Messenger and Instagram inbox connected in Chatwoot ([Check every channel](#check-every-channel-on-demand-and-every-day)).
+The smoke test asks each of the client's known questions on every channel: the website chat and each Messenger, Instagram and WhatsApp inbox connected in Chatwoot ([Check every channel](#check-every-channel-on-demand-and-every-day)).
 
 ### What happens when one fails
 
@@ -482,11 +482,12 @@ The smoke test, on every deploy and whenever asked, asks each of the client's kn
 - **The website chat**: as a new visitor, through the widget's own API on the public chat host, Cloudflare and the tunnel included.
 - **Messenger and Instagram**: for each inbox connected in Chatwoot, a message posted to Chatwoot's own webhook (`/bot`, `/webhooks/instagram`) on the public chat host, in Meta's format and signed with the Meta app secret from Parameter Store, as Meta sends one.
   So it checks that Chatwoot has the right app secret and routes the page or account to its inbox, and that the bot answers there.
+- **WhatsApp**: for each WhatsApp Cloud inbox, a message posted to Chatwoot's webhook (`/webhooks/whatsapp/<number>`) in WhatsApp's format, signed with the inbox's own app secret, read from Chatwoot (no setting), from a number in the range reserved for fiction.
 
 On each channel it waits for the service's audit record, checks the answer (it must contain each phrase the client expects, name no knowledge source, and keep its sources in the record; in `draft` mode, be held for a person), and checks through Chatwoot's API that the conversation is in the right inbox with the question and the reply.
 Then it deletes the conversation and its contact, so no check is left in the owner's dashboard; a deletion that fails fails the check.
 A failure on any channel stops a deploy like any other smoke failure: the tag is rolled back.
-A Messenger or Instagram inbox that Chatwoot needs reconnected to Meta, or whose app secret is not in the settings, is not the deployed code's doing.
+A Messenger, Instagram or WhatsApp inbox that Chatwoot needs reconnected to Meta, or whose app secret is missing (from the settings, or for WhatsApp from the inbox), is not the deployed code's doing.
 In a deploy's gate (a deploy, a rollback, `set-mode`, `set-client` or a restore) it is a warning, and the deploy goes on; the warning reaches Discord ([Alerts and uptime](#alerts-and-uptime)) once while it lasts.
 The daily check and `inbox-core-deploy check` (which runs `demo.sh smoke --strict --models`) fail on it, and say so.
 For Instagram, the secret is the one the seed gives Chatwoot: `INSTAGRAM_UNIFIED_APP_SECRET`, or else `FB_APP_SECRET`, with `INSTAGRAM_CONFIGURATION_ID` set; `INSTAGRAM_APP_SECRET` without it.
@@ -519,7 +520,7 @@ answer_contains = ["Tet"]
 The table may also hold only `[[smoke.questions]]` entries; a table with one `question` works as before.
 Every question is asked on every channel, each as its own conversation from its own new visitor or sender, with the same checks, clean-up, warnings and alerts; with more than one, each check's line names the question's number, such as `website, question 2`.
 Each more question costs one more conversation per channel: one model call, and usually a few seconds while it is answered.
-When a channel is broken, each of its conversations waits at most the smoke test's timeout (60 seconds) for each step: about a minute on the website chat and up to three on a Messenger or Instagram inbox, for each of the deploy's three attempts.
+When a channel is broken, each of its conversations waits at most the smoke test's timeout (60 seconds) for each step: about a minute on the website chat and up to three on a Messenger, Instagram or WhatsApp inbox, for each of the deploy's three attempts.
 The limit of three keeps a deploy's gate, or a check, within the 90 minutes its service is given.
 A client without the table is asked "What does your organisation do?", and each channel need only get a reply exactly when the audit record says one was sent.
 That passes a hand-off made because no model route answered, which is what a deploy's gate should do: a model out of credit is no reason to roll a release back.
@@ -528,7 +529,7 @@ A model change's gate is stricter ([Switch or reorder the model](#switch-or-reor
 A tag from before this change refuses the table as an unknown key, so add it to the client only once a tag with this change is deployed; a client commit with it on an older tag is reverted like any commit that fails the smoke test.
 Likewise, a tag from before more questions refuses `[[smoke.questions]]` as an unknown key, so add a question only once a tag that takes it is deployed.
 
-The Messenger and Instagram messages never reach Meta and no person: each comes from a sender id that starts with `inbox-core-check-`, which no Meta account can have (Meta's ids are digits), and `deploy/chatwoot/check_traffic.rb`, which the bundle loads into Chatwoot, has Chatwoot ask Meta nothing about such a sender: no profile lookup, and the bot's replies are kept in the conversation unsent.
+The Messenger, Instagram and WhatsApp messages never reach Meta and no person: a Messenger or Instagram one comes from a sender id that starts with `inbox-core-check-`, which no Meta account can have (Meta's ids are digits), a WhatsApp one from a fiction-reserved number, and `deploy/chatwoot/check_traffic.rb`, which the bundle loads into Chatwoot, has Chatwoot ask Meta nothing about such a sender: no profile lookup, and the bot's replies are kept in the conversation unsent.
 Chatwoot fails to start rather than run without it if an upgrade renames what it changes.
 The website check's visitor is named with the same prefix.
 For a contact named that way, the service sends no Apprise alert about a hand-off or held draft and assigns it to no one.
@@ -581,7 +582,7 @@ sudo inbox-core-deploy status              # set_mode and set_client say what is
 The mode may also differ by kind of channel or by inbox, so the website chat can answer on its own while email waits in the draft tab:
 
 ```sh
-sudo inbox-core-deploy set-mode auto --channel web_widget  # or messenger, instagram, email, zalo
+sudo inbox-core-deploy set-mode auto --channel web_widget  # or messenger, instagram, whatsapp, email, zalo
 sudo inbox-core-deploy set-mode draft --inbox 12           # a Chatwoot inbox, by the number in its settings page's address
 sudo inbox-core-deploy set-mode draft --channel email      # before connecting a Gmail inbox, while the rest runs auto
 sudo inbox-core-deploy set-mode default --channel web_widget  # drop that setting: back to the user data's, else the rest of the order
@@ -1100,7 +1101,7 @@ With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-
 | The model spend of the day before: calls, failures, fallbacks and cost by route, channel and purpose | The spend watch | Once a UTC day |
 | A deploy `failed`, was `rolled-back`, `rollback-failed`, `reverted` or `revert-failed` | The deploy agent, on the host | Once for each outcome, also while the timer repeats it; and once more when a deploy succeeds again |
 | A check of every channel failed (`check-failed`), or passes again | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the daily check, or `inbox-core-deploy check`, keeps failing; once more when one passes |
-| A deploy's smoke test passed with a warning (`smoke-warned`): a Messenger or Instagram inbox to reconnect, or with no app secret | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the same warning lasts |
+| A deploy's smoke test passed with a warning (`smoke-warned`): a Messenger, Instagram or WhatsApp inbox to reconnect, or with no app secret | The deploy agent, on the host ([Check every channel](#check-every-channel-on-demand-and-every-day)) | Once while the same warning lasts |
 | An address is down, or back up | The uptime workflow on GitHub | When the state changes between two checks |
 
 The service's alerts carry fixed phrases, category and tier names and the link; never what a visitor wrote, their name or their address.
@@ -1322,7 +1323,7 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
 - `deploy/tests/uptime_test.sh`: the uptime check against local servers: which answers are up, and that it posts only when the state changes.
 - `deploy/tests/release_test.sh`: the release script against a local remote: the next version in version order, and refusals off `main`, on a dirty tree, ahead of the remote, or on an existing or older tag.
 - `deploy/tests/bootstrap_test.sh`: the bootstrap on a fresh Ubuntu 24.04 container, packages included, and the daily check's timer.
-- `tests/demo_e2e/test_13_channel_checks.py`: the smoke test's Messenger and Instagram checks on the real bundle, with a made-up page and account in Chatwoot: each answered and deleted, a wrongly signed webhook refused, a missing app secret named, and each reply kept in Chatwoot from a contact whose profile was never looked up, with no word to Meta.
+- `tests/demo_e2e/test_13_channel_checks.py`: the smoke test's Messenger, Instagram and WhatsApp checks on the real bundle, with a made-up page, account and WhatsApp inbox in Chatwoot: each answered and deleted, a wrongly signed webhook refused, a missing app secret named, and each reply kept in Chatwoot from a contact whose profile was never looked up, with no word to Meta.
 - `deploy/tests/proxy_tunnel_test.sh`: the bundle's proxy in tunnel mode, and which uploads it lets reach Chatwoot: the dashboard's, and no visitor's.
 - `deploy/tests/tunnel_e2e.sh`: the agent deploys the real bundle in tunnel mode behind a local TLS edge that stands in for Cloudflare, the smoke test passes over https through it, and a release whose smoke test fails is rolled back.
 

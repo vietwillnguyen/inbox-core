@@ -173,7 +173,7 @@ question = "What events are coming up?"
 answer_contains = ["workshop"]
 ```
 
-The core never reads `[smoke]`: the demo bundle's smoke test, which gates every deploy of the AWS demo, asks its questions on the website chat and every Messenger and Instagram inbox, and checks each answer against it ([`docs/demo.md`](docs/demo.md#5-smoke-test)).
+The core never reads `[smoke]`: the demo bundle's smoke test, which gates every deploy of the AWS demo, asks its questions on the website chat and every Messenger, Instagram and WhatsApp inbox, and checks each answer against it ([`docs/demo.md`](docs/demo.md#5-smoke-test)).
 
 A voice shapes only how a grounded reply reads.
 Its style is written below every answer rule, as style those rules always win over, so it cannot add a fact, a promise, a price or a place on the team, or stop a refusal; the classifier never sees it, so no tier or hand-off changes; and every check in code runs on the reply, sign-off included, as it does without one.
@@ -244,6 +244,7 @@ Webhooks are checked against Chatwoot's signature, held drafts are reviewed in a
 [`docs/chatwoot.md`](docs/chatwoot.md) has the details and the residual risks.
 [`docs/messenger.md`](docs/messenger.md) puts it on a Facebook Page's Messenger through Chatwoot.
 [`docs/instagram.md`](docs/instagram.md) puts it on an Instagram professional account's direct messages the same way.
+[`docs/whatsapp.md`](docs/whatsapp.md) puts it on a WhatsApp Business number through Chatwoot's WhatsApp Cloud inbox.
 
 ## The public demo
 

@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -225,6 +226,91 @@ def test_a_meta_webhook_is_signed_the_way_meta_signs_it(monkeypatch: pytest.Monk
     instagram = smoke.Inbox(8, "ig", "Instagram", "1784")
     path, body = smoke.meta_webhook(instagram, "inbox-core-check-ab", "When?")
     assert (path, json.loads(body)["object"]) == ("/webhooks/instagram", "instagram")
+
+
+def test_a_whatsapp_webhook_is_what_the_cloud_api_posts_and_chatwoot_reads() -> None:
+    # Meta's WhatsApp Cloud API payload and Chatwoot v4.20.3's route
+    # (config/routes.rb: POST webhooks/whatsapp/:phone_number), signed with sha256 only.
+    inbox = smoke.Inbox(9, "Line", "WhatsApp", "104005", phone_number="+61255501234")
+    path, body = smoke.whatsapp_webhook(inbox, "155501042", "inbox-core-check-ab", "When?")
+    assert path == "/webhooks/whatsapp/%2B61255501234"
+    sent = json.loads(body)
+    assert sent["object"] == "whatsapp_business_account"
+    value = sent["entry"][0]["changes"][0]["value"]
+    assert value["metadata"] == {
+        "display_phone_number": "61255501234",
+        "phone_number_id": "104005",
+    }
+    assert value["contacts"] == [{"profile": {"name": "inbox-core-check-ab"}, "wa_id": "155501042"}]
+    (message,) = value["messages"]
+    assert (message["from"], message["type"], message["text"]) == (
+        "155501042",
+        "text",
+        {"body": "When?"},
+    )
+
+
+def test_every_whatsapp_check_comes_from_a_number_reserved_for_fiction(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    edge = Edge()
+    try:
+        args = argparse.Namespace(chat=f"{edge.origin}/chat", timeout=1, strict=False)
+        owner = smoke.Owner(f"{edge.origin}/chat", 1, "token")
+        run = smoke.Run(args, HOURS_Q, owner, questions=(HOURS_Q, EVENTS_Q))
+        smoke.meta(
+            run,
+            smoke.Inbox(
+                5, "Line", "WhatsApp", "104005", phone_number="+61255501234", app_secret="wa"
+            ),
+        )
+    finally:
+        edge.close()
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("FAIL WhatsApp (Line), question 1: Chatwoot takes the signed webhook")
+    numbers = [
+        json.loads(body)["entry"][0]["changes"][0]["value"]["messages"][0]["from"]
+        for _, body in edge.posted
+    ]
+    assert len(numbers) == 2
+    # +1 202 555 0100 to 0199: reserved for fiction, so no customer has one.
+    assert all(re.fullmatch(r"120255501\d\d", n) for n in numbers)
+
+
+@pytest.mark.parametrize(
+    ("strict", "result", "start"), [(False, True, "warn"), (True, False, "FAIL")]
+)
+def test_a_whatsapp_inbox_with_no_app_secret_in_chatwoot_warns_and_fails_only_when_strict(
+    capsys: pytest.CaptureFixture[str], strict: bool, result: bool, start: str
+) -> None:
+    run = meta_run(strict=strict)
+    smoke.meta(run, smoke.Inbox(5, "Line", "WhatsApp", "104005", phone_number="+61255501234"))
+    assert run.results == [result]
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith(f"{start} WhatsApp (Line): ")
+    assert "no app secret in the inbox's settings in Chatwoot" in line
+
+
+def test_only_a_whatsapp_cloud_inbox_is_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    listing = {
+        "payload": [
+            {"id": 1, "name": "Cloud", "channel_type": "Channel::Whatsapp",
+             "provider": "whatsapp_cloud", "phone_number": "+61255501234",
+             "provider_config": {"phone_number_id": "104005", "app_secret": "wa-secret"}},
+            {"id": 2, "name": "Other", "channel_type": "Channel::Whatsapp",
+             "provider": "default", "phone_number": "+61255505678"},
+        ]
+    }  # fmt: skip
+    owner = smoke.Owner("http://127.0.0.1:9", 1, "token")
+    monkeypatch.setattr(owner, "call", lambda *a, **k: smoke.Reply(200, listing, {}))
+    (found,) = owner.inboxes()
+    assert (found.id, found.channel, found.meta_id, found.phone_number, found.app_secret) == (
+        1,
+        "WhatsApp",
+        "104005",
+        "+61255501234",
+        "wa-secret",
+    )
 
 
 META_SETTINGS = (

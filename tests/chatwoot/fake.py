@@ -19,11 +19,11 @@ import httpx
 
 ACCOUNT = 1
 DAY = 24 * 3600
-# Conversations::MessageWindowService at v4.20.3, with Meta's Human Agent
-# feature off: how long after the visitor's last message an inbox of each
-# channel type may be answered. A type not listed (the website widget) has no
-# window.
-WINDOWS = {"Channel::FacebookPage": DAY, "Channel::Instagram": DAY}
+# Conversations::MessageWindowService at v4.20.3 (WhatsApp Cloud: always 24
+# hours), with Meta's Human Agent feature off for Messenger and Instagram: how
+# long after the visitor's last message an inbox of each channel type may be
+# answered. A type not listed (the website widget) has no window.
+WINDOWS = {"Channel::FacebookPage": DAY, "Channel::Instagram": DAY, "Channel::Whatsapp": DAY}
 BOT_TOKEN = "bot-token-0123456789abcdef"
 ADMIN_TOKEN = "admin-token-0123456789abcdef"
 AGENT_TOKEN = "agent-token-0123456789abcdef"
@@ -133,6 +133,7 @@ class FakeChatwoot:
         echo: bool = False,
         created_at: int | None = None,
         attributes: dict[str, Any] | None = None,
+        file_type: str = "image",
     ) -> None:
         """Add a message. ``echo`` is a reply typed outside Chatwoot (no sender).
 
@@ -157,7 +158,7 @@ class FakeChatwoot:
         }
         if attachments:
             found["attachments"] = [
-                {"id": n, "message_id": message_id, "file_type": "image"}
+                {"id": n, "message_id": message_id, "file_type": file_type}
                 for n in range(attachments)
             ]
         self.messages[message_id] = found

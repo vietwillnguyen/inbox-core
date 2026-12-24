@@ -32,7 +32,7 @@ The visitor page uses `localhost` and the dashboard `127.0.0.1` on purpose: brow
 
 The local stack's seed sets the hand-off rule (to the administrator) as well as `INBOX_CORE_ASSIGNEE_ID` (the volunteer), to check that the two do not both notify, and no business hours; the demo bundle sets the rule and business hours, and no `INBOX_CORE_ASSIGNEE_ID`.
 
-Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, and `stack.sh mode auto email=draft inbox:12=off` in that mode with a mode for a kind of channel and for an inbox by its id beside it ([Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)), `stack.sh seed` runs the seed again (after connecting a Messenger, Instagram or email inbox), `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
+Other commands: `stack.sh mode off|draft|auto` restarts the service in that delivery mode, and `stack.sh mode auto email=draft inbox:12=off` in that mode with a mode for a kind of channel and for an inbox by its id beside it ([Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)), `stack.sh seed` runs the seed again (after connecting a Messenger, Instagram, WhatsApp or email inbox), `stack.sh stop-service` and `start-service` take the service away to see Chatwoot's fallback, `stack.sh retention DAYS` runs the retention job, `stack.sh logs`, `stack.sh status`, `stack.sh down` (stop, keep the data) and `stack.sh destroy` (delete this project's volumes, after asking).
 
 The local stack uses the worked example's deterministic keyword stand-in (`INBOX_CORE_CLASSIFIER=example-keywords`), which is not a model, and the example's configuration with its daily cap of 40 automatic sends raised to 1000, so the end-to-end suite can run many times in a day.
 When a cap is reached the core holds the reply, and in Chatwoot that shows as a `draft-pending` conversation for a person, not as silence.
@@ -66,7 +66,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 ### Delivery mode by channel and inbox
 
 The delivery mode (`off`, `draft` or `auto`) may differ by kind of channel and by inbox, so the website chat can answer on its own while an email inbox holds every answer in the draft tab.
-The client sets it in its `client.toml`, under `[delivery.channels]` (`web_widget`, `messenger`, `instagram`, `email`, `zalo`) and `[delivery.inboxes]` (a Chatwoot inbox by its id, the number in its settings page's address), beside `[delivery] mode` for every other channel.
+The client sets it in its `client.toml`, under `[delivery.channels]` (`web_widget`, `messenger`, `instagram`, `whatsapp`, `email`, `zalo`) and `[delivery.inboxes]` (a Chatwoot inbox by its id, the number in its settings page's address), beside `[delivery] mode` for every other channel.
 The three runtime settings above override it in the same shape.
 
 `INBOX_CORE_MODE=off` stops every message, whatever any channel or inbox setting says, in the runtime settings or the client's.
@@ -127,7 +127,7 @@ So a message left for a person (who replied or was handed it) in a `pending` con
 A person's reply opens it before the pause is recorded; if Chatwoot will not open it, the reply is retried and the pause is not recorded.
 An automated or dropped message, which needs no reply, changes no status, so the indicator stays until the visitor writes again.
 Snoozing would put the conversation in agents' queues when the visitor writes again (`Message#reopen_conversation` opens a snoozed conversation), and resolving would show the visitor a finished conversation and, in an inbox with a satisfaction survey, send one.
-That holds for the website chat, Messenger and Instagram; an email inbox has no typing indicator and nobody watching, so machine mail there is labelled `automated` and resolved instead ([Machine mail](#machine-mail-is-closed)).
+That holds for the website chat, Messenger, Instagram and WhatsApp; an email inbox has no typing indicator and nobody watching, so machine mail there is labelled `automated` and resolved instead ([Machine mail](#machine-mail-is-closed)).
 
 Every conversation the service processes gets the label `inbox-core`.
 An answer the bot sends is the answer alone: the visitor never sees a source id or title.
@@ -196,7 +196,7 @@ An out-of-office reply to a person's answer therefore stays where it is, for tha
 Resolving sends nothing to the sender: Chatwoot sends a satisfaction survey only in an inbox with `csat_survey_enabled` (`CsatSurveyListener`), which an inbox starts with off, and the seed keeps it off on every email inbox on each run, since a survey there would be emailed to whatever sent the machine mail.
 Chatwoot's `conversation_resolved` webhook then reaches the service, which finds nothing to resume.
 
-The website chat, Messenger and Instagram keep their rule: a skipped or dropped message changes no status there.
+The website chat, Messenger, Instagram and WhatsApp keep their rule: a skipped or dropped message changes no status there.
 
 Email has no reply window and no length limit: a reply goes out as one message whenever it is sent.
 Private notes (sources, hand-off notes) are never emailed.
@@ -470,8 +470,8 @@ Instead:
 4. The send goes through the core's `DraftReview.send`, which reaches the public only through the delivery module.
    The store records the outcome (`sent_as_written`, `sent_edited`, `discarded`, `expired`) and the reviewer as `chatwoot-user:<id>`, a staff note in the conversation says who sent or discarded it, and once no draft is left waiting the `draft-pending` label is taken off.
 
-On a channel with a reply window (Messenger and Instagram: 24 hours after the visitor's last message), Send first asks Chatwoot whether a reply may still go out (the conversation's `can_reply`, which Chatwoot works out from when the visitor's last message arrived).
-When it may not, the tab refuses with 409 and says so, naming the channel, that nothing was sent, and to reply in Chatwoot if the visitor writes again; the draft stays pending so it can be discarded, and the refusal is counted as `outside the reply window`.
+On a channel with a reply window (Messenger, Instagram and WhatsApp: 24 hours after the visitor's last message), Send first asks Chatwoot whether a reply may still go out (the conversation's `can_reply`, which Chatwoot works out from when the visitor's last message arrived).
+When it may not, the tab refuses with 409 and says so, naming the channel, that nothing was sent, and to reply in Chatwoot if the visitor writes again (on WhatsApp, that a person can still send an approved template message from Chatwoot; the assistant never does); the draft stays pending so it can be discarded, and the refusal is counted as `outside the reply window`.
 Without this, the send would be recorded as done while Meta refused the message later, out of sight.
 The website widget has no window, so nothing changes there.
 See [messenger.md](messenger.md#the-24-hour-rule) for why this relies on Chatwoot's Human Agent setting staying off.

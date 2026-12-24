@@ -68,6 +68,11 @@ def test_a_zalo_mode_is_accepted_for_the_shared_relay() -> None:
     assert hosting.parse(text, "alpine")["MODE_CHANNELS"] == "zalo=draft"
 
 
+def test_a_whatsapp_channel_mode_is_listed_for_the_service() -> None:
+    values = hosting.parse(MINIMAL + '[modes.channels]\nwhatsapp = "draft"\n', "alpine")
+    assert values["MODE_CHANNELS"] == "whatsapp=draft"
+
+
 def test_a_source_with_a_commit_and_a_site_is_kept() -> None:
     commit = "a" * 40
     text = MINIMAL.replace(

@@ -161,12 +161,12 @@ Nothing the console does may rebuild an image or replace a server.
 | Website chat | Built | Answers at once in `auto` |
 | Messenger and Instagram | Built; waiting on Meta | Going live needs the operator's business verification and App Review. Messaging is limited to a 24-hour reply window, so a draft approved later cannot be sent |
 | Email through Chatwoot's email inbox (Gmail) | Built | Machine mail is labelled and closed; drafts by default |
-| WhatsApp | In progress, through Chatwoot's own WhatsApp Cloud inbox; not live | Chatwoot-native, as preferred. Meta does not allow general-purpose AI assistants on its Business API; inbox-core is business-specific. Since 2026-10-01 Meta charges for every service message, so each client's WhatsApp account needs a payment method on file |
+| WhatsApp | Built in inbox-core, through Chatwoot's own WhatsApp Cloud inbox; going live needs a number and a Meta app | Chatwoot-native, as preferred. A client's own WhatsApp-only Meta app and business portfolio need no App Review or Business Verification for its own number; keeping a number already in the WhatsApp Business app needs a Tech Provider route (coexistence), which is not built yet. Meta does not allow general-purpose AI assistants on its Business API; inbox-core is business-specific. Replies work for 24 hours after the customer's last message; the assistant never sends a template, so a person writes anything later. Group chats do not reach Chatwoot. Since 2026-10-01 Meta charges for service messages after 1,000 free a month for each number, so each client's WhatsApp account needs a payment method on file ([whatsapp.md](docs/whatsapp.md)) |
 | Zalo | Relay built; waiting on a live test | Chatwoot has no Zalo inbox, so one relay on the shared server carries Zalo into a Chatwoot API inbox (channel kind `zalo`) for every client: the free Zalo Bot Platform first, then a verified Official Account (Growth package, 2,500,000 VND a year). Zalo's rule that data stays on servers in Vietnam is unsettled for the Sydney server. See [docs/zalo.md](docs/zalo.md) |
 
 Chatwoot-native channels are preferred over side bots, so every channel reaches the organisation through one Chatwoot dashboard.
-The Zalo relay is built and waits on its live test; WhatsApp is in progress and not live.
-Each goes live when its own steps are done: for WhatsApp, the finished channel, a number and a payment method on file; for Zalo, a bot, the hosting answer and a verified Official Account.
+WhatsApp is built in inbox-core and not live, and the Zalo relay is built and waits on its live test.
+Each goes live when its own steps are done: for WhatsApp, a number with its Meta app (or Quick setup, to keep a number in the WhatsApp Business app) and a payment method on file; for Zalo, a bot, the hosting answer and a verified Official Account.
 
 ## Model, cost and keys
 
@@ -221,7 +221,7 @@ Decision rules:
 
 - Go toward a hosted pilot when 3 or more of the 5 interviews end in a commitment.
 - Rethink when most say what they use now is good enough and name no cost of a wrong answer in the last 3 months.
-- Put WhatsApp or Zalo first by where their messages actually arrive, from question 1.
+- Question 1 shows where each client's messages actually arrive; WhatsApp and the Zalo relay are built either way.
 - The first segment is the kind of organisation with the most commitments.
 
 ## Roadmap

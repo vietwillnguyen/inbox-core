@@ -228,7 +228,7 @@ def _sender_name(message: Message) -> str:
     return _str(sender.additional_properties.get("name"))
 
 
-def _message_facts(message: Message) -> MessageFacts | None:
+def _message_facts(message: Message, channel_type: str = "") -> MessageFacts | None:
     found = _int(message.id)
     if found is None:
         return None
@@ -244,7 +244,7 @@ def _message_facts(message: Message) -> MessageFacts | None:
     if email is not None and email.text is not None:
         text = email.text
     content, attachments = read_message(
-        text, attributes, len(files) if isinstance(files, list) else 0
+        text, attributes, len(files) if isinstance(files, list) else 0, channel_type, files
     )
     return MessageFacts(
         id=found,
@@ -446,7 +446,7 @@ class ChatwootApi:
             status=_str(parsed.status),
             labels=labels,
             contact_id=contact,
-            latest=_message_facts(latest) if isinstance(latest, Message) else None,
+            latest=_message_facts(latest, channel) if isinstance(latest, Message) else None,
             channel=channel,
             contact_name=contact_name,
             # Only an explicit false closes the window: an older Chatwoot that
@@ -459,12 +459,16 @@ class ChatwootApi:
             ),
         )
 
-    def messages_before(self, conversation_id: int, message_id: int) -> tuple[MessageFacts, ...]:
+    def messages_before(
+        self, conversation_id: int, message_id: int, channel_type: str = ""
+    ) -> tuple[MessageFacts, ...]:
         """The messages before ``message_id``, oldest first: Chatwoot's latest 20 of them.
 
         Needs a dedicated agent's token: a bot's may not list
         messages (``BOT_ACCESSIBLE_ENDPOINTS``), and Chatwoot answers it 401.
         Private notes and activity messages are in the list; the caller picks.
+        ``channel_type`` is the conversation's, so words Chatwoot wrote itself on
+        WhatsApp are read as no text, as :func:`inbox_core.chatwoot.meta.read_message` does.
         """
         response = self._check(
             "list messages",
@@ -475,7 +479,7 @@ class ChatwootApi:
         parsed = response.parsed
         if not isinstance(parsed, ListAllMessagesResponse200) or isinstance(parsed.payload, Unset):
             raise ChatwootError("list messages", int(response.status_code))
-        found = [_message_facts(item) for item in parsed.payload]
+        found = [_message_facts(item, channel_type) for item in parsed.payload]
         return tuple(sorted((m for m in found if m is not None), key=lambda m: m.id))
 
     def profile(self, user_token: str) -> AgentProfile:

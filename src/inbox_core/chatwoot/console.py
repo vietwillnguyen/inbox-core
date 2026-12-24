@@ -401,6 +401,7 @@ _CHANNEL_LABELS = {
     "web_widget": "Website chat",
     "messenger": "Messenger",
     "instagram": "Instagram",
+    "whatsapp": "WhatsApp",
     "email": "Email",
     "zalo": "Zalo",
 }

@@ -170,7 +170,7 @@ The demo's routes still accept free OpenRouter slugs until then.
 | --- | --- |
 | `run` | installs what is missing, reads the list, adds listed clients that have a model key, applies their changes, rolls out a newer release; a client missing from the list is paused, never deleted |
 | `add NAME`, `pause NAME`, `resume NAME` | one client |
-| `seed NAME` | runs the client's Chatwoot account seed again, so a Messenger, Instagram or email inbox connected since gets the bot; `run` also reseeds a client whenever its files or `hosting.toml` change |
+| `seed NAME` | runs the client's Chatwoot account seed again, so a Messenger, Instagram, WhatsApp or email inbox connected since gets the bot; `run` also reseeds a client whenever its files or `hosting.toml` change |
 | `remove NAME [--yes]` | deletes its service, volume, route and Chatwoot account; asks first |
 | `set-mode NAME off\|draft\|auto\|default [--channel KIND \| --inbox ID]` | delivery mode from now on |
 | `set-client NAME COMMIT` | runs its files at another full commit; stops following a branch; refused while the client is paused (resume it first) |

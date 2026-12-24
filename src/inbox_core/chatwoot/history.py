@@ -19,10 +19,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, MessageFacts
+from inbox_core.chatwoot.meta import WHATSAPP_CHANNEL
 from inbox_core.history import HistoryUnavailable
 from inbox_core.messages import HistoryTurn, IncomingMessage, Role
 
 __all__ = ["ChatwootHistory", "turn_of"]
+
+CHANNEL_TYPES_BY_KIND = {"whatsapp": WHATSAPP_CHANNEL}
+"""The channel types whose earlier messages are read differently, by channel kind."""
 
 BOT_SENDER = "AgentBot"
 """What Chatwoot calls the sender of a message this service's bot posted."""
@@ -62,7 +66,9 @@ class ChatwootHistory:
         """The messages before ``message``, oldest first, or :class:`HistoryUnavailable`."""
         try:
             before = self._api.messages_before(
-                int(message.thread_key), int(message.provider_message_id)
+                int(message.thread_key),
+                int(message.provider_message_id),
+                CHANNEL_TYPES_BY_KIND.get(message.channel_kind, ""),
             )
         except (ChatwootError, ValueError) as exc:
             raise HistoryUnavailable(f"could not list messages ({type(exc).__name__})") from None

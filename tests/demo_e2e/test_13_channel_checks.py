@@ -360,3 +360,117 @@ puts((replies.empty? || !settled) ? 'null' : {{
             "Conversation.where(contact_inbox_id: link.id).destroy_all }; "
             f"Contact.where(name: '{sender}').destroy_all"
         )
+
+
+WHATSAPP_NUMBER = "+6125550" + str(1000 + secrets.randbelow(9000))
+WHATSAPP_NO_META = """
+Channel::Whatsapp.class_eval do
+  def validate_provider_config; end
+  def sync_templates; end
+  def setup_webhooks(*); end
+  def teardown_webhooks; end
+end
+"""
+
+
+@pytest.fixture(scope="module")
+def whatsapp_inbox(bundle: dict[str, str]) -> Iterator[dict[str, Any]]:
+    """A WhatsApp Cloud inbox for a made-up business, answered by the bot, with Meta stubbed out."""
+    made = ruby_json(
+        WHATSAPP_NO_META
+        + f"""
+account = Account.find({int(bundle["CHATWOOT_ACCOUNT_ID"])})
+bot = AgentBotInbox.find_by!(inbox_id: {int(bundle["CHATWOOT_INBOX_ID"])}).agent_bot
+channel = Channel::Whatsapp.create!(
+  account: account, phone_number: '{WHATSAPP_NUMBER}', provider: 'whatsapp_cloud',
+  provider_config: {{ 'api_key' => 'e2e-fake', 'phone_number_id' => 'e2e-{secrets.token_hex(4)}',
+                      'business_account_id' => 'e2e-waba', 'app_secret' => '{SECRET}' }})
+inbox = Inbox.create!(account: account, name: 'E2E WhatsApp', channel: channel)
+AgentBotInbox.create!(account: account, inbox: inbox, agent_bot: bot)
+puts({{ inbox: inbox.id, phone_number_id: channel.provider_config['phone_number_id'] }}.to_json)
+"""
+    )
+    yield made
+    rails(WHATSAPP_NO_META + f"Inbox.find({made['inbox']}).destroy!")
+
+
+def test_a_whatsapp_check_message_is_answered_in_chatwoot_without_a_word_to_meta(
+    bundle: dict[str, str], whatsapp_inbox: dict[str, Any]
+) -> None:
+    refill_message_limit(bundle)
+    # check_traffic.rb keeps a reply to a fictional number (+1 202 555 01NN) unsent.
+    sender = smoke.FICTIONAL_NUMBER + f"{secrets.randbelow(100):02d}"
+    name = smoke.CHECK_SENDER_PREFIX + secrets.token_hex(8)
+    owner = smoke.Owner(
+        bundle["CHAT_ORIGIN"], int(bundle["CHATWOOT_ACCOUNT_ID"]), bundle["CHATWOOT_ADMIN_TOKEN"]
+    )
+    # The smoke check signs with what Chatwoot's listing gives the administrator,
+    # so the webhook is signed with that and not with SECRET directly.
+    listed = owner.inboxes()
+    assert isinstance(listed, list), listed
+    (inbox,) = [found for found in listed if found.id == whatsapp_inbox["inbox"]]
+    assert inbox.app_secret == SECRET
+    path, body = smoke.whatsapp_webhook(inbox, sender, name, "What are your opening hours?")
+    response = httpx.post(
+        f"{bundle['CHAT_ORIGIN']}{path}",
+        content=body,
+        headers={**smoke.signed(inbox.app_secret, body), "Content-Type": "application/json"},
+        timeout=20,
+    )
+    assert response.status_code == 200
+    try:
+        facts = until(
+            lambda: ruby_json(
+                f"""
+require 'sidekiq/api'
+link = ContactInbox.find_by(source_id: '{sender}', inbox_id: {whatsapp_inbox["inbox"]})
+conversation = link && Conversation.find_by(contact_inbox_id: link.id)
+replies = conversation ? conversation.messages.outgoing.where(private: false).to_a : []
+settled = Sidekiq::Queue.all.sum(&:size).zero? && Sidekiq::Workers.new.size.zero? &&
+          Sidekiq::RetrySet.new.size.zero? &&
+          Sidekiq::ScheduledSet.new.all? {{ |job| job.display_class == 'SidekiqAlive::Worker' }}
+puts((replies.empty? || !settled) ? 'null' : {{
+  statuses: replies.map(&:status).uniq, meta_ids: replies.map(&:source_id).compact,
+  errors: replies.map(&:external_error).compact
+}}.to_json)
+"""
+            ),
+            timeout=120,
+            every=2,
+        )
+        assert facts["statuses"] == ["sent"]
+        assert facts["meta_ids"] == []
+        assert facts["errors"] == []
+    finally:
+        rails(
+            f"ContactInbox.where(source_id: '{sender}').each {{ |link| "
+            "Conversation.where(contact_inbox_id: link.id).destroy_all }; "
+            f"Contact.where(phone_number: '+{sender}').destroy_all"
+        )
+
+
+def test_a_wrongly_signed_whatsapp_webhook_is_refused_and_opens_no_conversation(
+    bundle: dict[str, str], whatsapp_inbox: dict[str, Any]
+) -> None:
+    sender = smoke.FICTIONAL_NUMBER + f"{secrets.randbelow(100):02d}"
+    name = smoke.CHECK_SENDER_PREFIX + secrets.token_hex(8)
+    inbox = smoke.Inbox(
+        whatsapp_inbox["inbox"],
+        "E2E WhatsApp",
+        "WhatsApp",
+        whatsapp_inbox["phone_number_id"],
+        phone_number=WHATSAPP_NUMBER,
+    )
+    path, body = smoke.whatsapp_webhook(inbox, sender, name, "Hello?")
+    response = httpx.post(
+        f"{bundle['CHAT_ORIGIN']}{path}",
+        content=body,
+        headers={**smoke.signed("not-the-secret", body), "Content-Type": "application/json"},
+        timeout=20,
+    )
+    assert response.status_code == 401
+    kept = ruby_json(
+        f"puts({{ contacts: Contact.where(name: '{name}').count,"
+        f" links: ContactInbox.where(source_id: '{sender}').count }}.to_json)"
+    )
+    assert kept == {"contacts": 0, "links": 0}

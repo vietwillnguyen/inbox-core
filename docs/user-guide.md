@@ -122,7 +122,7 @@ It shows the draft with its sources and why it was held; send it as it is, edit 
 A note in the conversation records who did what.
 A draft nobody approves is never sent.
 
-On Messenger and Instagram, a reply can only go out within 24 hours of the visitor's last message.
+On Messenger, Instagram and WhatsApp, a reply can only go out within 24 hours of the visitor's last message.
 After that the tab refuses to send and says so; if the visitor writes again, reply in Chatwoot.
 
 Whether the assistant answers on its own or holds every answer for you depends on the delivery mode.
@@ -242,7 +242,7 @@ With the Discord webhook set up ([aws.md, step 8](aws.md#8-alerts-to-discord-opt
 | 50% or 80% of the daily model budget is spent | Once per budget window for each |
 | Yesterday's model spend: calls, failures, fallbacks and cost | Once a UTC day |
 | A deploy failed, was rolled back or reverted | Once per outcome, and once more when a deploy works again |
-| A deploy passed with a warning (`smoke-warned`): a Messenger or Instagram inbox needs reconnecting, or has no app secret | Once while the same warning lasts |
+| A deploy passed with a warning (`smoke-warned`): a Messenger, Instagram or WhatsApp inbox needs reconnecting, or has no app secret | Once while the same warning lasts |
 | The check of every channel failed (`check-failed`), or passes again | Once while the daily check, or an on-demand check, keeps failing; once more when one passes |
 | A backup failed | Once while it keeps failing, and once when it works again |
 | An address is down, or back up | From the uptime check on GitHub, when the state changes |
@@ -267,7 +267,7 @@ The server checks every channel by itself, so you do not have to.
 On every deploy, every day at about 07:00 UTC, and whenever someone runs it, the smoke test asks each known question on each channel:
 
 - **The website chat**, as a new visitor, through the same public address and Cloudflare tunnel a real visitor uses.
-- **Messenger and Instagram**, for each inbox connected in the dashboard: a message sent to Chatwoot in Meta's own format and signed with the Meta app's secret, as Meta sends one.
+- **Messenger, Instagram and WhatsApp**, for each inbox connected in the dashboard: a message sent to Chatwoot in Meta's own format and signed with the Meta app's secret, as Meta sends one.
 
 On each channel it checks that each answer contains the words the organisation expects (the questions and those words are the `[smoke]` table in Vietnam Hearts' `client.toml`), names no knowledge source to the visitor, and lands in the right inbox in the dashboard; in `draft` mode, that the answer is held for a person instead.
 There can be up to three questions, such as one about what the organisation does and one about upcoming events, so the check also notices when knowledge that changes, like the events, stops being answered.
@@ -279,7 +279,7 @@ What happens when a check fails:
 | When | What happens | Where you hear about it |
 |---|---|---|
 | A deploy's check fails on any channel | The new version is rolled back, and the previous one keeps running | A Discord alert: `rolled-back` |
-| A deploy finds a Messenger or Instagram inbox that needs reconnecting, or has no app secret | The deploy goes ahead, since the new version did not cause it | A Discord alert: `smoke-warned`, once while it lasts; see [Meta needs a reconnect](#meta-needs-a-reconnect) |
+| A deploy finds a Messenger, Instagram or WhatsApp inbox that needs reconnecting, or has no app secret | The deploy goes ahead, since the new version did not cause it | A Discord alert: `smoke-warned`, once while it lasts; see [Meta needs a reconnect](#meta-needs-a-reconnect) |
 | The daily check fails, for any reason, a reconnect included | Nothing changes on the server | A Discord alert: `check-failed`, once while it keeps failing, and once more when it passes |
 
 To run the check on demand, in a shell on the server: `sudo inbox-core-deploy check`, then `sudo inbox-core-deploy status`, whose `check_outcome` and `check_detail` say what the last check found ([aws.md](aws.md#check-every-channel-on-demand-and-every-day)).

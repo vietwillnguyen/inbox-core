@@ -129,6 +129,7 @@ def message_payload(
     inbox: int = 1,
     channel: str = "Channel::WebWidget",
     attributes: dict[str, Any] | None = None,
+    file_type: str = "image",
 ) -> dict[str, Any]:
     sender: dict[str, Any] = {"id": 50, "name": "Visitor"}
     if sender_type is not None:
@@ -154,7 +155,7 @@ def message_payload(
     if attachments:
         # Chatwoot's Message#webhook_data adds the list only when there are some.
         payload["attachments"] = [
-            {"id": n, "message_id": message_id, "file_type": "image"} for n in range(attachments)
+            {"id": n, "message_id": message_id, "file_type": file_type} for n in range(attachments)
         ]
     return payload
 

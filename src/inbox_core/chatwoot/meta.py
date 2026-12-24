@@ -22,9 +22,20 @@ and no attachment. Read as empty, the empty-message guard would drop it and
 the visitor would wait for nothing; :func:`read_message` counts it as one
 attachment instead, so a person looks at it in Instagram.
 
+**WhatsApp** (``Channel::Whatsapp``, the Cloud API) adds more
+cases. A message Meta cannot render arrives with Chatwoot's own placeholder
+as its text ("This message is unavailable.", in the installation's language)
+and ``is_unsupported``; a Flow reply arrives with Chatwoot's text ("Submitted
+a flow response") and ``whatsapp_flow_response``. Neither is the customer's
+words, so on WhatsApp :func:`read_message` returns no text and counts one
+thing for a person to look at. A shared location and a contact card carry
+an attachment of file type ``location`` or ``contact``; a contact card's text is
+only the shared name, so those too leave no text and go to a person.
+
 **Reply length.** Meta refuses a text longer than the channel takes: 1,000
-bytes of UTF-8 on Instagram (its messaging API) and 2,000 characters on
-Messenger. Chatwoot sends a reply as one message and marks it failed when
+bytes of UTF-8 on Instagram (its messaging API), 2,000 characters on
+Messenger and 4,096 characters on WhatsApp (Chatwoot sends a bot's text
+unsplit). Chatwoot sends a reply as one message and marks it failed when
 Meta refuses it, so the visitor would get nothing.
 :func:`split_reply` cuts a longer reply into parts that fit, at a paragraph,
 line, sentence or word boundary where it can, and the sink posts them in
@@ -52,8 +63,12 @@ __all__ = [
 CHATWOOT_WORDS = frozenset({"story_mention", "ig_story", "ig_post"})
 """``content_attributes.image_type`` values whose text Chatwoot wrote itself."""
 
+WHATSAPP_CHANNEL = "Channel::Whatsapp"
+PLACE_OR_PERSON = frozenset({"location", "contact"})
+"""``attachments[].file_type`` of a shared location and of a shared contact card."""
 INSTAGRAM_BYTES = 1000
 MESSENGER_CHARACTERS = 2000
+WHATSAPP_CHARACTERS = 4096
 
 Fits = Callable[[str], bool]
 
@@ -66,9 +81,14 @@ def _messenger_fits(text: str) -> bool:
     return len(text) <= MESSENGER_CHARACTERS
 
 
+def _whatsapp_fits(text: str) -> bool:
+    return len(text) <= WHATSAPP_CHARACTERS
+
+
 REPLY_LIMITS: Mapping[str, Fits] = {
     "Channel::Instagram": _instagram_fits,
     "Channel::FacebookPage": _messenger_fits,
+    WHATSAPP_CHANNEL: _whatsapp_fits,
 }
 """Whether a reply's text fits in one message, by Chatwoot channel type."""
 
@@ -96,11 +116,36 @@ def channel_of(channel_type: str, attributes: Mapping[str, object] | None) -> st
     return channel_type
 
 
+def _shares_a_place_or_person(files: object) -> bool:
+    """True when an attachment is a WhatsApp location or contact card.
+
+    Chatwoot gives a contact card the shared name as its text, which is not a
+    question to answer.
+    """
+    return isinstance(files, list) and any(
+        isinstance(item, Mapping) and item.get("file_type") in PLACE_OR_PERSON for item in files
+    )
+
+
 def read_message(
-    content: object, content_attributes: Mapping[str, object], attachments: int
+    content: object,
+    content_attributes: Mapping[str, object],
+    attachments: int,
+    channel_type: str = "",
+    files: object = None,
 ) -> tuple[str, int]:
-    """The visitor's own text and the number of things only a person can look at."""
+    """The visitor's own text and the number of things only a person can look at.
+
+    ``channel_type`` is the conversation's Chatwoot channel type, when known,
+    and ``files`` Chatwoot's list of the message's attachments, when it has one.
+    """
     text = content if isinstance(content, str) else ""
+    if channel_type == WHATSAPP_CHANNEL and (
+        content_attributes.get("is_unsupported") is True
+        or content_attributes.get("whatsapp_flow_response")
+        or _shares_a_place_or_person(files)
+    ):
+        return "", max(attachments, 1)
     if content_attributes.get("image_type") in CHATWOOT_WORDS:
         return "", max(attachments, 1)
     if content_attributes.get("zalo_media"):

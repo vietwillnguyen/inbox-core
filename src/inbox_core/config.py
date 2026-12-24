@@ -539,8 +539,8 @@ class DeliveryPolicy:
     and a person handing it back.
 
     ``mode`` is the mode for every channel. ``channels`` sets it for one kind
-    of channel (``web_widget``, ``messenger``, ``instagram``, ``email`` or ``zalo``) and
-    ``inboxes`` for one Chatwoot inbox, by its id; the most specific wins
+    of channel (``web_widget``, ``messenger``, ``instagram``, ``whatsapp``, ``email`` or
+    ``zalo``) and ``inboxes`` for one Chatwoot inbox, by its id; the most specific wins
     (the inbox, then the channel, then ``mode``), and a runtime override comes
     before all three (:class:`inbox_core.delivery.DeliveryModes`). A channel
     or inbox key that is not one is an error. Both are empty by default, so a
@@ -1416,7 +1416,7 @@ class SmokeCheck:
 
     The demo bundle's smoke test (``deploy/demo/demo.sh smoke``, which gates
     every deploy) asks ``question`` on the website chat and on every connected
-    Messenger and Instagram inbox, and passes only when each answer contains
+    Messenger, Instagram and WhatsApp inbox, and passes only when each answer contains
     every phrase in ``answer_contains`` (ignoring case, accents and spacing)
     and the service kept the knowledge it answered from. Pick a question the
     knowledge answers plainly, and phrases any correct wording of the answer

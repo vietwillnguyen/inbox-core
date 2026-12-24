@@ -213,7 +213,7 @@ class TestTheClientsFile:
             (
                 '[delivery.channels]\nwebsite = "auto"\n',
                 "delivery.channels names 'website', which is not a channel: "
-                "use web_widget, messenger, instagram, email or zalo",
+                "use web_widget, messenger, instagram, whatsapp, email or zalo",
             ),
             (
                 '[delivery.inboxes]\nsupport = "auto"\n',
