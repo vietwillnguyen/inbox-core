@@ -118,10 +118,21 @@
   }
 
   // A session that ended: ask the dashboard again, and fall back to the form with the reason.
-  async function expired() {
-    signOut("Your session ended. Sign in again.");
-    if (await autoSignIn()) { status(""); await refresh(); }
-    else status("Your session ended. Sign in again.", "error");
+  // Several requests can see the 401 together; they share one renewal. A renewal after a person's
+  // action says the action did not happen, because the server refused it and nothing was retried.
+  let renewing = null;
+  function expired(afterAction) {
+    if (renewing) return renewing;
+    renewing = (async () => {
+      signOut("Your session ended. Sign in again.");
+      if (await autoSignIn()) {
+        await refresh();
+        status(afterAction ? "Your session ended and you were signed in again. That did not go through: try it again." : "", afterAction ? "error" : "");
+      } else {
+        status("Your session ended. Sign in again.", "error");
+      }
+    })().finally(() => { renewing = null; });
+    return renewing;
   }
 
   const refresh = () => (CONSOLE ? enterConsole() : loadActive());
@@ -158,8 +169,16 @@
     status("");
     autoRunning = (async () => {
       let token = await requestAgentToken();
-      const result = token ? await createSession(token) : null;
-      token = null;
+      let result = null;
+      try {
+        result = token ? await createSession(token) : null;
+      } catch (_) {
+        showSignIn(false);
+        status("Could not reach inbox-core to sign you in. Paste your access token, or reload.", "error");
+        return false;
+      } finally {
+        token = null;
+      }
       if (result && result.ok) {
         autoLastSuccess = Date.now();
         return true;
@@ -278,7 +297,7 @@
   }
 
   async function afterAction(result, success) {
-    if (result.status === 401) { expired(); return; }
+    if (result.status === 401) { expired(true); return; }
     await load();
     if (result.ok) status(success, "ok");
     else status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
@@ -745,7 +764,7 @@
 
   async function sendModelChange(path, body, done) {
     const result = await call("POST", path, body);
-    if (result.status === 401) { expired(); return false; }
+    if (result.status === 401) { expired(true); return false; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return false;
@@ -764,7 +783,7 @@
     else if (view === "identity") await loadView("/tab/assistant/identity", renderIdentity);
     else if (view === "models") await loadView("/tab/assistant/models", renderModels);
     else if (view === "settings") await window.InboxSettings.open({ call, status, signOut, root: $("view-settings") });
-    else { await load(); await loadWhy(); }
+    else { await load(); if (session()) await loadWhy(); }
   }
 
   for (const button of document.querySelectorAll(".tab-button")) {
@@ -782,7 +801,7 @@
     button.disabled = true;
     const result = await call("POST", "/tab/assistant/knowledge/requests", { link: input.value.trim() });
     button.disabled = false;
-    if (result.status === 401) { expired(); return; }
+    if (result.status === 401) { expired(true); return; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return;
@@ -802,7 +821,7 @@
     if (inbox) body.inbox_id = Number(inbox);
     const result = await call("POST", "/tab/assistant/try", body);
     button.disabled = false;
-    if (result.status === 401) { expired(); return; }
+    if (result.status === 401) { expired(true); return; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return;
@@ -822,7 +841,7 @@
       icon: chosen ? chosen.value : null,
     });
     button.disabled = false;
-    if (result.status === 401) { expired(); return; }
+    if (result.status === 401) { expired(true); return; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return;
@@ -847,7 +866,7 @@
     $("key-button").disabled = true;
     const result = await call("POST", "/tab/assistant/models/key", body);
     $("key-button").disabled = false;
-    if (result.status === 401) { expired(); return; }
+    if (result.status === 401) { expired(true); return; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return;
@@ -904,7 +923,7 @@
   } else {
     showWho();
     if (session()) show("drafts");
-    else autoSignIn().then((signedIn) => { if (signedIn) { showWho(); show("drafts"); if (conversationId) loadActive(); } });
+    else autoSignIn().then((signedIn) => { if (signedIn && !conversationId) { showWho(); show("drafts"); } });
     window.parent.postMessage("chatwoot-dashboard-app:fetch-info", CHATWOOT_ORIGIN);
   }
 })();

@@ -42,7 +42,12 @@ def test_the_entry_and_its_frame_in_a_browser(bundle: dict[str, str]) -> None:
             "--console-origin",
             bundle["BOT_ORIGIN"],
         ],
-        env={**os.environ, "CHATWOOT_PASSWORD": people["CHATWOOT_ADMIN_PASSWORD"]},
+        env={
+            **os.environ,
+            "CHATWOOT_PASSWORD": people["CHATWOOT_ADMIN_PASSWORD"],
+            "CHATWOOT_ADMIN_TOKEN": bundle["CHATWOOT_ADMIN_TOKEN"],
+            "CHATWOOT_AGENT_TOKEN": bundle.get("CHATWOOT_AGENT_TOKEN", ""),
+        },
         capture_output=True,
         text=True,
         timeout=240,

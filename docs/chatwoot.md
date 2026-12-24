@@ -577,8 +577,8 @@ The paste form stays as the way in wherever the script is absent, refused or fai
 When the script is absent nobody answers, so the tab shows the form after four seconds.
 Run the browser check after each Chatwoot upgrade: it asserts sign-in with no paste, that frames at other origins hear nothing, and each fallback.
 
-This reverses the plan the Settings entry was first approved with, in which the script called no Chatwoot API and read no cookie or token.
-The cost is that the script, which Chatwoot serves on every page, now reads a session cookie and a profile that holds the agent's token; it gives that token only to the console's exact origin, and a person who can edit the installation's `DASHBOARD_SCRIPTS` setting could change that, as they already could by changing any script on every dashboard page.
+The script's only other job, adding the Settings entry, calls no Chatwoot API and reads no cookie or token; signing in is the one place it does.
+The cost is that the script, which Chatwoot serves on every page, reads a session cookie and a profile that holds the agent's token; it gives that token only to the console's exact origin, and a person who can edit the installation's `DASHBOARD_SCRIPTS` setting could change that, as they already could by changing any script on every dashboard page.
 
 ## Settings you can change while it runs
 

@@ -131,8 +131,8 @@ paths:
       summary: Sign an agent in to the tab with their own Chatwoot access token
       description: >-
         The Chatwoot identity posted to the frame is unsigned and is never
-        trusted. Instead the agent pastes their personal Chatwoot access token;
-        the service asks Chatwoot who it belongs to (GET /api/v1/profile) and
+        trusted. Instead the tab sends the agent's own Chatwoot access token, given by
+        the dashboard script or pasted by the agent; the service asks Chatwoot who it belongs to (GET /api/v1/profile) and
         which inboxes they may see (GET /api/v1/accounts/{id}/inboxes), keeps
         neither the token nor any of the response beyond the agent's id and
         those inbox ids, and returns a short-lived session token signed by the

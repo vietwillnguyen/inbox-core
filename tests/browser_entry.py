@@ -166,13 +166,15 @@ def check_entry(
                 page,
                 chatwoot,
                 account,
-                console_origin,
+                src,
                 inside,
                 seen,
                 admin_token,
                 agent_token,
                 shot,
             )
+
+            _conversation_tab(page, chatwoot, account, src, seen, admin_token, agent_token, shot)
 
             page.reload()
             page.locator("main #inbox-core-console").wait_for(timeout=30000)
@@ -303,24 +305,98 @@ def _paste_fallbacks(
     bare.close()
 
 
-def _paste(inside: Any, admin_token: str, agent_token: str, seen: list[str], shot: Any) -> None:
-    """Paste tokens into the form: an administrator reaches Overview, an agent the message."""
-    if admin_token:
-        inside.locator("#token").fill(admin_token)
+def _conversation_tab(
+    page: Any,
+    chatwoot: str,
+    account: int,
+    src: str,
+    seen: list[str],
+    admin_token: str,
+    agent_token: str,
+    shot: Any,
+) -> None:
+    """The conversation's inbox-core tab, which starts up differently from the console frame.
+
+    A real conversation's tab when the account has one; otherwise the frame Chatwoot's Dashboard
+    App makes is added to the page by hand, without the conversation Chatwoot would post to it.
+    """
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+
+    tab_address = src.split("?")[0]
+    tab = page.context.new_page()
+    tab.add_init_script(WATCH_PASTE_FORM)
+    tab.goto(f"{chatwoot}/app/accounts/{account}/dashboard")
+    where = "a real conversation's inbox-core settings tab"
+    try:
+        first = tab.locator('a[href*="/conversations/"]').first
+        first.wait_for(timeout=15000)
+        first.click()
+        tab.get_by_text("inbox-core settings", exact=True).first.click(timeout=15000)
+        framed = tab.frame_locator(f'iframe[src^="{tab_address}"]')
+        framed.locator("h1").wait_for(timeout=15000)
+    except BrowserTimeout:
+        where = "a Dashboard App frame added by hand (no conversation to open)"
+        tab.goto(f"{chatwoot}/app/accounts/{account}/dashboard")
+        tab.locator("main").wait_for(timeout=60000)
+        tab.evaluate(
+            """address => {
+              const frame = document.createElement('iframe');
+              frame.id = 'conversation-tab';
+              frame.src = address;
+              frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:50';
+              document.body.appendChild(frame);
+            }""",
+            tab_address,
+        )
+        framed = tab.frame_locator("#conversation-tab")
+    framed.locator("#who-name").wait_for(state="visible", timeout=30000)
+    assert framed.locator("#sign-in").is_hidden(), "the conversation tab asked for a pasted token"
+    assert not framed.locator("body").evaluate("() => window.__pasteFormShown"), (
+        "the paste form was drawn while the conversation tab signed in"
+    )
+    assert framed.locator("#view-conversation").is_visible(), "the conversation tab shows no view"
+    shot("5-conversation-tab-signed-in")
+    seen.append(f"{where} signs the agent in with no pasted token")
+    framed.locator("#sign-out").click()
+    framed.locator("#sign-in-paste").wait_for(state="visible", timeout=10000)
+    _paste(framed, admin_token, agent_token, seen, shot, conversation=True)
+    tab.close()
+
+
+def _paste(
+    inside: Any,
+    admin_token: str,
+    agent_token: str,
+    seen: list[str],
+    shot: Any,
+    *,
+    conversation: bool = False,
+) -> None:
+    """Paste tokens into the form.
+
+    In the console an administrator reaches Overview and an agent the administrators-only
+    message; in a conversation's tab either one reaches the conversation view.
+    """
+    for kind, token in (("administrator", admin_token), ("agent", agent_token)):
+        if not token:
+            continue
+        inside.locator("#token").fill(token)
         inside.locator("#sign-in-button").click()
-        inside.locator("#view-overview").wait_for(state="visible", timeout=30000)
-        assert inside.locator("#view-conversation").is_hidden()
-        shot("3-administrator-overview")
-        seen.append("a pasted administrator token signs in and lands on Overview")
+        if conversation:
+            inside.locator("#who-name").wait_for(state="visible", timeout=30000)
+            assert inside.locator("#view-conversation").is_visible()
+            seen.append(f"a pasted {kind} token signs in to the conversation tab")
+        elif kind == "administrator":
+            inside.locator("#view-overview").wait_for(state="visible", timeout=30000)
+            shot("3-administrator-overview")
+            seen.append("a pasted administrator token signs in and lands on Overview")
+        else:
+            inside.locator("#not-admin").wait_for(state="visible", timeout=30000)
+            assert inside.locator("#view-overview").is_hidden()
+            shot("4-agent-not-administrator")
+            seen.append("a pasted agent token shows only the administrators-only message")
         inside.locator("#sign-out").click()
-    if agent_token:
-        inside.locator("#token").fill(agent_token)
-        inside.locator("#sign-in-button").click()
-        inside.locator("#not-admin").wait_for(state="visible", timeout=30000)
-        assert inside.locator("#view-overview").is_hidden()
-        shot("4-agent-not-administrator")
-        seen.append("a pasted agent token shows only the administrators-only message")
-        inside.locator("#sign-out").click()
+        inside.locator("#sign-in-paste").wait_for(state="visible", timeout=10000)
 
 
 def main(argv: list[str] | None = None) -> int:
