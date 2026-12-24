@@ -24,6 +24,7 @@ from tests.chatwoot.conftest import (
     resolved_payload,
 )
 from tests.chatwoot.fake import ADMIN_TOKEN, AGENT_TOKEN, OTHER_AGENT_TOKEN
+from tests.chatwoot.test_live_settings import SETTINGS, get, publish
 from tests.chatwoot.test_tab import bearer, session_of
 from tests.suggestions.support import REPLY, FakeSuggester, draft_of
 
@@ -337,3 +338,26 @@ def test_suggestions_switched_on_without_the_reader_token_stop_at_start_up(
 ) -> None:
     with pytest.raises(SettingsError, match=r"suggestions\.enabled"):
         build_stack(tmp_path, suggester=FakeSuggester(), suggestions=True)
+
+
+@pytest.mark.parametrize("deployed", [True, False])
+def test_a_console_version_cannot_change_the_suggestions_switch(
+    tmp_path: Path, deployed: bool
+) -> None:
+    """The switch is set in client.toml at deploy: team replies reach the provider only so."""
+    stack = build_stack(
+        tmp_path,
+        history_token=AGENT_TOKEN,
+        suggester=FakeSuggester(),
+        suggestions=deployed,
+    )
+    try:
+        current = get(stack, SETTINGS).json()
+        draft = {**current["settings"], "suggestions": {"enabled": not deployed}}
+        refused = publish(stack, draft, current["version"])
+        assert refused.status_code == 422
+        assert get(stack, SETTINGS).json()["version"] == current["version"]
+        kept = {**current["settings"], "suggestions": {"enabled": deployed}}
+        assert publish(stack, kept, current["version"], "same switch").status_code == 200
+    finally:
+        stack.parts.store.close()

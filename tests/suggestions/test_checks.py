@@ -165,3 +165,10 @@ def test_the_suggestions_switch_must_be_true_or_false(tmp_path: Path, value: str
     path.write_text(_client_toml(f"[suggestions]\nenabled = {value}\n"), encoding="utf-8")
     with pytest.raises(ConfigError, match=r"suggestions\.enabled"):
         load_config(path)
+
+
+def test_a_price_with_a_currency_code_survives_name_removal() -> None:
+    answer = "Yes, cargo bikes can be rented for SGD 77 a day at the workshop this weekend."
+    entry = check({"answer": answer}, replies=("We rent them for SGD 77 a day.",))
+    assert "SGD 77" in entry.answer
+    assert "[name]" not in entry.answer

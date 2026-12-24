@@ -38,7 +38,7 @@ from inbox_core.knowledge import KnowledgeEntry, fold
 from inbox_core.knowledge.captions import NAME, deidentify, find_dates
 from inbox_core.knowledge.gate import DEFAULT_RULES
 from inbox_core.knowledge.gate import check as gate_check
-from inbox_core.prices import price_mentions
+from inbox_core.prices import price_mentions, price_spans
 from inbox_core.suggestions.types import SuggestionDraft
 
 __all__ = [
@@ -171,6 +171,7 @@ def _protect(text: str, regions: Iterable[tuple[int, int]]) -> tuple[str, dict[s
 def _links_contacts_numbers(text: str, regions: Sequence[str]) -> list[tuple[int, int]]:
     spans = [m.span() for m in _LINK.finditer(text)]
     spans += [m.span() for m in _EMAIL.finditer(text)]
+    spans += price_spans(text)
     for region in (*regions, None):
         spans += [
             (m.start, m.end)
@@ -196,7 +197,7 @@ def remove_names(
 
     The caption name removal looks for names by their shape; the visitor's and the agents'
     names, known from the conversation, are removed wherever they appear, in any case.
-    Links, emails and phone numbers are held aside, because that same removal also deletes
+    Links, emails, phone numbers and prices are held aside, because that same removal also deletes
     them, and the rules after this one decide about them.
     """
     held, swapped = _protect(text, _links_contacts_numbers(text, phone_regions))
@@ -278,7 +279,6 @@ def check_entry(
     )
     if NAME in cleaned_title or any(NAME in k for k in cleaned_keywords):
         raise Failed("names")
-    written = answer
     answer = remove_names(answer, named, keep=keep, phone_regions=regions)
     if len(answer) < MIN_ANSWER:
         raise Failed("length")
@@ -289,8 +289,7 @@ def check_entry(
 
     expires: date | None = None
     if facts_in_reply:
-        # The text as written: name removal also eats currency codes such as SGD.
-        _facts_in_reply("\n".join((title, *keywords, written)), "\n".join(replies), today)
+        _facts_in_reply("\n".join((title, *keywords, answer)), "\n".join(replies), today)
     days = find_dates(answer, today, same_day=False).days
     if days:
         expires = max(days)

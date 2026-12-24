@@ -640,6 +640,9 @@ def build_service(
                 entries = load_markdown_knowledge(EXAMPLE_DIR / "knowledge.md")
         if config is None:  # pragma: no cover - a config is loaded above when none is given
             raise SettingsError("no client configuration")
+        # Deploy-time, like the reader token it needs: every settings version must agree,
+        # so the counting, the writer and the start-up stop all read this one value.
+        suggestions_on = config.suggestions.enabled
         kind = source.get("INBOX_CORE_CLASSIFIER", "litellm").strip()
         if kind not in ("litellm", "example-keywords"):
             raise SettingsError("INBOX_CORE_CLASSIFIER must be litellm or example-keywords")
@@ -676,6 +679,10 @@ def build_service(
             ``extra`` entries are added to the knowledge the default handlers answer from, for
             a trial of a suggested answer; handlers a caller injected are used as they are.
             """
+            if cfg.suggestions.enabled != suggestions_on:
+                raise ConfigError(
+                    ["suggestions.enabled is set in client.toml at deploy, not by a version"]
+                )
             generator = make_generator(cfg)
             built_classifier: TriageClassifier
             if kind == "example-keywords":
@@ -737,14 +744,12 @@ def build_service(
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
         fallback_caps = InMemorySendCaps.from_policy(config.delivery)
 
-        if config.suggestions.enabled and not settings.history_token:
+        if suggestions_on and not settings.history_token:
             raise SettingsError(
                 "CHATWOOT_HISTORY_TOKEN is not set, which suggestions.enabled needs: an "
                 "agent's token, because a bot's may not list messages"
             )
-        counts_replies = suggestions_written(
-            settings, kind, suggester, enabled=config.suggestions.enabled
-        )
+        counts_replies = suggestions_written(settings, kind, suggester, enabled=suggestions_on)
 
         def make_pipeline(cfg: ClientConfig, built: Assembled, trail: AuditSink) -> Pipeline:
             return Pipeline(
@@ -836,7 +841,7 @@ def build_service(
             transport=transport,
             suggester=suggester,
             kind=kind,
-            enabled=config.suggestions.enabled,
+            enabled=suggestions_on,
             model_name=model_name,
             api_base=api_base,
             clock=now,

@@ -46,7 +46,7 @@ from dataclasses import dataclass
 
 from inbox_core.payments import MIN_ACCOUNT_DIGITS
 
-__all__ = ["PriceCheck", "check_prices", "price_mentions"]
+__all__ = ["PriceCheck", "check_prices", "price_mentions", "price_spans"]
 
 _AMOUNT = r"\d+(?:[.,]\d+)*"
 
@@ -98,6 +98,11 @@ def _figures(text: str) -> tuple[list[str], list[str], str]:
 def price_mentions(text: str) -> tuple[str, ...]:
     """Every figure in ``text``, in order, in the normalised form the check compares."""
     return tuple(_figures(text)[0])
+
+
+def price_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """The start and end of every figure in ``text``, for a caller that must leave them whole."""
+    return tuple(found.span() for found in _FIGURE.finditer(text))
 
 
 @dataclass(frozen=True)

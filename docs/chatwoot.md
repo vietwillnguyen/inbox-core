@@ -373,7 +373,7 @@ A client with only `[history]` has the token but writes no suggestion: the switc
 The service stops at start-up when the switch is on and the token is missing.
 Setting it back to false removes the reader at the next deploy, unless `[history]` still needs it.
 The privacy wording must say that replies from the team reach the model provider before it is turned on.
-The service reads the switch at start-up, so a change takes effect after the next deploy or restart.
+The switch is set in `client.toml` and read at start-up; a version saved or restored in the console cannot change it (the console refuses one that does), so a change takes effect after the next deploy.
 
 ### Which replies count
 
