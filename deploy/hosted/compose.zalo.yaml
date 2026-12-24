@@ -1,0 +1,38 @@
+# The Zalo relay (docs/zalo.md), one for every client: a compose project of its
+# own on the shared network, so a release or a change to its settings recreates
+# it without touching Chatwoot or any client. It runs from the release's image,
+# the same one the clients run. Written for and run by deploy/hosted/inbox-core-host,
+# which writes ${ZALO_DIR}/relay.env first.
+#
+# Zalo reaches it through the proxy (zalo.routes.yaml.tmpl); Chatwoot reaches its
+# inbox webhook on the shared network as zalo-relay. It publishes no port.
+name: ${ZALO_PROJECT}
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  relay:
+    image: ${ZALO_IMAGE}
+    pull_policy: never
+    container_name: ${ZALO_PROJECT}
+    env_file: ${ZALO_DIR}/relay.env
+    command: ["/app/.venv/bin/python", "-m", "inbox_core.zalo"]
+    volumes:
+      # Its own SQLite tables: clients, encrypted tokens and the queue of encrypted events.
+      - relay_data:/data
+    restart: unless-stopped
+    mem_limit: 256m
+    logging: *logging
+    networks:
+      hosted:
+        aliases: [zalo-relay]
+
+volumes:
+  relay_data:
+
+networks:
+  hosted:
+    name: ${HOSTED_NETWORK:-inbox-core-hosted}
+    external: true

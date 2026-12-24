@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Shared setup of the hosted end-to-end scripts (hosted_e2e.sh, hosted_ops_e2e.sh,
-# hosted_models_e2e.sh), which
+# hosted_models_e2e.sh, hosted_zalo_e2e.sh), which
 # source it. It makes a client list of made-up organisations (the caller sets
 # E2E_CLIENT_SPECS, "name:Organisation name:FACT" each, before sourcing), a release of this
 # checkout, a folder of parameters read as Parameter Store would be, and the agent's
@@ -36,6 +36,7 @@ git config --global protocol.file.allow always
 
 project=ic-e2e-shared
 network=ic-e2e-hosted
+zalo_project=ic-e2e-zalo
 image_repo=ic-e2e/inbox-core
 port=${HOSTED_E2E_PORT:-18080}
 chat=chat.example.test
@@ -52,7 +53,7 @@ cleanup() {
   if [ -n "${HOSTED_E2E_KEEP:-}" ]; then echo "kept: $work (HOSTED_E2E_KEEP)" >&2; exit "$rc"; fi
   if [ "$rc" -ne 0 ]; then
     # What the containers said, for whoever reads the failure (no message text is in these logs).
-    for container in $(for pair in "${E2E_CLIENT_SPECS[@]}"; do echo "ic-${pair%%:*}"; done) "${project}-proxy-1"; do
+    for container in $(for pair in "${E2E_CLIENT_SPECS[@]}"; do echo "ic-${pair%%:*}"; done) "${project}-proxy-1" "$zalo_project"; do
       docker logs --tail 30 "$container" 2>&1 | sed "s/^/[$container] /" >&2 || true
     done
   fi
@@ -63,6 +64,8 @@ cleanup() {
   for pair in "${E2E_CLIENT_SPECS[@]}"; do
     docker rm -f "ic-${pair%%:*}" "ic-${pair%%:*}-retention" >/dev/null 2>&1 || true
   done
+  docker rm -f "$zalo_project" >/dev/null 2>&1 || true
+  docker volume rm "${zalo_project}_relay_data" >/dev/null 2>&1 || true
   docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   docker rmi "${image_repo}:hosted-v0.0.1" "${image_repo}:hosted-v0.0.2" "${image_repo}:hosted-v0.0.3" >/dev/null 2>&1 || true
@@ -171,6 +174,7 @@ TAG_PATTERN=hosted-v*
 LIST_REPOSITORY=$work/list.git
 SHARED_PROJECT=$project
 NETWORK=$network
+ZALO_PROJECT=$zalo_project
 HTTP_BIND=127.0.0.1:$port
 PROXY_ADDR=127.0.0.1:$port
 PUBLIC_SCHEME=http

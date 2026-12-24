@@ -1,0 +1,51 @@
+# The Zalo relay's routes, written by inbox-core-host to the routes folder while
+# the relay runs and deleted when it is turned off. Only what Zalo calls is
+# public: a bot's webhook, the Official Account app's webhook and the page an
+# Official Account's administrator comes back to. The relay's administration,
+# its /healthz and the inbox webhook Chatwoot calls (on the internal network)
+# get the 404 page here.
+http:
+  routers:
+    zalo-bot:
+      rule: "Host(`@ZALO_HOST@`) && Method(`POST`) && PathRegexp(`^/zalo/bot/[a-z0-9][a-z0-9-]{0,40}$`)"
+      entryPoints: ["web"]
+      service: zalo-relay
+      middlewares: ["zalo-headers", "zalo-limit"]
+    zalo-oa-webhook:
+      rule: "Host(`@ZALO_HOST@`) && Method(`POST`) && Path(`/zalo/oa/webhook`)"
+      entryPoints: ["web"]
+      service: zalo-relay
+      middlewares: ["zalo-headers", "zalo-limit"]
+    zalo-oa-callback:
+      rule: "Host(`@ZALO_HOST@`) && Method(`GET`) && Path(`/zalo/oa/callback`)"
+      entryPoints: ["web"]
+      service: zalo-relay
+      middlewares: ["zalo-headers", "zalo-limit"]
+    zalo-other:
+      rule: "Host(`@ZALO_HOST@`)"
+      priority: 2
+      entryPoints: ["web"]
+      service: zalo-page
+
+  middlewares:
+    zalo-limit:
+      rateLimit:
+        average: 600
+        period: 1m
+        burst: 200
+        sourceCriterion:
+          requestHeaderName: "Cf-Connecting-Ip"
+    zalo-headers:
+      headers:
+        contentTypeNosniff: true
+        referrerPolicy: no-referrer
+        stsSeconds: 31536000
+        forceSTSHeader: true
+
+  services:
+    zalo-relay:
+      loadBalancer:
+        servers: [{url: "http://zalo-relay:@ZALO_PORT@"}]
+    zalo-page:
+      loadBalancer:
+        servers: [{url: "http://page:8080"}]

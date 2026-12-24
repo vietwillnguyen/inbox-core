@@ -10,7 +10,7 @@
 set -euo pipefail
 
 base=${1:-origin/main}
-jobs=(python demo shell hosted hosted_ops tunnel backup terraform)
+jobs=(python demo shell hosted hosted_ops hosted_zalo tunnel backup terraform)
 declare -A on=()
 for j in "${jobs[@]}"; do on[$j]=false; done
 any=false
@@ -78,6 +78,15 @@ hosted_ops_needs() {
     deploy/demo/client_info.py | deploy/demo/smoke.py | deploy/demo/backup_archive.py) return 0 ;;
     deploy/chatwoot/Dockerfile) return 0 ;;
     *) return 1 ;;
+  esac
+}
+
+# The Zalo relay on the multi-client host (hosted_zalo_e2e.sh): what the hosted jobs
+# read, the stand-in Zalo it serves over TLS, and the relay's fakes that stand-in answers from.
+hosted_zalo_needs() {
+  case "$1" in
+    deploy/tests/zalo_standin.py | tests/zalo/fakes.py) return 0 ;;
+    *) hosted_needs "$1" ;;
   esac
 }
 

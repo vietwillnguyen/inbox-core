@@ -94,6 +94,7 @@ class Relay:
         chatwoot_url: str,
         public_origin: str,
         http: httpx.Client,
+        hook_origin: str | None = None,
         oa_app: OaApp | None = None,
         media_hosts: Sequence[str] = DEFAULT_MEDIA_HOSTS,
         bot_base: str = bot.API_BASE,
@@ -103,6 +104,9 @@ class Relay:
     ) -> None:
         self._chatwoot_url = chatwoot_url
         self._origin = public_origin.rstrip("/")
+        # Chatwoot posts the inbox webhook here; on a host where it shares a network with the
+        # relay that is an internal address, so the hook need not be public.
+        self._hook_origin = (hook_origin or public_origin).rstrip("/")
         self._http = http
         self._oa_app = oa_app
         self._media_hosts = tuple(media_hosts)
@@ -122,7 +126,7 @@ class Relay:
         return f"{self._origin}/zalo/oa/callback"
 
     def _chatwoot_hook_url(self, name: str, hook_token: str) -> str:
-        return f"{self._origin}/zalo/chatwoot/{name}/{hook_token}"
+        return f"{self._hook_origin}/zalo/chatwoot/{name}/{hook_token}"
 
     def _chatwoot(self, client: Client) -> ChatwootInbox:
         return ChatwootInbox(
