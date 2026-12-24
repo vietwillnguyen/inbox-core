@@ -127,6 +127,76 @@ dom.window.close();
 // 8. a page with no body at all is no reason to throw.
 open("https://chat.example/app/accounts/3/dashboard", "").window.close();
 
+// 9. the signed-in agent's own token goes to the console frame, at its exact origin, when it asks.
+const TOKEN = "own-token-0123456789";
+const SESSION = { "access-token": "s1", "token-type": "Bearer", client: "c1", expiry: "9999999999", uid: "agent@example.com" };
+function asking({ account = 3, cookie = SESSION, profile = { access_token: TOKEN }, status = 200, fail = false } = {}) {
+  const live = open(`https://chat.example/app/accounts/${account}/dashboard`, page(settings()));
+  const { document } = live.window;
+  const calls = [];
+  live.window.fetch = (path, init) => {
+    calls.push({ path, init });
+    if (fail) return Promise.reject(new Error("network"));
+    return Promise.resolve({ ok: status === 200, status, json: () => Promise.resolve(profile) });
+  };
+  if (cookie) document.cookie = `cw_d_session_info=${encodeURIComponent(JSON.stringify(cookie))}`;
+  const frame = document.createElement("iframe");
+  document.body.appendChild(frame);
+  const sent = [];
+  Object.defineProperty(frame.contentWindow, "postMessage", { value: (message, target) => sent.push({ message, target }) });
+  const ask = (origin, { source = frame.contentWindow, data = { type: "inbox-core:token-request" } } = {}) =>
+    live.window.dispatchEvent(new live.window.MessageEvent("message", { data, origin, source }));
+  return { live, calls, sent, ask, frame };
+}
+let probe = asking();
+probe.ask("https://bot.example");
+await wait(50);
+check("the console frame gets the agent's own token, aimed at its own origin only",
+  probe.sent.length === 1 && probe.sent[0].message.type === "inbox-core:token" && probe.sent[0].message.token === TOKEN && probe.sent[0].target === "https://bot.example");
+check("the token is read from the profile with the dashboard's session",
+  probe.calls.length === 1 && probe.calls[0].path === "/api/v1/profile" && probe.calls[0].init.credentials === "same-origin"
+  && probe.calls[0].init.headers["access-token"] === "s1" && probe.calls[0].init.headers.uid === "agent@example.com");
+check("the answer carries nothing but the type and the token", JSON.stringify(Object.keys(probe.sent[0].message).sort()) === JSON.stringify(["token", "type"]));
+probe.live.window.close();
+
+// A request from any other origin, or from anything but a frame of this page, gets nothing at all.
+for (const origin of ["https://chat.example", "null", "http://bot.example", "https://bot.example:8443", "https://bot.example.evil.example", "https://evil.example", ""]) {
+  probe = asking();
+  probe.ask(origin);
+  await wait(30);
+  check(`a request from origin "${origin}" gets no answer and reads no profile`, probe.sent.length === 0 && probe.calls.length === 0);
+  probe.live.window.close();
+}
+probe = asking();
+probe.ask("https://bot.example", { source: probe.live.window });
+probe.ask("https://bot.example", { source: null });
+probe.ask("https://bot.example", { data: { type: "other" } });
+probe.ask("https://bot.example", { data: "inbox-core:token-request" });
+await wait(30);
+check("a request that is not from a frame of this page, or not the request, gets no answer", probe.sent.length === 0 && probe.calls.length === 0);
+probe.live.window.close();
+probe = asking({ account: 9 });
+probe.ask("https://bot.example");
+await wait(30);
+check("an account without inbox-core answers nothing", probe.sent.length === 0 && probe.calls.length === 0);
+probe.live.window.close();
+
+// Whatever goes wrong, the frame is told there is no token, so it shows the paste form without waiting.
+for (const [name, options] of [
+  ["no session cookie", { cookie: null }],
+  ["a session cookie missing a header", { cookie: { ...SESSION, client: "" } }],
+  ["Chatwoot refusing the profile", { status: 401 }],
+  ["a profile with no access token", { profile: { id: 4 } }],
+  ["a token too short to be one", { profile: { access_token: "short" } }],
+  ["the request failing", { fail: true }],
+]) {
+  probe = asking(options);
+  probe.ask("https://bot.example");
+  await wait(50);
+  check(`${name}: the frame is refused and no token is sent`, probe.sent.length === 1 && probe.sent[0].message.type === "inbox-core:token-unavailable" && !("token" in probe.sent[0].message));
+  probe.live.window.close();
+}
+
 check("no script error in any case", errors.length === 0);
 if (errors.length) console.log(errors.join("\n"));
 process.exit(failures ? 1 : 0);

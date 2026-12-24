@@ -5,7 +5,9 @@ with ``postMessage(..., '*')``, unsigned (``Frame.vue`` at v4.20.3). Anything
 running in the agent's browser, or any page that frames the tab, could post a
 different identity. So the tab never trusts it. Instead:
 
-1. **Sign-in.** The agent pastes their personal Chatwoot access token once.
+1. **Sign-in.** The agent's own Chatwoot access token arrives once, from the
+   dashboard script (which reads it from the agent's signed-in Chatwoot
+   session and gives it only to the tab's own origin) or pasted by the agent.
    The service asks Chatwoot, with that token, who it belongs to
    (``GET /api/v1/profile``) and which inboxes they may see in this account
    (``GET /api/v1/accounts/{id}/inboxes``, which Chatwoot scopes to the

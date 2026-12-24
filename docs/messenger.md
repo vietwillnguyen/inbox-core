@@ -337,7 +337,7 @@ To let someone else answer hand-offs, give them their own Chatwoot login; nothin
    Chatwoot emails them an invitation to set a password (or, without email set up, set it in Super Admin).
 2. **Settings > Inboxes > the Messenger inbox > Collaborators:** add them.
 3. They answer in Chatwoot's reply box, which sends as the Page.
-   They can also approve drafts in the inbox-core tab, signing in there with their own Chatwoot access token (avatar > Profile settings > Access token).
+   They can also approve drafts in the inbox-core tab, signed in there by their Chatwoot sign-in, or with their own Chatwoot access token (avatar > Profile settings > Access token) where the tab asks for it.
 4. To have hand-offs assigned to someone other than you, change the deployment's `HANDOFF_ASSIGNEE_EMAIL` (or `INBOX_CORE_ASSIGNEE_ID`) to them; see [chatwoot.md](chatwoot.md#telling-a-person).
 
 When someone leaves, remove them from the account in **Settings > Agents**.

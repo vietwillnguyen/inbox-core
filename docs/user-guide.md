@@ -47,8 +47,11 @@ Type or paste the password instead of letting the browser fill it in, wait a few
 
 ### The draft tab
 
-The draft tab has its own sign-in, once per browser session: paste your personal Chatwoot access token, which is under your avatar, **Profile settings**, **Access token**.
+Inside Chatwoot's dashboard in a web browser, the draft tab and the inbox-core entry in Settings sign you in with the Chatwoot sign-in you already have: open the tab and your drafts are there, with your name at the top.
+Each reply still records who sent it.
+When the tab asks for a token instead, such as in the mobile app or after a Chatwoot upgrade, paste your personal Chatwoot access token, which is under your avatar, **Profile settings**, **Access token**.
 Treat that token like a password.
+A sign-in lasts a short while in that browser tab; when it ends the tab signs you in again, or asks for the token again.
 
 ### Google and OpenRouter
 

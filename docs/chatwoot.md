@@ -501,8 +501,9 @@ With `delivery.show_sources = true` the draft's text already ends with the publi
 Chatwoot posts the conversation and the "current agent" to the frame unsigned and to any origin (`app/javascript/dashboard/components/widgets/DashboardApp/Frame.vue`), so the tab never trusts that identity.
 Instead:
 
-1. The agent signs in once per session by pasting their personal Chatwoot access token (avatar, Profile settings, Access token).
-   The service asks Chatwoot, with that token, who it belongs to (`GET /api/v1/profile`) and which inboxes they may see in the account (`GET /api/v1/accounts/{id}/inboxes`, which Chatwoot scopes to the agent's own), then forgets the token.
+1. The agent signs in once per session, with no paste in Chatwoot's own dashboard: the tab asks the dashboard script for the agent's own access token ([Signing in without a paste](#signing-in-without-a-paste)).
+   Where that does not work, the agent pastes their personal Chatwoot access token instead (avatar, Profile settings, Access token).
+   Either way the service asks Chatwoot, with that token, who it belongs to (`GET /api/v1/profile`) and which inboxes they may see in the account (`GET /api/v1/accounts/{id}/inboxes`, which Chatwoot scopes to the agent's own), then forgets the token.
    It mints a session token: the agent id, the account, those inbox ids, an expiry and a random id, signed with HMAC-SHA256 under `INBOX_CORE_TAB_SECRET`.
    Sign-in is limited to ten attempts a minute per client address.
 2. Every request sends the session as `Authorization: Bearer`; there is no cookie for a cross-site request to ride on, and state-changing requests must carry the tab's own `Origin`.
@@ -576,7 +577,7 @@ A click shows the console in a frame over the dashboard's main area, to the righ
 Any other sidebar item closes it.
 The frame is the same page as the tab, opened with `?console=1`: it opens on the administrator views (Overview first), has no *This conversation* button, and tells an agent who is not an administrator that the console is for administrators.
 *This conversation*, with the held drafts, stays in the conversation's tab.
-Sign-in is the same one pasted access token, kept in the browser tab's session storage, so the entry and the conversation tab share it.
+Sign-in is the same as the conversation tab's: the dashboard's own sign-in gives the console the agent's access token ([Signing in without a paste](#signing-in-without-a-paste)), or the agent pastes it, and the session is kept in the browser tab's session storage, so the entry and the conversation tab share it.
 
 How it works:
 
@@ -586,7 +587,7 @@ How it works:
 - The script holds one console address for each account that has inbox-core, found by the account id in the page's address.
   An account without one gets no entry.
   Each account's seed adds its own address and leaves the others; removing a client takes its address out; none left, the setting is empty.
-- The script calls no Chatwoot API and reads no cookie or token.
+- Besides the entry, the script signs the agent in ([below](#signing-in-without-a-paste)); that is the only place it calls a Chatwoot API or reads a cookie.
   It catches its own errors, adds nothing when the Settings list is not on the page (the sign-in page, a page of another account) and adds the link again when Chatwoot redraws its sidebar.
   The frame's page keeps the tab's protection: it can be framed only by the Chatwoot origin, and its administrator check refuses everyone else whatever the frame shows.
 - It finds the list by the Agent bots link (`aside a[href$="/settings/agent-bots"]`) and copies that row's markup, and it puts the frame in `<main>`.
@@ -597,6 +598,30 @@ How it works:
 - The script is public: Chatwoot serves it on every page, the sign-in page included, so it lists each account's console address.
   With one client that is its own address; on the multi-client host it lists every client's, as [hosted.md](hosted.md#what-runs-where) says.
 - A client whose service is paused keeps its entry, which then frames an error until it is resumed.
+
+### Signing in without a paste
+
+Chatwoot v4.20.3 tells a Dashboard App frame who the agent is only in the unsigned `appContext` message, which the tab must not trust, so the tab still needs a credential the service can check.
+The agent's own access token is that credential, and the dashboard script, which runs in the signed-in agent's own dashboard page, can fetch it for them:
+
+1. The tab (the conversation tab and the console frame alike) posts `{ type: "inbox-core:token-request" }` to its parent, Chatwoot, at the Chatwoot origin.
+2. The script answers only a message whose origin is exactly the console address it holds for the account in the page's address (scheme, host and port), and whose sender is a frame of that page.
+   A request from any other origin gets no answer at all, not even a refusal.
+3. It reads the dashboard's own session from the cookie Chatwoot's frontend keeps (`cw_d_session_info`), asks `GET /api/v1/profile` with those headers, takes `access_token` from the answer and posts `{ type: "inbox-core:token", token }` to that frame, with the console's origin as the target origin.
+   If anything is missing or refused (no cookie, a non-200 answer, no token in it), it posts `{ type: "inbox-core:token-unavailable" }` and the tab shows the paste form at once.
+4. The tab exchanges the token at `POST /tab/session` exactly as a pasted one, keeps the session in the tab's session storage as before, and signs in again the same way when the session ends (once every ten seconds at most, so a refused session cannot loop).
+   After the agent chooses Sign out the tab does not sign them in again until the page is opened anew.
+
+Nothing else changes: the service checks the token with Chatwoot as before, mints the same signed session and action tokens, applies the same inbox limits and administrator check, and records the same reviewer.
+The token is held in a variable of the dashboard script and of the tab only while it is exchanged; it is never logged, stored or put in an address, and the service does not log it.
+If Chatwoot refuses the token, for instance because the account requires two-factor authentication the agent has not set up, the sign-in is refused exactly as for a pasted token: the tab shows the service's message above the paste form.
+
+The paste form stays as the way in wherever the script is absent, refused or fails: another browser or the mobile app (neither runs the dashboard script), a Chatwoot upgrade that changes the profile answer or the session cookie, or a script that was removed.
+When the script is absent nobody answers, so the tab shows the form after four seconds.
+Run the browser check after each Chatwoot upgrade: it asserts sign-in with no paste, that frames at other origins hear nothing, and each fallback.
+
+The script's only other job, adding the Settings entry, calls no Chatwoot API and reads no cookie or token; signing in is the one place it does.
+The cost is that the script, which Chatwoot serves on every page, reads a session cookie and a profile that holds the agent's token; it gives that token only to the console's exact origin, and a person who can edit the installation's `DASHBOARD_SCRIPTS` setting could change that, as they already could by changing any script on every dashboard page.
 
 ## Settings you can change while it runs
 

@@ -129,7 +129,9 @@ entries() {
 ok "the installation's dashboard script holds each client's own console address, and no other"
 # The sidebar is Chatwoot's, not ours: a real browser reads the entry and its frame, after each Chatwoot upgrade.
 if python3 -c 'import playwright.sync_api' 2>/dev/null; then
-  CHATWOOT_PASSWORD=$(sed -n "s/^ACCOUNT_ADMIN_PASSWORD=//p" "$state/clients/e2ealpha/people.env") python3 -m tests.browser_entry \
+  CHATWOOT_PASSWORD=$(sed -n "s/^ACCOUNT_ADMIN_PASSWORD=//p" "$state/clients/e2ealpha/people.env") \
+    CHATWOOT_ADMIN_TOKEN=$(token e2ealpha CHATWOOT_ADMIN_TOKEN) CHATWOOT_AGENT_TOKEN=$(token e2ealpha CHATWOOT_AGENT_TOKEN) \
+    python3 -m tests.browser_entry \
     --chatwoot "http://$chat" --email admin@e2ealpha.example.com --account "$a_account" \
     --console-origin "http://e2ealpha.$domain" --map "$chat=127.0.0.1:$port" --map "e2ealpha.$domain=127.0.0.1:$port" \
     || fail "the browser check of the Settings entry failed"
