@@ -412,6 +412,7 @@ cp "$work/etc/demo.env" "$work/demo.env.before"
 run_agent run
 expect_eq "$status" 1 "unreachable client exit status"
 expect_eq "$calls" "" "a deploy without its client calls demo.sh"
+[[ "$out" == *"could not fetch ${c2} from"* ]] || fail "the failed client fetch is not in the agent's output: $out"
 expect_eq "$(field outcome)" failed "status when the client cannot be fetched"
 [[ "$(field detail)" == *"nothing was changed"* ]] || fail "client failure detail: $(field detail)"
 expect_eq "$(cat "$STATE/current")" demo-v0.13.0 "current when the client cannot be fetched"

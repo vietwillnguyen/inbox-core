@@ -469,6 +469,11 @@ class TestTheAdministratorsViews:
         }
         assert (rows["site"]["result"], rows["site"]["entries"]) == ("held_back", 9)
         assert (rows["posts"]["result"], rows["posts"]["entries"]) == ("never_synced", None)
+        # One document is loaded for drive-guides; the kept status says 5 and a refused gate.
+        assert (rows["drive-guides"]["result"], rows["drive-guides"]["entries"]) == (
+            "gate_refused",
+            5,
+        )
 
     @pytest.mark.parametrize(
         ("expires", "state"), [("2020-01-01", "expired"), ("2099-01-01", "ok")]
