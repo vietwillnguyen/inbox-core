@@ -1124,7 +1124,7 @@ class ChatwootService:
             return self._refuse(refused)
 
     async def settings_golden(self, request: Request, run: str) -> Any:
-        """The state and result of a golden-set test started by a check."""
+        """The state and result of a golden-set test started by a check, publish or restore."""
         try:
             await self._administrator(request)
             found = await run_in_threadpool(self._live_settings().golden_run, str(run))

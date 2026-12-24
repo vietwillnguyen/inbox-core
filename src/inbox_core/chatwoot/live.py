@@ -2,7 +2,7 @@
 
 :class:`LiveSettings` keeps the numbered versions in the service's database
 (:mod:`inbox_core.settings_versions`) and the version the service is running.
-It does four things:
+It does five things:
 
 - **Catch up.** Every message and every console read first compares the
   database's newest version number with the one this process runs. A process

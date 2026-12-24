@@ -951,7 +951,9 @@
 
   // A typed change keeps focus where it is: only the parts that depend on the draft redraw.
   function touched(structural) {
-    dropPending("You changed the draft, so nothing was published. Publish again to test the new draft.");
+    dropPending((verb) => verb === "restored"
+      ? "You changed the draft, so nothing was restored. Restore the version again to test it."
+      : "You changed the draft, so nothing was published. Publish again to test the new draft.");
     S.report = null;
     S.refusal = null;
     renderNav();
@@ -961,14 +963,15 @@
   }
 
   // A held publish goes live only as the draft that was tested: an edit, discard or newer version ends it.
-  function dropPending(message) {
+  function dropPending(say) {
     if (!S.pending) return;
+    const { verb } = S.pending;
     S.pending = null;
-    S.api.status(message, "error");
+    S.api.status(say(verb), "error");
   }
 
   function discard() {
-    dropPending("Nothing was published.");
+    dropPending((verb) => `Nothing was ${verb}.`);
     S.draft = clone(S.live.settings);
     S.cases = clone(S.live.golden_cases);
     S.added = new Set();
@@ -1025,7 +1028,7 @@
       if (result.status === 401) { S.api.expired(); return; }
       if (result.status === 404) {
         S.golden = null;
-        dropPending("The golden-set test is gone, so nothing was published.");
+        dropPending((verb) => `The golden-set test is gone, so nothing was ${verb}.`);
         renderReview();
         renderBar();
         return;
