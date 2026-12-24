@@ -361,3 +361,22 @@ def test_a_console_version_cannot_change_the_suggestions_switch(
         assert publish(stack, kept, current["version"], "same switch").status_code == 200
     finally:
         stack.parts.store.close()
+
+
+def test_the_switch_and_the_token_without_a_model_count_and_write_nothing(tmp_path: Path) -> None:
+    """The example keyword classifier is no model: no writer, so nothing is kept for one."""
+    stack = build_stack(tmp_path, history_token=AGENT_TOKEN, suggestions=True)
+    try:
+        assert stack.parts.suggestion_writer is None
+        stack.chatwoot.conversation(CONVERSATION)
+        stack.visitor_says(CONVERSATION, 1000, ASKED)
+        stack.chatwoot.message(1001, CONVERSATION, REPLY, message_type=1, sender_type="User")
+        stack.webhook(
+            message_payload(CONVERSATION, 1001, REPLY, message_type="outgoing", sender_type="user")
+        )
+        stack.chatwoot.conversations[CONVERSATION]["status"] = "resolved"
+        resolve(stack)
+        assert stack.parts.store.list() == ()
+        assert stack.parts.store.handoff_code(1) is None
+    finally:
+        stack.parts.store.close()

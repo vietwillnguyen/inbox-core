@@ -198,3 +198,25 @@ class TestGenerate:
         assert main(["generate-key", "--key-id", "k7"]) == 0
         printed = capsys.readouterr().out.strip()
         assert parse_keys(printed).primary_key_id == "k7"
+
+
+class TestKeyedDigests:
+    """INC-134: a rejected question is skipped by a keyed hash, which another key never matches."""
+
+    def test_another_key_gives_a_digest_that_does_not_match(self) -> None:
+        first = FieldCipher({"k1": key()}, "k1").keyed_digests("do you rent bikes", "ctx")
+        other = FieldCipher({"k1": key()}, "k1").keyed_digests("do you rent bikes", "ctx")
+        assert not set(first) & set(other)
+
+    def test_another_context_gives_a_digest_that_does_not_match(self) -> None:
+        cipher = FieldCipher({"k1": key()}, "k1")
+        assert not set(cipher.keyed_digests("a", "one")) & set(cipher.keyed_digests("a", "two"))
+
+    def test_a_digest_recorded_under_an_older_key_still_matches_after_rotation(self) -> None:
+        old, new = key(), key()
+        recorded = FieldCipher({"k1": old}, "k1").keyed_digests("do you rent bikes", "ctx")[0]
+        rotated = FieldCipher({"k1": old, "k2": new}, "k2").keyed_digests(
+            "do you rent bikes", "ctx"
+        )
+        assert rotated[0] != recorded
+        assert recorded in rotated

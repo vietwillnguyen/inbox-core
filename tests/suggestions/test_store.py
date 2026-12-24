@@ -138,13 +138,53 @@ def test_erasing_a_person_leaves_another_persons_suggestion(store: Any, clock: C
     assert kept.title == "Do you rent out cargo bikes?"
 
 
+def held(store: Any, suggestion: int) -> tuple[str, bool, int]:
+    """The row's sender key, whether it still holds an original draft, and its conversation."""
+    if hasattr(store, "_engine"):
+        from inbox_core.store.sqlalchemy import suggestions
+
+        with store._engine.connect() as connection:
+            row = (
+                connection.execute(select(suggestions).where(suggestions.c.id == suggestion))
+                .mappings()
+                .one()
+            )
+        return row["sender_key"], row["original_encrypted"] is not None, row["conversation_id"]
+    row = store._suggestions[suggestion]
+    return row.sender_key, row.original is not None, row.conversation_id
+
+
+def plant_original(store: Any, suggestion: int) -> None:
+    """Give the row the draft an edited send keeps, so erasure has one to remove."""
+    sealed = store._cipher.encrypt(
+        "Thanks for asking. We open Tuesday.", "inbox_suggestions.original"
+    )
+    if hasattr(store, "_engine"):
+        from sqlalchemy import update
+
+        from inbox_core.store.sqlalchemy import suggestions
+
+        with store._engine.begin() as connection:
+            connection.execute(
+                update(suggestions)
+                .where(suggestions.c.id == suggestion)
+                .values(original_encrypted=sealed)
+            )
+    else:
+        store._suggestions[suggestion].original = sealed
+
+
 def test_a_rejected_question_loses_its_text_and_person_but_stays_skipped(
     store: Any, clock: Clock
 ) -> None:
     suggestion = written(store, clock)
     admin(store, clock).reject(suggestion, reason="wrong", by="chatwoot-user:5")
     digests = store.get(suggestion)
+    plant_original(store, suggestion)
+    conversation = held(store, suggestion)[2]
+    assert held(store, suggestion)[:2] == (SENDER, True)
     store.erase_sender(SENDER)
+    assert held(store, suggestion) == ("", False, conversation)
     erased = store.get(suggestion)
     assert erased is not None
     assert (erased.title, erased.answer, erased.keywords) == (None, None, ())
@@ -168,7 +208,11 @@ def test_an_approved_answer_stays_but_is_cut_from_the_person(store: Any, clock: 
         store, config=bike_config, cipher=store._cipher, home=Home(), clock=lambda: clock.now
     )
     approving.approve(suggestion, by="chatwoot-user:5")
+    plant_original(store, suggestion)
+    conversation = held(store, suggestion)[2]
+    assert held(store, suggestion)[:2] == (SENDER, True)
     store.erase_sender(SENDER)
+    assert held(store, suggestion) == ("", False, conversation)
     kept = store.get(suggestion)
     assert kept is not None
     assert kept.status == "approved"
