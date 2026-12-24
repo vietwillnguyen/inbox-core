@@ -516,9 +516,9 @@ Everything below is read when the page asks, from files the service keeps: nothi
   A key is entered once in a masked field and is never shown again; the service never holds a provider key.
   `INBOX_CORE_SPEND_SNAPSHOT` names the file the spend watch writes every minute.
   Without the socket the view reads and changes nothing.
-- **Identity** (administrators only): the assistant's name and icon (`[agent] name` and `icon`; the icons are `heart`, `star`, `leaf` and `sun`) and the name Chatwoot's bot has.
+- **Identity** (administrators only): the assistant's name and icon (`[agent] name` and `icon`; the icons are `heart`, `star`, `leaf` and `sun`) and the name the seed would give Chatwoot's bot from the running version.
   *Ask for a change* records a new name or icon in the file `INBOX_CORE_IDENTITY_REQUESTS` names and tells the operator through `INBOX_CORE_ALERT_URL` (the request's id only).
-  The name and icon the assistant uses in its replies are changed in Settings (the `[agent]` section of a version). Chatwoot's agent bot keeps the name and icon in the host's client file until that file has them and the operator runs the seed, which sets the name and the icon's image as the avatar of the bot (`BOT_NAME` and `BOT_AVATAR_PATH`; `demo.sh` reads both from that file), so staff and visitors see the same one; updating the bot from Settings is not built yet.
+  A name changed in Settings (the `[agent]` section of a version) fills `{agent}` in the disclosure line from the next message. The icon and Chatwoot's agent bot follow only once the host's client file has them and the operator runs the seed, which sets the name and the icon's image as the avatar of the bot (`BOT_NAME` and `BOT_AVATAR_PATH`; `demo.sh` reads both from that file); updating the bot from Settings is not built yet.
   The disclosure line may use the name: with `agent.name = "Mai"`, `delivery.disclosure.en = "Hi, I'm {agent}, the Brambleford assistant, an AI."` is sent as "Hi, I'm Mai, the Brambleford assistant, an AI."
   A disclosure that uses `{agent}` without `agent.name` is a configuration error.
 

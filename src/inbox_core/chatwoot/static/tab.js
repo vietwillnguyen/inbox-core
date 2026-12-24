@@ -493,7 +493,7 @@
     };
     add("Name", data.name || "Not set");
     add("Icon", data.icon ? `${ICON_GLYPHS[data.icon] || ""} ${data.icon}` : "Not set");
-    add("Called in replies as", data.in_chatwoot_as);
+    add("The seed would name Chatwoot's bot", data.in_chatwoot_as);
     const line = $("identity-disclosure");
     line.hidden = !data.disclosure_example;
     line.textContent = data.disclosure_example ? "Disclosure line: " + data.disclosure_example : "";
