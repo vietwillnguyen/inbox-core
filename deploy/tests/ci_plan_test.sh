@@ -55,6 +55,8 @@ branch_with backup deploy/tests/backup_e2e.sh
 branch_with workflow .github/workflows/ci.yml
 branch_with plan scripts/ci_plan.sh
 branch_with readme README.md
+branch_with zalo-fakes tests/zalo/fakes.py
+branch_with zalo-standin deploy/tests/zalo_standin.py
 
 # plan BRANCH EVENT REF_NAME HEAD_REPO BASE_REPO: the plan for a checkout of BRANCH.
 plan() {
@@ -83,11 +85,11 @@ expect "$out" "python" true
 ok "docs/hosted.md, which a test reads, runs the Python checks and nothing else"
 
 out=$(run service push service owner/repo owner/repo)
-expect "$out" "python demo shell hosted tunnel backup" true
+expect "$out" "python demo shell hosted hosted_zalo tunnel backup" true
 ok "a service change runs the jobs that build the image, not the hosted backup script (medium risk, by choice)"
 
 out=$(run host push host owner/repo owner/repo)
-expect "$out" "python shell hosted hosted_ops" true
+expect "$out" "python shell hosted hosted_ops hosted_zalo" true
 ok "a change to the multi-client host runs the hosted jobs, the backup script included"
 
 out=$(run host-aws push host-aws owner/repo owner/repo)
@@ -99,27 +101,35 @@ expect "$out" "python shell backup" true
 ok "a change to the backup end-to-end script runs its own job and the shell tests, not the others"
 
 out=$(run workflow push workflow owner/repo owner/repo)
-expect "$out" "python demo shell hosted hosted_ops tunnel backup terraform" true
+expect "$out" "python demo shell hosted hosted_ops hosted_zalo tunnel backup terraform" true
 ok "a change to ci.yml runs every job"
 
 out=$(run plan push plan owner/repo owner/repo)
-expect "$out" "python demo shell hosted hosted_ops tunnel backup terraform" true
+expect "$out" "python demo shell hosted hosted_ops hosted_zalo tunnel backup terraform" true
 ok "a change to the plan script runs every job"
 
 out=$(run readme push readme owner/repo owner/repo)
 expect "$out" "" true
 ok "the top-level README runs no job"
 
+out=$(run zalo-fakes push zalo-fakes owner/repo owner/repo)
+expect "$out" "python hosted_zalo" true
+ok "the relay's fakes, which the stand-in Zalo answers from, run the hosted Zalo job and not the other hosted jobs"
+
+out=$(run zalo-standin push zalo-standin owner/repo owner/repo)
+expect "$out" "python shell hosted_zalo" true
+ok "the stand-in Zalo runs the hosted Zalo job and the shell tests, not the other hosted jobs"
+
 out=$(run docs-only push main owner/repo owner/repo)
-expect "$out" "python demo shell hosted hosted_ops tunnel backup terraform" true
+expect "$out" "python demo shell hosted hosted_ops hosted_zalo tunnel backup terraform" true
 ok "a push to main runs every job, even for a documentation-only commit"
 
 out=$(run docs-only push tmp/check owner/repo owner/repo)
-expect "$out" "python demo shell hosted hosted_ops tunnel backup terraform" true
+expect "$out" "python demo shell hosted hosted_ops hosted_zalo tunnel backup terraform" true
 ok "a push to a tmp/ branch runs every job"
 
 out=$(run docs-only workflow_dispatch docs-only owner/repo owner/repo)
-expect "$out" "python demo shell hosted hosted_ops tunnel backup terraform" true
+expect "$out" "python demo shell hosted hosted_ops hosted_zalo tunnel backup terraform" true
 ok "a manual run on a branch runs every job"
 
 out=$(run service pull_request service owner/repo owner/repo)
@@ -127,14 +137,14 @@ expect "$out" "" false
 ok "a pull request from this repository runs nothing, its branch's push run covers the commit"
 
 out=$(run service pull_request service forker/repo owner/repo)
-expect "$out" "python demo shell hosted tunnel backup" true
+expect "$out" "python demo shell hosted hosted_zalo tunnel backup" true
 ok "a pull request from a fork runs the jobs its files reach, like a branch push"
 
 # An unknown base cannot be compared, so the plan runs everything rather than guess.
 git checkout --quiet service
 EVENT=push REF_NAME=service HEAD_REPO=owner/repo BASE_REPO=owner/repo "$plan" no-such-base > "$work/out.nobase"
 git checkout --quiet main
-expect "$work/out.nobase" "python demo shell hosted hosted_ops tunnel backup terraform" true
+expect "$work/out.nobase" "python demo shell hosted hosted_ops hosted_zalo tunnel backup terraform" true
 ok "a branch whose base cannot be read runs every job"
 
 echo "$passed checks passed"

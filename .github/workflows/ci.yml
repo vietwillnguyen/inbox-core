@@ -30,6 +30,7 @@ jobs:
       shell: ${{ steps.plan.outputs.shell }}
       hosted: ${{ steps.plan.outputs.hosted }}
       hosted_ops: ${{ steps.plan.outputs.hosted_ops }}
+      hosted_zalo: ${{ steps.plan.outputs.hosted_zalo }}
       tunnel: ${{ steps.plan.outputs.tunnel }}
       backup: ${{ steps.plan.outputs.backup }}
       terraform: ${{ steps.plan.outputs.terraform }}
@@ -305,6 +306,8 @@ jobs:
 
   hosted-zalo-e2e:
     name: multi-client host Zalo relay end to end (clients join at run time, a stand-in Zalo over TLS)
+    needs: plan
+    if: needs.plan.outputs.hosted_zalo == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
