@@ -93,6 +93,7 @@ __all__ = [
     "VoicePolicy",
     "VoiceStyle",
     "VoiceWarmth",
+    "fold_words",
     "load_config",
     "load_voice",
     "read_config_mapping",
@@ -1649,7 +1650,7 @@ class QuickRepliesPolicy:
                     words = button.words.get(code)
                     if words is None:
                         continue
-                    key = _fold_words(words)
+                    key = fold_words(words)
                     if key in seen:
                         problems.append(
                             f"{title} has the same {code!r} words on {seen[key]!r} and "
@@ -1706,7 +1707,7 @@ class QuickRepliesPolicy:
         )
 
 
-def _fold_words(text: str) -> str:
+def fold_words(text: str) -> str:
     """``text`` as a visitor's typing is compared: no case, accents or punctuation."""
     return " ".join(re.sub(r"[^a-z0-9]+", " ", fold(text)).split())
 

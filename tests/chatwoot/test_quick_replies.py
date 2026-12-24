@@ -15,6 +15,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from inbox_core.chatwoot.api import ConversationFacts, MessageFacts
 from inbox_core.chatwoot.console import figures_between, most_tapped
 from inbox_core.chatwoot.sink import ChatwootReplySink
@@ -105,11 +107,14 @@ def quick_stack(tmp_path: Path, mode: str = "auto") -> Stack:
     config.write_text(source + QUICK, encoding="utf-8")
     knowledge = tmp_path / "knowledge.md"
     knowledge.write_text(KNOWLEDGE, encoding="utf-8")
-    return build_stack(
+    built = build_stack(
         tmp_path,
         mode=mode,
         env={"INBOX_CORE_CONFIG": str(config), "INBOX_CORE_KNOWLEDGE": str(knowledge)},
     )
+    # Chatwoot keeps what the service posts, so a menu is a message a tap can name.
+    built.chatwoot.records_sends = True
+    return built
 
 
 def menu_posts(stack: Stack, conversation_id: int) -> list[dict[str, Any]]:
@@ -122,53 +127,71 @@ def menu_posts(stack: Stack, conversation_id: int) -> list[dict[str, Any]]:
     ]
 
 
-def test_a_greeting_posts_the_welcome_menu_and_a_tap_on_it_is_answered_once(
-    tmp_path: Path,
-) -> None:
+def test_a_greeting_posts_the_welcome_menu(tmp_path: Path) -> None:
     stack = quick_stack(tmp_path)
     stack.visitor_says(10, 1, "hello")
     (menu,) = menu_posts(stack, 10)
     assert menu["content"] == "Welcome to the library."
     items = menu["content_attributes"]["items"]
     assert [i["title"] for i in items] == ["Opening hours", "Where are you", "Talk to a person"]
-    posted_id = stack.chatwoot.next_id
-    value = items[0]["value"]
     quick = stack.parts.pipeline.quick_replies
     assert quick is not None
-    version = quick.version()
-    assert value == item_value(version, "hours")
-
-    # Chatwoot sends message_updated on a read too: no value, no answer.
-    stack.webhook(tap_payload(10, posted_id, []))
-    before = len(stack.chatwoot.public_messages(10))
-    response = stack.webhook(tap_payload(10, posted_id, [value]))
-    assert response.status_code == 200
-    answers = stack.chatwoot.public_messages(10)
-    assert len(answers) == before + 1
-    assert answers[-1].startswith("We are open Wednesdays 5pm to 8pm")
-
-    # A replacement value for the same menu is not answered again.
-    stack.webhook(tap_payload(10, posted_id, [value]))
-    assert len(stack.chatwoot.public_messages(10)) == before + 1
-    taps = [r for r in stack.audit.records if "quick_reply:hours" in r.tags]
-    assert [(r.handler, r.delivery) for r in taps] == [("quick_reply", "sent")]
+    assert items[0]["value"] == item_value(quick.version(), "hours")
 
 
-def test_a_value_the_menu_did_not_offer_is_refused(tmp_path: Path) -> None:
+def test_a_tap_is_answered_once_whatever_is_resubmitted(tmp_path: Path) -> None:
     stack = quick_stack(tmp_path)
     stack.visitor_says(10, 1, "hello")
     posted_id = stack.chatwoot.next_id
-    before = len(stack.chatwoot.public_messages(10))
-    stack.webhook(tap_payload(10, posted_id, ["v1:ghost"]))
-    assert len(stack.chatwoot.public_messages(10)) == before
+    items = menu_posts(stack, 10)[0]["content_attributes"]["items"]
+    hours, where = items[0]["value"], items[1]["value"]
+
+    # Chatwoot sends message_updated on a read too: no value, no answer.
+    sent = len(stack.chatwoot.public_messages(10))
+    stack.webhook(tap_payload(10, posted_id, []))
+    assert len(stack.chatwoot.public_messages(10)) == sent
+
+    response = stack.webhook(tap_payload(10, posted_id, [hours]))
+    assert response.status_code == 200
+    answers = stack.chatwoot.public_messages(10)
+    assert len(answers) == sent + 1
+    assert answers[-1].startswith("We are open Wednesdays 5pm to 8pm")
+
+    # The same value again (a webhook retry) and a replacement value (Chatwoot accepts one)
+    # are the same tap on the same menu: neither is answered.
+    sent = len(answers)
+    stack.webhook(tap_payload(10, posted_id, [hours]))
+    assert len(stack.chatwoot.public_messages(10)) == sent
+    stack.webhook(tap_payload(10, posted_id, [where]))
+    assert len(stack.chatwoot.public_messages(10)) == sent
+    taps = [r for r in stack.audit.records if "quick_reply:hours" in r.tags]
+    assert [(r.handler, r.delivery) for r in taps] == [("quick_reply", "sent")]
+    assert not [r for r in stack.audit.records if "quick_reply:where" in r.tags]
 
 
-def test_a_tap_on_a_message_this_service_never_posted_is_refused(tmp_path: Path) -> None:
+def test_a_value_the_menu_did_not_offer_is_refused(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     stack = quick_stack(tmp_path)
     stack.visitor_says(10, 1, "hello")
-    before = len(stack.chatwoot.public_messages(10))
-    stack.webhook(tap_payload(10, 999, [MENU]))
-    assert len(stack.chatwoot.public_messages(10)) == before
+    posted_id = stack.chatwoot.next_id
+    sent = len(stack.chatwoot.public_messages(10))
+    with caplog.at_level("WARNING"):
+        stack.webhook(tap_payload(10, posted_id, ["v1:ghost"]))
+    assert len(stack.chatwoot.public_messages(10)) == sent
+    assert "a value the menu did not offer" in caplog.text
+
+
+def test_a_tap_on_a_message_this_service_never_posted_is_refused(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stack = quick_stack(tmp_path)
+    stack.visitor_says(10, 1, "hello")
+    sent = len(stack.chatwoot.public_messages(10))
+    with caplog.at_level("WARNING"):
+        stack.webhook(tap_payload(10, 1, [MENU]))  # the visitor's own message
+    assert len(stack.chatwoot.public_messages(10)) == sent
+    assert "not a menu this service posted" in caplog.text
 
 
 @dataclass

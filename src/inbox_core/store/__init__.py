@@ -40,6 +40,7 @@ __all__ = [
     "HOLDING_KIND",
     "IDENTITY",
     "QUICK_REPLY_KIND",
+    "QUICK_WELCOME_KIND",
     "REVIEW_OUTCOMES",
     "STILL_WAITING_KIND",
     "Conversation",
@@ -67,7 +68,12 @@ IDENTITY = "identity"
 """The handler, category, classifier and reply kind recorded for an identity answer."""
 QUICK_REPLY_KIND = "quick_reply"
 """The reply kind of a quick reply sent as fixed text (:mod:`inbox_core.quick_replies`)."""
-FIXED_KINDS = frozenset({HOLDING_KIND, STILL_WAITING_KIND, IDENTITY, QUICK_REPLY_KIND})
+QUICK_WELCOME_KIND = "quick_welcome"
+"""The reply kind of the welcome menu a greeting gets: it answers nothing, so it is not counted
+as one of the conversation's bot replies (``max_bot_replies_per_conversation``)."""
+FIXED_KINDS = frozenset(
+    {HOLDING_KIND, STILL_WAITING_KIND, IDENTITY, QUICK_REPLY_KIND, QUICK_WELCOME_KIND}
+)
 """Reply kinds that are fixed text, not a handler's answer."""
 
 ReviewOutcome = Literal["sent_as_written", "sent_edited", "discarded", "expired"]

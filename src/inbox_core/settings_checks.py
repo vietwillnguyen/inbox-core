@@ -395,7 +395,7 @@ def _quick_replies(config: ClientConfig, runtime: DraftRuntime, today: date) -> 
         for code in languages:
             if code not in button.words:
                 warnings.append(f"button {button.id!r} has no words in {code!r}")
-            warnings.extend(reply_problems(entry, code))
+            warnings.extend(reply_problems(entry, code, config.knowledge))
             if entry.reply(code) is None:
                 warnings.append(f"entry {button.entry} has no {code!r} reply: the model answers it")
     for code in languages:

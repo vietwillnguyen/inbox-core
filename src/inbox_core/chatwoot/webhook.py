@@ -15,6 +15,9 @@ that the delivery id has not been seen. It returns a rejection reason, or
 None. The service then re-fetches the message from Chatwoot's API with the
 bot's token and acts on what the API says, never on the webhook body, so even
 a leaked secret cannot make the service act on a message that does not exist.
+A tap is the one exception to reading the text: the message is the menu this
+service posted, so what a tap says is read from the menu the service stored
+(:meth:`inbox_core.quick_replies.QuickReplies.tap_of`), not from the body.
 
 **Events.** The bot receives every event in its inbox. Only three matter:
 

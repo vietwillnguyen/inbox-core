@@ -96,14 +96,16 @@ def client(mode: str = "auto") -> ClientConfig:
 class Kit:
     """A harness whose classifier must never be asked, plus the quick replies it runs."""
 
-    def __init__(self, mode: str = "auto", *, generator: bool = False) -> None:
+    def __init__(self, mode: str = "auto", *, generator: Any = False) -> None:
         self.asked: list[GenerationRequest] = []
         self.classifier = FakeClassifier(default=signals("faq"))
         self.quick = QuickReplies(
             store=InMemoryConversationStore(),
             entries=lambda: ENTRIES,
             version=lambda: 7,
-            generator=(lambda: ExtractiveGenerator()) if generator else (lambda: None),
+            generator=(lambda: ExtractiveGenerator() if generator is True else generator)
+            if generator
+            else (lambda: None),
             clock=lambda: NOW,
         )
         self.h: Harness = harness(
@@ -244,29 +246,75 @@ def test_reply_lines_parse_per_language_and_round_trip_through_render() -> None:
     assert again.replies == entry.replies
 
 
+def entry_with(reply: str, text: str = "Open 9am to 6pm.", **more: Any) -> KnowledgeEntry:
+    return KnowledgeEntry("KB-X", "Hours", text, replies=(("en", reply),), **more)
+
+
 def test_a_reply_may_state_only_what_its_entry_states() -> None:
     assert reply_problems(HOURS, "en") == ()
     assert reply_problems(PRICE, "en") == (
-        "the 'en' reply of entry KB-PRICE states a amount that the entry's text does not",
+        "the 'en' reply of entry KB-PRICE states a number that the entry does not",
     )
     assert reply_problems(HOURS, "vi") == ()
 
 
-def test_facts_cover_times_amounts_links_and_emails() -> None:
+@pytest.mark.parametrize(
+    ("reply", "text"),
+    [
+        ("A basic service costs $45.", "A basic service costs $450."),
+        ("Open 2pm to 6pm.", "Open 12pm to 6pm."),
+        ("The door code is 4821.", "Ring the bell at the door."),
+    ],
+    ids=["amount-inside-a-larger-one", "time-inside-a-later-one", "a-number-the-entry-lacks"],
+)
+def test_a_number_must_appear_whole_in_the_entry(reply: str, text: str) -> None:
+    assert reply_problems(entry_with(reply, text), "en")
+
+
+def test_the_facts_are_numbers_links_and_emails() -> None:
     facts = stated_facts("Open 9am to 6pm, $45, https://shop.example/hours or hi@example.com.")
-    assert facts["time"] == ("9am", "6pm")
-    assert facts["amount"] == ("$45",)
+    assert facts["number"] == ("9", "6", "45")
     assert facts["link"] == ("https://shop.example/hours",)
     assert facts["email"] == ("hi@example.com",)
 
 
 def test_a_link_in_the_reply_must_be_in_the_entry() -> None:
-    entry = KnowledgeEntry(
-        "KB-X", "Booking", "Book online.", replies=(("en", "Book at https://book.example/now"),)
-    )
+    entry = entry_with("Book at https://book.example/now", "Book online.")
     assert reply_problems(entry, "en")
     held = dataclasses.replace(entry, url="https://book.example/now")
     assert reply_problems(held, "en") == ()
+
+
+def policy_of(**knowledge: Any) -> Any:
+    return dataclasses.replace(client().knowledge, **knowledge)
+
+
+@pytest.mark.parametrize(
+    ("reply", "text", "why"),
+    [
+        ("Pay by transfer to account 123456789012.", "Pay at the desk.", "payment"),
+        ("Call +1 650 555 0100 to book.", "Call to book.", "contact"),
+        ("Email team@example.com to book.", "Email to book.", "contact"),
+    ],
+    ids=["payment-details", "unlisted-phone", "unlisted-email"],
+)
+def test_a_reply_gets_the_checks_other_public_text_gets(reply: str, text: str, why: str) -> None:
+    assert reply_problems(entry_with(reply, text), "en", client().knowledge)
+
+
+def test_the_knowledge_gate_scans_reply_lines() -> None:
+    from inbox_core.knowledge import gate
+
+    secret = entry_with("The door code is 4821.", "Ring the bell at the door.")
+    found = gate.check([secret, HOURS], {}, client().knowledge)
+    assert {f.entry_id for f in found} == {"KB-X"}
+    assert {f.rule for f in found} == {
+        "lock or access code",
+        "reply states a fact the entry does not",
+    }
+    phone = entry_with("Call us on +1 650 555 0100.", "Call us.")
+    rules = [f.rule for f in gate.check([phone], {}, client().knowledge)]
+    assert "phone number" in rules
 
 
 # ---- matching ---------------------------------------------------------------------------
@@ -494,3 +542,95 @@ def test_a_tap_whose_button_is_gone_from_settings_goes_the_normal_way() -> None:
         extension=Tap("not-a-button", "en", "menu-1"),
     )
     assert kit.quick.match(incoming, kit.h.pipeline.config, 1) is None
+
+
+# ---- review fixes -----------------------------------------------------------------------
+
+
+class Asked:
+    """A generator that records what it was asked and answers with ``text``."""
+
+    name = "asked"
+
+    def __init__(self, text: str | None = None) -> None:
+        self.text = text
+        self.questions: list[str] = []
+
+    def generate(self, request: GenerationRequest) -> str:
+        self.questions.append(request.question)
+        return self.text or request.passages[0].entry.text
+
+
+def test_a_reply_stating_a_door_code_is_not_sent_as_fixed_text() -> None:
+    sneaky = KnowledgeEntry(
+        "KB-HOURS",
+        "Opening hours",
+        HOURS_TEXT,
+        replies=(("en", "We are open 9am to 6pm. The door code is 4821."),),
+    )
+    kit = Kit(generator=True)
+    kit.quick.entries = lambda: {**ENTRIES, "KB-HOURS": sneaky}
+    kit.tap("hours")
+    assert "4821" not in kit.sent[0].text
+    assert kit.sent[0].text.startswith(HOURS_TEXT)
+
+
+def test_a_reply_that_gives_an_unlisted_phone_number_is_not_sent_as_fixed_text() -> None:
+    call = "Call us on +1 650 555 0100 to book."
+    phoned = KnowledgeEntry(
+        "KB-HOURS", "Booking", "Call +1 650 555 0100 to book.", replies=(("en", call),)
+    )
+    kit = Kit(generator=True)
+    kit.quick.entries = lambda: {**ENTRIES, "KB-HOURS": phoned}
+    kit.tap("hours")
+    assert call not in [r.text for r in kit.sent]
+
+
+def test_an_unstated_price_from_the_model_is_handed_to_an_executive() -> None:
+    kit = Kit(generator=Asked("A service costs $99."))
+    record = kit.tap("place")
+    assert record.tier == "needs_executive"
+    assert [r.kind for r in kit.sent] == ["holding"]
+
+
+def test_the_welcome_menu_does_not_use_up_the_conversations_bot_reply() -> None:
+    kit = Kit(generator=True)
+    kit.say("hello")
+    record = kit.tap("place")
+    assert record.delivery == "sent"
+    assert record.tier == "auto_answer"
+    assert kit.sent[-1].text.startswith("The workshop is next to the ferry terminal.")
+
+
+def test_a_tapped_number_asks_the_model_the_buttons_words() -> None:
+    asked = Asked()
+    kit = Kit(generator=asked)
+    kit.say("hello", "instagram")
+    kit.say("2", "instagram")
+    assert asked.questions == ["Where are you"]
+
+
+def test_the_numbered_menu_is_not_part_of_a_fixed_text_history_skips() -> None:
+    kit = Kit()
+    kit.say("hello", "instagram")
+    kit.tap("hours", "instagram")
+    config = kit.h.pipeline.config
+    fixed = kit.quick.fixed_texts(config)
+    for sent in kit.sent:
+        assert "1. " in sent.text
+        assert " ".join(kit.quick.without_menu(sent.text).split()) in fixed
+
+
+@pytest.mark.parametrize("text", ["all good", "thanks team", "good morning team", "there", "shop"])
+def test_filler_words_alone_are_not_a_greeting(text: str) -> None:
+    assert not is_greeting(text)
+
+
+@pytest.mark.parametrize("text", ["hi", "hello there", "Good morning, hi!", "xin chào", "hola"])
+def test_an_opener_with_filler_is_a_greeting(text: str) -> None:
+    assert is_greeting(text)
+
+
+def test_a_spanish_opener_is_answered_in_spanish() -> None:
+    assert language_of("hola", "en", ("en", "es")) == "es"
+    assert language_of("hola", "en", ("en",)) == "en"

@@ -33,6 +33,7 @@ import phonenumbers
 
 from inbox_core.config import KnowledgePolicy
 from inbox_core.knowledge import KnowledgeEntry, fold
+from inbox_core.knowledge.replies import reply_problems
 
 __all__ = [
     "DEFAULT_RULES",
@@ -127,7 +128,9 @@ def _entry_rules(
     allowed: tuple[frozenset[str], frozenset[str]],
 ) -> list[str]:
     allowed_texts, allowed_phones = allowed
-    raw = "\n".join((entry.title, *entry.keywords, entry.text))
+    raw = "\n".join(
+        (entry.title, *entry.keywords, entry.text, *(text for _, text in entry.replies))
+    )
     tripped = []
     for name, rule in rules:
         for candidate in (raw, fold(raw)):
@@ -137,6 +140,8 @@ def _entry_rules(
                 break
     if _phone_hits(raw, policy.phone_regions, allowed_phones):
         tripped.append("phone number")
+    if any(reply_problems(entry, code) for code, _ in entry.replies):
+        tripped.append("reply states a fact the entry does not")
     return tripped
 
 

@@ -18,6 +18,7 @@ from inbox_core.quick_replies import Offer
 from inbox_core.store import (
     BODY_CONTEXT,
     BOT_REPLY_ACTIONS,
+    QUICK_WELCOME_KIND,
     REVIEW_ACTIONS,
     SENDER_CONTEXT,
     SUBJECT_CONTEXT,
@@ -280,7 +281,7 @@ class InMemoryConversationStore:
                 provider_ref=provider_ref,
                 held_because=held_because or None,
             )
-            if action in BOT_REPLY_ACTIONS:
+            if action in BOT_REPLY_ACTIONS and row.message.kind != QUICK_WELCOME_KIND:
                 conversation = self._conversations[row.message.conversation_id]
                 self._conversations[conversation.id] = replace(
                     conversation, bot_reply_count=conversation.bot_reply_count + 1

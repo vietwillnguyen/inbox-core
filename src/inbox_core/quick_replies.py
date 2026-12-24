@@ -32,9 +32,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal, Protocol
 
-from inbox_core.config import PERSON_BUTTON, ClientConfig, QuickButton
+from inbox_core.config import PERSON_BUTTON, ClientConfig, QuickButton, fold_words
 from inbox_core.handlers import Generator, GroundedAnswer, Handler
-from inbox_core.knowledge import KnowledgeEntry, Passage, fold
+from inbox_core.knowledge import KnowledgeEntry, Passage
 from inbox_core.knowledge.replies import reply_problems
 from inbox_core.messages import ChannelExtension, IncomingMessage
 from inbox_core.store import QUICK_REPLY_KIND
@@ -92,12 +92,20 @@ _GREETING_WORDS = frozenset(
         "team", "greetings", "howdy", "hola", "sup",
     }
 )  # fmt: skip
+_OPENERS: Mapping[str, str] = {
+    "hi": "en", "hello": "en", "hey": "en", "hiya": "en", "howdy": "en", "greetings": "en",
+    "yo": "en", "sup": "en", "hola": "es", "alo": "vi", "chao": "vi", "oi": "vi",
+}  # fmt: skip
+"""The words that open a greeting, with the language each is written in. A message of only
+filler words, such as "all good" or "thanks team", is not a greeting without one."""
 _VIETNAMESE = re.compile(
     r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]", re.I
 )
+_MENU_SUFFIX = re.compile(
+    r"\s1\. .*(?:" + "|".join(re.escape(h) for h in NUMBER_HINT.values()) + r")\s*\Z", re.DOTALL
+)
 _MAX_GREETING_WORDS = 5
 _NUMBER = re.compile(r"\d{1,2}")
-_NOT_A_WORD = re.compile(r"[^a-z0-9]+")
 
 
 @dataclass(frozen=True)
@@ -166,24 +174,27 @@ def item_value(version: int, button_id: str) -> str:
     return f"v{version}:{button_id}"
 
 
-def _words(text: str) -> str:
-    """``text`` as typed words are compared: no case, accents or punctuation."""
-    return " ".join(_NOT_A_WORD.sub(" ", fold(text)).split())
-
-
 def is_greeting(text: str) -> bool:
-    """Whether ``text`` is only a greeting, such as "hi", "hello there" or "xin chào bạn"."""
-    words = _words(text).split()
-    return 0 < len(words) <= _MAX_GREETING_WORDS and all(w in _GREETING_WORDS for w in words)
+    """Whether ``text`` is only a greeting: opener words with at most a few filler words."""
+    words = fold_words(text).split()
+    return (
+        0 < len(words) <= _MAX_GREETING_WORDS
+        and all(w in _GREETING_WORDS for w in words)
+        and any(w in _OPENERS for w in words)
+    )
 
 
 def language_of(text: str, default: str, languages: Sequence[str]) -> str:
-    """``vi`` for text written with Vietnamese letters or greetings, else ``default``."""
-    if "vi" not in languages:
-        return default
-    if _VIETNAMESE.search(text) or {"chao", "xin", "alo"} & set(_words(text).split()):
-        return "vi"
-    return default
+    """The language of ``text`` among ``languages``, else ``default``.
+
+    Vietnamese is known by its letters, other languages by a greeting opener such as "hola".
+    """
+    found = (
+        "vi"
+        if _VIETNAMESE.search(text)
+        else next((_OPENERS[w] for w in fold_words(text).split() if w in _OPENERS), default)
+    )
+    return found if found in languages else default
 
 
 @dataclass(frozen=True)
@@ -284,6 +295,11 @@ class QuickReplies:
             found.update(reply for _, reply in entry.replies)
         return frozenset(" ".join(text.split()) for text in found)
 
+    @staticmethod
+    def without_menu(text: str) -> str:
+        """``text`` without the numbered menu lines a quick reply adds on Instagram and Zalo."""
+        return _MENU_SUFFIX.sub("", text)
+
     # ---- matching ---------------------------------------------------------
 
     def match(
@@ -303,7 +319,7 @@ class QuickReplies:
             return None
         if message.attachments or not message.text.strip():
             return None
-        typed = _words(message.text)
+        typed = fold_words(message.text)
         if not typed:
             return None
         if message.channel_kind in NUMBERED_CHANNELS and _NUMBER.fullmatch(typed):
@@ -311,11 +327,11 @@ class QuickReplies:
         hits = self.visible(config, policy.all_buttons())
         for button in hits:
             for code, words in button.words.items():
-                if _words(words) == typed:
+                if fold_words(words) == typed:
                     return Match("words", button, code)
         for button in hits:
             for phrase in button.phrases:
-                if _words(phrase) == typed:
+                if fold_words(phrase) == typed:
                     return Match("phrase", button, language_of(phrase, default, languages))
         if is_greeting(message.text) and self.welcome_menu(config) and self._menus_here(message):
             latest = self.store.latest_offer(conversation_id)
@@ -355,7 +371,7 @@ class QuickReplies:
         if entry is None:
             return Plan(match, language, None, None, (), hand_off=True)
         reply = entry.reply(language)
-        if reply is not None and reply_problems(entry, language):
+        if reply is not None and reply_problems(entry, language, config.knowledge):
             reply = None
         menu = self._menu(config, policy.menu_after(button))
         return Plan(match, language, reply, entry, menu)

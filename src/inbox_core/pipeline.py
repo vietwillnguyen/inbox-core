@@ -10,6 +10,12 @@ Every message takes the same steps, in this order:
    honest identity answer (:mod:`inbox_core.fixed_replies`) here, with no
    model call, like the holding message: sent in ``draft`` mode too, within
    the send caps but not the per-conversation reply cap, nothing in ``off``.
+   **Quick reply.** Right after that, a tap, a button's words or listed phrase,
+   a bare number answering a numbered menu, or a greeting alone is answered
+   from one knowledge entry (:mod:`inbox_core.quick_replies`): its fixed
+   ``Reply:`` text, or the model asked with that one entry alone, with no
+   classifier call. "Talk to a person" hands off. A greeting's welcome menu is
+   not counted against the per-conversation reply cap.
 4. **Read the conversation so far.** A client that sets ``[history]`` has the
    pipeline's :class:`inbox_core.history.HistoryReader` give the last few
    earlier messages (:mod:`inbox_core.history`), which the classifier and the
@@ -154,6 +160,7 @@ from inbox_core.store import (
     HOLDING_KIND,
     IDENTITY,
     QUICK_REPLY_KIND,
+    QUICK_WELCOME_KIND,
     STILL_WAITING_KIND,
     Conversation,
     ConversationStore,
@@ -1243,12 +1250,16 @@ class Pipeline:
         answers = [
             turn
             for turn in found
-            if turn.role != "assistant" or " ".join(turn.text.split()) not in fixed
+            if turn.role != "assistant" or " ".join(self._plain(turn.text).split()) not in fixed
         ]
         turns = bound_turns(answers, limit=policy.turns, max_chars=policy.max_chars)
         draft.history_turns = len(turns)
         draft.history_answers = sum(1 for turn in turns if turn.role == "assistant")
         return replace(message, history=turns)
+
+    def _plain(self, text: str) -> str:
+        """``text`` without the numbered menu a quick reply may have added."""
+        return text if self._quick is None else self._quick.without_menu(text)
 
     @staticmethod
     def _identity_decision(language: str) -> TriageDecision:
@@ -1347,7 +1358,7 @@ class Pipeline:
         if reason is None:
             return
         draft.reason = reason
-        handed = decision.with_tier("needs_admin")
+        handed = decision.with_tier(draft.escalate_to or "needs_admin")
         draft.take(handed)
         self._hand_off(message, conversation, row, handed, draft)
 
@@ -1378,7 +1389,7 @@ class Pipeline:
             to_address=message.sender_address,
             text=text,
             language=plan.language,
-            kind=QUICK_REPLY_KIND,
+            kind=QUICK_WELCOME_KIND if plan.match.kind == "greeting" else QUICK_REPLY_KIND,
             sources=draft.sources,
             extension=buttons,
         )
@@ -1415,7 +1426,13 @@ class Pipeline:
         handler = quick.one_entry_handler(plan.entry)
         if handler is None:
             return "no model to answer a quick reply from its entry"
-        return self._answer(message, conversation, row, decision, draft, handler=handler, plan=plan)
+        # A tapped number or phrase is no question: the model is asked the button's own words.
+        button = plan.match.button
+        asked = message
+        if button is not None:
+            words = button.label(plan.language, self._config.triage.default_language)
+            asked = replace(message, text=words)
+        return self._answer(asked, conversation, row, decision, draft, handler=handler, plan=plan)
 
     def _keep_offer(
         self,

@@ -12,12 +12,16 @@ It is the same idea as the buttons a Facebook Page shows when a visitor opens Me
    Only a tap sends it, as it is, with no model.
 3. Right after the "are you a bot?" answer, the pipeline asks whether the message is a quick reply:
    - a tap on a website menu;
-   - a message that is only an offered button's words, or only one of its listed phrases, such as a tap on Messenger or WhatsApp, which send the button's words back;
+   - a message that is only a visible button's words (any visible button, not only the ones just offered), or only one of its listed phrases, such as a tap on Messenger or WhatsApp, which send the button's words back;
    - on Instagram and Zalo, which draw no buttons, a bare number answering the numbered menu;
    - a message that is only a greeting, which gets the welcome menu.
+   A reply whose numbers, links or email addresses the entry does not state, or that the knowledge checks for prices, payment details or contacts would stop, is not sent as fixed text: the model answers from that one entry, and a hand-off follows if it cannot.
    Anything else takes the normal path, so a question that merely mentions "hours" is still answered by the model.
 4. The answer goes out as fixed text, with the next buttons.
    In draft mode it is sent too, within the same caps, and in off mode nothing is sent.
+   Each menu and answer counts toward the per-sender daily send cap.
+   The welcome menu does not count toward the per-conversation reply cap, so a greeting does not use up the one bot reply.
+   A greeting needs an opener word (hi, hello, hola, alo and the like) and picks its language from that word.
    The delivery disclosure line still goes first when the client sets one.
 
 ## Settings

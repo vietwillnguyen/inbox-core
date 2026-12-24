@@ -557,7 +557,7 @@ class ChatwootService:
             raise _Refused(0, "", "another account")
         latest = conversation.latest
         tap = event.kind == "quick_reply_tap"
-        if not tap and (latest is None or message_id > latest.id):
+        if latest is None or message_id > latest.id:
             raise _Refused(0, "", "message not found in Chatwoot")
         attachments = event.attachments
         subject = email.subject if email is not None else ""
