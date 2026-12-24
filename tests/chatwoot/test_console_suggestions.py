@@ -104,8 +104,8 @@ def test_used_in_replies_counts_this_weeks_sent_replies_that_cited_an_approved_a
 
 
 def test_removing_an_answer_keeps_the_replies_it_already_served_counted(pair: Any) -> None:
-    # The captain's ruling on review: a count of replies already sent does not shrink when an
-    # administrator removes the answer, and a restored answer keeps its count.
+    # A count of replies already sent does not shrink when an administrator removes the answer,
+    # and a restored answer keeps its count.
     stack = pair
     session = session_of(stack, ADMIN_TOKEN)
     assert posted(stack, "/tab/assistant/suggestions/1/approve", session).status_code == 200

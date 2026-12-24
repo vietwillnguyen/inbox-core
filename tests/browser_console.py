@@ -344,6 +344,17 @@ def check_console(shots: str | None = None) -> list[str]:
                 shot(page, "9-removed")
                 seen.append("confirmed, Remove takes the answer out; the assistant stops using it")
 
+                # The reply the removed answer already served stays counted on the Overview. The
+                # figures drawn before are cleared first, so only the reload can fill them.
+                inside.locator("#overview-gaps").evaluate("node => node.replaceChildren()")
+                inside.locator('[data-view="overview"]').click()
+                inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
+                figures = figures_of(inside)
+                assert figures[-1] == "Used in replies 1", figures
+                seen.append(f"after the removal the Overview still counts its reply: {figures}")
+                inside.locator('[data-view="knowledge"]').click()
+                inside.locator("#answers-list .answer").first.wait_for(timeout=15000)
+
                 # An answer someone else already removed: the refusal is shown and the list reloads.
                 expired_id = httpx.get(answers, headers=session).json()["answers"][0]["id"]
                 gone = httpx.post(f"{answers}/{expired_id}/remove", headers=session)
