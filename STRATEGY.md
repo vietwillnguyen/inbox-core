@@ -165,8 +165,8 @@ Nothing the console does may rebuild an image or replace a server.
 | Zalo | Relay built; waiting on a live test | Chatwoot has no Zalo inbox, so one relay on the shared server carries Zalo into a Chatwoot API inbox (channel kind `zalo`) for every client: the free Zalo Bot Platform first, then a verified Official Account (Growth package, 2,500,000 VND a year). Zalo's rule that data stays on servers in Vietnam is unsettled for the Sydney server. See [docs/zalo.md](docs/zalo.md) |
 
 Chatwoot-native channels are preferred over side bots, so every channel reaches the organisation through one Chatwoot dashboard.
-The Zalo relay is built and waits on its live test; WhatsApp is in progress and not live.
-Each goes live when its own steps are done: for WhatsApp, the finished channel, a number and a payment method on file; for Zalo, a bot, the hosting answer and a verified Official Account.
+WhatsApp is built in inbox-core and not live, and the Zalo relay is built and waits on its live test.
+Each goes live when its own steps are done: for WhatsApp, a number with its Meta app (or Quick setup, to keep a number in the WhatsApp Business app) and a payment method on file; for Zalo, a bot, the hosting answer and a verified Official Account.
 
 ## Model, cost and keys
 
@@ -221,7 +221,7 @@ Decision rules:
 
 - Go toward a hosted pilot when 3 or more of the 5 interviews end in a commitment.
 - Rethink when most say what they use now is good enough and name no cost of a wrong answer in the last 3 months.
-- Question 1 shows where each client's messages actually arrive; WhatsApp is built and Zalo is planned next either way.
+- Question 1 shows where each client's messages actually arrive; WhatsApp and the Zalo relay are built either way.
 - The first segment is the kind of organisation with the most commitments.
 
 ## Roadmap

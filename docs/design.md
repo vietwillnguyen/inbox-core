@@ -457,7 +457,7 @@ That keeps `set-mode off` a kill switch that needs no other step, and `set-mode`
 
 An inbox is named by its Chatwoot id, not its name: an id never changes, while any administrator can rename an inbox and two inboxes can share a name.
 The bot's token cannot list the account's inboxes, so an id is checked for its form only; an id that names no inbox simply never matches.
-The kind of channel comes from Chatwoot's channel type (`Channel::WebWidget`, `Channel::FacebookPage`, `Channel::Instagram`, `Channel::Email`); any other type, such as an API inbox, takes the inbox's or the global mode.
+The kind of channel comes from Chatwoot's channel type (`Channel::WebWidget`, `Channel::FacebookPage`, `Channel::Instagram`, `Channel::Whatsapp`, `Channel::Email`), or `zalo` for an API inbox conversation the Zalo relay marked; any other type, such as an unmarked API inbox, takes the inbox's or the global mode.
 The core stays channel-neutral: `IncomingMessage` carries `channel_kind` and `inbox` as plain strings, and a channel that sets neither gets the global mode.
 
 Every message's audit record holds the mode that applied and where it came from (`mode_from`, such as `client channel email` or `override inbox 12`), and the staff note on an answered, held or handed-off message says the same in words ("Delivery mode: draft, the client's setting for email.").

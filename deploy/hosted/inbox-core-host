@@ -2181,7 +2181,7 @@ chatwoot_reconcile_accounts() {
 # --- checks -----------------------------------------------------------------
 # client_check NAME strict|loose|models: the demo's smoke test (deploy/demo/smoke.py) against the
 # client's own service, Chatwoot account and public routes, through the proxy. It asks the client's
-# question on the website chat and on each connected Messenger and Instagram inbox, and leaves no
+# question on the website chat and on each connected Messenger, Instagram and WhatsApp Cloud inbox, and leaves no
 # conversation behind. Strict (the daily check) also fails on an inbox Chatwoot needs reconnected.
 # Models (a model change's gate, client_models) also fails a message no model route classified,
 # which is otherwise handed to a person and passes; its outcome is the change's, not a check's.
