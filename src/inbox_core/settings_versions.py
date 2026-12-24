@@ -11,7 +11,7 @@ version holding an older mapping.
 the same transaction under the same number, so a category and the cases that
 test it change together. A save that does not name the cases keeps the base
 version's. Only their shape is checked here (a list of tables, no secret);
-whether they fit the settings is the optional golden-set test's to say.
+whether they fit the settings is for the checks and the golden-set test to say.
 
 **Where versions come from.** ``file`` is the mounted ``client.toml``, with
 the golden set file when the service names one, imported when the service

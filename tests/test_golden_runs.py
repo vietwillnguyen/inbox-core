@@ -3,7 +3,9 @@
 Intent: the captain chose that the optional golden-set test run in the
 background, the check returning a run id at once and the console polling for
 the result; a run takes longer than the tunnel in front of the service keeps a
-request open, and a retry must not start a second billed run.
+request open, and a retry must not start a second billed run. The captain
+then asked that checks grow with risk: a publish that lets the assistant answer
+more waits until a golden-set run of that draft passes.
 """
 
 from __future__ import annotations
@@ -14,7 +16,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import create_engine
 
-from inbox_core.golden_runs import KEPT_RUNS, STALE_AFTER, GoldenBusy, GoldenRuns
+from inbox_core.golden_runs import (
+    KEPT_RUNS,
+    PASS_COUNTS_FOR,
+    STALE_AFTER,
+    GoldenBusy,
+    GoldenRuns,
+)
 from inbox_core.store.sqlalchemy import create_schema
 
 DIGEST = "a" * 64
@@ -102,3 +110,24 @@ def test_only_the_newest_finished_runs_are_kept(runs: GoldenRuns, clock: Clock) 
     runs.start(DIGEST)
     assert runs.get(ids[0]) is None
     assert runs.get(ids[-1]) is not None
+
+
+def test_a_finished_pass_counts_for_its_own_draft_and_only_for_a_while(
+    runs: GoldenRuns, clock: Clock
+) -> None:
+    run_id = runs.start(DIGEST)["id"]
+    assert not runs.passed(DIGEST)
+    runs.finish(run_id, RESULT)
+    assert runs.passed(DIGEST)
+    assert not runs.passed("b" * 64)
+    clock.now += PASS_COUNTS_FOR + timedelta(seconds=1)
+    assert not runs.passed(DIGEST)
+
+
+def test_a_failed_or_lost_run_never_counts_as_a_pass(runs: GoldenRuns, clock: Clock) -> None:
+    failed = runs.start(DIGEST)["id"]
+    runs.finish(failed, {**RESULT, "status": "failed"})
+    assert not runs.passed(DIGEST)
+    runs.start(DIGEST)
+    clock.now += STALE_AFTER + timedelta(seconds=1)
+    assert not runs.passed(DIGEST)

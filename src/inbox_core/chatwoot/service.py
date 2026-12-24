@@ -140,7 +140,7 @@ from inbox_core.chatwoot.console import (
     why_view,
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
-from inbox_core.chatwoot.live import LiveSettings, PublishRefused, draft_digest
+from inbox_core.chatwoot.live import LiveSettings, PublishHeld, PublishRefused
 from inbox_core.chatwoot.meta import ZALO_CHANNEL, read_message
 from inbox_core.chatwoot.model_console import ModelChangeError, ModelConsole
 from inbox_core.chatwoot.settings import ChatwootSettings
@@ -1044,6 +1044,15 @@ class ChatwootService:
             headers=SECURITY_HEADERS,
         )
 
+    @staticmethod
+    def _settings_held(held: PublishHeld) -> JSONResponse:
+        """202: nothing saved yet; the same request is saved once ``golden_run`` passes."""
+        return JSONResponse(
+            {"held": True, "golden_run": held.run, "report": held.report.as_data()},
+            status_code=202,
+            headers=SECURITY_HEADERS,
+        )
+
     async def settings_live(self, request: Request) -> Any:
         """The settings the service runs now, and which version they are."""
         try:
@@ -1106,11 +1115,14 @@ class ChatwootService:
             await self._administrator(request)
             live = self._live_settings()
             cases = _cases(body.golden_cases)
-            report = await run_in_threadpool(
-                lambda: live.check(dict(body.settings), golden_cases=cases)
+            report, digest = await run_in_threadpool(
+                lambda: (
+                    live.check(dict(body.settings), golden_cases=cases),
+                    live.digest(dict(body.settings), golden_cases=cases),
+                )
             )
             data = report.as_data()
-            data["digest"] = draft_digest(body.settings, cases)
+            data["digest"] = digest
             code = next(c for c in data["checks"] if c["name"] == "code")
             if body.golden and code["status"] == "passed":
                 try:
@@ -1128,7 +1140,7 @@ class ChatwootService:
             return self._refuse(refused)
 
     async def settings_golden(self, request: Request, run: str) -> Any:
-        """The state and result of a golden-set test started by a check."""
+        """The state and result of a golden-set test started by a check, publish or restore."""
         try:
             await self._administrator(request)
             found = await run_in_threadpool(self._live_settings().golden_run, str(run))
@@ -1168,7 +1180,11 @@ class ChatwootService:
             return self._refuse(refused)
 
     async def save_settings(self, request: Request, body: Any) -> Any:
-        """Check a draft and, if it passes, save it as the next version and run it now."""
+        """Check a draft and save it as the next version and run it now, or hold it.
+
+        A draft that lets the assistant answer more is held (202) until a
+        golden-set run of it passes.
+        """
         try:
             self._origin(request)
             session = await self._administrator(request)
@@ -1183,6 +1199,8 @@ class ChatwootService:
                         golden_cases=_cases(body.golden_cases),
                     )
                 )
+            except PublishHeld as held:
+                return self._settings_held(held)
             except PublishRefused as refused:
                 return self._settings_refusal(refused)
             return self._published(saved, report.as_data(), running)
@@ -1204,6 +1222,8 @@ class ChatwootService:
                         note=body.note or "",
                     )
                 )
+            except PublishHeld as held:
+                return self._settings_held(held)
             except PublishRefused as refused:
                 return self._settings_refusal(refused)
             return self._published(saved, report.as_data(), running)
