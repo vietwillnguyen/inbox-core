@@ -967,7 +967,7 @@
 
   const qrEntries = () => (S.live && S.live.quick_reply_entries) || [];
   const qrEntry = (id) => qrEntries().find((e) => e.id === id);
-  const qrTexts = () => (S.live && S.live.quick_reply_texts) || { person: {}, choose: {}, number_hint: {}, welcome: {} };
+  const qrTexts = () => (S.live && S.live.quick_reply_texts) || { person: {}, number_hint: {}, welcome: {} };
   const defaultLanguage = () => get(["triage", "default_language"]) || languages()[0] || "en";
   const previewLanguage = () => (languages().includes(Q.language) ? Q.language : defaultLanguage());
   const langName = (code) => (get(["triage", "languages", code]) || code);
@@ -1045,7 +1045,7 @@
       const reply = replyOf(q, at, language);
       rows.push(reply.text ? bubble("bot", reply.text) : h("p", { class: "qr-note" }, reply.note));
       const next = menuAfter(q, at);
-      if (next.length && reply.text !== undefined) rows.push(menuView(next, language, channel));
+      if (next.length && visibleButton(at)) rows.push(menuView(next, language, channel));
     } else if (at) {
       rows.push(bubble("visitor", wordsOf(at, language)));
       rows.push(h("p", { class: "qr-note" }, "A person takes over the conversation."));
@@ -1226,7 +1226,7 @@
     const open = Q.open === button.id;
     const first = !seen.has(button.id);
     seen.add(button.id);
-    return h("li", { class: "qr-row", "data-row": depth ? undefined : button.id, "data-child": depth ? button.id : undefined, style: depth ? "margin-left:18px" : undefined },
+    return h("li", { class: "qr-row" + (depth ? " qr-row--child" : ""), "data-row": depth ? undefined : button.id, "data-child": depth ? button.id : undefined },
       h("div", { class: "category__head" },
         h("button", {
           type: "button", class: "link qr-row__title", "aria-expanded": String(open && first), "data-qr-title": button.id,
@@ -1247,9 +1247,10 @@
         if (child) place(child, 1);
       }
     };
-    const welcome = q.buttons.filter((b) => b.in_welcome);
-    welcome.forEach((b) => place(b, 0));
-    const elsewhere = q.buttons.filter((b) => !b.in_welcome && !q.buttons.some((o) => (o.next || []).includes(b.id)));
+    // A listed "person" button only replaces the built-in words, so it is the locked row, not an editable one.
+    const listed = q.buttons.filter((b) => b.id !== PERSON);
+    listed.filter((b) => b.in_welcome).forEach((b) => place(b, 0));
+    const elsewhere = listed.filter((b) => !b.in_welcome && !listed.some((o) => (o.next || []).includes(b.id)));
     return { welcome: rows, elsewhere, seen };
   }
 
@@ -1267,7 +1268,7 @@
     const q = qrOf();
     const trees = tree(q);
     const rest = trees.elsewhere.map((b) => buttonRow(q, b, trees.seen, 0));
-    for (const b of q.buttons) if (!trees.seen.has(b.id)) rest.push(buttonRow(q, b, trees.seen, 0));
+    for (const b of q.buttons) if (b.id !== PERSON && !trees.seen.has(b.id)) rest.push(buttonRow(q, b, trees.seen, 0));
     return [
       h("h2", null, "Quick replies"),
       h("p", { class: "hint" }, "Buttons that answer a visitor's tap, or a message that is only the button's words, with the reply written in one knowledge entry and no model. Visitors on every channel see them; Instagram and Zalo get a numbered list."),

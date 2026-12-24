@@ -936,23 +936,34 @@ class Pipeline:
         )
         if plan.hand_off:
             return replace(base, reason="the visitor chose to talk to a person")
+        # The entry's own reply is fixed text; the model's answer from the entry is held in
+        # draft mode and in a language not signed off, like any other model answer.
         route, why = choose_route(
-            choice.mode, plan.language, config.delivery.auto_languages, fixed_text=True
+            choice.mode,
+            plan.language,
+            config.delivery.auto_languages,
+            fixed_text=plan.text is not None,
         )
-        if route is not Route.SEND:
+        if route is Route.NONE:
             return replace(base, reason=why)
+        text, _, shown = quick.compose(plan, plan.text or "", config, channel_kind)
         default = config.triage.default_language
-        menu = tuple(button.label(plan.language, default) for button in plan.menu)
+        menu = tuple(button.label(plan.language, default) for button in shown)
+        sent = route is Route.SEND
+        # As in an answer trial, the line a first automatic reply carries; a trial has no
+        # conversation to say whether it is due.
+        disclosure = (config.disclosure_text(plan.language) or "") if sent else ""
         if plan.text is None:
             return replace(
                 base,
-                outcome="would_send",
+                outcome="would_send" if sent else "would_hold",
                 menu=menu,
+                disclosure=disclosure,
+                held_because="" if sent else why,
                 reason=f"entry {base.quick_entry} has no reply in {plan.language}; "
                 "the model would answer from that entry alone",
             )
-        text, _, _ = quick.compose(plan, plan.text, config, channel_kind)
-        return replace(base, outcome="would_send", reply=text, menu=menu)
+        return replace(base, outcome="would_send", reply=text, menu=menu, disclosure=disclosure)
 
     def _try_answer(
         self,

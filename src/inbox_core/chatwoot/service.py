@@ -169,7 +169,7 @@ from inbox_core.messages import (
     make_sender_key,
 )
 from inbox_core.pipeline import AuditRecord, Pipeline
-from inbox_core.quick_replies import CHOOSE, NUMBER_HINT, WELCOME, Tap
+from inbox_core.quick_replies import NUMBER_HINT, WELCOME, Tap
 from inbox_core.review import (
     DraftContentUnavailableError,
     DraftNotFoundError,
@@ -1114,7 +1114,6 @@ class ChatwootService:
                     "quick_reply_entries": self._quick_reply_entries(live),
                     "quick_reply_texts": {
                         "person": dict(PERSON_WORDS),
-                        "choose": dict(CHOOSE),
                         "number_hint": dict(NUMBER_HINT),
                         "welcome": dict(WELCOME),
                     },

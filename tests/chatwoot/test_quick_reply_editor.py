@@ -12,6 +12,9 @@ import copy
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from tests.chatwoot import test_quick_replies as quick_replies
 from tests.chatwoot.conftest import Stack
 from tests.chatwoot.fake import ADMIN_TOKEN, OTHER_AGENT_TOKEN
 from tests.chatwoot.test_live_settings import SETTINGS, get, post, publish
@@ -131,3 +134,41 @@ def test_a_draft_with_quick_replies_publishes_and_a_missing_entry_does_not(
     names = {c["name"]: c for c in refused.json()["checks"]}
     assert names["quick_replies"]["status"] == "failed"
     assert get(stack, SETTINGS).json()["version"] == 2
+
+
+def test_a_model_answer_from_the_entry_is_held_in_draft_mode_not_sent(tmp_path: Path) -> None:
+    stack = quick_stack(tmp_path, mode="draft")
+    trial = tried(stack, "Where are you")
+    assert trial["outcome"] == "would_hold"
+    assert trial["reply"] == ""
+    assert "draft mode" in step(trial, "delivery")["items"][1]["value"].lower()
+
+
+def test_a_fixed_reply_is_still_sent_in_draft_mode(tmp_path: Path) -> None:
+    stack = quick_stack(tmp_path, mode="draft")
+    assert tried(stack, "Opening hours")["outcome"] == "would_send"
+
+
+def test_a_quick_reply_trial_carries_the_disclosure_line_a_sent_reply_would(
+    tmp_path: Path,
+) -> None:
+    stack = quick_stack(tmp_path)
+    draft = draft_of(stack)
+    draft["delivery"]["disclosure"] = {"en": "You are talking to an assistant."}
+    trial = tried(stack, "Opening hours", draft)
+    assert trial["disclosure"] == "You are talking to an assistant."
+
+
+def test_the_menu_a_trial_lists_is_the_one_the_channel_sends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offering = quick_replies.QUICK.replace(
+        'id = "hours"\nentry = "TL-01"', 'id = "hours"\nentry = "TL-01"\nnext = ["where"]'
+    )
+    monkeypatch.setattr(quick_replies, "QUICK", offering)
+    pipeline = quick_stack(tmp_path).parts.pipeline
+    web = pipeline.try_message("Opening hours", channel_kind="web_widget")
+    assert web.menu == ("Where are you", "Talk to a person")
+    email = pipeline.try_message("Opening hours", channel_kind="email")
+    assert email.reply
+    assert email.menu == ()

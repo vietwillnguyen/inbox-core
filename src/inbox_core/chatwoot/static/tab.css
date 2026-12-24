@@ -213,3 +213,4 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .qr .choice { display: flex; justify-content: flex-start; gap: 8px; }
 .qr .choice input[type="checkbox"] { width: auto; flex: none; }
 .qr-missing { font-size: 13px; }
+.qr-row--child { margin-left: 18px; }

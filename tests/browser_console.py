@@ -1,4 +1,4 @@
-"""A real browser on the real console: reviewing suggested answers and the Overview.
+"""A real browser on the real console: suggested answers, the Overview and the quick replies editor.
 
 Intent: INC-134's layout A, including the approved answers below the review list with their
 use counts and Remove, and the Overview's Used in replies figure. The service runs for real
@@ -418,6 +418,12 @@ entry = "TL-02"
 in_welcome = true
 [quick_replies.buttons.words]
 en = "Where are you"
+
+[[quick_replies.buttons]]
+id = "person"
+[quick_replies.buttons.words]
+en = "Talk to us"
+vi = "Gặp nhân viên"
 """
 
 
@@ -487,13 +493,16 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 outline.first.wait_for(timeout=15000)
                 rows = [r.get_attribute("data-row") for r in outline.all()]
                 assert rows == ["hours", "where", "person"], rows
-                assert inside.locator("[data-row=person]").inner_text().count("built in") == 1
+                person = inside.locator("[data-row=person]")
+                assert person.count() == 1
+                assert person.inner_text().count("built in") == 1
+                assert "Talk to us" in person.inner_text()
                 assert inside.locator("[data-row=person] button").count() == 0
                 chips = inside.locator("#qr-phone-body [data-menu=chips] button")
                 assert [c.inner_text() for c in chips.all()] == [
                     "Opening hours",
                     "Where are you",
-                    "Talk to a person",
+                    "Talk to us",
                 ]
                 shot(page, "q1-outline-and-website-preview")
                 seen.append("outline lists both buttons and the built-in Talk to a person")
@@ -546,6 +555,8 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 for n in range(3):
                     boxes.nth(n).check()
                 assert boxes.nth(3).is_disabled()
+                nested = inside.locator("[data-child=where]")
+                assert nested.evaluate("e => getComputedStyle(e).marginLeft") == "18px"
                 shot(page, "q3-next-buttons-limit")
                 seen.append("three next buttons chosen; the fourth is disabled")
 
@@ -577,6 +588,14 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                     "WhatsApp draws a list past 3 buttons, Messenger and the website chips, "
                     "Instagram numbered lines; Vietnamese words and welcome text in the preview"
                 )
+                # A button with no reply in the language: the note, and still its next buttons.
+                inside.locator("#qr-language").select_option("vi")
+                inside.locator("#qr-phone-body [data-menu=chips] [data-button=hours]").click()
+                body = inside.locator("#qr-phone-body")
+                assert "No Vietnamese reply" in body.inner_text(), body.inner_text()
+                assert body.locator("[data-menu=chips] button").count() == 4
+                inside.locator("#qr-language").select_option("en")
+                inside.locator("#qr-phone-back").click()
                 # A tap in the preview shows the entry's reply and the next buttons.
                 inside.locator("#qr-phone-body [data-menu=chips] [data-button=hours]").click()
                 assert "Wednesdays from 5pm to 8pm" in inside.locator("#qr-phone-body").inner_text()
@@ -602,7 +621,7 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 assert quick["welcome"]["vi"] == "Chào mừng bạn đến thư viện."
                 hours = next(b for b in quick["buttons"] if b["id"] == "hours")
                 assert hours["words"] == {"en": "Opening hours", "vi": "Giờ mở cửa nhé"}
-                assert hours["next"] == ["where", "button-3", "button-4"]
+                assert hours["next"] == ["where", "button-4", "button-5"]
                 seen.append("Publish saved version 2 with the words, entry and next buttons")
 
                 inside.locator('[data-view="responses"]').click()
@@ -612,7 +631,7 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 steps = inside.locator("#try-steps").inner_text()
                 for expected in ("Quick reply", "Menu sent with it", "Opening hours"):
                     assert expected in steps, steps
-                assert "Talk to a person" in steps
+                assert "Talk to us" in steps
                 assert (
                     inside.locator("#try-reply").inner_text()
                     == "Welcome to the Brambleford Tool Library."

@@ -745,7 +745,7 @@ class SettingsLive(BaseModel):
     )
     quick_reply_texts: Optional[Dict[str, Any]] = Field(
         None,
-        description="The words the service adds around a menu, by language, so the preview draws what visitors get: person (the built-in Talk to a person button), choose (over a menu after an answer), number_hint (after a numbered menu) and welcome (over the welcome menu when none is written).",
+        description="The words the service adds around a menu, by language, so the preview draws what visitors get: person (the built-in Talk to a person button), number_hint (after a numbered menu) and welcome (over the welcome menu when none is written).",
     )
 
 

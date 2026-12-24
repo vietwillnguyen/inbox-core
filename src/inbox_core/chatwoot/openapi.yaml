@@ -2334,8 +2334,8 @@ components:
           description: >-
             The words the service adds around a menu, by language, so the preview
             draws what visitors get: person (the built-in Talk to a person button),
-            choose (over a menu after an answer), number_hint (after a numbered
-            menu) and welcome (over the welcome menu when none is written).
+            number_hint (after a numbered menu) and welcome (over the welcome menu
+            when none is written).
     QuickReplyEntry:
       type: object
       required: [id, title, current, replies]
