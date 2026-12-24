@@ -116,6 +116,16 @@ def answer_rows(inside: Any) -> list[str]:
     ]
 
 
+def reopen(inside: Any, view: str, drawn: str) -> None:
+    """Switch to a view the console drew before, emptying the ``drawn`` element first.
+
+    The tab shows the earlier render at once, so a wait on ``drawn`` could otherwise return before
+    the view's reload lands, and the next step would race that reload.
+    """
+    inside.locator(drawn).evaluate("node => node.replaceChildren()")
+    inside.locator(f'[data-view="{view}"]').click()
+
+
 def figures_of(inside: Any) -> list[str]:
     """The Overview's gap figures as ``name value``, read from the text, not the capitals drawn."""
     cells = inside.locator("#overview-gaps div")
@@ -166,6 +176,7 @@ def check_console(shots: str | None = None) -> list[str]:
                 assert re.search(r"Similar entry: TL-\d+ \S", similar), similar
                 shot(page, "2-suggested-answers")
                 seen.append("two suggestions, most asked first; Approve enabled")
+                inside.locator("#answers").wait_for(state="visible", timeout=15000)
                 assert inside.locator("#answers-count").inner_text() == "0 live"
                 assert "No answers are approved yet" in inside.locator("#answers-note").inner_text()
                 assert inside.locator("#answers-list .answer").count() == 0
@@ -283,7 +294,7 @@ def check_console(shots: str | None = None) -> list[str]:
                 }
                 assert httpx.post(answers, json=old, headers=session).status_code == 200
 
-                inside.locator('[data-view="overview"]').click()
+                reopen(inside, "overview", "#overview-gaps")
                 inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
                 figures = figures_of(inside)
                 assert figures == ["Gaps found 3", "Closed 1", "Waiting 1", "Used in replies 1"], (
@@ -292,8 +303,7 @@ def check_console(shots: str | None = None) -> list[str]:
                 shot(page, "5-overview-after-approve")
                 seen.append(f"Overview after a reply cited the approved answer: {figures}")
 
-                inside.locator('[data-view="knowledge"]').click()
-                # The list drawn before still shows until the reload replaces it with two rows.
+                reopen(inside, "knowledge", "#answers-list")
                 inside.locator("#answers-list .answer").nth(1).wait_for(timeout=15000)
                 assert inside.locator("#answers-count").inner_text() == "1 live"
                 rows = answer_rows(inside)
@@ -344,15 +354,13 @@ def check_console(shots: str | None = None) -> list[str]:
                 shot(page, "9-removed")
                 seen.append("confirmed, Remove takes the answer out; the assistant stops using it")
 
-                # The reply the removed answer already served stays counted on the Overview. The
-                # figures drawn before are cleared first, so only the reload can fill them.
-                inside.locator("#overview-gaps").evaluate("node => node.replaceChildren()")
-                inside.locator('[data-view="overview"]').click()
+                # The reply the removed answer already served stays counted on the Overview.
+                reopen(inside, "overview", "#overview-gaps")
                 inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
                 figures = figures_of(inside)
                 assert figures[-1] == "Used in replies 1", figures
                 seen.append(f"after the removal the Overview still counts its reply: {figures}")
-                inside.locator('[data-view="knowledge"]').click()
+                reopen(inside, "knowledge", "#answers-list")
                 inside.locator("#answers-list .answer").first.wait_for(timeout=15000)
 
                 # An answer someone else already removed: the refusal is shown and the list reloads.
