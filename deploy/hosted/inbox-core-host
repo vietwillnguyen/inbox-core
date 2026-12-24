@@ -676,7 +676,7 @@ PYTHON
 # write_client_env NAME: service.env and retention.env from the client's secrets,
 # tokens, modes and its model parameters. Fails, changing nothing, when a
 # parameter cannot be read.
-# The reader's token, only for a client whose client.toml reads history; the line is empty otherwise.
+# The reader's token, only for a client whose client.toml reads history or writes suggestions; the line is empty otherwise.
 history_token_line() {
   local token
   token=$(env_get "$1/tokens.env" CHATWOOT_HISTORY_TOKEN)

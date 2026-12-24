@@ -10,8 +10,9 @@
 ``check`` exits 1 with a reason when the configuration cannot run in the bundle.
 ``seed-env`` prints shell assignments (quoted for ``eval``) of the names Chatwoot
 is seeded with. ``history`` prints ``true`` when the client reads the
-conversation so far (``[history]`` with ``turns`` above 0), which needs the
-dedicated agent the seed makes for it, and ``false`` otherwise.
+conversation so far (``[history]`` with ``turns`` above 0) or writes suggested
+answers (``[suggestions]`` with ``enabled = true``), which need the dedicated
+agent the seed makes, and ``false`` otherwise.
 ``page`` prints the visitor's page for that client. RETENTION is
 the sentence, without its full stop, that the widget's tagline and the page's
 banner say about keeping conversations (demo.sh's, from DEMO_RESET_DAYS).
@@ -280,18 +281,23 @@ def seed_values(
     }
 
 
-def reads_history(data: dict[str, Any]) -> bool:
-    """Whether the client reads the conversation so far, which needs a history reader.
+def needs_reader(data: dict[str, Any]) -> bool:
+    """Whether the client needs the dedicated agent whose token may list messages.
 
-    Only a whole number of ``turns`` above 0 reads it. Any other ``[history]``
+    Two settings need it: ``[history]`` with a whole number of ``turns`` above 0 (the
+    conversation so far), and ``[suggestions]`` with ``enabled = true`` (suggested
+    answers from people's replies, which send a team member's reply to the model
+    provider, so only a client that says so gets a reader for it). Any other value
     gets no reader: the service refuses one it cannot use as it starts, and a
     reader it would not use is a token it should not hold.
     """
     history = data.get("history")
-    if not isinstance(history, dict):
-        return False
-    turns = history.get("turns", 0)
-    return isinstance(turns, int) and not isinstance(turns, bool) and turns > 0
+    if isinstance(history, dict):
+        turns = history.get("turns", 0)
+        if isinstance(turns, int) and not isinstance(turns, bool) and turns > 0:
+            return True
+    suggestions = data.get("suggestions")
+    return isinstance(suggestions, dict) and suggestions.get("enabled") is True
 
 
 def image_suffix(content: bytes) -> str | None:
@@ -486,7 +492,7 @@ def main(argv: list[str]) -> int:
                 for key, value in values.items():
                     print(f"{key}={shlex.quote(value)}")
             case ["history", config]:
-                print("true" if reads_history(load(Path(config))) else "false")
+                print("true" if needs_reader(load(Path(config))) else "false")
             case ["logo", out, *logo] if len(logo) <= 1:
                 name, reason = write_logo(Path(logo[0]) if logo and logo[0] else None, Path(out))
                 if reason:

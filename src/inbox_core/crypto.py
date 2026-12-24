@@ -29,6 +29,8 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import hashlib
+import hmac
 import re
 import secrets
 import sys
@@ -86,6 +88,7 @@ class FieldCipher:
             if len(key) != KEY_BYTES:
                 raise EncryptionKeyError(f"key id {key_id!r} must be {KEY_BYTES} bytes")
         self._keys = {key_id: AESGCM(key) for key_id, key in keys.items()}
+        self._raw = dict(keys)
         self.primary_key_id = primary_key_id
         self.scheme = scheme
 
@@ -142,6 +145,26 @@ class FieldCipher:
     def decrypt_optional(self, token: str | None, context: str, *, ids: str = "") -> str | None:
         """:meth:`decrypt`, passing None through."""
         return None if token is None else self.decrypt(token, context, ids=ids)
+
+    def keyed_digests(self, text: str, context: str) -> tuple[str, ...]:
+        """One-way digests of ``text``, the primary key's first, one for each key held.
+
+        A keyed hash (HMAC-SHA256 under a key derived from each encryption key
+        and ``context``), so a stored digest says "this text again" without
+        anyone who reads the database being able to test a guess at the text.
+        Match a stored digest against every one returned, so a rotation does
+        not forget what an older key recorded.
+        """
+        digests = []
+        for key_id in (
+            self.primary_key_id,
+            *(k for k in sorted(self._raw) if k != self.primary_key_id),
+        ):
+            derived = hmac.new(self._raw[key_id], b"digest:" + context.encode(), hashlib.sha256)
+            digests.append(
+                hmac.new(derived.digest(), text.encode("utf-8"), hashlib.sha256).hexdigest()
+            )
+        return tuple(digests)
 
     def reencrypt(self, token: str, context: str, *, ids: str = "") -> str:
         """``token`` re-sealed under the primary key, for a rotation clean-up."""

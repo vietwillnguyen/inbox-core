@@ -680,6 +680,243 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/suggestions:
+    get:
+      operationId: list_suggestions
+      tags: [console]
+      summary: Suggested answers written from people's replies, for review
+      description: >-
+        For Chatwoot administrators only. Each suggestion is a question, an
+        answer and keywords the assistant wrote from a person's own reply to a
+        conversation it could not answer, after the checks in code. They are
+        kept encrypted and erased with message content. Nothing a suggestion
+        says reaches a visitor until an administrator approves it.
+      security:
+        - tabSession: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only suggestions in this state; the default is every reviewable one
+          schema: {type: string, enum: [waiting, approved, rejected]}
+      responses:
+        "200":
+          description: The suggestions, most recent first
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SuggestionList"}
+        "400":
+          description: Not a state a suggestion has
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no suggestions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/suggestions/{suggestion_id}/edit:
+    post:
+      operationId: edit_suggestion
+      tags: [console]
+      summary: Rewrite a waiting suggestion
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The new
+        text passes the same checks in code as a written one, except that every
+        fact need not be in the person's reply: an administrator may add what
+        they know.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/SuggestionId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SuggestionEdit"}
+      responses:
+        "200":
+          description: The suggestion as saved
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Suggestion"}
+        "404":
+          description: No such suggestion
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: Already decided
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: The text failed a check; the error names the rule
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no suggestions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/suggestions/{suggestion_id}/try:
+    post:
+      operationId: try_suggestion
+      tags: [console]
+      summary: Try a waiting suggestion's question with its answer added
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. A dry run:
+        the question is answered from the knowledge plus this one entry, and
+        nothing is sent or kept. It calls the model, so it counts against the
+        same limit as Try a message.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/SuggestionId"}
+      responses:
+        "200":
+          description: What the assistant would reply
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SuggestionTrial"}
+        "404":
+          description: No such suggestion
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: Already decided
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "429":
+          description: Too many trials this minute
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service cannot try an answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/suggestions/{suggestion_id}/approve:
+    post:
+      operationId: approve_suggestion
+      tags: [console]
+      summary: Approve a waiting suggestion into the knowledge
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Refused
+        with 409 while approved answers have no home to live in; nothing then
+        changes.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/SuggestionId"}
+      responses:
+        "200":
+          description: The suggestion, approved
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Suggestion"}
+        "404":
+          description: No such suggestion
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: Already decided, or approved answers have no home yet
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/suggestions/{suggestion_id}/reject:
+    post:
+      operationId: reject_suggestion
+      tags: [console]
+      summary: Reject a waiting suggestion with a reason
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The same
+        question is not suggested again for 90 days.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/SuggestionId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SuggestionRejection"}
+      responses:
+        "200":
+          description: The suggestion, rejected
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Suggestion"}
+        "404":
+          description: No such suggestion
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: Already decided
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: Not one of the three reasons
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/assistant/settings:
     get:
       operationId: settings_live
@@ -1029,6 +1266,12 @@ components:
       scheme: bearer
       description: A session token from POST /tab/session, sent as Authorization Bearer.
   parameters:
+    SuggestionId:
+      name: suggestion_id
+      in: path
+      required: true
+      description: The suggestion's id
+      schema: {type: integer, minimum: 1}
     ConversationId:
       name: conversation_id
       in: path
@@ -1253,6 +1496,83 @@ components:
           items: {$ref: "#/components/schemas/SourceRequestRecord"}
         can_request: {type: boolean}
         operator_alerted: {type: boolean}
+    SuggestionEdit:
+      type: object
+      required: [title, keywords, answer]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 400}
+        keywords:
+          type: array
+          maxItems: 20
+          items: {type: string, minLength: 1, maxLength: 200}
+        answer: {type: string, minLength: 1, maxLength: 4000}
+    SuggestionRejection:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum: [wrong, one_off, already_covered]
+    Suggestion:
+      type: object
+      required: [id, status, trigger, asked, written_at, keywords]
+      properties:
+        id: {type: integer}
+        status: {type: string, enum: [waiting, approved, rejected]}
+        trigger:
+          type: string
+          enum: [handoff_gap, discarded_own, edited_fact, after_auto]
+          description: >-
+            Which reply made it: a person answered a hand-off, wrote their own
+            reply after discarding a draft, sent a draft edited, or corrected
+            an answer the assistant sent alone
+        asked:
+          type: integer
+          description: How many conversations asked it
+        conversation:
+          type: integer
+          description: The Chatwoot conversation it came from, for the reviewer to open
+        written_at: {type: string, format: date-time}
+        decided_at: {type: string, format: date-time}
+        decided_by: {type: string}
+        reject_reason: {type: string}
+        similar_entry:
+          type: string
+          description: The id of a knowledge entry that already answers nearly the same
+        fact:
+          type: string
+          enum: [added, corrected]
+          description: For an edited draft or a correction, what the person changed
+        language: {type: string}
+        expires_on:
+          type: string
+          format: date
+          description: The day the answer stops being true, when it names a date
+        title: {type: string}
+        keywords:
+          type: array
+          items: {type: string}
+        answer: {type: string}
+    SuggestionList:
+      type: object
+      required: [suggestions, can_approve]
+      properties:
+        suggestions:
+          type: array
+          items: {$ref: "#/components/schemas/Suggestion"}
+        can_approve:
+          type: boolean
+          description: Whether approved answers have a home yet; false means Approve is refused
+    SuggestionTrial:
+      type: object
+      required: [handed_off, reason, cited]
+      properties:
+        reply: {type: string}
+        handed_off: {type: boolean}
+        reason: {type: string}
+        cited:
+          type: array
+          items: {type: string}
     SourceRequest:
       type: object
       required: [link]

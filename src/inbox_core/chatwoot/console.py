@@ -47,7 +47,8 @@ from inbox_core.config import (
 )
 from inbox_core.delivery import ModeChoice, mode_origin
 from inbox_core.knowledge import is_public_url
-from inbox_core.pipeline import HISTORY_UNAVAILABLE, IDENTITY, UNAVAILABLE
+from inbox_core.pipeline import HISTORY_UNAVAILABLE, UNAVAILABLE
+from inbox_core.store import IDENTITY
 from inbox_core.trial import Trial
 
 __all__ = [

@@ -52,6 +52,12 @@ from .models import (
     SettingsVersionView,
     SourceRequest,
     SourceRequestRecord,
+    Status,
+    Suggestion,
+    SuggestionEdit,
+    SuggestionList,
+    SuggestionRejection,
+    SuggestionTrial,
     TrialView,
     TryRequest,
     WebhookAck,
@@ -241,6 +247,48 @@ class ServiceApi(Protocol):
         version: conint(ge=1),
     ) -> Response | Any:
         """One saved version as a TOML document"""
+        ...
+
+    async def list_suggestions(
+        self,
+        request: Request,
+        status: Optional[Status] | None,
+    ) -> Response | Any:
+        """Suggested answers written from people's replies, for review"""
+        ...
+
+    async def approve_suggestion(
+        self,
+        request: Request,
+        suggestion_id: conint(ge=1),
+    ) -> Response | Any:
+        """Approve a waiting suggestion into the knowledge"""
+        ...
+
+    async def edit_suggestion(
+        self,
+        request: Request,
+        suggestion_id: conint(ge=1),
+        body: SuggestionEdit,
+    ) -> Response | Any:
+        """Rewrite a waiting suggestion"""
+        ...
+
+    async def reject_suggestion(
+        self,
+        request: Request,
+        suggestion_id: conint(ge=1),
+        body: SuggestionRejection,
+    ) -> Response | Any:
+        """Reject a waiting suggestion with a reason"""
+        ...
+
+    async def try_suggestion(
+        self,
+        request: Request,
+        suggestion_id: conint(ge=1),
+    ) -> Response | Any:
+        """Try a waiting suggestion's question with its answer added"""
         ...
 
     async def try_message(
@@ -728,6 +776,112 @@ def build_router(api: ServiceApi) -> APIRouter:
         return await api.settings_export(
             request,
             version=version,
+        )
+
+    @router.get(
+        "/tab/assistant/suggestions",
+        operation_id="list_suggestions",
+        summary="Suggested answers written from people's replies, for review",
+        response_model=SuggestionList,
+        responses={
+            400: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def list_suggestions(request: Request, status: Optional[Status] = None) -> Any:
+        return await api.list_suggestions(
+            request,
+            status=status,
+        )
+
+    @router.post(
+        "/tab/assistant/suggestions/{suggestion_id}/approve",
+        operation_id="approve_suggestion",
+        summary="Approve a waiting suggestion into the knowledge",
+        response_model=Suggestion,
+        responses={
+            404: {"model": Problem},
+            409: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def approve_suggestion(request: Request, suggestion_id: conint(ge=1)) -> Any:
+        return await api.approve_suggestion(
+            request,
+            suggestion_id=suggestion_id,
+        )
+
+    @router.post(
+        "/tab/assistant/suggestions/{suggestion_id}/edit",
+        operation_id="edit_suggestion",
+        summary="Rewrite a waiting suggestion",
+        response_model=Suggestion,
+        responses={
+            404: {"model": Problem},
+            409: {"model": Problem},
+            422: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def edit_suggestion(
+        request: Request, suggestion_id: conint(ge=1), body: SuggestionEdit = ...
+    ) -> Any:
+        return await api.edit_suggestion(
+            request,
+            suggestion_id=suggestion_id,
+            body=body,
+        )
+
+    @router.post(
+        "/tab/assistant/suggestions/{suggestion_id}/reject",
+        operation_id="reject_suggestion",
+        summary="Reject a waiting suggestion with a reason",
+        response_model=Suggestion,
+        responses={
+            404: {"model": Problem},
+            409: {"model": Problem},
+            422: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def reject_suggestion(
+        request: Request, suggestion_id: conint(ge=1), body: SuggestionRejection = ...
+    ) -> Any:
+        return await api.reject_suggestion(
+            request,
+            suggestion_id=suggestion_id,
+            body=body,
+        )
+
+    @router.post(
+        "/tab/assistant/suggestions/{suggestion_id}/try",
+        operation_id="try_suggestion",
+        summary="Try a waiting suggestion's question with its answer added",
+        response_model=SuggestionTrial,
+        responses={
+            404: {"model": Problem},
+            409: {"model": Problem},
+            429: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def try_suggestion(request: Request, suggestion_id: conint(ge=1)) -> Any:
+        return await api.try_suggestion(
+            request,
+            suggestion_id=suggestion_id,
         )
 
     @router.post(

@@ -22,6 +22,7 @@ from inbox_core.config import ClientConfig, load_config
 from inbox_core.crypto import generate_key_entry
 from inbox_core.handlers import Generator
 from inbox_core.pipeline import InMemoryAuditSink
+from inbox_core.suggestions import Suggester
 from inbox_core.triage import TriageClassifier
 from tests.chatwoot.fake import ACCOUNT, BOT_TOKEN, FakeChatwoot
 from tests.helpers import track
@@ -208,6 +209,8 @@ def build_stack(
     config: ClientConfig | None = None,
     classifier: TriageClassifier | None = None,
     parameter_store: ParameterStore | None = None,
+    suggester: Suggester | None = None,
+    suggestions: bool | None = None,
     **changes: Any,
 ) -> Stack:
     """The service over a fake Chatwoot, with the example's keyword classifier.
@@ -215,6 +218,19 @@ def build_stack(
     ``generator`` replaces the extractive stand-in behind grounded answers,
     for the configuration ``env`` names (the worked example's by default).
     """
+    if suggestions is None:
+        suggestions = suggester is not None
+    if suggestions and config is None:
+        # The client's own switch, as a deployment sets it in client.toml.
+        from inbox_core.examples.demo import EXAMPLE_DIR
+
+        source = Path((env or {}).get("INBOX_CORE_CONFIG") or EXAMPLE_DIR / "client.toml")
+        switched = tmp_path / "client-with-suggestions.toml"
+        switched.write_text(
+            source.read_text(encoding="utf-8") + "\n[suggestions]\nenabled = true\n",
+            encoding="utf-8",
+        )
+        env = {**(env or {}), "INBOX_CORE_CONFIG": str(switched)}
     audit = InMemoryAuditSink()
     slept: list[float] = []
     clock = Clock()
@@ -253,6 +269,7 @@ def build_stack(
         sleep=slept.append,
         clock=clock,
         parameter_store=parameter_store,
+        suggester=suggester,
         **wiring,
     )
     track(parts.store)

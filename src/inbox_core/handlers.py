@@ -46,6 +46,8 @@ from inbox_core.prompts import REFUSAL_SENTINEL, render_answer_instructions
 from inbox_core.triage import TriageDecision
 
 __all__ = [
+    "HANDOFF_CODES",
+    "MISSING_KNOWLEDGE_CODES",
     "ExtractiveGenerator",
     "GenerationRequest",
     "Generator",
@@ -68,6 +70,28 @@ Outcome = Literal["reply", "hand_off"]
 """What a handler decided: deliver this text, or give the message to a person."""
 
 MAX_REASON = 120
+
+HANDOFF_CODES = (
+    "low_score",
+    "context_insufficient",
+    "nothing_cited",
+    "retrieval_failed",
+    "generator_failed",
+    "unlisted_contact",
+    "states_acceptance",
+    "no_template",
+    "no_handler",
+)
+"""Why a handler handed a message off, as a fixed code the core can read.
+
+``reason`` is a phrase for people; this is the same fact for code, so a rule
+such as "learn from a person's reply" never reads a phrase.
+"""
+
+MISSING_KNOWLEDGE_CODES = frozenset({"low_score", "context_insufficient", "nothing_cited"})
+"""The codes that mean the knowledge lacked the answer: nothing scored, the model said the
+context was insufficient, or its answer cited no entry. A hand-off for any other code is
+not a gap in the knowledge, so no reply to it teaches the assistant anything."""
 _EXPIRED_SLACK = 10
 _TAG = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,63}$")
 
@@ -147,7 +171,8 @@ class HandlerResult:
     ``sign_off`` is one line the pipeline adds after ``text``, and before any
     public links, as the reply's sign-off; the reply checks read it with the
     text. :class:`GroundedAnswer` sets it from the client's voice
-    (``voice.sign_off``); it is empty otherwise.
+    (``voice.sign_off``); it is empty otherwise. ``code`` is a hand-off's
+    reason as one of :data:`HANDOFF_CODES`, or empty when a handler gives none.
     """
 
     outcome: Outcome
@@ -159,6 +184,7 @@ class HandlerResult:
     tags: tuple[str, ...] = ()
     retrieved: tuple[Retrieved, ...] = field(default=(), compare=False)
     sign_off: str = field(default="", repr=False)
+    code: str = ""
 
     def __post_init__(self) -> None:
         if self.outcome not in ("reply", "hand_off"):
@@ -171,6 +197,8 @@ class HandlerResult:
             raise ValueError("a hand-off needs a reason")
         if len(self.reason) > MAX_REASON:
             raise ValueError(f"reason must be at most {MAX_REASON} characters")
+        if self.code and self.code not in HANDOFF_CODES:
+            raise ValueError("code must be one of the hand-off codes")
         for tag in self.tags:
             if not _TAG.match(tag):
                 raise ValueError(f"tag {tag!r} must be a lower-case identifier")
@@ -212,9 +240,10 @@ class HandlerResult:
         *,
         tags: tuple[str, ...] = (),
         retrieved: tuple[Retrieved, ...] = (),
+        code: str = "",
     ) -> HandlerResult:
-        """Give the message to a person, for ``reason``."""
-        return cls("hand_off", kind, reason=reason, tags=tags, retrieved=retrieved)
+        """Give the message to a person, for ``reason``, which ``code`` names."""
+        return cls("hand_off", kind, reason=reason, tags=tags, retrieved=retrieved, code=code)
 
 
 @runtime_checkable
@@ -240,7 +269,7 @@ class HandOff:
 
     def handle(self, request: HandlerRequest) -> HandlerResult:
         """A hand-off with this handler's reason."""
-        return HandlerResult.hand_off(self.name, self.reason)
+        return HandlerResult.hand_off(self.name, self.reason, code="no_handler")
 
 
 class Template:
@@ -280,7 +309,9 @@ class Template:
         language = request.decision.language
         text = self.texts.get(language)
         if text is None:
-            return HandlerResult.hand_off(self.name, f"no template text for language {language}")
+            return HandlerResult.hand_off(
+                self.name, f"no template text for language {language}", code="no_template"
+            )
         return HandlerResult.reply(self.name, text)
 
 
@@ -519,7 +550,9 @@ class GroundedAnswer:
             logger.warning(
                 "retrieval failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
-            return HandlerResult.hand_off(self.name, f"retrieval failed ({type(exc).__name__})")
+            return HandlerResult.hand_off(
+                self.name, f"retrieval failed ({type(exc).__name__})", code="retrieval_failed"
+            )
 
         # Answering from the whole knowledge gives the generator every entry,
         # so there an entry is used only once the answer cites it (below).
@@ -530,6 +563,7 @@ class GroundedAnswer:
                 self.name,
                 f"no knowledge entry scored at least {self._min_score:.2f}",
                 retrieved=retrieved,
+                code="low_score",
             )
 
         language = request.decision.language
@@ -557,18 +591,27 @@ class GroundedAnswer:
                 "generator failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
             return HandlerResult.hand_off(
-                self.name, _generator_failure(self._generator.name, exc), retrieved=retrieved
+                self.name,
+                _generator_failure(self._generator.name, exc),
+                retrieved=retrieved,
+                code="generator_failed",
             )
         if self._picks:
             text, passages = take_citations(text, passages)
             retrieved = _retrieved(found, {id(p) for p in passages})
         if not text or REFUSAL_SENTINEL in text:
             return HandlerResult.hand_off(
-                self.name, "the generator found the context insufficient", retrieved=retrieved
+                self.name,
+                "the generator found the context insufficient",
+                retrieved=retrieved,
+                code="context_insufficient",
             )
         if not passages:
             return HandlerResult.hand_off(
-                self.name, "the answer cited no knowledge entry", retrieved=retrieved
+                self.name,
+                "the answer cited no knowledge entry",
+                retrieved=retrieved,
+                code="nothing_cited",
             )
         unlisted = unlisted_contacts(text, request.config.knowledge)
         if unlisted:
@@ -576,10 +619,14 @@ class GroundedAnswer:
                 self.name,
                 f"the answer gives an unlisted {' and '.join(unlisted)}",
                 retrieved=retrieved,
+                code="unlisted_contact",
             )
         if self._picks and states_acceptance(text):
             return HandlerResult.hand_off(
-                self.name, "the answer says someone is accepted", retrieved=retrieved
+                self.name,
+                "the answer says someone is accepted",
+                retrieved=retrieved,
+                code="states_acceptance",
             )
 
         sources = tuple(

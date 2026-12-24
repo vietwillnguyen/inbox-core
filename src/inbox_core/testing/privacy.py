@@ -42,10 +42,18 @@ from dataclasses import asdict, dataclass, field
 from inbox_core.messages import IncomingMessage
 from inbox_core.notify import RecordingTransport
 from inbox_core.pipeline import AuditSink, InMemoryAuditSink, Notifier, Pipeline
+from inbox_core.suggestions import SuggestionAdmin, SuggestionWriter
 from inbox_core.testing.fakes import RecordingNotifier
 from inbox_core.testing.logs import CORE_LOGGERS, LogCapture, attached_caplog
 
-__all__ = ["PrivacyLeak", "SweepReport", "forbidden_strings", "run_privacy_sweep"]
+__all__ = [
+    "PrivacyLeak",
+    "SuggestionRig",
+    "SweepReport",
+    "forbidden_strings",
+    "run_privacy_sweep",
+    "run_suggestion_sweep",
+]
 
 MIN_PHRASE = 20
 """Text lines shorter than this are not checked: "Hello" in a log proves nothing."""
@@ -142,6 +150,123 @@ def run_privacy_sweep(
         ),
     }
     forbidden = [*forbidden_strings(corpus, min_phrase=min_phrase), *extra_forbidden]
+    leaks = [
+        f"{place}: {phrase[:24]!r}..."
+        for place, text in places.items()
+        for phrase in forbidden
+        if phrase and phrase in text
+    ]
+    if leaks:
+        raise PrivacyLeak("message content was written down:\n  " + "\n  ".join(leaks))
+    return SweepReport(
+        processed=sum(decisions.values()),
+        decisions=decisions,
+        log_records=len(records),
+        checked_phrases=len(forbidden),
+        escaped_exceptions=len(escaped),
+        places=tuple(places),
+    )
+
+
+@dataclass(frozen=True)
+class SuggestionRig:
+    """What the suggestion sweep drives: a pipeline, the writer and the administrator's actions.
+
+    ``advance`` moves the clock past the quiet period, so every counted reply is due.
+    """
+
+    pipeline: Pipeline
+    writer: SuggestionWriter
+    admin: SuggestionAdmin
+    advance: Callable[[], None]
+
+
+def run_suggestion_sweep(
+    build: Callable[[Notifier, AuditSink], SuggestionRig],
+    corpus: Sequence[IncomingMessage],
+    replies: Sequence[str],
+    caplog: LogCapture,
+    *,
+    logger_names: Iterable[str] = (),
+    min_phrase: int = MIN_PHRASE,
+) -> SweepReport:
+    """Drive hand-offs, a person's reply to each, and the writing of suggestions; fail on a leak.
+
+    Each message in ``corpus`` is processed, then ``replies[n]`` stands for the person's words
+    in its conversation (the rig's evidence reader returns them). The sweep then writes every
+    due suggestion and lists, edits and rejects them as an administrator. It fails if the
+    corpus, the people's replies or any written text appears in a log record, an exception, a
+    notifier payload, an audit record or a write report, and if nothing was written at all,
+    which would make it vacuous.
+    """
+    if not corpus or not replies:
+        raise ValueError(
+            "the corpus and the replies are empty; a sweep over nothing proves nothing"
+        )
+    notifier = RecordingNotifier()
+    audit = InMemoryAuditSink()
+    rig = build(notifier, audit)
+    names = (*CORE_LOGGERS, *logger_names)
+    escaped: list[BaseException] = []
+    decisions: Counter[str] = Counter()
+    reports: list[str] = []
+    written: list[str] = []
+
+    already = len(caplog.records)
+    with attached_caplog(caplog, *names):
+        for number, message in enumerate(corpus):
+            try:
+                record = rig.pipeline.process(message)
+                decisions[record.decision] += 1
+                rig.pipeline.person_replied(
+                    message.channel,
+                    message.thread_key,
+                    message.sender_key,
+                    message_id=f"agent-{number}",
+                )
+            except Exception as exc:
+                escaped.append(exc)
+        rig.advance()
+        try:
+            reports.append(json.dumps(rig.writer.write_due(limit=100).to_dict(), sort_keys=True))
+            for view in rig.admin.list():
+                written.extend([view.title or "", view.answer or "", *view.keywords])
+                reports.append(repr(view))
+            for view in rig.admin.list("waiting"):
+                rig.admin.reject(view.id, reason="one_off", by="chatwoot-user:1")
+        except Exception as exc:
+            escaped.append(exc)
+    records = list(caplog.records[already:])
+
+    if not records:
+        raise PrivacyLeak("no log records were captured; the sweep would be vacuous")
+    if not written:
+        raise PrivacyLeak("no suggestion was written; the sweep would be vacuous")
+
+    places = {
+        "log records": "\n".join(_render(record) for record in records),
+        "exceptions": "\n".join(f"{exc}\n{exc!r}" for exc in escaped),
+        "notifier payloads": "\n".join(
+            json.dumps(asdict(item), sort_keys=True) + repr(item) for item in notifier.escalations
+        ),
+        "audit records": "\n".join(
+            json.dumps(record.to_dict(), sort_keys=True) + repr(record) for record in audit.records
+        ),
+        "write reports": "\n".join(reports),
+    }
+    spoken = [
+        IncomingMessage(
+            channel="sweep",
+            thread_key="sweep",
+            provider_message_id="sweep",
+            sender_key="sweep",
+            sender_address="",
+            text=text,
+        )
+        for text in (*replies, *written)
+    ]
+    forbidden = [*forbidden_strings(corpus, min_phrase=min_phrase)]
+    forbidden += forbidden_strings(spoken, min_phrase=min_phrase)
     leaks = [
         f"{place}: {phrase[:24]!r}..."
         for place, text in places.items()

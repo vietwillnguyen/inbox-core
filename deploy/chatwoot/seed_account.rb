@@ -71,7 +71,8 @@
 #
 # Reading the conversation so far (docs/chatwoot.md); off unless set:
 #   HISTORY_READER          true when the client's [history] reads the
-#                           conversation so far, which a bot's token may not:
+#                           conversation so far, or its [suggestions] writes
+#                           suggested answers, which a bot's token may not do:
 #                           the seed makes one dedicated agent for this
 #                           account, the history reader, a member of exactly
 #                           the inboxes the bot answers, and prints its token as

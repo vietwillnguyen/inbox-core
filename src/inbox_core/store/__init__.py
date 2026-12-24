@@ -36,7 +36,11 @@ from inbox_core.triage import TriageDecision, TriageSignals
 
 __all__ = [
     "BOT_REPLY_ACTIONS",
+    "FIXED_KINDS",
+    "HOLDING_KIND",
+    "IDENTITY",
     "REVIEW_OUTCOMES",
+    "STILL_WAITING_KIND",
     "Conversation",
     "ConversationStatus",
     "ConversationStore",
@@ -55,6 +59,13 @@ Direction = Literal["inbound", "outbound"]
 
 BOT_REPLY_ACTIONS = frozenset({"held", "sent"})
 """Outbound actions that count toward a conversation's bot reply count."""
+
+HOLDING_KIND = "holding"
+STILL_WAITING_KIND = "still_waiting"
+IDENTITY = "identity"
+"""The handler, category, classifier and reply kind recorded for an identity answer."""
+FIXED_KINDS = frozenset({HOLDING_KIND, STILL_WAITING_KIND, IDENTITY})
+"""Reply kinds that are fixed text, not a handler's answer."""
 
 ReviewOutcome = Literal["sent_as_written", "sent_edited", "discarded", "expired"]
 """What happened to a held draft once a person (or expiry) dealt with it."""

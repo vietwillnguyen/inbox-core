@@ -76,6 +76,10 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
   OpenRouter processes the text to produce the answer and, under the settings we use, does not keep it after processing or use it to train its models, except for content its child-safety screening flags, which may be kept for human review and reporting where the law requires: [LINK TO OPENROUTER'S PRIVACY OR DATA RETENTION TERMS].
   [EDITOR NOTE: keep the next sentence only if the OpenRouter account allows Safety Retention for Google models, its default for self-serve accounts; set to "ZDR only", OpenRouter refuses Gemini, so no Google model answers through it. Delete this note.]
   When the answer comes from a Google model, Google may keep a prompt its safety classifiers flag for up to 90 days, for abuse monitoring, and does not use it for training: [LINK TO GOOGLE'S SAFETY RETENTION TERMS].
+- **Replies from our team can help the assistant learn.**
+  After a person on our team answers something the assistant could not answer, or edits or corrects an answer the assistant wrote, the assistant sends your question, that reply and, when there was one, the answer or draft it replaced to the same AI model provider, so that it can suggest a short question-and-answer entry for our team to review.
+  Your name and our team members' names are taken out of what is kept, an entry may state only the amounts, dates and links that our team member wrote, one-off cases are dropped, and nothing is added to what the assistant knows until a person on our team approves it.
+  [EDITOR NOTE: delete this bullet if the client's configuration leaves `[suggestions] enabled` at its default, false. Delete this note.]
 - **People on our team** read conversations the assistant hands to them, and may check the assistant's answers.
 - We do not sell your information, use it for advertising, or share it with anyone other than the services named in this policy.
 
@@ -86,6 +90,7 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
 - **The assistant's records.**
   The assistant keeps an encrypted copy of your message text while it may be needed for our team to review a reply, and a record of what it decided (for example "answered" or "passed to a person") and when.
   That record holds no message text and no name: it identifies the conversation only by a number and a one-way code.
+  The assistant also keeps, encrypted, any question-and-answer entry it suggested from a reply of our team, until our team approves or rejects it.
 - **Meta.**
   Messenger and Instagram keep their own copy of the conversation, under [Meta's Privacy Policy](https://www.facebook.com/privacy/policy/).
   Deleting our copy does not delete Meta's.

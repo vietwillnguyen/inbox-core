@@ -94,6 +94,8 @@ class MessageFacts:
     only a person can look at, both as :func:`inbox_core.chatwoot.meta.read_message`
     reads them: text Chatwoot wrote for an Instagram story mention or share is
     not the visitor's, and such a message counts as an attachment.
+    ``sender_name`` is the sender's name when Chatwoot gives one: a person's, for the checks
+    that keep names out of what is learned from a reply.
     ``external_echo`` marks a reply typed outside Chatwoot, in Meta Business
     Suite or the Facebook or Instagram app, which Chatwoot records as outgoing
     with no sender (``app/builders/messages/facebook/message_builder.rb``).
@@ -117,6 +119,7 @@ class MessageFacts:
     source_id: str = field(default="", repr=False)
     subject: str = field(default="", repr=False)
     email: EmailDetails | None = None
+    sender_name: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -217,6 +220,14 @@ def _sender_type(message: Message) -> str:
     return _SENDER_KINDS.get(str(sender.additional_properties.get("type", "")), "")
 
 
+def _sender_name(message: Message) -> str:
+    """The sender's own name from the message's ``sender`` object, empty when it names none."""
+    sender = message.sender
+    if isinstance(sender, Unset):
+        return ""
+    return _str(sender.additional_properties.get("name"))
+
+
 def _message_facts(message: Message) -> MessageFacts | None:
     found = _int(message.id)
     if found is None:
@@ -247,6 +258,7 @@ def _message_facts(message: Message) -> MessageFacts | None:
         source_id=_str(message.source_id),
         subject=email.subject if email is not None else "",
         email=email.details if email is not None else None,
+        sender_name=_sender_name(message),
     )
 
 

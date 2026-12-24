@@ -212,9 +212,13 @@ def test_check_refuses_a_configuration_the_seed_cannot_use(
         ("[history]\nturns = true\n", "false"),
         ('[history]\nturns = "6"\n', "false"),
         ("history = 6\n", "false"),
+        ("[suggestions]\nenabled = true\n", "true"),
+        ("[suggestions]\nenabled = false\n", "false"),
+        ('[suggestions]\nenabled = "true"\n', "false"),
+        ("[history]\nturns = 0\n\n[suggestions]\nenabled = true\n", "true"),
     ],
 )
-def test_the_seed_makes_a_history_reader_only_when_the_client_reads_earlier_messages(
+def test_the_seed_makes_a_reader_only_when_the_client_reads_messages_or_writes_suggestions(
     client: Path, history: str, reads: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = client / "client.toml"

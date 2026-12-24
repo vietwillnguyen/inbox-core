@@ -131,7 +131,9 @@ class TestRegistry:
 class TestHandOff:
     def test_always_hands_off_with_its_reason(self) -> None:
         result = HandOff(reason="answered by a person this month").handle(request())
-        assert result == HandlerResult.hand_off("hand_off", "answered by a person this month")
+        assert result == HandlerResult.hand_off(
+            "hand_off", "answered by a person this month", code="no_handler"
+        )
 
 
 class TestTemplate:
@@ -205,7 +207,7 @@ class TestGroundedAnswer:
         generator = RecordingGenerator()
         result = grounded(generator).handle(request("Do you sell pianos?"))
         assert result == HandlerResult.hand_off(
-            "grounded_answer", "no knowledge entry scored at least 0.50"
+            "grounded_answer", "no knowledge entry scored at least 0.50", code="low_score"
         )
         assert generator.seen == []
 
@@ -352,7 +354,7 @@ class TestRetrievedEntries:
     def test_retrieved_entries_do_not_change_what_a_result_equals(self) -> None:
         result = grounded(min_score=50).handle(request("opening hours on Saturday"))
         assert result == HandlerResult.hand_off(
-            "grounded_answer", "no knowledge entry scored at least 50.00"
+            "grounded_answer", "no knowledge entry scored at least 50.00", code="low_score"
         )
 
     def test_a_retriever_failure_retrieved_nothing(self) -> None:

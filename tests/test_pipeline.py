@@ -730,6 +730,7 @@ class TestAuditRecord:
             "bot_replies",
             "reply_cap",
             "check",
+            "reason_code",
         }
         dumped = json.dumps(as_dict)
         assert "opening hours" not in dumped.lower()

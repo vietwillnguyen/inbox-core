@@ -762,13 +762,28 @@ It has no field for the sender's text, subject, name, address or phone number, s
 Failure never changes the reply path: an exception is logged by type, recorded as `notification` in `handoff_failures` and as `<event>:failed` in the audit record's `notifications`, and the reply, hand-off, pause and handled mark are exactly as without a notifier.
 A transport method is `notify_staff`, deliberately not send-shaped: it never reaches the public, and the delivery source-walk test keeps it that way.
 
-The audit record holds the channel, thread and message ids, the conversation id, category, tier, confidence, classifier, decision, reason, handler, mode and where it came from (`mode_from`), delivery outcome, the reason a reply was held, source ids, the guard, the handler's tags, the failed best-effort steps, the history counts and follow-up signals (`history_turns`, `history_answers`, `follow_up`, `bot_replies`, `reply_cap`) and the notifications attempted (`hand_off:sent`, `draft_held:quiet`, `hand_off:failed`).
+The audit record holds the channel, thread and message ids, the conversation id, category, tier, confidence, classifier, decision, reason, handler, mode and where it came from (`mode_from`), delivery outcome, the reason a reply was held, source ids, the guard, the handler's tags, the hand-off's reason code (`reason_code`), the failed best-effort steps, the history counts and follow-up signals (`history_turns`, `history_answers`, `follow_up`, `bot_replies`, `reply_cap`) and the notifications attempted (`hand_off:sent`, `draft_held:quiet`, `hand_off:failed`).
 So that a live answer or refusal can be traced without running retrieval again, it also holds `retrieved`, every knowledge entry a retrieving handler looked at (its id, score and whether it was used, near misses included), and `checks`, the reply's post-check outcomes (`payments:none`, `payments:stated`, `prices:unstated` and so on, from `inbox_core.checks`).
 Answering from retrieved passages, an entry is used when it was given to the generator: it cleared the minimum score or was a phrase match, was current, and was within the handler's limit.
 Answering from the whole knowledge, every entry is given to the generator, so an entry is used only when the reply cites it, and a reply that cites none records every entry as unused.
 Both are ids and fixed words only, and both are empty when no handler ran; they were added later, so a reader must accept records without them.
 `python -m inbox_core.evals view` turns audit records into a trace page (see the README's "Evaluating").
 It holds no text, subject or address, and the reasons are built from fixed phrases, category names and numbers.
+
+### Suggested answers: a person's reply is the source, the code is the judge
+
+`inbox_core.suggestions` turns a person's reply to something the assistant could not answer into one suggested question-and-answer entry for an administrator.
+The model call is the only step that reads language; everything that decides is code.
+Which reply counts is read from the conversation's own record (`triggers.py`): a hand-off whose reason code (`HandlerResult.code`) says the knowledge lacked the answer, a discarded draft, an edited send, or a reply after an answer sent alone.
+A hand-off for any other reason never counts.
+One billed call, spend purpose `suggestion`, reads the handed-off message from the encrypted store and the person's messages through the history token, and returns a title, keywords and an answer, or one-off.
+`checks.py` then applies the knowledge gate, removes names, requires every amount, date and link to be in the person's own reply, and enforces length and language limits; a failure keeps nothing and logs only its rule.
+Suggestions are stored in their own encrypted table, at most one per conversation, and erased by retention and one-person erasure; a rejected question stays skipped for 90 days by a keyed hash only.
+Approving is refused until approved answers have a home (`AnswerHome`), a separate piece of work.
+The stores keep the draft text an edit replaced inside the candidate, because the message store overwrites a draft with the edit when it is sent.
+Staff replies after a hand-off reach the model provider through this call, so the client's published privacy wording must say so.
+`run_suggestion_sweep` is the privacy sweep for this path.
+See [chatwoot.md](chatwoot.md#suggested-answers-from-peoples-replies) for operating it.
 
 ### The privacy sweep
 
