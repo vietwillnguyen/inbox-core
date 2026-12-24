@@ -649,7 +649,8 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 inside.locator("#try-button").click()
                 inside.locator("#try-steps", has_text="Quick reply").wait_for(timeout=30000)
                 steps = inside.locator("#try-steps").inner_text()
-                assert "TL-01" in steps and "Menu sent with it" in steps, steps
+                assert "TL-01" in steps, steps
+                assert "Menu sent with it" in steps, steps
                 try_card(inside, "q6-try-published-vietnamese-words")
                 seen.append("Try a message answers the published Vietnamese words from the entry")
             except Exception:
