@@ -59,6 +59,11 @@ window.fetch = async (...args) => {
 """
 
 
+# The service allows ten sign-ins a minute per client address, successes included, and the check
+# shares that limit with whatever ran just before it: it signs in as few times as it can, so the
+# paste form is used once for each way in (console, conversation tab, no script), not every time.
+
+
 def check_entry(
     chatwoot: str,
     email: str,
@@ -294,7 +299,6 @@ def _paste_fallbacks(
     refused_after = time.monotonic() - started
     assert framed.locator("#who-name").is_hidden(), "an unusable profile signed someone in"
     seen.append(f"a profile answer with no token shows the paste form ({refused_after:.1f} s)")
-    _paste(framed, admin_token, agent_token, seen, shot)
     unusable.close()
 
     # No script (an upgrade, the mobile app): nobody answers; the tab waits, then falls back.
