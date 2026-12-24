@@ -146,7 +146,7 @@ class Gaps(BaseModel):
     waiting: int = Field(..., description="Suggestions waiting now")
     used: Optional[int] = Field(
         None,
-        description="Sent replies that cited an approved answer; null until a home counts them",
+        description="Sent replies that cited an approved answer; null until the console counts them",
     )
 
 
@@ -248,7 +248,7 @@ class SuggestionList(BaseModel):
     suggestions: List[Suggestion] = Field(..., description="Waiting ones come most asked first")
     can_approve: bool = Field(
         ...,
-        description="Whether approved answers have a home yet; false means Approve is refused",
+        description="Whether approved answers can be saved here; false means Approve is refused",
     )
     written: bool = Field(
         ...,

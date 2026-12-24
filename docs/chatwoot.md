@@ -453,13 +453,13 @@ Each one has its question, answer and keywords as editable fields, the checks it
 
 - **Save changes** appears once a field is edited. The text passes the checks again; a refusal names the rule and keeps what was typed. **Approve** and **Try the question** wait until the edit is saved, so they always act on what is stored.
 - **Try the question** shows the reply the assistant would give with the entry added. It makes the same model calls as Try a message, sends nothing and keeps nothing.
-- **Approve** is disabled, with the reason beside it, while approved answers have no home (`can_approve` false). The service refuses it too.
+- **Approve** saves the answer as a new version of the approved answers and the suggestion leaves the list. It is disabled, with the reason beside it, while an edit is unsaved, or in a service with no store for approved answers (`can_approve` false); the service refuses it too.
 - **Reject** needs a reason and ends the suggestion; the question is not suggested again for 90 days.
 
-The list of approved answers, **Remove** and the used-in-replies count come with the home of approved answers, a separate change.
+The console does not list approved answers, remove them or count their use yet; those come in a separate change.
 
 The **Overview** adds four figures for the last seven days: gaps found (suggestions written, and repeats that joined a waiting one), closed (approved), waiting (now), and used in replies.
-Used in replies shows a dash until approved answers are in use and their replies are counted.
+Used in replies shows a dash until the console counts replies that cited an approved answer.
 They are counts only; no view shows a visitor's message text.
 
 Not built: a list of approved answers with Remove, a view where the agent who replied confirms a suggestion first, and a view ranking every gap, including questions nobody answered.
@@ -556,7 +556,7 @@ Everything below is read when the page asks, from files the service keeps: nothi
   The page says it is recorded for the team that runs inbox-core and is not in the knowledge yet.
   The operator adds it to the client's configuration by hand.
   Turning a request into a reviewed configuration change, and syncing from the console, are not built yet.
-  Above the sources, administrators review suggested answers and see the approved answers in use ([the review list](#the-review-list-in-the-console)).
+  Above the sources, administrators review suggested answers ([the review list](#the-review-list-in-the-console)).
   Nothing writes the sync status in the nightly GitHub Actions run either, so without a `--status` file written where the service can read it the Knowledge view says no sync result is kept.
 
 - **Responses** (administrators only, read-only): the client's category table grouped by who answers (the assistant, coordinators, a senior person, nobody), each category with its description; the money rules (`triage.prices` and `triage.published_money_topics`); the tone (`[voice]`); the fixed replies (the holding message, the answer to "are you a bot?", the still-waiting note, and the client's own `[templates]`, built-in texts marked as such); and the AI disclosure line, with `{agent}` filled in.

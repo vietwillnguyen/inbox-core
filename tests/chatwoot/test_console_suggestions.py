@@ -1,10 +1,10 @@
 """The console's suggested answers, approved answers and Overview figures, over the real service.
 
 Intent: INC-134's layout A, built by its console part - an administrator sees waiting
-suggestions most asked first, approves (once approved answers have a home), tries, edits and
+suggestions most asked first, approves (into the service's approved answers), tries, edits and
 rejects them, and reads seven-day figures on the Overview;
-nobody else may; no response holds the visitor's own message. A stand-in home stands for
-the storage that another change builds; approved answers are not listed here.
+nobody else may; no response holds the visitor's own message. The approved answers
+themselves are not listed in the console.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from tests.chatwoot.conftest import Stack, build_stack, message_payload, resolve
 from tests.chatwoot.fake import ADMIN_TOKEN, AGENT_TOKEN, OTHER_AGENT_TOKEN
 from tests.chatwoot.test_gap_suggestions_e2e import ASKED, listed, posted
 from tests.chatwoot.test_tab import bearer, session_of
-from tests.suggestions.support import REPLY, FakeAnswerHome, FakeSuggester, draft_of
+from tests.suggestions.support import REPLY, FakeSuggester, draft_of
 
 
 def made(stack: Stack, suggester: FakeSuggester, conversation: int, **draft: Any) -> None:
@@ -40,8 +40,7 @@ def made(stack: Stack, suggester: FakeSuggester, conversation: int, **draft: Any
 def pair(tmp_path: Path) -> Any:
     """Two waiting suggestions: the one made first was asked twice, the newer one once."""
     suggester = FakeSuggester()
-    home = FakeAnswerHome()
-    stack = build_stack(tmp_path, history_token=AGENT_TOKEN, suggester=suggester, answer_home=home)
+    stack = build_stack(tmp_path, history_token=AGENT_TOKEN, suggester=suggester)
     made(stack, suggester, 20)
     made(stack, suggester, 21)  # the same question again: joins the first, asked twice
     made(
@@ -52,7 +51,7 @@ def pair(tmp_path: Path) -> Any:
         keywords=("deposit", "bond"),
         answer="Yes, a deposit of 40 dollars is kept until the bike comes back.",
     )
-    yield stack, home
+    yield stack
     stack.parts.store.close()
 
 
@@ -61,7 +60,7 @@ def overview(stack: Stack, token: str = ADMIN_TOKEN) -> Any:
 
 
 def test_waiting_suggestions_come_most_asked_first(pair: Any) -> None:
-    stack, _ = pair
+    stack = pair
     body = listed(stack, query="?status=waiting").json()
     assert [(s["asked"], s["title"]) for s in body["suggestions"]] == [
         (2, "Do you rent out cargo bikes?"),
@@ -70,7 +69,7 @@ def test_waiting_suggestions_come_most_asked_first(pair: Any) -> None:
 
 
 def test_the_overview_counts_found_closed_and_waiting(pair: Any) -> None:
-    stack, _ = pair
+    stack = pair
     session = session_of(stack, ADMIN_TOKEN)
     assert posted(stack, "/tab/assistant/suggestions/1/approve", session).status_code == 200
     gaps = overview(stack).json()["gaps"]
@@ -79,7 +78,7 @@ def test_the_overview_counts_found_closed_and_waiting(pair: Any) -> None:
 
 
 def test_suggestions_older_than_seven_days_are_not_in_the_figures(pair: Any) -> None:
-    stack, _ = pair
+    stack = pair
     session = session_of(stack, ADMIN_TOKEN)
     assert posted(stack, "/tab/assistant/suggestions/1/approve", session).status_code == 200
     stack.clock.offset += timedelta(days=8).total_seconds()
@@ -96,22 +95,23 @@ def test_a_client_with_suggestions_off_has_no_figures_to_show(tmp_path: Path) ->
         stack.parts.store.close()
 
 
-def test_approving_with_a_home_hands_it_the_suggestion_and_closes_it(pair: Any) -> None:
-    stack, home = pair
+def test_approving_saves_the_answer_and_closes_the_suggestion(pair: Any) -> None:
+    stack = pair
     session = session_of(stack, ADMIN_TOKEN)
     done = posted(stack, "/tab/assistant/suggestions/1/approve", session)
     assert (done.status_code, done.json()["status"]) == (200, "approved")
-    assert home.approved == [1]
+    kept = stack.client.get("/tab/assistant/answers", headers=bearer(session)).json()
+    assert [a["title"] for a in kept["answers"]] == ["Do you rent out cargo bikes?"]
     assert listed(stack).json()["can_approve"] is True
 
 
 def test_only_an_administrator_reads_the_figures(pair: Any) -> None:
-    stack, _ = pair
+    stack = pair
     assert overview(stack, OTHER_AGENT_TOKEN).status_code == 403
 
 
 def test_no_response_holds_the_visitors_own_words(pair: Any) -> None:
-    stack, _ = pair
+    stack = pair
     session = session_of(stack, ADMIN_TOKEN)
     posted(stack, "/tab/assistant/suggestions/1/approve", session)
     seen = [

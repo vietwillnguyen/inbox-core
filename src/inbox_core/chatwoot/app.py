@@ -619,7 +619,6 @@ def build_service(
     clock: Callable[[], float] | None = None,
     parameter_store: ParameterStore | None = None,
     suggester: Suggester | None = None,
-    answer_home: AnswerHome | None = None,
 ) -> ServiceParts:
     """Every part of the service, from settings and the ``INBOX_CORE_*`` environment."""
     source = operator_alert_env(os.environ if env is None else env)
@@ -910,7 +909,7 @@ def build_service(
             entries=lambda: knowledge.entries,
             retriever=lambda: knowledge,
             trial=lambda question, entry: trial_of(question, entry, service.config),
-            home=answer_home if answer_home is not None else approved_answers,
+            home=approved_answers,
         )
         service = ChatwootService(
             settings=settings,

@@ -1850,7 +1850,7 @@ components:
               type: integer
               nullable: true
               description: >-
-                Sent replies that cited an approved answer; null until a home
+                Sent replies that cited an approved answer; null until the console
                 counts them
     KnowledgeSourceRow:
       type: object
@@ -1960,7 +1960,7 @@ components:
           items: {$ref: "#/components/schemas/Suggestion"}
         can_approve:
           type: boolean
-          description: Whether approved answers have a home yet; false means Approve is refused
+          description: Whether approved answers can be saved here; false means Approve is refused
         written:
           type: boolean
           description: Whether this service writes suggestions; false when the client has them off

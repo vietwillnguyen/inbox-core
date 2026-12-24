@@ -22,7 +22,7 @@ from inbox_core.config import ClientConfig, load_config
 from inbox_core.crypto import generate_key_entry
 from inbox_core.handlers import Generator
 from inbox_core.pipeline import InMemoryAuditSink
-from inbox_core.suggestions import AnswerHome, Suggester
+from inbox_core.suggestions import Suggester
 from inbox_core.triage import TriageClassifier
 from tests.chatwoot.fake import ACCOUNT, BOT_TOKEN, FakeChatwoot
 from tests.helpers import track
@@ -212,7 +212,6 @@ def build_stack(
     parameter_store: ParameterStore | None = None,
     suggester: Suggester | None = None,
     suggestions: bool | None = None,
-    answer_home: AnswerHome | None = None,
     **changes: Any,
 ) -> Stack:
     """The service over a fake Chatwoot, with the example's keyword classifier.
@@ -272,7 +271,6 @@ def build_stack(
         clock=clock,
         parameter_store=parameter_store,
         suggester=suggester,
-        answer_home=answer_home,
         **wiring,
     )
     track(parts.store)

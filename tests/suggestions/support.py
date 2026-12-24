@@ -87,16 +87,3 @@ def words(*texts: Sequence[str] | str) -> tuple[str, ...]:
     for text in texts:
         out.extend([text] if isinstance(text, str) else text)
     return tuple(out)
-
-
-@dataclass
-class FakeAnswerHome:
-    """A stand-in for the home of approved answers: keeps what was approved, in a list.
-
-    The real home is another change; this holds only what Approve needs to succeed.
-    """
-
-    approved: list[int] = field(default_factory=list)
-
-    def add_answer(self, suggestion: Any, *, by: str) -> None:
-        self.approved.append(suggestion.id)

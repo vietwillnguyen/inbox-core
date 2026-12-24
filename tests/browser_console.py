@@ -24,13 +24,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 import uvicorn
 
 from inbox_core.chatwoot.service import create_app
 from tests.chatwoot.conftest import Stack, build_stack
 from tests.chatwoot.fake import ADMIN_TOKEN, AGENT_TOKEN, OTHER_AGENT_TOKEN
 from tests.chatwoot.test_console_suggestions import made
-from tests.suggestions.support import FakeAnswerHome, FakeSuggester
+from tests.suggestions.support import FakeSuggester
 
 CHATWOOT_ORIGIN = "http://localhost:3910"
 DEPOSIT = {
@@ -47,7 +48,7 @@ def free_port() -> int:
 
 
 @contextmanager
-def running(tmp_path: Path, *, home: FakeAnswerHome | None) -> Iterator[tuple[Stack, str]]:
+def running(tmp_path: Path) -> Iterator[tuple[Stack, str]]:
     """The service on a local port with two waiting suggestions; the first was asked twice."""
     port = free_port()
     origin = f"http://127.0.0.1:{port}"
@@ -56,7 +57,6 @@ def running(tmp_path: Path, *, home: FakeAnswerHome | None) -> Iterator[tuple[St
         tmp_path,
         history_token=AGENT_TOKEN,
         suggester=suggester,
-        answer_home=home,
         chatwoot_origin=CHATWOOT_ORIGIN,
         public_origin=origin,
     )
@@ -127,8 +127,8 @@ def check_console(shots: str | None = None) -> list[str]:
         root = Path(folder)
         for name in ("without", "with", "agent"):
             (root / name).mkdir()
-        # Before approved answers have a home: review, edit, try and reject work; Approve waits.
-        with running(root / "without", home=None) as (stack, origin):
+        # Review, edit, try and reject; the second block approves into the service's own answers.
+        with running(root / "without") as (stack, origin):
             browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
             try:
                 inside.locator("#view-overview").wait_for(state="visible", timeout=15000)
@@ -148,21 +148,19 @@ def check_console(shots: str | None = None) -> list[str]:
                 assert "2 times" in cards.first.locator('[data-field="kind"]').inner_text()
                 assert inside.locator("#suggestions-count").inner_text() == "2 waiting"
                 first = cards.nth(0)
-                assert first.locator('[data-action="approve"]').is_disabled()
-                hint = first.locator('[data-field="hint"]').inner_text()
-                assert "no home" in hint, hint
+                assert first.locator('[data-action="approve"]').is_enabled()
                 assert "No secrets or personal details" in first.inner_text()
                 similar = first.locator(".checks--note").inner_text()
                 assert re.search(r"Similar entry: TL-\d+ \S", similar), similar
                 shot(page, "2-suggested-answers")
-                seen.append("two suggestions, most asked first; Approve disabled with its reason")
+                seen.append("two suggestions, most asked first; Approve enabled")
 
                 answer = first.locator('[data-input="answer"]')
                 answer.fill("Yes, write to someone@example.com to rent a cargo bike.")
                 assert first.locator('[data-action="try"]').is_disabled()
                 first.locator('[data-action="save"]').click()
                 inside.locator("#status.error").wait_for(timeout=15000)
-                assert "failed a check" in inside.locator("#status").inner_text()
+                assert "knowledge gate refuses" in inside.locator("#status").inner_text()
                 assert first.locator('[data-action="save"]').is_visible()
                 seen.append("an email address in an edit is refused with the rule, edits kept")
                 answer.fill("Yes, cargo bikes rent for 45 dollars a day, bookable at the workshop.")
@@ -202,9 +200,8 @@ def check_console(shots: str | None = None) -> list[str]:
             finally:
                 browser.close()
 
-        # With a home (a stand-in): Approve works and the suggestion leaves the list.
-        home = FakeAnswerHome()
-        with running(root / "with", home=home) as (stack, origin):
+        # Approve saves the answer in the service and the suggestion leaves the list.
+        with running(root / "with") as (stack, origin):
             browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
             try:
                 inside.locator('[data-view="knowledge"]').wait_for(timeout=15000)
@@ -213,7 +210,7 @@ def check_console(shots: str | None = None) -> list[str]:
                 cards.first.wait_for(timeout=15000)
                 approve = cards.first.locator('[data-action="approve"]')
                 assert approve.is_enabled()
-                # With a home, an unsaved edit still holds Approve back until it is saved.
+                # An unsaved edit still holds Approve back until it is saved.
                 original = cards.first.locator('[data-input="answer"]').input_value()
                 cards.first.locator('[data-input="answer"]').fill(original + " Edited.")
                 assert approve.is_disabled()
@@ -223,7 +220,7 @@ def check_console(shots: str | None = None) -> list[str]:
                 )
                 cards.first.locator('[data-input="answer"]').fill(original)
                 assert approve.is_enabled()
-                seen.append("with a home, an unsaved edit holds Approve back until it is saved")
+                seen.append("an unsaved edit holds Approve back until it is saved")
 
                 # Ten trials already used this minute: the eleventh is refused in words.
                 service = stack.parts.service
@@ -236,9 +233,17 @@ def check_console(shots: str | None = None) -> list[str]:
                 seen.append("an eleventh trial in a minute is refused with its reason")
                 approve.click()
                 inside.locator("#suggestions-count", has_text="1 waiting").wait_for(timeout=15000)
-                assert home.approved == [1]
+                same = {"Origin": origin}
+                signed = httpx.post(
+                    f"{origin}/tab/session", json={"chatwoot_token": ADMIN_TOKEN}, headers=same
+                )
+                session = {"Authorization": f"Bearer {signed.json()['session_token']}", **same}
+                kept = httpx.get(f"{origin}/tab/assistant/answers", headers=session).json()
+                assert [a["title"] for a in kept["answers"]] == ["Do you rent out cargo bikes?"]
                 shot(page, "4-approved")
-                seen.append("Approve hands it to the home and the suggestion leaves the list")
+                seen.append(
+                    "Approve saves the answer in the service and the suggestion leaves the list"
+                )
 
                 inside.locator('[data-view="overview"]').click()
                 inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
@@ -257,7 +262,7 @@ def check_console(shots: str | None = None) -> list[str]:
                 browser.close()
 
         # An ordinary agent gets the administrators-only message and no suggestion.
-        with running(root / "agent", home=None) as (stack, origin):
+        with running(root / "agent") as (stack, origin):
             browser, page, inside = open_console(playwright, origin, OTHER_AGENT_TOKEN)
             try:
                 inside.locator("#not-admin").wait_for(state="visible", timeout=15000)

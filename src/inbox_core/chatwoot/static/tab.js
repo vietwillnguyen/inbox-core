@@ -448,7 +448,7 @@
     $("overview-gaps-note").textContent = "A gap is closed when its answer is approved and live. " +
       (typeof gaps.used === "number"
         ? "Used in replies counts sent replies that cited an approved answer."
-        : "Used in replies is counted once approved answers are in use in this service.");
+        : "Used in replies is not counted in the console yet.");
     const list = $("overview-gaps");
     list.replaceChildren();
     for (const [name, value] of [["Gaps found", gaps.found], ["Closed", gaps.closed], ["Waiting", gaps.waiting], ["Used in replies", gaps.used]]) {
