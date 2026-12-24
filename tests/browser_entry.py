@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 import time
 from typing import Any
@@ -45,6 +44,18 @@ if (location.pathname === '/tab') {
     if (card && form && !card.hidden && !form.hidden) window.__pasteFormShown = true;
   }).observe(document, { subtree: true, attributes: true, childList: true });
 }
+"""
+
+
+BLANK_TOKEN_IN_FETCH = """
+const realFetch = window.fetch.bind(window);
+window.fetch = async (...args) => {
+  const answer = await realFetch(...args);
+  if (!String(args[0]).includes('/api/v1/profile')) return answer;
+  const body = await answer.clone().json();
+  body.access_token = '';
+  return new Response(JSON.stringify(body), { status: answer.status, headers: answer.headers });
+};
 """
 
 
@@ -80,7 +91,8 @@ def check_entry(
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(args=args)
         try:
-            page = browser.new_page(viewport={"width": 1366, "height": 800})
+            context = browser.new_context(viewport={"width": 1366, "height": 800})
+            page = context.new_page()
             errors: list[str] = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             # Whether the console's paste form is ever drawn, in the frame or any other.
@@ -239,6 +251,17 @@ def _probe_other_origins(page: Any) -> int:
     return asked
 
 
+def _wait_or_picture(page: Any, locator: Any) -> None:
+    """Wait for the element; when it never shows, leave a picture of this page, not the main one."""
+    try:
+        locator.wait_for(state="visible", timeout=30000)
+    except Exception:
+        failure_shot = os.environ.get("BROWSER_ENTRY_SCREENSHOT")
+        if failure_shot:
+            page.screenshot(path=failure_shot)
+        raise
+
+
 def _paste_fallbacks(
     page: Any,
     chatwoot: str,
@@ -259,13 +282,15 @@ def _paste_fallbacks(
     seen.append("Sign out shows the paste form and nothing signs the agent in again")
     _paste(inside, admin_token, agent_token, seen, shot)
 
-    # Chatwoot answers the profile with something that holds no token: the script refuses at once.
+    # Chatwoot's profile answer holds no access token (as when an account has API access off).
+    # Chatwoot's own pages read the profile with XHR and are left alone; the script reads it with
+    # fetch, which this page's copy blanks the token out of, so the answer is otherwise real.
     unusable = page.context.new_page()
-    unusable.route("**/api/v1/profile", lambda route: route.fulfill(json={"id": 1}))
+    unusable.add_init_script(BLANK_TOKEN_IN_FETCH)
     unusable.goto(f"{chatwoot}/app/accounts/{account}/dashboard#inbox-core")
     started = time.monotonic()
     framed = unusable.frame_locator("#inbox-core-console")
-    framed.locator("#sign-in-paste").wait_for(state="visible", timeout=30000)
+    _wait_or_picture(unusable, framed.locator("#sign-in-paste"))
     refused_after = time.monotonic() - started
     assert framed.locator("#who-name").is_hidden(), "an unusable profile signed someone in"
     seen.append(f"a profile answer with no token shows the paste form ({refused_after:.1f} s)")
@@ -273,20 +298,13 @@ def _paste_fallbacks(
     unusable.close()
 
     # No script (an upgrade, the mobile app): nobody answers; the tab waits, then falls back.
-    bare = page.context.new_page()
-
-    def strip(route: Any) -> None:
-        response = route.fetch()
-        body = response.text()
-        stripped = re.sub(r"<script>\s*// inbox-core:.*?</script>", "", body, flags=re.S)
-        assert stripped != body, "the dashboard script was not in Chatwoot's page"
-        route.fulfill(response=response, body=stripped)
-
-    bare.route(f"**/app/accounts/{account}/dashboard", strip)
-    bare.goto(f"{chatwoot}/app/accounts/{account}/dashboard")
-    bare.locator("main").wait_for(timeout=60000)
-    bare.wait_for_timeout(1500)
-    assert bare.locator("#inbox-core-entry").count() == 0, "the script ran after it was removed"
+    # Chatwoot's password-reset page is the one dashboard page it adds no dashboard script to; a
+    # signed-in browser is sent on from it to the dashboard, so it is opened with no session.
+    bare_context = page.context.browser.new_context()
+    bare = bare_context.new_page()
+    bare.goto(f"{chatwoot}/app/auth/password/edit?config=default&reset_password_token=unused")
+    bare.wait_for_timeout(3000)
+    assert "inbox-core-entries" not in bare.content(), "the dashboard script is on this page"
     bare.evaluate(
         """address => {
           const frame = document.createElement('iframe');
@@ -298,11 +316,11 @@ def _paste_fallbacks(
         src,
     )
     framed = bare.frame_locator("#bare-frame")
-    framed.locator("#sign-in-paste").wait_for(state="visible", timeout=30000)
+    _wait_or_picture(bare, framed.locator("#sign-in-paste"))
     assert framed.locator("#who-name").is_hidden()
     seen.append("with the dashboard script absent the tab waits briefly, then shows the paste form")
     _paste(framed, admin_token, agent_token, seen, shot)
-    bare.close()
+    bare_context.close()
 
 
 def _first_conversation(page: Any, chatwoot: str, account: int, admin_token: str) -> int | None:
