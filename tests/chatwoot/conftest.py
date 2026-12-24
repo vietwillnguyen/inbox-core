@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from inbox_core.chatwoot.app import ServiceParts, build_service, default_handlers
+from inbox_core.chatwoot.host_steps import HostSteps
 from inbox_core.chatwoot.model_console import ParameterStore
 from inbox_core.chatwoot.service import create_app
 from inbox_core.chatwoot.settings import ChatwootSettings
@@ -210,6 +211,7 @@ def build_stack(
     config: ClientConfig | None = None,
     classifier: TriageClassifier | None = None,
     parameter_store: ParameterStore | None = None,
+    host_steps: HostSteps | None = None,
     suggester: Suggester | None = None,
     suggestions: bool | None = None,
     **changes: Any,
@@ -270,6 +272,7 @@ def build_stack(
         sleep=slept.append,
         clock=clock,
         parameter_store=parameter_store,
+        host_steps=host_steps,
         suggester=suggester,
         **wiring,
     )

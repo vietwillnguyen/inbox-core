@@ -571,10 +571,15 @@ class SettingsDraft(BaseModel):
         False,
         description="Also start the golden-set test of this draft; a pass lets a publish of it go live even when it lets the assistant answer more",
     )
+    secrets: Optional[Dict[str, str]] = Field(
+        None,
+        description="Secrets typed with the draft, so it is checked with the address it will save. Nothing is stored by a check.",
+    )
 
 
 class SettingsTry(BaseModel):
     settings: Dict[str, Any]
+    secrets: Optional[Dict[str, str]] = None
     text: constr(min_length=1, max_length=2000)
     inbox_id: Optional[int] = None
 
@@ -587,6 +592,42 @@ class SettingsPublish(BaseModel):
         description="The golden test cases saved in the same version, each as a golden set file's [[cases]] holds it; when left out, the base version's are kept",
     )
     note: Optional[constr(max_length=400)] = None
+    assistant_inboxes: Optional[Dict[str, bool]] = Field(
+        None,
+        description="Per Chatwoot inbox id, whether the assistant answers it: the bot is attached (true) or detached (false) before the version is saved. Inboxes left out are not touched.",
+    )
+    secrets: Optional[Dict[str, str]] = Field(
+        None,
+        description="Secrets typed with the draft, by the name a notification address's ${VARIABLE} or CHATWOOT_HISTORY_TOKEN has. They go to the secret store before the version is saved and are never part of it.",
+    )
+
+
+class ChatwootSecret(BaseModel):
+    name: str
+    set: bool
+    last_four: str = Field(..., description="The last four characters")
+
+
+class ChatwootInbox(BaseModel):
+    id: int
+    name: str
+    channel: str
+    on: bool = Field(..., description="Whether the assistant's bot is attached")
+
+
+class ChatwootBot(BaseModel):
+    name: str
+
+
+class ChatwootSide(BaseModel):
+    available: bool
+    problem: str
+    bot: Optional[ChatwootBot] = Field(
+        None,
+        description="The bot's name as Chatwoot has it; absent when the host cannot be read",
+    )
+    inboxes: List[ChatwootInbox]
+    secrets: List[ChatwootSecret]
 
 
 class SettingsRestore(BaseModel):
@@ -633,6 +674,10 @@ class GoldenRun(BaseModel):
 
 class SettingsRefusal(BaseModel):
     error: str
+    step: Optional[str] = Field(
+        None,
+        description="The step in Chatwoot or the secret store that could not be done, when that is the refusal",
+    )
     golden_run: Optional[GoldenRun] = Field(
         None,
         description="The golden-set test already running, when that is the refusal",

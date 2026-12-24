@@ -65,7 +65,29 @@ services:
       - "127.0.0.1:${SERVICE_PORT:-3912}:8000"
     volumes:
       - service_data:/data
+      - steps_run:/run/steps
       - ./.local/client.toml:/config/client.toml:ro
+    depends_on:
+      - rails
+      - step-broker
+    restart: "no"
+
+  # The host's side of the console's Chatwoot and secret settings (docs/chatwoot.md): it holds
+  # the account administrator's token and the stored secrets, which the service never does, and
+  # answers the service on a Unix socket only that service's container mounts.
+  step-broker:
+    build:
+      context: ../..
+      dockerfile: deploy/chatwoot/Dockerfile
+    image: inboxcore/inbox-core:local
+    user: "0"
+    entrypoint: ["/app/.venv/bin/python", "/steps/step_broker.py", "serve"]
+    env_file: .local/steps.env
+    volumes:
+      - steps_run:/run/steps
+      - steps_state:/var/lib/steps
+      - ./step_broker.py:/steps/step_broker.py:ro
+      - ./agent_icons:/steps/agent_icons:ro
     depends_on:
       - rails
     restart: "no"
@@ -85,3 +107,5 @@ volumes:
   postgres_data:
   redis_data:
   service_data:
+  steps_run:
+  steps_state:

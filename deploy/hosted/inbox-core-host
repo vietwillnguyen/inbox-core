@@ -316,6 +316,7 @@ client_compose() {
   local name=$1; shift
   CLIENT_NAME=$name CLIENT_PROJECT=$(project_of "$name") CLIENT_DIR=$(cdir "$name") \
     CLIENT_IMAGE=$(cat "$(cdir "$name")/image") HOSTED_NETWORK=$NETWORK \
+    HOSTED_STEPS_DIR=$(cd "$(hosted_dir)/../chatwoot" && pwd) \
     docker compose -p "$(project_of "$name")" -f "$(hosted_dir)/compose.client.yaml" "$@"
 }
 
@@ -757,6 +758,7 @@ INBOX_CORE_MODEL_API_BASE=http://litellm:4000
 INBOX_CORE_MODEL_TIMEOUT=25
 INBOX_CORE_CONFIG=/config/client.toml
 INBOX_CORE_KNOWLEDGE=/config/knowledge.md
+INBOX_CORE_HOST_STEP_SOCKET=/run/steps/steps.sock
 INBOX_CORE_MODE=${mode}
 INBOX_CORE_MODE_CHANNELS=${channels}
 INBOX_CORE_MODE_INBOXES=${inboxes}
@@ -776,6 +778,15 @@ ENV
     printf 'CHATWOOT_ADMIN_TOKEN=%s\n' "$(env_get "$d/tokens.env" CHATWOOT_ADMIN_TOKEN)"
     printf 'RETENTION_DAYS=%s\n' "$H_RETENTION_DAYS"
   } | write_atomic "$d/retention.env"
+  # The step broker's own file (compose.client.yaml): the administrator's token and the address
+  # the bot delivers to, which it finds the account's one bot by.
+  {
+    printf 'CHATWOOT_URL=http://rails:3000\n'
+    printf 'CHATWOOT_ACCOUNT_ID=%s\n' "$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID)"
+    printf 'CHATWOOT_ADMIN_TOKEN=%s\n' "$(env_get "$d/tokens.env" CHATWOOT_ADMIN_TOKEN)"
+    printf 'BOT_URL=http://%s:8000/chatwoot/webhook/%s\n' "$(project_of "$name")" "$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)"
+    printf 'SOCKET=/run/steps/steps.sock\nSOCKET_UID=10001\nSTATE_DIR=/var/lib/steps\nICONS_DIR=/steps/agent_icons\n'
+  } | write_atomic "$d/steps.env"
 }
 
 # --- the shared gateway: a model group and a key per client ------------------
@@ -1277,6 +1288,9 @@ seed_account() {
     ACCOUNT_ADMIN_EMAIL=$H_ADMIN_EMAIL
     TEST_FIXTURES=false
     BOT_ON_EVERY_INBOX=true
+    # The client's step broker (compose.client.yaml) changes the bot's name, icon and inboxes
+    # from the console, so the seed sets them once and then leaves them alone.
+    BOT_STEP_BROKER=true
     # The account is found by the id kept from the first seed, so a changed name renames it.
     CHATWOOT_ACCOUNT_ID=$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID 2>/dev/null || true)
     BOT_AVATAR_PATH=""
@@ -1299,7 +1313,7 @@ seed_account() {
     set +a
     (cd "$(hosted_dir)/../chatwoot" && cat seed_common.rb seed_account.rb) | chatwoot_runner \
       ACCOUNT_NAME ACCOUNT_ADMIN_EMAIL ACCOUNT_ADMIN_PASSWORD TEST_FIXTURES BOT_OUTGOING_URL DASHBOARD_APP_URL \
-      WIDGET_ORIGIN WIDGET_TAGLINE WIDGET_ATTACHMENTS WIDGET_ALLOWED_DOMAINS HANDOFF_ASSIGNEE_EMAIL HIDE_POWERED_BY HISTORY_READER BOT_ON_EVERY_INBOX \
+      WIDGET_ORIGIN WIDGET_TAGLINE WIDGET_ATTACHMENTS WIDGET_ALLOWED_DOMAINS HANDOFF_ASSIGNEE_EMAIL HIDE_POWERED_BY HISTORY_READER BOT_ON_EVERY_INBOX BOT_STEP_BROKER \
       CHATWOOT_ACCOUNT_ID BOT_AVATAR_PATH \
       ORG_NAME BOT_NAME WIDGET_COLOR CATEGORY_LABELS FALLBACK_TEXT BUSINESS_TIMEZONE
   ) | write_atomic "$d/seed.out"

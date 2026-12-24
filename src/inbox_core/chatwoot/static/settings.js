@@ -86,6 +86,11 @@
     poll: 0,
     refusal: null,
     opened: new Set(),
+    // What lives in Chatwoot and the secret store, read on its own: where the assistant answers,
+    // which secrets are set. Typed secrets and inbox choices wait here until a publish sends them.
+    chatwoot: null,
+    secrets: {},
+    inboxes: {},
   };
 
   // ---- small helpers -----------------------------------------------------------------
@@ -152,7 +157,54 @@
   const languages = () => Object.keys(get(["triage", "languages"]) || {});
   const categories = () => get(["triage", "categories"]) || [];
   const categoryNames = () => categories().map((c) => c.name);
-  const dirty = () => !same(S.draft, S.live.settings) || !same(S.cases, S.live.golden_cases);
+  const dirty = () =>
+    !same(S.draft, S.live.settings) || !same(S.cases, S.live.golden_cases) ||
+    Object.keys(changedInboxes()).length > 0 || Object.keys(S.secrets).length > 0;
+
+  // The inboxes whose answer-or-not the author changed from what Chatwoot has now.
+  function changedInboxes() {
+    const now = new Map(((S.chatwoot && S.chatwoot.inboxes) || []).map((row) => [String(row.id), row.on]));
+    const changed = {};
+    for (const [id, on] of Object.entries(S.inboxes)) if (now.get(id) !== on) changed[id] = on;
+    return changed;
+  }
+
+  const chatwootReady = () => Boolean(S.chatwoot && S.chatwoot.available);
+  const secretState = (name) => ((S.chatwoot && S.chatwoot.secrets) || []).find((row) => row.name === name);
+
+  // The ${VARIABLE} names the notification addresses read, each once, in order.
+  function notificationVariables() {
+    const found = [];
+    for (const url of get(["notifications", "urls"]) || []) {
+      for (const match of String(url).matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) if (!found.includes(match[1])) found.push(match[1]);
+    }
+    return found;
+  }
+
+  // A secret is typed once into a masked field and sent with the publish; the page never shows
+  // it again, only whether one is saved and its last four characters.
+  function secretField(name, text, hint) {
+    const id = uid();
+    const state = secretState(name);
+    const saved = state && state.set ? (state.last_four ? `Saved, ending ${state.last_four}.` : "Saved.") : "Not saved yet.";
+    const wording = (typed) => (typed ? "Will be saved to the secret store when you publish. It is never shown again." : saved) + (hint ? ` ${hint}` : "");
+    const note = h("p", { class: "hint" }, wording(Object.prototype.hasOwnProperty.call(S.secrets, name)));
+    return h("div", { class: "field" },
+      h("label", { for: id }, text),
+      h("input", {
+        id, type: "password", autocomplete: "off", maxlength: 2048, spellcheck: "false",
+        disabled: !chatwootReady() ? true : undefined,
+        placeholder: state && state.set ? "Type a new value to replace it" : "Type it once",
+        on: {
+          input: (event) => {
+            if (event.target.value) S.secrets[name] = event.target.value; else delete S.secrets[name];
+            note.textContent = wording(Object.prototype.hasOwnProperty.call(S.secrets, name));
+            touched();
+          },
+        },
+      }),
+      note);
+  }
 
   function sectionChanged(key) {
     const slices = {
@@ -182,6 +234,10 @@
       known: [["smoke"]],
     };
     const changed = (slices[key] || []).some((path) => !same(get(path), get(path, S.live.settings)));
+    if (key === "assistant" && Object.keys(changedInboxes()).length) return true;
+    const typed = Object.keys(S.secrets);
+    if (key === "history" && typed.includes("CHATWOOT_HISTORY_TOKEN")) return true;
+    if (key === "notifications" && typed.some((name) => notificationVariables().includes(name))) return true;
     return key === "categories" ? changed || !same(S.cases, S.live.golden_cases) : changed;
   }
 
@@ -257,7 +313,9 @@
   }
 
   // A list of strings, one per line.
-  function listField(path, text, hint, keep) {
+  // ``redrawOnLeave`` redraws the section when the field is left, for a list the rest of the
+  // section is built from (the secrets a notification address reads), never while typing.
+  function listField(path, text, hint, keep, redrawOnLeave) {
     const id = uid();
     const current = get(path);
     const control = h("textarea", {
@@ -267,6 +325,7 @@
           put(path, event.target.value.split("\n").map((line) => line.trim()).filter(Boolean), keep);
           touched();
         },
+        change: () => { if (redrawOnLeave) touched(true); },
       },
     }, Array.isArray(current) ? current.join("\n") : "");
     return field(id, text, control, hint);
@@ -294,11 +353,28 @@
   }
 
   function assistant() {
+    const rows = (S.chatwoot && S.chatwoot.inboxes) || [];
+    const note = chatwootReady()
+      ? "Publishing renames Chatwoot's one assistant bot in place; it never makes a second."
+      : (S.chatwoot && S.chatwoot.problem) || "The name changes what {agent} says in answers; Chatwoot's own bot keeps the name and icon in the client's file.";
     return [
       h("h2", null, "Assistant"),
       textField(["agent", "name"], "Name", { max: 40, hint: "Visitors see it on every answer. A line such as the AI disclosure can say {agent} for it." }),
-      selectField(["agent", "icon"], "Icon", ["heart", "star", "leaf", "sun"].map((i) => [i, i]), { blank: "None" }),
-      h("p", { class: "hint" }, "Chatwoot's own bot takes this name and icon when the team that runs inbox-core runs the seed."),
+      selectField(["agent", "icon"], "Icon", ["heart", "star", "leaf", "sun"].map((i) => [i, i]), { blank: "None", hint: chatwootReady() ? "None removes the bot's icon in Chatwoot." : undefined }),
+      h("p", { class: "hint" }, note),
+      h("h3", null, "Where the assistant answers"),
+      h("p", { class: "hint" }, "Turning an inbox off detaches the bot in Chatwoot, so nobody is answered there until a person is. It happens when you publish."),
+      rows.length
+        ? h("ul", { class: "rows" }, rows.map((row) => {
+          const on = Object.prototype.hasOwnProperty.call(S.inboxes, String(row.id)) ? S.inboxes[String(row.id)] : row.on;
+          return h("li", { class: "rows__item" },
+            h("span", { class: "rows__main" }, h("span", null, row.name || `Inbox ${row.id}`), h("span", { class: "muted mono" }, `Inbox ${row.id}`)),
+            h("label", { class: "choice" }, h("input", {
+              type: "checkbox", checked: on, "aria-label": `Assistant answers ${row.name || `inbox ${row.id}`}`,
+              on: { change: (event) => { S.inboxes[String(row.id)] = event.target.checked; touched(true); } },
+            }), on ? "Assistant answers" : "Assistant off"));
+        }))
+        : h("p", { class: "hint" }, chatwootReady() ? "This account has no inbox yet." : "The inboxes are not shown while the host's step broker is out of reach."),
     ];
   }
 
@@ -769,10 +845,11 @@
   function historySection() {
     return [
       h("h2", null, "History reading"),
-      h("p", { class: "hint" }, "Earlier messages in a conversation go to the model provider too, so the privacy wording must say so first. Needs the history token set on the service."),
+      h("p", { class: "hint" }, "Earlier messages in a conversation go to the model provider too, so the privacy wording must say so first. Reading them needs an agent's token, because a bot's may not list messages; a publish that turns it on without one is refused."),
       h("div", { class: "grid2" },
         numberField(["history", "turns"], "Earlier messages read", { min: 0, max: 20, hint: "0 or empty is off." }),
         numberField(["history", "max_chars"], "Characters of each", { min: 50, max: 2000 })),
+      secretField("CHATWOOT_HISTORY_TOKEN", "History reader's token", chatwootReady() ? "" : "Typing it needs the host's step broker."),
     ];
   }
 
@@ -780,7 +857,8 @@
     const events = get(["notifications", "events"]) || ["hand_off", "draft_held"];
     return [
       h("h2", null, "Notifications"),
-      listField(["notifications", "urls"], "Where to send them", "One per line. Write a secret address as ${VARIABLE}, never the address itself."),
+      listField(["notifications", "urls"], "Where to send them", "One per line. Write a secret address as ${VARIABLE}, never the address itself; type what it stands for below.", false, true),
+      notificationVariables().map((name) => secretField(name, `Secret for \${${name}}`, "")),
       h("fieldset", { class: "group" },
         h("legend", null, "Tell the team about"),
         EVENTS.map(([name, text]) => h("label", { class: "choice" }, h("input", {
@@ -975,6 +1053,8 @@
     S.draft = clone(S.live.settings);
     S.cases = clone(S.live.golden_cases);
     S.added = new Set();
+    S.secrets = {};
+    S.inboxes = {};
     S.report = null;
     S.refusal = null;
     S.api.status("Your changes are gone.", "ok");
@@ -996,7 +1076,7 @@
     }
   }
 
-  const payload = () => ({ settings: clone(S.draft), golden_cases: clone(S.cases) });
+  const payload = () => ({ settings: clone(S.draft), golden_cases: clone(S.cases), secrets: { ...S.secrets } });
 
   async function check(withGolden) {
     S.refusal = null;
@@ -1044,7 +1124,7 @@
   }
 
   async function publish() {
-    await write("/tab/assistant/settings/publish", { ...payload(), base: S.live.version, note: S.note }, "published");
+    await write("/tab/assistant/settings/publish", { ...payload(), assistant_inboxes: changedInboxes(), base: S.live.version, note: S.note }, "published");
   }
 
   async function restore(version) {
@@ -1168,11 +1248,20 @@
     S.draft = clone(result.data.settings);
     S.cases = clone(result.data.golden_cases || []);
     S.added = new Set();
+    S.secrets = {};
+    S.inboxes = {};
     S.report = null;
     S.refusal = null;
     S.pending = null;
+    await loadChatwoot();
     if (S.showHistory) await loadVersions();
     draw();
+  }
+
+  async function loadChatwoot() {
+    const result = await S.api.call("GET", "/tab/assistant/settings/chatwoot");
+    if (result.status === 401) { S.api.signOut("Your session ended. Sign in again."); return; }
+    S.chatwoot = result.ok ? result.data : { available: false, problem: "The Chatwoot side could not be read.", bot: null, inboxes: [], secrets: [] };
   }
 
   function resumeGolden() {

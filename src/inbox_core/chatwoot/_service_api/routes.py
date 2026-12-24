@@ -28,6 +28,7 @@ from .models import (
     ApprovedAnswerVersion,
     ApprovedAnswerVersions,
     Asset,
+    ChatwootSide,
     DiscardRequest,
     DraftList,
     GoldenRun,
@@ -264,6 +265,13 @@ class ServiceApi(Protocol):
         request: Request,
     ) -> Response | Any:
         """The settings the service runs now, and which version they are"""
+        ...
+
+    async def settings_chatwoot(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """The settings that live in Chatwoot and the secret store"""
         ...
 
     async def check_settings(
@@ -887,6 +895,24 @@ def build_router(api: ServiceApi) -> APIRouter:
         request: Request,
     ) -> Any:
         return await api.settings_live(
+            request,
+        )
+
+    @router.get(
+        "/tab/assistant/settings/chatwoot",
+        operation_id="settings_chatwoot",
+        summary="The settings that live in Chatwoot and the secret store",
+        response_model=ChatwootSide,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def settings_chatwoot(
+        request: Request,
+    ) -> Any:
+        return await api.settings_chatwoot(
             request,
         )
 

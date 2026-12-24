@@ -62,7 +62,7 @@ cleanup() {
     docker compose -p "ic-$(basename "$entry")" down -v --remove-orphans >/dev/null 2>&1 || true
   done
   for pair in "${E2E_CLIENT_SPECS[@]}"; do
-    docker rm -f "ic-${pair%%:*}" "ic-${pair%%:*}-retention" >/dev/null 2>&1 || true
+    docker rm -f "ic-${pair%%:*}" "ic-${pair%%:*}-retention" "ic-${pair%%:*}-steps" >/dev/null 2>&1 || true
   done
   docker rm -f "$zalo_project" >/dev/null 2>&1 || true
   docker volume rm "${zalo_project}_relay_data" >/dev/null 2>&1 || true

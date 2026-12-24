@@ -16,8 +16,10 @@ services:
     env_file: ${CLIENT_DIR}/service.env
     volumes:
       - service_data:/data
+      - steps_run:/run/steps
       - ${CLIENT_DIR}/files/client.toml:/config/client.toml:ro
       - ${CLIENT_DIR}/files/knowledge.md:/config/knowledge.md:ro
+    depends_on: [steps]
     restart: unless-stopped
     mem_limit: 384m
     logging: *logging
@@ -25,6 +27,27 @@ services:
       hosted:
         aliases:
           - client-${CLIENT_NAME}
+
+  # The host's side of this client's console settings that live in Chatwoot and the secret
+  # store (docs/chatwoot.md): it holds the account administrator's token and the client's
+  # stored secrets, which the service never does, and answers on a Unix socket in a volume
+  # only this client's service mounts. Another client's service cannot reach it.
+  steps:
+    image: ${CLIENT_IMAGE}
+    pull_policy: never
+    container_name: ${CLIENT_PROJECT}-steps
+    user: "0"
+    entrypoint: ["/app/.venv/bin/python", "/steps/step_broker.py", "serve"]
+    env_file: ${CLIENT_DIR}/steps.env
+    volumes:
+      - steps_run:/run/steps
+      - steps_state:/var/lib/steps
+      - ${HOSTED_STEPS_DIR}/step_broker.py:/steps/step_broker.py:ro
+      - ${HOSTED_STEPS_DIR}/agent_icons:/steps/agent_icons:ro
+    restart: unless-stopped
+    mem_limit: 64m
+    logging: *logging
+    networks: [hosted]
 
   # Deletes this client's conversations older than its retention days, once an
   # hour. It holds the account administrator's token; the service never does.
@@ -52,6 +75,8 @@ services:
 
 volumes:
   service_data:
+  steps_run:
+  steps_state:
 
 networks:
   hosted:
