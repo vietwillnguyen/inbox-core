@@ -112,6 +112,8 @@ class AnswerRow:
 
     answer: ApprovedAnswer
     last_cited: datetime | None
+    cited: int
+    """Sent replies that cited it in the last :data:`STALE_AFTER_DAYS` days."""
     unused_days: int
     stale: bool
     expired: bool
@@ -180,6 +182,7 @@ class ApprovedAnswers:
         now = self._clock()
         uses = self._versions.last_uses()
         cited = self._versions.last_citations()
+        counts = self._versions.citation_counts(now - timedelta(days=STALE_AFTER_DAYS))
         today = self._today()
         rows = []
         for answer in found.answers if found else ():
@@ -189,6 +192,7 @@ class ApprovedAnswers:
                 AnswerRow(
                     answer=answer,
                     last_cited=cited.get(answer.id),
+                    cited=counts.get(answer.id, 0),
                     unused_days=unused,
                     stale=unused >= STALE_AFTER_DAYS,
                     expired=answer.expires is not None and today > answer.expires,
@@ -201,6 +205,10 @@ class ApprovedAnswers:
             tuple(rows),
             self._versions.citations_since(now - timedelta(days=7)),
         )
+
+    def cited_since(self, since: datetime) -> int:
+        """How many sent replies cited an approved answer from ``since`` on."""
+        return self._versions.citations_since(since)
 
     # ---- changing --------------------------------------------------------------------
 
@@ -457,6 +465,7 @@ class ApprovedAnswers:
             "at": as_naive_utc(answer.at).replace(tzinfo=UTC).isoformat(),
             "suggestion": answer.suggestion,
             "last_cited": row.last_cited.isoformat() if row.last_cited else None,
+            "cited": row.cited,
             "unused_days": row.unused_days,
             "stale": row.stale,
             "expired": row.expired,

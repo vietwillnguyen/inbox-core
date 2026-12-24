@@ -1903,8 +1903,8 @@ components:
               type: integer
               nullable: true
               description: >-
-                Sent replies that cited an approved answer; null until the console
-                counts them
+                Sent replies that cited an approved answer; null in a service that keeps
+                no approved answers
         most_tapped:
           type: array
           description: The quick reply buttons tapped most in the week, most first
@@ -2374,7 +2374,7 @@ components:
           description: The last day the answer is true; none when it names no date
     ApprovedAnswer:
       type: object
-      required: [id, title, keywords, answer, by, at, unused_days, stale, expired]
+      required: [id, title, keywords, answer, by, at, cited, unused_days, stale, expired]
       properties:
         id: {type: string}
         title: {type: string}
@@ -2394,6 +2394,9 @@ components:
           format: date-time
           nullable: true
           description: When a sent reply last cited it
+        cited:
+          type: integer
+          description: Sent replies that cited it in the last stale_after_days days
         unused_days:
           type: integer
           description: Days since a reply cited it, an administrator kept it, or it was saved

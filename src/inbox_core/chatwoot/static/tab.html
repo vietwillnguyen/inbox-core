@@ -99,6 +99,14 @@
       <p class="muted" id="suggestions-note"></p>
       <div id="suggestions-list" class="stack"></div>
     </section>
+    <section class="card" id="answers" aria-labelledby="answers-title" hidden>
+      <div class="draft__head">
+        <h2 id="answers-title">Answers your team approved</h2>
+        <span class="pill pill--live" id="answers-count"></span>
+      </div>
+      <p class="muted" id="answers-note"></p>
+      <ul class="rows" id="answers-list"></ul>
+    </section>
     <div id="knowledge-sources" class="stack"></div>
     <section class="card" id="knowledge-add">
       <h2>Add a source</h2>
@@ -241,6 +249,22 @@
   <div id="view-settings" class="stack" hidden></div>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <template id="answer-template">
+    <li class="rows__item answer">
+      <div class="rows__main">
+        <b data-field="title"></b>
+        <span class="hint" data-field="details"></span>
+      </div>
+      <div class="row answer__actions">
+        <span class="pill pill--warn" data-field="expired" hidden>Expired</span>
+        <button type="button" class="link" data-action="remove">Remove</button>
+        <span class="hint" data-field="confirm-note" hidden>The assistant stops using it at once.</span>
+        <button type="button" class="danger" data-action="confirm" hidden>Remove</button>
+        <button type="button" data-action="cancel" hidden>Cancel</button>
+      </div>
+    </li>
+  </template>
 
   <template id="suggestion-template">
     <article class="card suggestion">

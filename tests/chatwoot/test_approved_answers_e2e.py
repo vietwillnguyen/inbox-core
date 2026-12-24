@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from inbox_core.approved_answers import STALE_AFTER_DAYS
 from inbox_core.crypto import generate_key_entry
 from inbox_core.knowledge import parse_markdown_knowledge
 from tests.chatwoot.conftest import Stack, build_stack, message_payload, resolved_payload
@@ -26,6 +27,7 @@ KEYS = generate_key_entry("k1")
 TITLE = "Do you stock pressure washers?"
 ANSWER = "Yes, pressure washers are lent at the front desk."
 NEW = {"title": TITLE, "keywords": ["pressure", "washer", "stock"], "answer": ANSWER}
+LADDERS = {"title": "Do you lend ladders?", "keywords": ["ladder"], "answer": "Yes, for a day."}
 
 
 def worker(tmp_path: Path, **changes: Any) -> Stack:
@@ -264,3 +266,24 @@ def test_this_weeks_citations_are_counted(stack: Stack) -> None:
     ask(stack, 11)
 
     assert listed(stack)["cited_7_days"] == 2
+
+
+def test_each_answer_counts_the_sent_replies_that_cited_it_while_uses_are_read(
+    stack: Stack,
+) -> None:
+    # INC-134's plan: the console lists each approved answer with its use count.
+    post(stack, "/tab/assistant/answers", NEW)
+    post(stack, "/tab/assistant/answers", LADDERS)
+    assert ask(stack, 10) == [ANSWER]
+    assert ask(stack, 11) == [ANSWER]
+
+    def counts() -> dict[str, int]:
+        body = listed(stack)
+        assert body["stale_after_days"] == STALE_AFTER_DAYS
+        return {row["id"]: row["cited"] for row in body["answers"]}
+
+    assert counts() == {"approved-1": 2, "approved-2": 0}
+    stack.clock.offset += (STALE_AFTER_DAYS - 1) * 86400
+    assert counts() == {"approved-1": 2, "approved-2": 0}
+    stack.clock.offset += 2 * 86400
+    assert counts() == {"approved-1": 0, "approved-2": 0}

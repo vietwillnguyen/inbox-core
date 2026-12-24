@@ -333,6 +333,19 @@ class SqlAlchemyApprovedAnswers:
             ).scalar()
         return int(found or 0)
 
+    def citation_counts(self, since: datetime) -> dict[str, int]:
+        """How many replies cited each answer from ``since`` on, for the answers that were."""
+        with self._engine.connect() as connection:
+            rows = connection.execute(
+                select(approved_answer_uses.c.answer_id, func.count())
+                .where(
+                    approved_answer_uses.c.kind == "cited",
+                    approved_answer_uses.c.at >= as_naive_utc(since),
+                )
+                .group_by(approved_answer_uses.c.answer_id)
+            ).all()
+        return {answer_id: int(count) for answer_id, count in rows}
+
     def forget_uses(self, answer_ids: Sequence[str]) -> None:
         """Drop the use rows of removed answers."""
         if answer_ids:
