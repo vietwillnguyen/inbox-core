@@ -264,6 +264,12 @@ load_settings() {
     "a kind of channel: web_widget, messenger, instagram, whatsapp, email or zalo")
   DEMO_MODE_INBOXES=$(mode_list DEMO_MODE_INBOXES "${DEMO_MODE_INBOXES:-}" '^[1-9][0-9]{0,17}$' \
     "a Chatwoot inbox id, the number in its settings page's address")
+  # When the knowledge last changed, as the deploy agent sets it (a UTC time such as
+  # 2026-12-23T23:45:00Z); anything else is left out rather than shown wrong.
+  DEMO_KNOWLEDGE_CHANGED=${DEMO_KNOWLEDGE_CHANGED:-}
+  if ! [[ "$DEMO_KNOWLEDGE_CHANGED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+    DEMO_KNOWLEDGE_CHANGED=
+  fi
   DEMO_ALERT_URL=${DEMO_ALERT_URL:-}
   # One plain URL: it is written into the service's settings file as it is.
   local plain_url='^[a-z][a-z0-9+.-]*://[^[:space:]"'"'"'$]+$'
@@ -618,6 +624,7 @@ INBOX_CORE_MODE=${DEMO_MODE}
 INBOX_CORE_MODE_CHANNELS=${DEMO_MODE_CHANNELS}
 INBOX_CORE_MODE_INBOXES=${DEMO_MODE_INBOXES}
 INBOX_CORE_ALERT_URL=${DEMO_ALERT_URL}
+INBOX_CORE_KNOWLEDGE_CHANGED=${DEMO_KNOWLEDGE_CHANGED}
 INBOX_CORE_AUDIT_PATH=${AUDIT_PATH}
 INBOX_CORE_SPEND_SNAPSHOT=/spend/spend.json
 LITELLM_LOCAL_MODEL_COST_MAP=True
@@ -1227,6 +1234,7 @@ case "${1:-help}" in
     alerts=off
     [ -n "$DEMO_ALERT_URL" ] && alerts=on
     echo "alerts:          ${alerts}"
+    echo "knowledge as of: ${DEMO_KNOWLEDGE_CHANGED:-unknown}"
     if [ -n "$MAIL_OFF" ]; then
       echo "email:           off (${MAIL_OFF})"
     else

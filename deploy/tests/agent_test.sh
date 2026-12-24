@@ -220,6 +220,7 @@ grep -qx "GEMINI_API_KEY='test-key'" "$work/etc/demo.env" || fail "secret missin
 ok "the bundle's settings file holds the settings and the secrets, mode 600"
 
 grep -q DEMO_CLIENT_DIR "$work/etc/demo.env" && fail "a host without a client named one"
+grep -q DEMO_KNOWLEDGE_CHANGED "$work/etc/demo.env" && fail "a host without a client gave a knowledge time"
 expect_eq "$(cat "$TEST_CLIENT_SEEN")" shop "the client up was given"
 expect_eq "$(field client)" "" "status client without a client"
 ok "with no client configured the bundle runs its own shop"
@@ -391,6 +392,12 @@ grep -qx "DEMO_KNOWLEDGE=$STATE/client/knowledge.md" "$work/etc/demo.env" || fai
 grep -qx "DEMO_LOGO=$STATE/client/logo" "$work/etc/demo.env" || fail "demo.env does not name the client's logo"
 expect_eq "$(field client)" "$client_url@$c1:inbox" "status client"
 ok "the client's files come from the pinned commit, not the newest on its branch"
+
+# The console's Knowledge view says when the knowledge last changed: the pinned commit's time, in UTC.
+c1_time=$(date -u -d "@$(git -C "$work/client.git" show -s --format=%ct "$c1")" +%Y-%m-%dT%H:%M:%SZ)
+grep -qx "DEMO_KNOWLEDGE_CHANGED=$c1_time" "$work/etc/demo.env" \
+  || fail "demo.env does not give the pinned commit's time $c1_time: $(grep KNOWLEDGE_CHANGED "$work/etc/demo.env")"
+ok "the settings carry the pinned client commit's time as when the knowledge last changed"
 
 mv "$work/client.git" "$work/client.git.away"
 run_agent redeploy

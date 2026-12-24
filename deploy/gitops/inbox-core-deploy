@@ -591,6 +591,13 @@ settings_and_secrets() {
     # Named even before the client is fetched, or when it has no logo: demo.sh
     # leaves out a logo that is not there.
     echo "DEMO_LOGO=${CLIENT_OUT}/logo"
+    # When the knowledge last changed: the pinned commit's time, for the console's
+    # Knowledge view. A commit that cannot be read fails here, as it would in
+    # prepare_client, so a failed fetch leaves the settings file as it was.
+    local changed
+    client_fetch "$CLIENT_COMMIT" >/dev/null 2>&1 || return 1
+    changed=$(TZ=UTC client_git show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$CLIENT_COMMIT") || return 1
+    echo "DEMO_KNOWLEDGE_CHANGED=${changed}"
   fi
   # After the host's settings, so set-mode wins over a DEMO_MODE in them, and
   # its modes by channel and by inbox replace or add to theirs, key by key.
@@ -702,7 +709,7 @@ deploy() {
   previous=$(current_tag)
   git_c rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null || die "no tag ${tag} in ${CHECKOUT_DIR}"
   if ! write_env; then
-    record failed "$tag" "$previous" "the secrets could not be fetched; nothing was changed"
+    record failed "$tag" "$previous" "the secrets or the client could not be fetched; nothing was changed"
     return 1
   fi
   if [ -n "$CLIENT_REPOSITORY" ] && ! prepare_client; then
@@ -819,7 +826,7 @@ reload_models() {
   cp -p "$ENV_FILE" "$before"
   if ! write_env; then
     rm -f "$before"
-    record failed "$tag" "$tag" "reload-models: the secrets could not be fetched; nothing was changed"
+    record failed "$tag" "$tag" "reload-models: the secrets or the client could not be fetched; nothing was changed"
     RELOAD_OUTCOME=failed
     return 1
   fi

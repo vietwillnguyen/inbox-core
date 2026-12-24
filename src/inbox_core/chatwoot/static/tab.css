@@ -104,7 +104,7 @@ button.link { border: 0; background: none; padding: 0; min-height: 0; color: var
 .rows__main.link { font-size: 13px; }
 .facts--figures { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin-top: 8px; }
 .after-form { margin-top: 14px; }
-.pill--result-ok, .pill--mode-auto { color: var(--ok); }
+.pill--result-ok, .pill--result-live, .pill--mode-auto { color: var(--ok); }
 .pill--result-failed, .pill--result-gate_refused { color: var(--danger); }
 .pill--tier-free { color: var(--danger); }
 .pill--tier-billed { color: var(--ok); }

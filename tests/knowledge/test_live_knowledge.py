@@ -200,3 +200,29 @@ def test_whole_knowledge_answers_follow_an_approval_with_no_rebuild(engine: Engi
 
     assert seen == [["H-1", "S-1"], ["H-1", "approved-1", "S-1"]]
     assert [s.id for s in result.sources] == ["approved-1"]
+
+
+def test_each_source_counts_its_own_loaded_entries_and_not_a_longer_ids() -> None:
+    # The console's Knowledge view, with no sync result kept, shows each source's live count.
+    sources = [
+        KnowledgeSource(id="answers", type="markdown", path="knowledge/answers.md"),
+        KnowledgeSource(id="site", type="website", url="https://www.example.org"),
+        KnowledgeSource(id="site-2", type="website", url="https://shop.example.org"),
+    ]
+    synced = [
+        KnowledgeEntry("site-aaaaaaaaaa", "Home", "Welcome."),
+        KnowledgeEntry("site-bbbbbbbbbb", "Visit", "Come in."),
+        KnowledgeEntry("site-2-cccccccccc", "Shop", "Browse."),
+    ]
+    knowledge = LiveKnowledge([HAND], synced)
+
+    assert knowledge.source_counts(sources) == {"answers": 1, "site": 2, "site-2": 1}
+
+
+def test_hand_written_entries_are_left_out_when_several_sources_could_own_them() -> None:
+    sources = [
+        KnowledgeSource(id="a", type="markdown", path="a.md"),
+        KnowledgeSource(id="b", type="markdown", path="b.md"),
+    ]
+
+    assert LiveKnowledge([HAND], []).source_counts(sources) == {}

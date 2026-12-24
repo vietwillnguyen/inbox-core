@@ -184,6 +184,28 @@ class LiveKnowledge:
         """Every entry now, in order."""
         return self._view.entries
 
+    def source_counts(self, sources: Sequence[KnowledgeSource]) -> dict[str, int]:
+        """The loaded entries of each configured source, by source id.
+
+        A synced entry belongs to the source whose id, then a hyphen, begins its id; the longest
+        such id wins, so ``site`` does not take ``site-2``'s entries. The hand-written answers
+        belong to the one ``markdown`` source, and are left out when there are several, since
+        the entries do not say which wrote them. Approved answers belong to no source.
+        """
+        counts = {source.id: 0 for source in sources}
+        by_length = sorted((s.id for s in sources if s.type != "markdown"), key=len, reverse=True)
+        for entry in self._synced:
+            owner = next((sid for sid in by_length if entry.id.startswith(f"{sid}-")), None)
+            if owner is not None:
+                counts[owner] += 1
+        markdown = [s.id for s in sources if s.type == "markdown"]
+        if len(markdown) == 1:
+            counts[markdown[0]] = len(self._hand)
+        elif markdown:
+            for sid in markdown:
+                del counts[sid]
+        return counts
+
     def view(self) -> KnowledgeView:
         """The knowledge as it is now, fixed: later versions never change it."""
         return self._view

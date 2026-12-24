@@ -504,9 +504,18 @@ def knowledge_view(
     *,
     now: datetime,
     operator_alerted: bool = False,
+    live_entries: Mapping[str, int] | None = None,
+    changed_at: str = "",
 ) -> dict[str, Any]:
-    """Every configured source with its last sync, and the sources requested but not added yet."""
+    """Every configured source with its last sync, and the sources requested but not added yet.
+
+    With no readable status file, a source with entries loaded in the running service reads
+    ``live`` with that count, and ``changed_at`` says when the knowledge last changed (an ISO
+    time the deploy sets, empty when unknown). A kept status file always wins.
+    """
     status = _status(status_path)
+    if status is not None:
+        live_entries = None
     kept: dict[str, Mapping[str, Any]] = {}
     overall = ""
     at = ""
@@ -528,6 +537,9 @@ def knowledge_view(
         item = kept.get(source.id)
         expires = _text(expiries.get(source.id))
         result = "never_synced" if item is None else overall
+        loaded = (live_entries or {}).get(source.id)
+        if status is None and loaded:
+            result = "live"
         if item is not None and overall == "gate_refused" and not _count(item.get("refused")):
             # The gate refuses the whole sync, but only some sources tripped it.
             result = "held_back"
@@ -538,7 +550,11 @@ def knowledge_view(
                 "provides": _provides(source),
                 "last_sync": at if item is not None else "",
                 "result": result,
-                "entries": _count(item.get("entries")) if item is not None else None,
+                "entries": (
+                    _count(item.get("entries"))
+                    if item is not None
+                    else (loaded if result == "live" else None)
+                ),
                 "left_out": _count(item.get("left_out")) if item is not None else None,
                 "refused": _count(item.get("refused")) if item is not None else None,
                 "token_expires": expires,
@@ -554,7 +570,19 @@ def knowledge_view(
         "requests": requests.pending() if requests is not None else [],
         "can_request": requests is not None,
         "operator_alerted": operator_alerted,
+        "changed_at": _changed_at(changed_at),
     }
+
+
+def _changed_at(value: str) -> str:
+    """``value`` as a UTC ISO time, or empty when it is not a time."""
+    try:
+        moment = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return ""
+    if moment.tzinfo is None:
+        return ""
+    return moment.astimezone(UTC).isoformat()
 
 
 class SourceRequestError(ValueError):

@@ -111,6 +111,12 @@ refuses "an inbox by name" "DEMO_MODE_INBOXES: support is not a Chatwoot inbox i
   DEMO_MODE_INBOXES=support=auto
 refuses "a glob for a mode" "the mode for email must be off, draft or auto" "DEMO_MODE_CHANNELS=email=*"
 
+# When the knowledge last changed: a UTC time the deploy agent sets, else unknown (never shown wrong).
+says "no knowledge time by default" "knowledge as of: unknown"
+says "a UTC time is kept" "knowledge as of: 2026-12-23T23:45:00Z" DEMO_KNOWLEDGE_CHANGED=2026-12-23T23:45:00Z
+says "a time with an offset is left out" "knowledge as of: unknown" DEMO_KNOWLEDGE_CHANGED=2026-12-23T15:45:00-08:00
+says "words are left out" "knowledge as of: unknown" "DEMO_KNOWLEDGE_CHANGED=yesterday"
+
 # The alert URL: one Apprise URL, shown only as on or off; anything else turns alerts off.
 says "no alerts by default" "alerts: off"
 hook=https://discord.com/api/webhooks/123/secret-hook-token
