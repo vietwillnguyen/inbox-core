@@ -1,0 +1,485 @@
+"""Settings that live in Chatwoot and the secret store, changed from the console.
+
+Intent: the captain asked that every client setting be changeable at run time and
+this part applies the ones that live outside a settings version. Renaming the
+assistant or changing its icon updates the existing Chatwoot agent bot in place,
+never a second bot (the defect INC-45 named). Turning the assistant on or off
+for an inbox attaches or detaches the bot through a host step. A notification's
+secret is typed once, shown masked and saved to the secret store, never into a
+settings version. History reading refuses to save without its token and says
+why. Each step runs before the version publishes; if one fails, the version
+stays unpublished and the console says why.
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import os
+import shutil
+import stat
+import sys
+import tempfile
+import threading
+from collections.abc import Callable, Iterator, Mapping
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from inbox_core.chatwoot.host_steps import BrokerHostSteps
+from inbox_core.config import read_config_mapping
+from inbox_core.examples.demo import EXAMPLE_DIR
+from tests.chatwoot.conftest import Stack, build_stack
+from tests.chatwoot.test_live_settings import SETTINGS, get, post, publish
+from tests.test_notify import RECEIVED  # registers the inboxcoretest scheme
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "deploy" / "chatwoot" / "step_broker.py"
+BOT_URL = "http://ic-brambleford:8000/chatwoot/webhook/example-path-token"
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("step_broker", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+step_broker = _load()
+
+
+class Account:
+    """An account's agent bots and inboxes as Chatwoot's administrator API shows them."""
+
+    def __init__(self) -> None:
+        self.bots: list[dict[str, Any]] = [
+            {"id": 7, "name": "Library assistant", "outgoing_url": BOT_URL},
+            {"id": 8, "name": "Another client's bot", "outgoing_url": "http://elsewhere/hook"},
+        ]
+        self.inboxes: list[dict[str, Any]] = [
+            {"id": 1, "name": "Website", "channel_type": "Channel::WebWidget"},
+            {"id": 2, "name": "Messenger", "channel_type": "Channel::FacebookPage"},
+        ]
+        self.attached: dict[int, int] = {1: 7, 2: 7}
+        self.avatars: list[tuple[int, str]] = []
+        self.calls: list[tuple[str, str]] = []
+        self.refuse: str | None = None
+        self.on_patch: Callable[[], None] | None = None
+
+    def http(
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, Any] | None = None,
+        avatar: tuple[str, bytes] | None = None,
+    ) -> Any:
+        self.calls.append((method, path))
+        if method == "PATCH" and self.on_patch:
+            self.on_patch()
+        if self.refuse and method != "GET":
+            raise step_broker.StepError(self.refuse)
+        tail = path.split("/accounts/1/", 1)[1]
+        if tail == "agent_bots" and method == "GET":
+            return copy.deepcopy(self.bots)
+        if tail.startswith("agent_bots/") and method == "PATCH":
+            bot = next(b for b in self.bots if b["id"] == int(tail.split("/")[1]))
+            if body and "name" in body:
+                bot["name"] = body["name"]
+            if avatar:
+                self.avatars.append((bot["id"], avatar[0]))
+            return bot
+        if tail == "inboxes":
+            return {"payload": copy.deepcopy(self.inboxes)}
+        if tail.endswith("/agent_bot") and method == "GET":
+            attached = self.attached.get(int(tail.split("/")[1]))
+            return {"id": attached} if attached else {}
+        if tail.endswith("/set_agent_bot"):
+            inbox = int(tail.split("/")[1])
+            chosen = (body or {}).get("agent_bot")
+            if chosen is None:
+                self.attached.pop(inbox, None)
+            else:
+                self.attached[inbox] = chosen
+            return None
+        raise AssertionError(f"unexpected {method} {path}")
+
+
+@pytest.fixture
+def account() -> Account:
+    return Account()
+
+
+@pytest.fixture
+def broker_socket(tmp_path: Path, account: Account) -> Iterator[str]:
+    # A Unix socket's path is limited to about 100 characters, which pytest's folders exceed.
+    folder = Path(tempfile.mkdtemp(prefix="ic-"))
+    state = tmp_path / "state"
+    state.mkdir()
+    broker = step_broker.Broker(
+        account.http,
+        account=1,
+        bot_url=BOT_URL,
+        icons_dir=ROOT / "deploy" / "chatwoot" / "agent_icons",
+        secrets_file=state / "step-secrets.json",
+    )
+    path = str(folder / "s.sock")
+    server = step_broker.make_server(broker, path, os.geteuid())
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield path
+    server.shutdown()
+    server.server_close()
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def steps_for(path: str) -> BrokerHostSteps:
+    return BrokerHostSteps(path, timeout=10)
+
+
+@pytest.fixture
+def console(tmp_path: Path, broker_socket: str) -> Iterator[Stack]:
+    built = build_stack(tmp_path, host_steps=steps_for(broker_socket))
+    yield built
+    built.parts.store.close()
+
+
+def example() -> dict[str, Any]:
+    return copy.deepcopy(dict(read_config_mapping(EXAMPLE_DIR / "client.toml")))
+
+
+def versions(stack: Stack) -> int:
+    return int(get(stack, SETTINGS).json()["version"])
+
+
+def named(mapping: dict[str, Any], name: str, icon: str | None = None) -> dict[str, Any]:
+    mapping["agent"] = {"name": name, **({"icon": icon} if icon else {})}
+    return mapping
+
+
+class TestTheBotIsRenamedInPlace:
+    def test_a_rename_changes_the_one_bot_and_makes_no_second(
+        self, console: Stack, account: Account
+    ) -> None:
+        base = versions(console)
+        response = publish(console, named(example(), "Thistle helper"), base)
+        assert response.status_code == 200, response.text
+        assert [b["name"] for b in account.bots] == ["Thistle helper", "Another client's bot"]
+        assert [b["id"] for b in account.bots] == [7, 8]
+        assert versions(console) == base + 1
+
+    def test_renaming_again_to_a_name_that_is_neither_old_one_still_makes_no_second_bot(
+        self, console: Stack, account: Account
+    ) -> None:
+        # INC-45: found by name alone, the second rename found no bot and made another.
+        base = versions(console)
+        assert publish(console, named(example(), "Bramble helper"), base).status_code == 200
+        assert publish(console, named(example(), "Thistle helper"), base + 1).status_code == 200
+        ours = [b for b in account.bots if b["outgoing_url"] == BOT_URL]
+        assert [(b["id"], b["name"]) for b in ours] == [(7, "Thistle helper")]
+        assert len(account.bots) == 2
+        assert not any(method == "POST" and "agent_bots" in path for method, path in account.calls)
+
+    def test_a_new_icon_is_uploaded_to_that_bot(self, console: Stack, account: Account) -> None:
+        response = publish(
+            console, named(example(), "Library assistant", "leaf"), versions(console)
+        )
+        assert response.status_code == 200, response.text
+        assert account.avatars == [(7, "leaf.png")]
+
+    def test_an_unchanged_name_and_icon_touch_nothing_in_chatwoot(
+        self, console: Stack, account: Account
+    ) -> None:
+        response = publish(console, example(), versions(console))
+        assert response.status_code == 200, response.text
+        assert not [c for c in account.calls if c[0] in ("PATCH", "POST")]
+
+    def test_removing_the_icon_is_refused_with_why_and_nothing_is_published(
+        self, console: Stack, account: Account
+    ) -> None:
+        first = publish(console, named(example(), "Library assistant", "sun"), versions(console))
+        assert first.status_code == 200
+        base = versions(console)
+        response = publish(console, named(example(), "Library assistant"), base)
+        assert response.status_code == 502
+        assert "cannot remove a bot's icon" in " ".join(response.json()["problems"])
+        assert versions(console) == base
+
+
+class TestAFailedStepPublishesNothing:
+    def test_a_refusal_from_chatwoot_leaves_the_version_unpublished_and_says_why(
+        self, console: Stack, account: Account
+    ) -> None:
+        base = versions(console)
+        account.refuse = "Chatwoot answered 422 to PATCH the bot"
+        response = publish(console, named(example(), "Thistle helper"), base)
+        assert response.status_code == 502
+        body = response.json()
+        assert body["error"].endswith("so nothing was published")
+        assert "Chatwoot answered 422" in " ".join(body["problems"])
+        assert body["step"] == "bot_profile"
+        assert versions(console) == base
+
+    def test_a_missing_bot_is_named_and_nothing_is_made(
+        self, console: Stack, account: Account
+    ) -> None:
+        account.bots = [b for b in account.bots if b["id"] != 7]
+        response = publish(console, named(example(), "Thistle helper"), versions(console))
+        assert response.status_code == 502
+        assert "no assistant bot" in " ".join(response.json()["problems"])
+
+    def test_the_steps_run_before_the_version_is_saved(
+        self, console: Stack, account: Account
+    ) -> None:
+        base = versions(console)
+        seen: list[int] = []
+        account.on_patch = lambda: seen.append(versions(console))
+        assert publish(console, named(example(), "Thistle helper"), base).status_code == 200
+        assert seen == [base]
+        assert versions(console) == base + 1
+
+    def test_a_stale_base_is_refused_before_any_step_runs(
+        self, console: Stack, account: Account
+    ) -> None:
+        base = versions(console)
+        assert publish(console, example(), base).status_code == 200
+        response = publish(console, named(example(), "Thistle helper"), base)
+        assert response.status_code == 409
+        assert not [c for c in account.calls if c[0] == "PATCH"]
+
+
+class TestWhereTheAssistantAnswers:
+    def test_the_console_lists_each_inbox_and_whether_the_bot_answers_it(
+        self, console: Stack
+    ) -> None:
+        data = get(console, f"{SETTINGS}/chatwoot").json()
+        assert data["available"] is True
+        assert [(i["id"], i["name"], i["on"]) for i in data["inboxes"]] == [
+            (1, "Website", True),
+            (2, "Messenger", True),
+        ]
+
+    def test_turning_an_inbox_off_detaches_the_bot_when_the_version_publishes(
+        self, console: Stack, account: Account
+    ) -> None:
+        response = post(
+            console,
+            f"{SETTINGS}/publish",
+            {"settings": example(), "base": versions(console), "assistant_inboxes": {"2": False}},
+        )
+        assert response.status_code == 200, response.text
+        assert account.attached == {1: 7}
+        data = get(console, f"{SETTINGS}/chatwoot").json()
+        assert [(i["id"], i["on"]) for i in data["inboxes"]] == [(1, True), (2, False)]
+
+    def test_turning_it_back_on_attaches_the_same_bot(
+        self, console: Stack, account: Account
+    ) -> None:
+        account.attached.pop(2)
+        response = post(
+            console,
+            f"{SETTINGS}/publish",
+            {"settings": example(), "base": versions(console), "assistant_inboxes": {"2": True}},
+        )
+        assert response.status_code == 200, response.text
+        assert account.attached[2] == 7
+
+    def test_an_inbox_already_as_wanted_needs_no_step(
+        self, console: Stack, account: Account
+    ) -> None:
+        response = post(
+            console,
+            f"{SETTINGS}/publish",
+            {"settings": example(), "base": versions(console), "assistant_inboxes": {"1": True}},
+        )
+        assert response.status_code == 200, response.text
+        assert not [c for c in account.calls if c[0] == "POST"]
+
+    def test_an_inbox_the_account_does_not_have_is_refused_and_nothing_is_published(
+        self, console: Stack
+    ) -> None:
+        base = versions(console)
+        response = post(
+            console,
+            f"{SETTINGS}/publish",
+            {"settings": example(), "base": base, "assistant_inboxes": {"99": False}},
+        )
+        assert response.status_code == 502
+        assert "inbox 99 is not in this account" in " ".join(response.json()["problems"])
+        assert versions(console) == base
+
+
+HOOK = "hooks.example.com"
+
+
+def with_notifications(mapping: dict[str, Any]) -> dict[str, Any]:
+    mapping["notifications"] = {"urls": ["inboxcoretest://${TEAM_HOOK}/"]}
+    return mapping
+
+
+class TestASecretIsTypedOnce:
+    def publish_hook(self, stack: Stack, base: int) -> Any:
+        return post(
+            stack,
+            f"{SETTINGS}/publish",
+            {
+                "settings": with_notifications(example()),
+                "base": base,
+                "secrets": {"TEAM_HOOK": HOOK},
+            },
+        )
+
+    def test_the_address_is_stored_masked_and_never_enters_the_version(
+        self, console: Stack, broker_socket: str, tmp_path: Path
+    ) -> None:
+        response = self.publish_hook(console, versions(console))
+        assert response.status_code == 200, response.text
+        stored = json.loads((tmp_path / "state" / "step-secrets.json").read_text())
+        assert stored == {"TEAM_HOOK": HOOK}
+        assert stat.S_IMODE((tmp_path / "state" / "step-secrets.json").stat().st_mode) == 0o600
+        number = versions(console)
+        for path in (f"{SETTINGS}/versions/{number}", f"{SETTINGS}/versions", SETTINGS):
+            assert HOOK not in get(console, path).text
+        live = get(console, SETTINGS).json()["settings"]
+        assert live["notifications"]["urls"] == ["inboxcoretest://${TEAM_HOOK}/"]
+        shown = get(console, f"{SETTINGS}/chatwoot")
+        assert HOOK not in shown.text
+        assert shown.json()["secrets"] == [{"name": "TEAM_HOOK", "set": True, "last_four": ".com"}]
+
+    def test_the_stored_address_is_what_the_next_notification_goes_to(self, console: Stack) -> None:
+        RECEIVED.clear()
+        assert self.publish_hook(console, versions(console)).status_code == 200
+        live = console.parts.service._live
+        assert live is not None
+        notifications = live._assemble(live.config).notifications
+        assert notifications is not None
+        notifications.notify(
+            "hand_off",
+            channel="web",
+            thread_key="9",
+            conversation_id=3,
+            category="faq",
+            tier="needs_admin",
+            reason="a person asked",
+        )
+        assert len(RECEIVED) == 1
+        assert "Event: hand_off" in RECEIVED[0]["body"]
+
+    def test_a_draft_that_reads_an_unsaved_address_is_refused_naming_the_variable(
+        self, console: Stack
+    ) -> None:
+        base = versions(console)
+        response = publish(console, with_notifications(example()), base)
+        assert response.status_code == 422
+        assert "TEAM_HOOK" in json.dumps(response.json())
+        assert versions(console) == base
+
+    def test_a_secret_the_draft_does_not_read_is_refused_without_storing_it(
+        self, console: Stack, tmp_path: Path
+    ) -> None:
+        response = post(
+            console,
+            f"{SETTINGS}/publish",
+            {
+                "settings": example(),
+                "base": versions(console),
+                "secrets": {"CHATWOOT_BOT_TOKEN": "an-example-token-value"},
+            },
+        )
+        assert response.status_code == 422
+        assert "an-example-token-value" not in response.text
+        assert not (tmp_path / "state" / "step-secrets.json").exists()
+
+    def test_a_check_sees_the_typed_address_and_stores_nothing(
+        self, console: Stack, tmp_path: Path
+    ) -> None:
+        response = post(
+            console,
+            f"{SETTINGS}/check",
+            {"settings": with_notifications(example()), "secrets": {"TEAM_HOOK": HOOK}},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["passed"] is True
+        assert not (tmp_path / "state" / "step-secrets.json").exists()
+
+    def test_a_host_without_a_step_broker_refuses_a_secret_and_says_so(
+        self, tmp_path: Path
+    ) -> None:
+        stack = build_stack(tmp_path)
+        try:
+            base = versions(stack)
+            response = self.publish_hook(stack, base)
+            assert response.status_code == 503
+            assert "No step broker" in response.json()["error"]
+            assert versions(stack) == base
+            shown = get(stack, f"{SETTINGS}/chatwoot").json()
+            assert shown["available"] is False
+            assert "step broker" in shown["problem"]
+        finally:
+            stack.parts.store.close()
+
+
+def with_history(mapping: dict[str, Any]) -> dict[str, Any]:
+    mapping["history"] = {"turns": 4}
+    return mapping
+
+
+class TestHistoryReadingNeedsItsToken:
+    def test_it_is_refused_without_a_token_and_the_reason_is_plain(self, console: Stack) -> None:
+        base = versions(console)
+        response = publish(console, with_history(example()), base)
+        assert response.status_code == 422
+        text = json.dumps(response.json())
+        assert "history reading needs its token" in text
+        assert "a bot's may not list messages" in text
+        assert versions(console) == base
+
+    def test_a_typed_token_saves_it_and_the_version_holds_only_the_turns(
+        self, console: Stack, tmp_path: Path
+    ) -> None:
+        token = "agent-token-0123456789abcdef"
+        response = post(
+            console,
+            f"{SETTINGS}/publish",
+            {
+                "settings": with_history(example()),
+                "base": versions(console),
+                "secrets": {"CHATWOOT_HISTORY_TOKEN": token},
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert token not in get(console, SETTINGS).text
+        assert json.loads((tmp_path / "state" / "step-secrets.json").read_text()) == {
+            "CHATWOOT_HISTORY_TOKEN": token
+        }
+        shown = get(console, f"{SETTINGS}/chatwoot").json()["secrets"]
+        assert shown == [{"name": "CHATWOOT_HISTORY_TOKEN", "set": True, "last_four": "cdef"}]
+        # Turning it on again later needs no new token: the stored one is used.
+        again = publish(console, with_history(example()), versions(console))
+        assert again.status_code == 200, again.text
+
+    def test_the_check_says_the_same_before_anyone_publishes(self, console: Stack) -> None:
+        response = post(console, f"{SETTINGS}/check", {"settings": with_history(example())})
+        assert response.status_code == 200
+        assert response.json()["passed"] is False
+        assert "history reading needs its token" in json.dumps(response.json())
+
+
+class TestTheBrokerRefusesWhatItShould:
+    def test_a_name_the_service_itself_uses_is_not_a_secret_name(self, broker_socket: str) -> None:
+        from inbox_core.chatwoot.host_steps import Step, StepFailed
+
+        steps = steps_for(broker_socket)
+        with pytest.raises(StepFailed, match="not a name a secret may be kept under"):
+            steps.run([Step("secret", name="CHATWOOT_BOT_TOKEN", value="a-long-example-value")])
+
+    def test_an_unreachable_broker_is_a_reason_not_a_crash(self, tmp_path: Path) -> None:
+        from inbox_core.chatwoot.host_steps import StepFailed
+
+        with pytest.raises(StepFailed, match="not reachable"):
+            BrokerHostSteps(str(tmp_path / "none.sock")).view()

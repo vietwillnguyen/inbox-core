@@ -1310,6 +1310,35 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/chatwoot:
+    get:
+      operationId: settings_chatwoot
+      tags: [console]
+      summary: The settings that live in Chatwoot and the secret store
+      description: >-
+        For Chatwoot administrators only. Where the assistant answers (the bot
+        attached to each inbox), the bot's name and icon as Chatwoot has them,
+        and which secrets are set, each as its last four characters. Never a
+        secret's value. When the host runs no step broker, ``available`` is false
+        and ``problem`` says so.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The Chatwoot side
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ChatwootSide"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/assistant/settings/versions:
     get:
       operationId: settings_versions
@@ -2453,11 +2482,20 @@ components:
           description: >-
             Also start the golden-set test of this draft; a pass lets a publish
             of it go live even when it lets the assistant answer more
+        secrets:
+          type: object
+          additionalProperties: {type: string, writeOnly: true}
+          description: >-
+            Secrets typed with the draft, so it is checked with the address it
+            will save. Nothing is stored by a check.
     SettingsTry:
       type: object
       required: [settings, text]
       properties:
         settings: {type: object, additionalProperties: true}
+        secrets:
+          type: object
+          additionalProperties: {type: string, writeOnly: true}
         text:
           type: string
           minLength: 1
@@ -2484,6 +2522,57 @@ components:
         note:
           type: string
           maxLength: 400
+        assistant_inboxes:
+          type: object
+          additionalProperties: {type: boolean}
+          description: >-
+            Per Chatwoot inbox id, whether the assistant answers it: the bot is
+            attached (true) or detached (false) before the version is saved.
+            Inboxes left out are not touched.
+        secrets:
+          type: object
+          additionalProperties: {type: string, writeOnly: true}
+          description: >-
+            Secrets typed with the draft, by the name a notification address's
+            ${VARIABLE} or CHATWOOT_HISTORY_TOKEN has. They go to the secret
+            store before the version is saved and are never part of it.
+    ChatwootSecret:
+      type: object
+      required: [name, set, last_four]
+      properties:
+        name: {type: string}
+        set: {type: boolean}
+        last_four: {type: string, description: The last four characters, or empty}
+    ChatwootInbox:
+      type: object
+      required: [id, name, channel, on]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        channel: {type: string}
+        on: {type: boolean, description: Whether the assistant's bot is attached}
+    ChatwootBot:
+      type: object
+      required: [name, icon]
+      properties:
+        name: {type: string}
+        icon: {type: string, description: The icon's name, or empty}
+    ChatwootSide:
+      type: object
+      required: [available, problem, inboxes, secrets]
+      properties:
+        available: {type: boolean}
+        problem: {type: string}
+        bot:
+          allOf: [{$ref: "#/components/schemas/ChatwootBot"}]
+          nullable: true
+          description: The bot's name as Chatwoot has it; absent when the host cannot be read
+        inboxes:
+          type: array
+          items: {$ref: "#/components/schemas/ChatwootInbox"}
+        secrets:
+          type: array
+          items: {$ref: "#/components/schemas/ChatwootSecret"}
     SettingsRestore:
       type: object
       required: [version, base]
@@ -2613,6 +2702,9 @@ components:
       required: [error]
       properties:
         error: {type: string}
+        step:
+          type: string
+          description: The step in Chatwoot or the secret store that could not be done, when that is the refusal
         golden_run:
           description: The golden-set test already running, when that is the refusal
           allOf:

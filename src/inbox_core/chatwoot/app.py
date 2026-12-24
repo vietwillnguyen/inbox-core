@@ -69,6 +69,7 @@ from inbox_core.chatwoot.console import (
 )
 from inbox_core.chatwoot.gaps import ChatwootEvidence
 from inbox_core.chatwoot.history import ChatwootHistory
+from inbox_core.chatwoot.host_steps import HISTORY_TOKEN, BrokerHostSteps, HostSteps, SecretLayer
 from inbox_core.chatwoot.live import Assembled, LiveSettings, file_digest
 from inbox_core.chatwoot.model_console import (
     BrokerParameterStore,
@@ -455,6 +456,19 @@ def model_console_from_env(
     return ModelConsole(store, Path(snapshot) if snapshot else None)
 
 
+class HistoryTokenMissingError(ConfigError, SettingsError):
+    """History is on and no token reads it: a draft's check says so, and a start stops."""
+
+
+def host_steps_from_env(env: Mapping[str, str]) -> HostSteps | None:
+    """The host's step broker, on the socket ``INBOX_CORE_HOST_STEP_SOCKET`` names, if it names one.
+
+    With none, the console changes no bot attachment and no secret, and says why.
+    """
+    path = env.get("INBOX_CORE_HOST_STEP_SOCKET", "").strip()
+    return BrokerHostSteps(path) if path else None
+
+
 def settings_candidates(
     versions: SqlAlchemySettingsVersions,
     file_config: ClientConfig,
@@ -618,6 +632,7 @@ def build_service(
     sleep: Callable[[float], object] | None = None,
     clock: Callable[[], float] | None = None,
     parameter_store: ParameterStore | None = None,
+    host_steps: HostSteps | None = None,
     suggester: Suggester | None = None,
 ) -> ServiceParts:
     """Every part of the service, from settings and the ``INBOX_CORE_*`` environment."""
@@ -748,24 +763,31 @@ def build_service(
                 )
             built_handlers = injected_handlers or default_handlers(cfg, answers_from, generator)
             built_history: ChatwootHistory | None = None
+            # Notification addresses and the history token are read here, so a secret saved by
+            # the console reaches the next version built without a restart.
+            secrets = secret_layer.env()
             if cfg.history.enabled:
-                if not settings.history_token:
-                    raise SettingsError(
-                        "CHATWOOT_HISTORY_TOKEN is not set, which history.turns needs: an "
-                        "agent's token, because a bot's may not list messages"
+                token = secrets.get(HISTORY_TOKEN, "").strip() or settings.history_token
+                if not token:
+                    raise HistoryTokenMissingError(
+                        [
+                            "history reading needs its token, CHATWOOT_HISTORY_TOKEN: an agent's, "
+                            "because a bot's may not list messages. Type it under History reading, "
+                            "or have the team that runs inbox-core run the seed with history on"
+                        ]
                     )
                 built_history = ChatwootHistory(
                     ChatwootApi(
                         settings.chatwoot_url,
                         settings.account_id,
-                        settings.history_token,
+                        token,
                         transport=transport,
                     )
                 )
             return Assembled(
                 classifier=built_classifier,
                 handlers=built_handlers,
-                notifications=chatwoot_notifications(settings, cfg, source),
+                notifications=chatwoot_notifications(settings, cfg, secrets),
                 alerts=operator_alerts(cfg, source, store),
                 history=built_history,
                 fallback=Delivery(
@@ -782,6 +804,8 @@ def build_service(
         requests_path = source.get("INBOX_CORE_SOURCE_REQUESTS", "").strip()
         identity_path = source.get("INBOX_CORE_IDENTITY_REQUESTS", "").strip()
         model_console = model_console_from_env(source, parameter_store)
+        steps = host_steps if host_steps is not None else host_steps_from_env(source)
+        secret_layer = SecretLayer(source, steps)
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
         fallback_caps = InMemorySendCaps.from_policy(config.delivery)
 
@@ -959,6 +983,8 @@ def build_service(
                 overrides=pipeline.modes.override,
                 running=running,
                 failed=versions.latest_number() if running != versions.latest_number() else 0,
+                host_steps=steps,
+                secret_layer=secret_layer,
             )
             live.use_alerts(built.alerts)
             service.use_live_settings(live)

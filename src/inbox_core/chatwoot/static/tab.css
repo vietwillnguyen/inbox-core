@@ -170,3 +170,4 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .row--reject { border-top: 1px solid var(--line); padding-top: 10px; }
 .row--reject label { white-space: nowrap; }
 .row--reject select { width: auto; min-width: 180px; flex: 1 1 180px; }
+.rows__item .choice { white-space: nowrap; }

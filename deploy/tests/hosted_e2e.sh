@@ -369,6 +369,25 @@ hostcmd run || fail "a run without bravo's agent icon failed"
 [ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| b.avatar.attached? }.join(',')")" = false ] || fail "the avatar stayed after the icon was dropped"
 ok "a client's [agent] icon becomes its bot's avatar, and dropping the icon removes it"
 
+# --- a renamed agent renames its one bot, however often it is renamed ----------------------
+bravo_bot=$(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.id, b.access_token.token].join(':') }.join(',')")
+for agent_name in "Bramble helper" "Thistle helper"; do
+  cd "$list"
+  if grep -q '^name = "Bramble helper"' clients/e2ebravo/client.toml; then
+    sed -i "s/^name = \"Bramble helper\"/name = \"${agent_name}\"/" clients/e2ebravo/client.toml
+  else
+    printf '\n[agent]\nname = "%s"\n' "$agent_name" >> clients/e2ebravo/client.toml
+  fi
+  git commit --quiet -am "bravo names its agent ${agent_name}"
+  git push --quiet "$work/list.git" main
+  cd "$src"
+  hostcmd run || fail "a run with bravo's agent named ${agent_name} failed"
+  [ "$(rails "puts AgentBot.where(account_id: $b_account).count")" = 1 ] || fail "naming the agent ${agent_name} made a second bot"
+  [ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" = "$agent_name" ] || fail "the bot was not renamed ${agent_name}"
+  [ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.id, b.access_token.token].join(':') }.join(',')")" = "$bravo_bot" ] || fail "the rename changed the bot or its token"
+done
+ok "renaming a client's agent twice renames its one bot in place and keeps its token"
+
 # --- a refused change of administrator costs nobody their sign-in -------------------------
 admin_id=$(rails "puts User.find_by(email: 'admin@e2ebravo.example.com').id")
 bravo_started=$(started e2ebravo)

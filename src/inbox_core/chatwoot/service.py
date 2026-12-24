@@ -140,7 +140,7 @@ from inbox_core.chatwoot.console import (
     why_view,
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
-from inbox_core.chatwoot.live import LiveSettings, PublishHeld, PublishRefused
+from inbox_core.chatwoot.live import LiveSettings, PublishHeld, PublishRefused, SideChanges
 from inbox_core.chatwoot.meta import ZALO_CHANNEL, read_message
 from inbox_core.chatwoot.model_console import ModelChangeError, ModelConsole
 from inbox_core.chatwoot.settings import ChatwootSettings
@@ -1061,6 +1061,14 @@ class ChatwootService:
         except _Refused as refused:
             return self._refuse(refused)
 
+    async def settings_chatwoot(self, request: Request) -> Any:
+        """Where the assistant answers, the bot's name and icon, and which secrets are set."""
+        try:
+            await self._administrator(request)
+            return await run_in_threadpool(self._live_settings().chatwoot_view)
+        except _Refused as refused:
+            return self._refuse(refused)
+
     async def settings_versions(self, request: Request) -> Any:
         """Every saved version: who, when, the note, where from and the settings it changed."""
         try:
@@ -1115,20 +1123,27 @@ class ChatwootService:
             await self._administrator(request)
             live = self._live_settings()
             cases = _cases(body.golden_cases)
-            report, digest = await run_in_threadpool(
-                lambda: (
-                    live.check(dict(body.settings), golden_cases=cases),
-                    live.digest(dict(body.settings), golden_cases=cases),
-                )
-            )
+            typed = dict(body.secrets or {})
+
+            def checked() -> Any:
+                with live.typing(typed):
+                    return (
+                        live.check(dict(body.settings), golden_cases=cases),
+                        live.digest(dict(body.settings), golden_cases=cases),
+                    )
+
+            report, digest = await run_in_threadpool(checked)
             data = report.as_data()
             data["digest"] = digest
             code = next(c for c in data["checks"] if c["name"] == "code")
             if body.golden and code["status"] == "passed":
                 try:
-                    data["golden_run"] = await run_in_threadpool(
-                        lambda: live.start_golden(dict(body.settings), golden_cases=cases)
-                    )
+
+                    def started() -> Any:
+                        with live.typing(typed):
+                            return live.start_golden(dict(body.settings), golden_cases=cases)
+
+                    data["golden_run"] = await run_in_threadpool(started)
                 except PublishRefused as refused:
                     # The checks above were paid for; the refusal carries them beside the run.
                     return self._settings_refusal(
@@ -1168,11 +1183,14 @@ class ChatwootService:
                 raise _Refused(429, "Too many trials this minute; wait a little", "trial rate")
             live = self._live_settings()
             try:
-                trial, origin = await run_in_threadpool(
-                    lambda: live.try_message(
-                        dict(body.settings), text, channel_kind=kind, inbox=inbox
-                    )
-                )
+
+                def tried() -> Any:
+                    with live.typing(dict(body.secrets or {})):
+                        return live.try_message(
+                            dict(body.settings), text, channel_kind=kind, inbox=inbox
+                        )
+
+                trial, origin = await run_in_threadpool(tried)
             except PublishRefused as refused:
                 return self._settings_refusal(refused)
             return trial_view(trial, titles=self._titles, mode_origin_text=origin)
@@ -1197,6 +1215,12 @@ class ChatwootService:
                         author=session.reviewer,
                         note=body.note or "",
                         golden_cases=_cases(body.golden_cases),
+                        side=SideChanges(
+                            inboxes={
+                                int(k): bool(v) for k, v in (body.assistant_inboxes or {}).items()
+                            },
+                            secrets=dict(body.secrets or {}),
+                        ),
                     )
                 )
             except PublishHeld as held:

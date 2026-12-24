@@ -41,10 +41,18 @@ import json
 import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass, field
 from typing import Any
 
 from inbox_core.alerts import OperatorAlerts
+from inbox_core.chatwoot.host_steps import (
+    HostSteps,
+    SecretLayer,
+    StepFailed,
+    plan_steps,
+    secret_problems_for,
+)
 from inbox_core.config import ClientConfig, ConfigError
 from inbox_core.delivery import Delivery, ModeSettings
 from inbox_core.evals.judge import Judge
@@ -78,6 +86,7 @@ __all__ = [
     "PublishHeld",
     "PublishRefused",
     "RegistryHandler",
+    "SideChanges",
     "draft_digest",
     "file_digest",
 ]
@@ -116,6 +125,14 @@ class Assembled:
     alerts: OperatorAlerts | None
     history: HistoryReader | None
     fallback: Delivery
+
+
+@dataclass(frozen=True)
+class SideChanges:
+    """What a publish changes outside the version: the bot's inboxes and secrets typed with it."""
+
+    inboxes: Mapping[int, bool]
+    secrets: Mapping[str, str] = field(default_factory=dict, repr=False)
 
 
 class PublishRefused(Exception):  # noqa: N818 - a refusal the console explains, not an error
@@ -171,6 +188,8 @@ class LiveSettings:
         overrides: ModeSettings | None = None,
         running: int = 0,
         failed: int = 0,
+        host_steps: HostSteps | None = None,
+        secret_layer: SecretLayer | None = None,
     ) -> None:
         self._versions = versions
         self._pipeline = pipeline
@@ -185,6 +204,8 @@ class LiveSettings:
         self._lock = threading.Lock()
         self._golden_runs = golden_runs
         self._overrides = overrides or ModeSettings()
+        self._host_steps = host_steps
+        self._secret_layer = secret_layer
 
     # ---- what is running -------------------------------------------------------------
 
@@ -507,17 +528,21 @@ class LiveSettings:
         note: str,
         source: SettingsSource = "console",
         golden_cases: Sequence[Mapping[str, Any]] | None = None,
+        side: SideChanges | None = None,
     ) -> tuple[SettingsVersion, CheckReport, bool]:
         """Check a draft and, if it passes, save and run it as version ``base + 1``.
 
         ``golden_cases`` are saved with it; None keeps the base version's.
-        Returns the version, the report and whether this process now runs it.
-        Raises :class:`PublishRefused` for a stale base (409), a draft that
-        cannot be saved or a check that failed (422). A draft that lets the
-        assistant answer more is saved only after a golden-set run of it
-        passed, and raises :class:`PublishHeld` until then
-        (:meth:`_require_golden`). How the golden cases fit the draft never
-        refuses it by itself; a run of cases that do not fit fails.
+        The steps outside the version (the bot's name and icon, which inboxes
+        it answers, the secrets typed with the draft) run after the checks pass
+        and before the version is saved; one that fails refuses the publish and
+        saves nothing. Returns the version, the report and whether this process
+        now runs it. Raises :class:`PublishRefused` for a stale base (409), a
+        draft that cannot be saved or a check that failed (422), or a step that
+        failed (502). A draft that lets the assistant answer more is saved only
+        after a golden-set run of it passed, and raises :class:`PublishHeld`
+        until then (:meth:`_require_golden`). How the golden cases fit the draft
+        never refuses it by itself; a run of cases that do not fit fails.
         """
         self.catch_up()
         try:
@@ -525,11 +550,14 @@ class LiveSettings:
         except SettingsConflict as conflict:
             raise _stale(conflict) from None
         cases = self._golden_of(base) if golden_cases is None else golden_cases
-        config, report = check_draft(mapping, live=self.config, runtime=self, golden=cases)
+        typed = dict(side.secrets) if side else {}
+        with self.typing(typed):
+            config, report = check_draft(mapping, live=self.config, runtime=self, golden=cases)
         if config is None or not report.passed:
             raise PublishRefused(422, "The draft did not pass its checks", report.as_data())
         if report.widened:
             self._require_golden(mapping, config, cases, report)
+        self._run_steps(config, side, typed)
         try:
             saved = self._versions.save(
                 mapping, base=base, author=author, note=note, source=source, golden=cases
@@ -543,6 +571,91 @@ class LiveSettings:
         with self._lock:
             live = self._load(saved.number)
         return saved, report, live
+
+    def typing(self, typed: Mapping[str, str]) -> AbstractContextManager[None]:
+        """Let the checks build with the secrets typed in the draft."""
+        return self._secret_layer.typing(typed) if self._secret_layer else nullcontext()
+
+    def _run_steps(
+        self, config: ClientConfig, side: SideChanges | None, typed: Mapping[str, str]
+    ) -> None:
+        """Do what the draft changes in Chatwoot and the secret store, or refuse the publish."""
+        problems = secret_problems_for(config, typed)
+        if problems:
+            raise PublishRefused(
+                422, "A secret typed with the draft cannot be saved", {"problems": problems}
+            )
+        inboxes = dict(side.inboxes) if side else {}
+        steps_host = self._host_steps
+        if steps_host is None:
+            if inboxes or typed:
+                raise PublishRefused(
+                    503,
+                    "No step broker runs here, so Chatwoot and the secret store stay as they are",
+                    {"problems": ["nothing was changed and no version was saved"]},
+                )
+            return
+        try:
+            attached = {
+                int(row["id"]): bool(row["on"]) for row in steps_host.view().get("inboxes", [])
+            }
+        except (StepFailed, KeyError, TypeError, ValueError) as exc:
+            raise _step_refusal(exc) from None
+        steps = plan_steps(
+            live=self.config, draft=config, inboxes=inboxes, attached=attached, typed=typed
+        )
+        if not steps:
+            return
+        try:
+            steps_host.run(steps)
+        except StepFailed as failed:
+            raise _step_refusal(failed) from None
+
+    def chatwoot_view(self) -> dict[str, Any]:
+        """Where the assistant answers, the bot's name and icon, and which secrets are set."""
+        empty: dict[str, Any] = {
+            "available": False,
+            "problem": "",
+            "bot": None,
+            "inboxes": [],
+            "secrets": [],
+        }
+        if self._host_steps is None:
+            empty["problem"] = (
+                "This host runs no step broker, so the bot's inboxes and secrets are changed "
+                "by the team that runs inbox-core."
+            )
+            return empty
+        try:
+            seen = self._host_steps.view()
+            return {
+                "available": True,
+                "problem": "",
+                "bot": seen.get("bot") or None,
+                "inboxes": [
+                    {
+                        "id": int(row["id"]),
+                        "name": str(row.get("name", "")),
+                        "channel": str(row.get("channel", "")),
+                        "on": bool(row["on"]),
+                    }
+                    for row in seen.get("inboxes", [])
+                ],
+                "secrets": [
+                    {
+                        "name": str(row["name"]),
+                        "set": bool(row["set"]),
+                        "last_four": str(row.get("last_four", "")),
+                    }
+                    for row in seen.get("secrets", [])
+                ],
+            }
+        except StepFailed as failed:
+            empty["problem"] = failed.reason
+            return empty
+        except (KeyError, TypeError, ValueError):
+            empty["problem"] = "The host's step broker answered with something else."
+            return empty
 
     def restore(
         self, number: int, *, base: int, author: str, note: str
@@ -559,6 +672,24 @@ class LiveSettings:
             source="restore",
             golden_cases=old.golden,
         )
+
+
+def _step_refusal(failed: Exception) -> PublishRefused:
+    reason = (
+        failed.reason
+        if isinstance(failed, StepFailed)
+        else "the host's step broker answered with something else"
+    )
+    step = failed.step if isinstance(failed, StepFailed) else ""
+    problems = [
+        reason,
+        "No version was saved. Steps before this one are done and are safe to repeat.",
+    ]
+    return PublishRefused(
+        502,
+        "Chatwoot or the secret store did not change, so nothing was published",
+        {"problems": problems, "step": step},
+    )
 
 
 def _stale(conflict: SettingsConflict) -> PublishRefused:

@@ -207,8 +207,13 @@ if test_fixtures
   InboxMember.find_or_create_by!(user: admin, inbox: other)
 end
 
-# The visitor sees the bot's name on every answer.
-bot = AgentBot.find_by(account: account, name: ['inbox-core', bot_name]) ||
+# The visitor sees the bot's name on every answer. The account's bot is the one that
+# delivers to this client's address, which a rename never changes; found by name alone a
+# second rename (a name that is neither the old default nor the new one) made a second bot
+# and left the first one's token valid. The name is only the way to find a bot an older
+# seed made, before its address was kept the same.
+bot = AgentBot.where(account: account, outgoing_url: bot_url).order(:id).first ||
+      AgentBot.find_by(account: account, name: ['inbox-core', bot_name]) ||
       AgentBot.create!(account: account, name: bot_name)
 bot.update!(name: bot_name, outgoing_url: bot_url,
             description: 'inbox-core: guard, triage, handle, deliver, hand off')
