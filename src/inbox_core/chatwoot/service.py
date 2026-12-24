@@ -1002,7 +1002,8 @@ class ChatwootService:
     def _gap_figures(self, since: datetime, until: datetime) -> dict[str, int | None]:
         """Gaps found, closed and waiting, and sent replies that cited an approved answer.
 
-        The last is ``None``: the console does not count the replies that cited an approved answer yet.
+        The last is ``None``: the console does not count the replies that cited an approved
+        answer yet.
         """
         console = self._suggestion_console()
         found = console.activity(since, until)

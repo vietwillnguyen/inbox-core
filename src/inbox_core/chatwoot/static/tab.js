@@ -593,7 +593,7 @@
       try { await work(); } finally { button.textContent = text; settle(); }
     };
     const failed = (result) => {
-      if (result.status === 401) { signOut("Your session ended. Sign in again."); return true; }
+      if (result.status === 401) { expired(true); return true; }
       if (!result.ok) {
         status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
         if (result.status === 404 || result.status === 409) loadSuggestions();
@@ -663,7 +663,7 @@
 
   async function loadSuggestions(fresh) {
     const result = await call("GET", "/tab/assistant/suggestions?status=waiting");
-    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { expired(); return; }
     if (!result.ok) {
       $("suggestions").hidden = true;
       return;
