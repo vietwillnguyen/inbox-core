@@ -89,6 +89,8 @@ A quick reply is audited like any answer: the handler is `quick_reply`, the tag 
 A person's conversation stays theirs: a quick reply never takes a conversation a person has replied in.
 The console's Overview adds "by a quick reply" to the week's answers and a "Most tapped" list.
 
+A publish that turns on quick replies or adds a button, phrase or welcome text is not held for the golden-set test, since that test never reaches the quick-reply step; its checks are the publish checks above and the knowledge gate on each reply.
+
 ## Not covered
 
 "Try a message" in the console does not know about quick replies, so it shows what the normal path would do.
