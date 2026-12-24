@@ -305,6 +305,20 @@ def _paste_fallbacks(
     bare.close()
 
 
+def _first_conversation(page: Any, chatwoot: str, account: int, admin_token: str) -> int | None:
+    """The id of any conversation of the account, listed with the administrator's token."""
+    if not admin_token:
+        return None
+    answer = page.context.request.get(
+        f"{chatwoot}/api/v1/accounts/{account}/conversations?status=all&assignee_type=all",
+        headers={"api_access_token": admin_token},
+    )
+    if not answer.ok:
+        return None
+    found = answer.json().get("data", {}).get("payload", [])
+    return int(found[0]["id"]) if found else None
+
+
 def _conversation_tab(
     page: Any,
     chatwoot: str,
@@ -317,25 +331,20 @@ def _conversation_tab(
 ) -> None:
     """The conversation's inbox-core tab, which starts up differently from the console frame.
 
-    A real conversation's tab when the account has one; otherwise the frame Chatwoot's Dashboard
-    App makes is added to the page by hand, without the conversation Chatwoot would post to it.
+    Opened as a person does when the account has a conversation, found with the administrator's
+    token. Without one, the frame Chatwoot's Dashboard App makes is added by hand: Chatwoot posts
+    it no conversation, so it signs in but shows none, and only the sign-in is asserted.
     """
-    from playwright.sync_api import TimeoutError as BrowserTimeout
-
     tab_address = src.split("?")[0]
+    conversation = _first_conversation(page, chatwoot, account, admin_token)
     tab = page.context.new_page()
     tab.add_init_script(WATCH_PASTE_FORM)
-    tab.goto(f"{chatwoot}/app/accounts/{account}/dashboard")
-    where = "a real conversation's inbox-core settings tab"
-    try:
-        first = tab.locator('a[href*="/conversations/"]').first
-        first.wait_for(timeout=15000)
-        first.click()
-        tab.get_by_text("inbox-core settings", exact=True).first.click(timeout=15000)
+    if conversation is not None:
+        tab.goto(f"{chatwoot}/app/accounts/{account}/conversations/{conversation}")
+        tab.get_by_text("inbox-core settings", exact=True).first.click(timeout=60000)
         framed = tab.frame_locator(f'iframe[src^="{tab_address}"]')
-        framed.locator("h1").wait_for(timeout=15000)
-    except BrowserTimeout:
-        where = "a Dashboard App frame added by hand (no conversation to open)"
+        where = f"conversation {conversation}'s inbox-core settings tab"
+    else:
         tab.goto(f"{chatwoot}/app/accounts/{account}/dashboard")
         tab.locator("main").wait_for(timeout=60000)
         tab.evaluate(
@@ -349,17 +358,20 @@ def _conversation_tab(
             tab_address,
         )
         framed = tab.frame_locator("#conversation-tab")
+        where = "a Dashboard App frame added by hand (the account has no conversation)"
     framed.locator("#who-name").wait_for(state="visible", timeout=30000)
-    assert framed.locator("#sign-in").is_hidden(), "the conversation tab asked for a pasted token"
+    framed.locator("#sign-in").wait_for(state="hidden", timeout=30000)
+    if conversation is not None:
+        framed.locator("#view-conversation").wait_for(state="visible", timeout=30000)
     assert not framed.locator("body").evaluate("() => window.__pasteFormShown"), (
         "the paste form was drawn while the conversation tab signed in"
     )
-    assert framed.locator("#view-conversation").is_visible(), "the conversation tab shows no view"
     shot("5-conversation-tab-signed-in")
     seen.append(f"{where} signs the agent in with no pasted token")
     framed.locator("#sign-out").click()
     framed.locator("#sign-in-paste").wait_for(state="visible", timeout=10000)
-    _paste(framed, admin_token, agent_token, seen, shot, conversation=True)
+    if conversation is not None:
+        _paste(framed, admin_token, agent_token, seen, shot, conversation=True)
     tab.close()
 
 
@@ -384,7 +396,7 @@ def _paste(
         inside.locator("#sign-in-button").click()
         if conversation:
             inside.locator("#who-name").wait_for(state="visible", timeout=30000)
-            assert inside.locator("#view-conversation").is_visible()
+            inside.locator("#view-conversation").wait_for(state="visible", timeout=30000)
             seen.append(f"a pasted {kind} token signs in to the conversation tab")
         elif kind == "administrator":
             inside.locator("#view-overview").wait_for(state="visible", timeout=30000)
