@@ -18,6 +18,7 @@ provider does. A log, an exception or an audit record holds only ids, codes and 
 from __future__ import annotations
 
 from inbox_core.suggestions.admin import (
+    AnswerHome,
     NotWaitingError,
     SuggestionAdmin,
     SuggestionNotFoundError,
@@ -56,6 +57,7 @@ __all__ = [
     "QUIET_HOURS",
     "REJECT_REASONS",
     "TRIGGERS",
+    "AnswerHome",
     "Candidate",
     "CheckedEntry",
     "EvidenceReader",

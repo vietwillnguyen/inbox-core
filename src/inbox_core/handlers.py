@@ -34,6 +34,7 @@ from typing import Literal, Protocol, runtime_checkable
 from inbox_core.acceptance import states_acceptance
 from inbox_core.config import ClientConfig, ConfigError
 from inbox_core.knowledge import (
+    WHOLE_LIMIT,
     KnowledgeEntry,
     Passage,
     Retriever,
@@ -93,6 +94,14 @@ MISSING_KNOWLEDGE_CODES = frozenset({"low_score", "context_insufficient", "nothi
 context was insufficient, or its answer cited no entry. A hand-off for any other code is
 not a gap in the knowledge, so no reply to it teaches the assistant anything."""
 _EXPIRED_SLACK = 10
+
+
+def _pinned(retriever: Retriever) -> Retriever:
+    """The retriever as it is now, fixed, when it changes while the service runs."""
+    pin = getattr(retriever, "pinned", None)
+    return pin() if callable(pin) else retriever
+
+
 _TAG = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,63}$")
 
 
@@ -491,6 +500,7 @@ class GroundedAnswer:
         generator: Generator,
         *,
         name: str = "grounded_answer",
+        live: Retriever | None = None,
     ) -> GroundedAnswer:
         """Answers from every entry, citing the ones it used (``knowledge.answering = "whole"``).
 
@@ -499,6 +509,11 @@ class GroundedAnswer:
         message, when there is no knowledge to answer from, and for the
         :class:`ExtractiveGenerator`, which cannot tell which entry answers a
         question and would answer every one with the first.
+
+        ``live`` is a retriever of every entry that follows knowledge changing while the service
+        runs (:meth:`inbox_core.knowledge.live.LiveKnowledge.whole`); ``entries`` are then the
+        knowledge now, checked against the size limit here, and the limit on each change is
+        checked by whoever makes it.
         """
         if isinstance(generator, ExtractiveGenerator):
             raise ConfigError(
@@ -509,17 +524,19 @@ class GroundedAnswer:
         if not whole.entries:
             raise ConfigError(["knowledge.answering is 'whole', but the knowledge has no entries"])
         return cls(
-            whole,
+            live or whole,
             generator,
             min_score=0.0,
-            limit=len(whole.entries),
+            limit=len(whole.entries) if live is None else WHOLE_LIMIT,
             name=name,
             generator_picks_sources=True,
         )
 
-    def _passages(self, query: str, today: date) -> tuple[Sequence[Passage], tuple[Passage, ...]]:
-        """What retrieval found for ``query``, and the current passages used from it."""
-        found: Sequence[Passage] = self._retriever.search(query, limit=self._limit + _EXPIRED_SLACK)
+    def _passages(
+        self, retriever: Retriever, query: str, today: date
+    ) -> tuple[Sequence[Passage], tuple[Passage, ...]]:
+        """What ``retriever`` found for ``query``, and the current passages used from it."""
+        found: Sequence[Passage] = retriever.search(query, limit=self._limit + _EXPIRED_SLACK)
         used = tuple(
             p
             for p in found
@@ -539,13 +556,16 @@ class GroundedAnswer:
             query = f"{organisation.name}\n{organisation.summary}"
         today = self._clock().astimezone(request.config.delivery.zone).date()
         try:
-            found, passages = self._passages(query, today)
+            # One fixed view for the whole message: knowledge approved while it is answered
+            # changes the next message, never this one.
+            retriever = _pinned(self._retriever)
+            found, passages = self._passages(retriever, query, today)
             context = _earlier_question(message)
             if not passages and context:
                 # A follow-up ("and on Sunday?") may name nothing the knowledge
                 # is about: look again with the question it follows, so the
                 # generator is given the entry that question was about.
-                found, passages = self._passages(f"{context}\n{query}", today)
+                found, passages = self._passages(retriever, f"{context}\n{query}", today)
         except Exception as exc:
             logger.warning(
                 "retrieval failed for %s: %s", message.provider_message_id, type(exc).__name__

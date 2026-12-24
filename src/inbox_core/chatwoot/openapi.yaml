@@ -917,6 +917,365 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers:
+    get:
+      operationId: list_answers
+      tags: [console]
+      summary: The approved answers, with how they have been used
+      description: >-
+        For Chatwoot administrators only. Each answer an administrator approved or wrote
+        by hand, live in the service's database, with when a reply last cited it and
+        whether no reply has in the last 90 days (stale) or its date has passed (expired).
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The approved answers, in the order the assistant reads them
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApprovedAnswerList"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+    post:
+      operationId: add_answer
+      tags: [console]
+      summary: Add an approved answer by hand
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The text passes the
+        checks a suggestion passes, and the checks before every save: the knowledge gate,
+        the whole-knowledge size limit and the known questions. Live seconds later.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ApprovedAnswerEdit"}
+      responses:
+        "200":
+          description: The answer, saved as a new version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApprovedAnswer"}
+        "422":
+          description: A check failed; the message names the rule, never the text
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/versions:
+    get:
+      operationId: answer_versions
+      tags: [console]
+      summary: Every saved version of the approved answers
+      description: >-
+        For Chatwoot administrators only. Who saved each version, when, the note, where
+        it came from and the ids it changed.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The versions, newest first
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApprovedAnswerVersions"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/versions/{version}:
+    get:
+      operationId: answer_version
+      tags: [console]
+      summary: One version of the approved answers
+      description: >-
+        For Chatwoot administrators only.
+      security:
+        - tabSession: []
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: The version with its answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApprovedAnswerVersion"}
+        "404":
+          description: There is no such version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/versions/{version}/export:
+    get:
+      operationId: answers_export
+      tags: [console]
+      summary: One version of the approved answers as Markdown
+      description: >-
+        For Chatwoot administrators only. The answers in the hand-written answers file's
+        format, to keep in the repository.
+      security:
+        - tabSession: []
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: The Markdown text
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AnswersMarkdown"}
+        "404":
+          description: There is no such version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/versions/{version}/restore:
+    post:
+      operationId: restore_answers
+      tags: [console]
+      summary: Save an earlier version of the approved answers again
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The answers of that
+        version become a new version, checked again as the client's rules are now.
+      security:
+        - tabSession: []
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: The new version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AnswersRestored"}
+        "404":
+          description: There is no such version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: A check failed; the message names the rule
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/{answer_id}/edit:
+    post:
+      operationId: edit_answer
+      tags: [console]
+      summary: Rewrite an approved answer
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The new text passes the
+        same checks as a new answer.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/AnswerId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ApprovedAnswerEdit"}
+      responses:
+        "200":
+          description: The answer, saved as a new version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApprovedAnswer"}
+        "404":
+          description: There is no such answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: A check failed; the message names the rule
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/{answer_id}/remove:
+    post:
+      operationId: remove_answer
+      tags: [console]
+      summary: Remove an approved answer
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The next version has no
+        such answer; the version before keeps it, to restore.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/AnswerId"}
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AnswerRemoved"}
+        "404":
+          description: There is no such answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: A check failed; the message names the rule
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/{answer_id}/keep:
+    post:
+      operationId: keep_answer
+      tags: [console]
+      summary: Keep an answer no reply has cited for 90 days
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The 90 days start again.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/AnswerId"}
+      responses:
+        "200":
+          description: Kept
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AnswerKept"}
+        "404":
+          description: There is no such answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/assistant/settings:
     get:
       operationId: settings_live
@@ -1272,6 +1631,12 @@ components:
       required: true
       description: The suggestion's id
       schema: {type: integer, minimum: 1}
+    AnswerId:
+      name: answer_id
+      in: path
+      required: true
+      description: The approved answer's id, such as approved-3
+      schema: {type: string, pattern: "^[a-z0-9-]{1,32}$"}
     ConversationId:
       name: conversation_id
       in: path
@@ -1888,6 +2253,124 @@ components:
         changed:
           type: array
           items: {type: string}
+    ApprovedAnswerEdit:
+      type: object
+      required: [title, keywords, answer]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 400}
+        keywords:
+          type: array
+          maxItems: 20
+          items: {type: string, minLength: 1, maxLength: 200}
+        answer: {type: string, minLength: 1, maxLength: 4000}
+        expires_on:
+          type: string
+          format: date
+          nullable: true
+          description: The last day the answer is true; none when it names no date
+    ApprovedAnswer:
+      type: object
+      required: [id, title, keywords, answer, by, at, unused_days, stale, expired]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        keywords:
+          type: array
+          items: {type: string}
+        answer: {type: string}
+        expires_on: {type: string, format: date, nullable: true}
+        by: {type: string, description: Who approved or wrote it}
+        at: {type: string, format: date-time}
+        suggestion:
+          type: integer
+          nullable: true
+          description: The suggestion it was approved from, none for one written by hand
+        last_cited:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a sent reply last cited it
+        unused_days:
+          type: integer
+          description: Days since a reply cited it, an administrator kept it, or it was saved
+        stale: {type: boolean, description: No reply cited it and nobody kept it for 90 days}
+        expired: {type: boolean, description: Its last day has passed, so it is no longer used}
+    ApprovedAnswerList:
+      type: object
+      required: [version, answers, stale_after_days, cited_7_days]
+      properties:
+        version: {type: integer}
+        answers:
+          type: array
+          items: {$ref: "#/components/schemas/ApprovedAnswer"}
+        stale_after_days: {type: integer}
+        cited_7_days:
+          type: integer
+          description: Sent replies in the last 7 days that cited an approved answer
+    ApprovedAnswerVersionRow:
+      type: object
+      required: [version, author, at, note, source, changed, answers]
+      properties:
+        version: {type: integer}
+        author: {type: string}
+        at: {type: string, format: date-time}
+        note: {type: string}
+        source: {type: string, enum: [approve, manual, restore]}
+        changed:
+          type: array
+          items: {type: string}
+        answers: {type: integer, description: How many answers the version holds}
+    ApprovedAnswerVersions:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items: {$ref: "#/components/schemas/ApprovedAnswerVersionRow"}
+    ApprovedAnswerVersion:
+      type: object
+      required: [version, author, at, note, source, changed, answers]
+      properties:
+        version: {type: integer}
+        author: {type: string}
+        at: {type: string, format: date-time}
+        note: {type: string}
+        source: {type: string, enum: [approve, manual, restore]}
+        changed:
+          type: array
+          items: {type: string}
+        answers:
+          type: array
+          items:
+            type: object
+            required: [id, title, keywords, answer]
+            properties:
+              id: {type: string}
+              title: {type: string}
+              keywords:
+                type: array
+                items: {type: string}
+              answer: {type: string}
+              expires_on: {type: string, format: date, nullable: true}
+              by: {type: string}
+    AnswersMarkdown:
+      type: string
+    AnswersRestored:
+      type: object
+      required: [version, restored]
+      properties:
+        version: {type: integer}
+        restored: {type: integer}
+    AnswerRemoved:
+      type: object
+      required: [removed]
+      properties:
+        removed: {type: string}
+    AnswerKept:
+      type: object
+      required: [kept]
+      properties:
+        kept: {type: string}
     SettingsToml:
       type: string
     SettingsDraft:

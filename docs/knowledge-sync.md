@@ -2,7 +2,8 @@
 
 `python -m inbox_core.knowledge sync` builds a client's knowledge file from the public places its knowledge already lives: a website, a link-shared Google Drive folder, the captions of its own Instagram posts and the bio on its Instagram profile, and a file of hand-written answers.
 A scheduled GitHub Actions workflow runs it every night and opens a pull request with the change, so a person reviews every addition, edit and removal before it goes live.
-Nothing in the knowledge base changes until that pull request is merged.
+Nothing in the synced knowledge changes until that pull request is merged.
+Approved answers are the exception: an administrator approves each one in the console and it skips this pull request, living in the service's database instead ([Approved answers](chatwoot.md#approved-answers)).
 
 It needs the `knowledge-sync` extra (`httpx`, MarkItDown, `beautifulsoup4`, Protego), which the service itself never loads; `phonenumbers`, which the gate uses, is a core dependency, because every grounded answer is checked with it too:
 

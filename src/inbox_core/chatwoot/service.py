@@ -116,6 +116,13 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from inbox_core.alerts import OperatorAlerts
+from inbox_core.approved_answers import STALE_AFTER_DAYS
+from inbox_core.approved_service import (
+    ANSWER_RULES,
+    AnswerNotFoundError,
+    AnswerRefusedError,
+    ApprovedAnswers,
+)
 from inbox_core.channels.email import MACHINE_MAIL_GUARDS
 from inbox_core.chatwoot._service_api.routes import build_router
 from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, ConversationFacts, MessageFacts
@@ -154,6 +161,7 @@ from inbox_core.handoff import (
     HandOffActions,
     HandOffRequest,
 )
+from inbox_core.knowledge.live import LiveKnowledge
 from inbox_core.messages import IncomingMessage, OutboundReply, make_sender_key
 from inbox_core.pipeline import AuditRecord, Pipeline
 from inbox_core.review import (
@@ -298,6 +306,8 @@ class ChatwootService:
         suggestions: SuggestionStore | None = None,
         suggestion_writer: SuggestionWriter | None = None,
         suggestion_admin: SuggestionAdmin | None = None,
+        approved_answers: ApprovedAnswers | None = None,
+        knowledge: LiveKnowledge | None = None,
         submit: Submit = thread_submit,
         sleep: Callable[[float], object] = time.sleep,
         clock: Callable[[], float] = time.time,
@@ -309,7 +319,8 @@ class ChatwootService:
         self._api = api
         self._handoff = handoff
         self._fallback = fallback_delivery
-        self._titles = dict(source_titles or {})
+        # Kept as given: a live mapping follows the approved answers as they change.
+        self._titles: Mapping[str, str] = {} if source_titles is None else source_titles
         self._audit_reader = audit_reader
         self._operator_alerts = operator_alerts
         self._knowledge_status = knowledge_status
@@ -320,6 +331,8 @@ class ChatwootService:
         self._suggestions = suggestions
         self._suggestion_writer = suggestion_writer
         self._suggestion_admin = suggestion_admin
+        self._approved = approved_answers
+        self._knowledge = knowledge
         self._last_sweep = 0.0
         self._live: LiveSettings | None = None
         self._submit = submit
@@ -337,6 +350,7 @@ class ChatwootService:
             "tab_rejected": Counter(),
             "processed": Counter(),
             "suggestions": Counter(),
+            "answers": Counter(),
         }
 
     @property
@@ -369,9 +383,11 @@ class ChatwootService:
         self._live = live
 
     def _catch_up(self) -> None:
-        """Run the newest settings version, if this worker is behind it."""
+        """Run the newest settings version and approved answers, if this worker is behind."""
         if self._live is not None:
             self._live.catch_up()
+        if self._knowledge is not None:
+            self._knowledge.catch_up()
 
     def _count(self, kind: str, reason: str) -> None:
         with self._lock:
@@ -393,6 +409,7 @@ class ChatwootService:
                 "tab_rejected": dict(self.counts["tab_rejected"]),
                 "processed": dict(self.counts["processed"]),
                 "suggestions": dict(self.counts["suggestions"]),
+                "answers": dict(self.counts["answers"]),
             }
 
     async def receive_webhook(
@@ -1342,7 +1359,8 @@ class ChatwootService:
                 409, "Approved answers have no home yet, so nothing can be approved", "no home"
             )
         if isinstance(exc, SuggestionRefusedError):
-            return _Refused(422, f"The text failed a check: {exc.rule}", f"suggestion {exc.rule}")
+            say = ANSWER_RULES.get(exc.rule, f"The text failed a check: {exc.rule}")
+            return _Refused(422, say, f"suggestion {exc.rule}")
         if isinstance(exc, TrialUnavailableError):
             return _Refused(503, "This service cannot try an answer", "no trial")
         raise exc
@@ -1437,6 +1455,193 @@ class ChatwootService:
             }
         except _Refused as refused:
             return self._refuse(refused)
+
+    # ---- approved answers -------------------------------------------------
+
+    def _answers(self) -> ApprovedAnswers:
+        if self._approved is None:
+            raise _Refused(503, "this service keeps no approved answers", "no answers")
+        return self._approved
+
+    @staticmethod
+    def _answer_refusal(exc: Exception) -> _Refused:
+        if isinstance(exc, AnswerNotFoundError):
+            return _Refused(404, "There is no such answer or version", "no such answer")
+        if isinstance(exc, AnswerRefusedError):
+            say = ANSWER_RULES.get(exc.rule, exc.rule)
+            return _Refused(422, say, f"answer {exc.rule}")
+        raise exc
+
+    async def list_answers(self, request: Request) -> Any:
+        """The approved answers with how they have been used, and which are stale or expired."""
+        try:
+            await self._administrator(request)
+            answers = self._answers()
+
+            def read() -> dict[str, Any]:
+                found = answers.overview()
+                return {
+                    "version": found.version,
+                    "answers": [answers.as_data(row) for row in found.rows],
+                    "stale_after_days": STALE_AFTER_DAYS,
+                    "cited_7_days": found.cited_7_days,
+                }
+
+            return await run_in_threadpool(read)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def _change_answers(
+        self, request: Request, act: Callable[[ApprovedAnswers, str], Any], counted: str
+    ) -> Any:
+        try:
+            self._origin(request)
+            session = await self._administrator(request)
+            answers = self._answers()
+            try:
+                done = await run_in_threadpool(act, answers, session.reviewer)
+            except (AnswerNotFoundError, AnswerRefusedError) as exc:
+                raise self._answer_refusal(exc) from None
+            self._count("answers", counted)
+            return done
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    def _answer_data(self, answers: ApprovedAnswers, found: Any) -> dict[str, Any]:
+        row = next(r for r in answers.overview().rows if r.answer.id == found.id)
+        return answers.as_data(row)
+
+    async def add_answer(self, request: Request, body: Any) -> Any:
+        """Add an answer by hand, after the checks."""
+        return await self._change_answers(
+            request,
+            lambda answers, by: self._answer_data(
+                answers,
+                answers.add(
+                    title=str(body.title),
+                    keywords=[str(k.root if hasattr(k, "root") else k) for k in body.keywords],
+                    text=str(body.answer),
+                    expires=body.expires_on,
+                    by=by,
+                ),
+            ),
+            "added by administrator",
+        )
+
+    async def edit_answer(self, request: Request, answer_id: str, body: Any) -> Any:
+        """Rewrite an approved answer; it passes the checks again."""
+        return await self._change_answers(
+            request,
+            lambda answers, by: self._answer_data(
+                answers,
+                answers.edit(
+                    str(answer_id),
+                    title=str(body.title),
+                    keywords=[str(k.root if hasattr(k, "root") else k) for k in body.keywords],
+                    text=str(body.answer),
+                    expires=body.expires_on,
+                    by=by,
+                ),
+            ),
+            "edited by administrator",
+        )
+
+    async def remove_answer(self, request: Request, answer_id: str) -> Any:
+        """Remove an approved answer; the version before it keeps it, to restore."""
+
+        def act(answers: ApprovedAnswers, by: str) -> dict[str, Any]:
+            answers.remove(str(answer_id), by=by)
+            return {"removed": str(answer_id)}
+
+        return await self._change_answers(request, act, "removed by administrator")
+
+    async def keep_answer(self, request: Request, answer_id: str) -> Any:
+        """Say an unused answer stays: the 90 days start again."""
+
+        def act(answers: ApprovedAnswers, by: str) -> dict[str, Any]:
+            answers.keep(str(answer_id), by=by)
+            return {"kept": str(answer_id)}
+
+        return await self._change_answers(request, act, "kept by administrator")
+
+    async def answer_versions(self, request: Request) -> Any:
+        """Every saved version of the approved answers: who, when, the note and what changed."""
+        try:
+            await self._administrator(request)
+            answers = self._answers()
+            found = await run_in_threadpool(answers.history)
+            return {
+                "versions": [
+                    {
+                        "version": v.number,
+                        "author": v.author,
+                        "at": v.created_at.isoformat(),
+                        "note": v.note,
+                        "source": v.source,
+                        "changed": list(v.changed),
+                        "answers": len(v.answers),
+                    }
+                    for v in found
+                ]
+            }
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def answer_version(self, request: Request, version: int) -> Any:
+        """One version with its answers."""
+        try:
+            await self._administrator(request)
+            found = await run_in_threadpool(self._answers().version, int(version))
+            if found is None:
+                raise _Refused(404, "There is no such version", "no such version")
+            return {
+                "version": found.number,
+                "author": found.author,
+                "at": found.created_at.isoformat(),
+                "note": found.note,
+                "source": found.source,
+                "changed": list(found.changed),
+                "answers": [
+                    {
+                        "id": a.id,
+                        "title": a.title,
+                        "keywords": list(a.keywords),
+                        "answer": a.text,
+                        "expires_on": a.expires.isoformat() if a.expires else None,
+                        "by": a.by,
+                    }
+                    for a in found.answers
+                ],
+            }
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def answers_export(self, request: Request, version: int) -> Any:
+        """One version of the approved answers as Markdown, the hand-written answers' format."""
+        try:
+            await self._administrator(request)
+            text = await run_in_threadpool(self._answers().export, int(version))
+            if text is None:
+                raise _Refused(404, "There is no such version", "no such version")
+            return Response(
+                text,
+                media_type="text/markdown",
+                headers={
+                    **SECURITY_HEADERS,
+                    "Content-Disposition": f'attachment; filename="approved-answers-v{version}.md"',
+                },
+            )
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def restore_answers(self, request: Request, version: int) -> Any:
+        """Save an earlier version of the approved answers again as a new version."""
+
+        def act(answers: ApprovedAnswers, by: str) -> dict[str, Any]:
+            saved = answers.restore(int(version), by=by)
+            return {"version": saved.number, "restored": int(version)}
+
+        return await self._change_answers(request, act, "restored by administrator")
 
     async def assistant_identity(self, request: Request) -> Any:
         """The assistant's name and icon, and the changes waiting for review."""
@@ -1610,6 +1815,11 @@ class ChatwootService:
         except ValueError:
             raise _Refused(400, "a reply cannot be empty", "empty text") from None
         how = "edited" if result.outcome == "sent_edited" else "as written"
+        if self._approved is not None:
+            try:
+                self._approved.record_citations(held.sources)
+            except Exception as exc:
+                logger.warning("draft %s: answer use not kept (%s)", draft_id, type(exc).__name__)
         if result.outcome == "sent_edited" and self._suggestions is not None:
             try:
                 count_edited_send(

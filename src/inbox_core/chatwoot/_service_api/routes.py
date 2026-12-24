@@ -19,6 +19,14 @@ from fastapi import APIRouter, Header, Path, Request, Response
 from pydantic import conint, constr
 
 from .models import (
+    AnswerKept,
+    AnswerRemoved,
+    AnswersRestored,
+    ApprovedAnswer,
+    ApprovedAnswerEdit,
+    ApprovedAnswerList,
+    ApprovedAnswerVersion,
+    ApprovedAnswerVersions,
     Asset,
     DiscardRequest,
     DraftList,
@@ -110,6 +118,77 @@ class ServiceApi(Protocol):
         asset: Asset,
     ) -> Response | Any:
         """The tab's script or stylesheet"""
+        ...
+
+    async def list_answers(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """The approved answers, with how they have been used"""
+        ...
+
+    async def add_answer(
+        self,
+        request: Request,
+        body: ApprovedAnswerEdit,
+    ) -> Response | Any:
+        """Add an approved answer by hand"""
+        ...
+
+    async def answer_versions(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """Every saved version of the approved answers"""
+        ...
+
+    async def answer_version(
+        self,
+        request: Request,
+        version: conint(ge=1),
+    ) -> Response | Any:
+        """One version of the approved answers"""
+        ...
+
+    async def answers_export(
+        self,
+        request: Request,
+        version: conint(ge=1),
+    ) -> Response | Any:
+        """One version of the approved answers as Markdown"""
+        ...
+
+    async def restore_answers(
+        self,
+        request: Request,
+        version: conint(ge=1),
+    ) -> Response | Any:
+        """Save an earlier version of the approved answers again"""
+        ...
+
+    async def edit_answer(
+        self,
+        request: Request,
+        answer_id: constr(pattern=r"^[a-z0-9-]{1,32}$"),
+        body: ApprovedAnswerEdit,
+    ) -> Response | Any:
+        """Rewrite an approved answer"""
+        ...
+
+    async def keep_answer(
+        self,
+        request: Request,
+        answer_id: constr(pattern=r"^[a-z0-9-]{1,32}$"),
+    ) -> Response | Any:
+        """Keep an answer no reply has cited for 90 days"""
+        ...
+
+    async def remove_answer(
+        self,
+        request: Request,
+        answer_id: constr(pattern=r"^[a-z0-9-]{1,32}$"),
+    ) -> Response | Any:
+        """Remove an approved answer"""
         ...
 
     async def assistant_identity(
@@ -437,6 +516,187 @@ def build_router(api: ServiceApi) -> APIRouter:
         return await api.draft_tab_asset(
             request,
             asset=asset,
+        )
+
+    @router.get(
+        "/tab/assistant/answers",
+        operation_id="list_answers",
+        summary="The approved answers, with how they have been used",
+        response_model=ApprovedAnswerList,
+        responses={
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def list_answers(
+        request: Request,
+    ) -> Any:
+        return await api.list_answers(
+            request,
+        )
+
+    @router.post(
+        "/tab/assistant/answers",
+        operation_id="add_answer",
+        summary="Add an approved answer by hand",
+        response_model=ApprovedAnswer,
+        responses={
+            422: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def add_answer(request: Request, body: ApprovedAnswerEdit) -> Any:
+        return await api.add_answer(
+            request,
+            body=body,
+        )
+
+    @router.get(
+        "/tab/assistant/answers/versions",
+        operation_id="answer_versions",
+        summary="Every saved version of the approved answers",
+        response_model=ApprovedAnswerVersions,
+        responses={
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def answer_versions(
+        request: Request,
+    ) -> Any:
+        return await api.answer_versions(
+            request,
+        )
+
+    @router.get(
+        "/tab/assistant/answers/versions/{version}",
+        operation_id="answer_version",
+        summary="One version of the approved answers",
+        response_model=ApprovedAnswerVersion,
+        responses={
+            404: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def answer_version(request: Request, version: conint(ge=1)) -> Any:
+        return await api.answer_version(
+            request,
+            version=version,
+        )
+
+    @router.get(
+        "/tab/assistant/answers/versions/{version}/export",
+        operation_id="answers_export",
+        summary="One version of the approved answers as Markdown",
+        response_model=str,
+        responses={
+            404: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def answers_export(request: Request, version: conint(ge=1)) -> Any:
+        return await api.answers_export(
+            request,
+            version=version,
+        )
+
+    @router.post(
+        "/tab/assistant/answers/versions/{version}/restore",
+        operation_id="restore_answers",
+        summary="Save an earlier version of the approved answers again",
+        response_model=AnswersRestored,
+        responses={
+            404: {"model": Problem},
+            422: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def restore_answers(request: Request, version: conint(ge=1)) -> Any:
+        return await api.restore_answers(
+            request,
+            version=version,
+        )
+
+    @router.post(
+        "/tab/assistant/answers/{answer_id}/edit",
+        operation_id="edit_answer",
+        summary="Rewrite an approved answer",
+        response_model=ApprovedAnswer,
+        responses={
+            404: {"model": Problem},
+            422: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def edit_answer(
+        request: Request,
+        answer_id: constr(pattern=r"^[a-z0-9-]{1,32}$"),
+        body: ApprovedAnswerEdit = ...,
+    ) -> Any:
+        return await api.edit_answer(
+            request,
+            answer_id=answer_id,
+            body=body,
+        )
+
+    @router.post(
+        "/tab/assistant/answers/{answer_id}/keep",
+        operation_id="keep_answer",
+        summary="Keep an answer no reply has cited for 90 days",
+        response_model=AnswerKept,
+        responses={
+            404: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def keep_answer(request: Request, answer_id: constr(pattern=r"^[a-z0-9-]{1,32}$")) -> Any:
+        return await api.keep_answer(
+            request,
+            answer_id=answer_id,
+        )
+
+    @router.post(
+        "/tab/assistant/answers/{answer_id}/remove",
+        operation_id="remove_answer",
+        summary="Remove an approved answer",
+        response_model=AnswerRemoved,
+        responses={
+            404: {"model": Problem},
+            422: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def remove_answer(
+        request: Request, answer_id: constr(pattern=r"^[a-z0-9-]{1,32}$")
+    ) -> Any:
+        return await api.remove_answer(
+            request,
+            answer_id=answer_id,
         )
 
     @router.get(

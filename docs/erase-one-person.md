@@ -52,6 +52,7 @@ On the AWS instance, run it there as root.
 Repeat for each contact.
 Erasing a person also deletes the suggested answers written from their conversations that no one has decided, empties a rejected one of its text and of its link to them, and removes the link between an approved one and them: an approved answer was checked free of names and is the organisation's own knowledge.
 What remains of a rejected or approved suggestion is its conversation number, like the decision record, and, for a rejected one, a keyed hash that keeps the question skipped for 90 days.
+An approved answer holds only the checked entry, never the message it came from, so erasing a person does not touch it; an administrator removes one by hand ([Approved answers](chatwoot.md#approved-answers)), and the older versions keep it until they are restored over or the database is replaced.
 The decision record stays; it holds only a conversation number and a one-way code, never a message or a name.
 
 ## 4. Tell them, and record that you did

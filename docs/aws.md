@@ -959,6 +959,7 @@ Before any `terraform apply` whose `plan` says `must be replaced`, carry it into
 4. `initial_tag`: the `current` tag in the status, so the new instance starts at a tag that passes the smoke test ([step 7](#7-the-first-release-tag)).
 5. Export the audit records ([Audit records](#audit-records)) and any conversation you need.
 6. The settings versions saved in the console: they live only on the service's data volume, so a replacement without a restore loses every one and starts again from the client's file.
+   The approved-answers versions live in the same database and are backed up and restored with it; a replacement without a restore loses them too.
    Back up first and restore ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)), or export each version you need from History as TOML (`GET /tab/assistant/settings/versions/N/export`) into the client's repository and name that commit in `demo_client`.
    The export holds the settings only: the golden cases saved with a version come back only through a backup and restore.
 

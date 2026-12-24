@@ -2,8 +2,8 @@
 
 Intent: INC-134's plan - a reply after a hand-off becomes one suggestion written from the
 person's own words (read through the history token), kept encrypted, listed to administrators
-only, editable with the checks again, and not approvable until a home for approved answers
-exists. Runs the real service over a fake Chatwoot.
+only, editable with the checks again, and approvable into the approved answers.
+Runs the real service over a fake Chatwoot.
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ def test_resolving_writes_one_suggestion_from_the_persons_words(written: Any) ->
         CONVERSATION,
     )
     assert one["title"] == "Do you rent out cargo bikes?"
-    assert body["can_approve"] is False
+    assert body["can_approve"] is True
     resolve(stack)
     assert suggester.calls == 1
 
@@ -140,13 +140,15 @@ def test_a_request_from_another_origin_changes_nothing(written: Any) -> None:
     assert PUBLIC_ORIGIN
 
 
-def test_approving_is_refused_until_approved_answers_have_a_home(written: Any) -> None:
+def test_approving_moves_the_suggestion_into_the_approved_answers(written: Any) -> None:
     stack, _ = written
     resolve(stack)
     session = session_of(stack, ADMIN_TOKEN)
     response = posted(stack, "/tab/assistant/suggestions/1/approve", session)
-    assert response.status_code == 409
-    assert listed(stack).json()["suggestions"][0]["status"] == "waiting"
+    assert response.status_code == 200
+    assert listed(stack).json()["suggestions"][0]["status"] == "approved"
+    [kept] = stack.client.get("/tab/assistant/answers", headers=bearer(session)).json()["answers"]
+    assert kept["title"] == "Do you rent out cargo bikes?"
 
 
 def test_an_edit_passes_the_checks_again(written: Any) -> None:
@@ -310,7 +312,7 @@ def test_without_the_history_token_nothing_is_counted_or_kept(tmp_path: Path) ->
         )
         assert stack.parts.store.list() == ()
         assert stack.parts.store.handoff_code(1) is None
-        assert listed(stack).json() == {"suggestions": [], "can_approve": False}
+        assert listed(stack).json() == {"suggestions": [], "can_approve": True}
     finally:
         stack.parts.store.close()
 
