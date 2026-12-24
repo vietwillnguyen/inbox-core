@@ -1,8 +1,10 @@
 """A real browser on the real console: reviewing suggested answers and the Overview.
 
-Intent: INC-134's layout A. The service runs for real (SQLite store, the packaged console
-assets, a fake Chatwoot behind it, no model); Chromium opens the console framed the way
-Chatwoot frames it, signs in as an administrator and does what a reviewer does. Run by hand:
+Intent: INC-134's layout A, including the approved answers below the review list with their
+use counts and Remove, and the Overview's Used in replies figure. The service runs for real
+(SQLite store, the packaged console assets, a fake Chatwoot behind it, no model); Chromium opens
+the console framed the way Chatwoot frames it, signs in as an administrator and does what a
+reviewer does. Run by hand:
 
     uv run --with playwright python -m tests.browser_console
 
@@ -30,7 +32,7 @@ import uvicorn
 from inbox_core.chatwoot.service import create_app
 from tests.chatwoot.conftest import Stack, build_stack
 from tests.chatwoot.fake import ADMIN_TOKEN, AGENT_TOKEN, OTHER_AGENT_TOKEN
-from tests.chatwoot.test_console_suggestions import made
+from tests.chatwoot.test_console_suggestions import CARGO_ANSWER, made
 from tests.suggestions.support import FakeSuggester
 
 CHATWOOT_ORIGIN = "http://localhost:3910"
@@ -104,6 +106,26 @@ def open_console(playwright: Any, origin: str, token: str) -> tuple[Any, Any, An
     return browser, page, inside
 
 
+def answer_rows(inside: Any) -> list[str]:
+    """Each approved answer's row as ``title | details``, as the administrator reads it."""
+    rows = inside.locator("#answers-list .answer")
+    return [
+        f"{row.locator('[data-field=title]').inner_text()} | "
+        f"{row.locator('[data-field=details]').inner_text()}"
+        for row in rows.all()
+    ]
+
+
+def reopen(inside: Any, view: str, drawn: str) -> None:
+    """Switch to a view the console drew before, emptying the ``drawn`` element first.
+
+    The tab shows the earlier render at once, so a wait on ``drawn`` could otherwise return before
+    the view's reload lands, and the next step would race that reload.
+    """
+    inside.locator(drawn).evaluate("node => node.replaceChildren()")
+    inside.locator(f'[data-view="{view}"]').click()
+
+
 def figures_of(inside: Any) -> list[str]:
     """The Overview's gap figures as ``name value``, read from the text, not the capitals drawn."""
     cells = inside.locator("#overview-gaps div")
@@ -134,7 +156,7 @@ def check_console(shots: str | None = None) -> list[str]:
                 inside.locator("#view-overview").wait_for(state="visible", timeout=15000)
                 inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
                 figures = figures_of(inside)
-                assert figures == ["Gaps found 3", "Closed 0", "Waiting 2", "Used in replies -"], (
+                assert figures == ["Gaps found 3", "Closed 0", "Waiting 2", "Used in replies 0"], (
                     figures
                 )
                 shot(page, "1-overview-figures")
@@ -154,6 +176,11 @@ def check_console(shots: str | None = None) -> list[str]:
                 assert re.search(r"Similar entry: TL-\d+ \S", similar), similar
                 shot(page, "2-suggested-answers")
                 seen.append("two suggestions, most asked first; Approve enabled")
+                inside.locator("#answers").wait_for(state="visible", timeout=15000)
+                assert inside.locator("#answers-count").inner_text() == "0 live"
+                assert "No answers are approved yet" in inside.locator("#answers-note").inner_text()
+                assert inside.locator("#answers-list .answer").count() == 0
+                seen.append("the approved answers section says none are approved yet")
 
                 answer = first.locator('[data-input="answer"]')
                 answer.fill("Yes, write to someone@example.com to rent a cargo bike.")
@@ -238,21 +265,119 @@ def check_console(shots: str | None = None) -> list[str]:
                     f"{origin}/tab/session", json={"chatwoot_token": ADMIN_TOKEN}, headers=same
                 )
                 session = {"Authorization": f"Bearer {signed.json()['session_token']}", **same}
-                kept = httpx.get(f"{origin}/tab/assistant/answers", headers=session).json()
+                answers = f"{origin}/tab/assistant/answers"
+                kept = httpx.get(answers, headers=session).json()
                 assert [a["title"] for a in kept["answers"]] == ["Do you rent out cargo bikes?"]
-                shot(page, "4-approved")
                 seen.append(
                     "Approve saves the answer in the service and the suggestion leaves the list"
                 )
+                # The approved answer is listed at once, with no reload of the page.
+                inside.locator("#answers-count", has_text="1 live").wait_for(timeout=15000)
+                rows = answer_rows(inside)
+                assert len(rows) == 1, rows
+                assert rows[0].startswith("Do you rent out cargo bikes? | Approved "), rows
+                assert rows[0].endswith("used in 0 replies in the last 90 days"), rows
+                inside.locator("#answers").scroll_into_view_if_needed()
+                shot(page, "4-approved")
+                seen.append(f"the approved answer is listed at once: {rows}")
 
-                inside.locator('[data-view="overview"]').click()
+                # Another visitor asks; the assistant's sent reply cites the approved answer.
+                stack.chatwoot.conversation(30, contact=51)
+                stack.visitor_says(30, 3000, "Do you rent out cargo bikes for a weekend?")
+                assert stack.chatwoot.public_messages(30) == [CARGO_ANSWER]
+                # An answer whose last day has passed is listed, but not as live.
+                old = {
+                    "title": "Is the workshop open on the winter holiday?",
+                    "keywords": ["winter", "holiday"],
+                    "answer": "Yes, the workshop opens for the winter holiday.",
+                    "expires_on": "2020-01-31",
+                }
+                assert httpx.post(answers, json=old, headers=session).status_code == 200
+
+                reopen(inside, "overview", "#overview-gaps")
                 inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
                 figures = figures_of(inside)
-                assert figures == ["Gaps found 3", "Closed 1", "Waiting 1", "Used in replies -"], (
+                assert figures == ["Gaps found 3", "Closed 1", "Waiting 1", "Used in replies 1"], (
                     figures
                 )
                 shot(page, "5-overview-after-approve")
-                seen.append(f"Overview after approving: {figures}")
+                seen.append(f"Overview after a reply cited the approved answer: {figures}")
+
+                reopen(inside, "knowledge", "#answers-list")
+                inside.locator("#answers-list .answer").nth(1).wait_for(timeout=15000)
+                assert inside.locator("#answers-count").inner_text() == "1 live"
+                rows = answer_rows(inside)
+                assert len(rows) == 2, rows
+                assert rows[0].startswith("Is the workshop open on the winter holiday? | "), rows
+                assert "Its last day was 2020-01-31, so it is not used" in rows[0], rows
+                assert rows[1].endswith("used in 1 reply in the last 90 days"), rows
+                assert (
+                    inside.locator("#answers-list .answer")
+                    .first.locator(".pill--warn")
+                    .inner_text()
+                    == "Expired"
+                )
+                inside.locator("#answers").scroll_into_view_if_needed()
+                shot(page, "7-approved-answers-used")
+                seen.append(f"each answer shows its use count; expired is not live: {rows}")
+
+                # Remove asks first; Cancel keeps the answer.
+                cargo = inside.locator("#answers-list .answer").nth(1)
+                cargo.locator('[data-action="remove"]').click()
+                assert cargo.locator('[data-action="remove"]').is_hidden()
+                assert cargo.locator('[data-action="cancel"]').evaluate(
+                    "node => node === document.activeElement"
+                )
+                assert "The assistant stops using it at once" in cargo.inner_text()
+                shot(page, "8-remove-asks-first")
+                cargo.locator('[data-action="cancel"]').click()
+                assert cargo.locator('[data-action="confirm"]').is_hidden()
+                assert cargo.locator('[data-action="remove"]').is_visible()
+                assert len(httpx.get(answers, headers=session).json()["answers"]) == 2
+                seen.append("Remove asks first, and Cancel keeps the answer")
+
+                # Confirmed, the answer leaves the list and the assistant stops using it.
+                cargo.locator('[data-action="remove"]').click()
+                cargo.locator('[data-action="confirm"]').click()
+                inside.locator("#status.ok").wait_for(timeout=15000)
+                assert "no longer uses" in inside.locator("#status").inner_text()
+                inside.locator("#answers-list .answer").nth(1).wait_for(
+                    state="detached", timeout=15000
+                )
+                rows = answer_rows(inside)
+                assert [row.split(" | ")[0] for row in rows] == [old["title"]], rows
+                titles = [a["title"] for a in httpx.get(answers, headers=session).json()["answers"]]
+                assert titles == [old["title"]], titles
+                stack.chatwoot.conversation(31, contact=52)
+                stack.visitor_says(31, 3100, "Do you rent out cargo bikes for a weekend?")
+                assert CARGO_ANSWER not in stack.chatwoot.public_messages(31)
+                shot(page, "9-removed")
+                seen.append("confirmed, Remove takes the answer out; the assistant stops using it")
+
+                # The reply the removed answer already served stays counted on the Overview.
+                reopen(inside, "overview", "#overview-gaps")
+                inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
+                figures = figures_of(inside)
+                assert figures[-1] == "Used in replies 1", figures
+                seen.append(f"after the removal the Overview still counts its reply: {figures}")
+                reopen(inside, "knowledge", "#answers-list")
+                inside.locator("#answers-list .answer").first.wait_for(timeout=15000)
+
+                # An answer someone else already removed: the refusal is shown and the list reloads.
+                expired_id = httpx.get(answers, headers=session).json()["answers"][0]["id"]
+                gone = httpx.post(f"{answers}/{expired_id}/remove", headers=session)
+                assert gone.status_code == 200, gone.text
+                row = inside.locator("#answers-list .answer").first
+                row.locator('[data-action="remove"]').click()
+                row.locator('[data-action="confirm"]').click()
+                inside.locator("#status.error").wait_for(timeout=15000)
+                assert "no such answer" in inside.locator("#status").inner_text()
+                inside.locator("#answers-list .answer").first.wait_for(
+                    state="detached", timeout=15000
+                )
+                assert inside.locator("#answers-count").inner_text() == "0 live"
+                assert "No answers are approved yet" in inside.locator("#answers-note").inner_text()
+                seen.append("removing an answer already removed shows the refusal and reloads")
 
             except Exception:
                 if shots:
@@ -267,8 +392,9 @@ def check_console(shots: str | None = None) -> list[str]:
             try:
                 inside.locator("#not-admin").wait_for(state="visible", timeout=15000)
                 assert inside.locator("#suggestions-list .suggestion").count() == 0
+                assert inside.locator("#answers-list .answer").count() == 0
                 shot(page, "6-agent-refused")
-                seen.append("an agent who is not an administrator sees no suggestions")
+                seen.append("an agent who is not an administrator sees no suggestions or answers")
             finally:
                 browser.close()
     return seen

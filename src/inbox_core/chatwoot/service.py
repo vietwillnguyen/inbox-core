@@ -1045,16 +1045,16 @@ class ChatwootService:
     def _gap_figures(self, since: datetime, until: datetime) -> dict[str, int | None]:
         """Gaps found, closed and waiting, and sent replies that cited an approved answer.
 
-        The last is ``None``: the console does not count the replies that cited an approved
-        answer yet.
+        The last is ``None`` in a service that keeps no approved answers.
         """
         console = self._suggestion_console()
         found = console.activity(since, until)
+        approved = self._approved
         return {
             "found": found.found,
             "closed": found.closed,
             "waiting": found.waiting,
-            "used": None,
+            "used": approved.cited_since(since) if approved is not None else None,
         }
 
     async def assistant_knowledge(self, request: Request) -> Any:

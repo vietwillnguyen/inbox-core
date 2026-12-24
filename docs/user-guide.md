@@ -153,12 +153,14 @@ Nothing reaches a visitor until an administrator approves it.
 Only Chatwoot administrators see the list: open **inbox-core** in Chatwoot's Settings list, then **Knowledge**.
 
 - **Overview** shows four figures for the last seven days under "Gaps in the knowledge": gaps found, closed, waiting, and replies that used an approved answer.
-  The last one shows a dash until the console counts replies that cited an approved answer.
 - **Suggested answers** lists what waits, most asked first. Each has the question visitors ask, the answer and keywords, which you can edit, and the checks it passed.
   Press **Save changes** after an edit; if it fails a check, the page says which rule and keeps what you typed.
 - **Try the question** shows what the assistant would reply with this answer added. It sends nothing and keeps nothing, but it does call the model, so it costs what one message costs.
 - **Approve** makes the answer live. It is greyed out, with the reason beside it, while an edit is unsaved; save the edit first. You can always edit, try and reject.
 - **Reject** needs a reason: wrong, one-off or already covered. That question is not suggested again for 90 days.
+- **Answers your team approved**, below the list, shows what the assistant answers from now, newest first, with how many replies used each in the last 90 days.
+  An answer past its last day is marked expired and is no longer used.
+- **Remove** takes an approved answer back. The page asks first; press **Remove** again to confirm, or **Cancel** to keep it. The assistant stops using it at once.
 
 If the list says suggestions are off, ask the team that runs inbox-core to turn them on.
 

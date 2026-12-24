@@ -2,9 +2,10 @@
 //
 // "This conversation" shows the held draft and why the conversation's messages
 // were answered as they were. "Knowledge" also holds the suggested answers an administrator
-// reviews. "Overview", "Knowledge", "Responses", "Identity", "Model and cost" and "Settings"
-// are for Chatwoot administrators: the server refuses them to anyone else, so hiding their
-// buttons is only a courtesy. No view shows message text a person did not open.
+// reviews and the approved answers the assistant uses. "Overview", "Knowledge", "Responses",
+// "Identity", "Model and cost" and "Settings" are for Chatwoot administrators: the server
+// refuses them to anyone else, so hiding their buttons is only a courtesy. No view shows
+// message text a person did not open.
 //
 // The same page also opens from the "inbox-core" entry in Chatwoot's Settings list
 // (DashboardEntry in deploy/chatwoot/seed_common.rb), framed over the main area with ?console=1. It then
@@ -456,7 +457,7 @@
     $("overview-gaps-note").textContent = "A gap is closed when its answer is approved and live. " +
       (typeof gaps.used === "number"
         ? "Used in replies counts sent replies that cited an approved answer."
-        : "Used in replies is not counted in the console yet.");
+        : "This service keeps no approved answers, so Used in replies is not counted.");
     const list = $("overview-gaps");
     list.replaceChildren();
     for (const [name, value] of [["Gaps found", gaps.found], ["Closed", gaps.closed], ["Waiting", gaps.waiting], ["Used in replies", gaps.used]]) {
@@ -625,6 +626,7 @@
       const result = await call("POST", `/tab/assistant/suggestions/${item.id}/approve`);
       if (failed(result)) return;
       await loadSuggestions();
+      await loadAnswers();
       status("Approved. The assistant can use this answer now.", "ok");
     }));
     action("reject").addEventListener("click", () => run(action("reject"), "Rejecting...", async () => {
@@ -679,6 +681,79 @@
       return;
     }
     renderSuggestions(result.data, fresh);
+  }
+
+  // Approved answers: what the assistant answers from now. Remove asks first, because it changes
+  // what visitors are told at once and the console has no undo for it.
+  function usedText(count, days) {
+    return `used in ${count} ${count === 1 ? "reply" : "replies"} in the last ${days} days`;
+  }
+
+  function answerNumber(item) {
+    return Number(String(item.id).replace(/\D/g, "")) || 0;
+  }
+
+  function renderAnswer(item, days) {
+    const node = $("answer-template").content.firstElementChild.cloneNode(true);
+    const field = (name) => node.querySelector(`[data-field="${name}"]`);
+    const action = (name) => node.querySelector(`[data-action="${name}"]`);
+    node.dataset.answer = item.id;
+    field("title").textContent = item.title;
+    const approved = new Date(item.at);
+    const details = [Number.isNaN(approved.getTime())
+      ? "Approved"
+      : "Approved " + approved.toLocaleDateString([], { dateStyle: "medium" })];
+    if (item.expired) details.push(`Its last day was ${item.expires_on}, so it is not used`);
+    else if (item.expires_on) details.push(`Used until ${item.expires_on}`);
+    details.push(usedText(item.cited, days));
+    field("details").textContent = details.join(" · ");
+    field("expired").hidden = !item.expired;
+
+    const buttons = node.querySelectorAll("button");
+    const asking = (on) => {
+      action("remove").hidden = on;
+      field("confirm-note").hidden = !on;
+      action("confirm").hidden = !on;
+      action("cancel").hidden = !on;
+    };
+    action("remove").addEventListener("click", () => { asking(true); action("cancel").focus(); });
+    action("cancel").addEventListener("click", () => { asking(false); action("remove").focus(); });
+    action("confirm").addEventListener("click", async () => {
+      buttons.forEach((b) => { b.disabled = true; });
+      status("Removing...");
+      const result = await call("POST", `/tab/assistant/answers/${encodeURIComponent(item.id)}/remove`);
+      if (result.status === 401) { expired(true); return; }
+      if (!result.ok) {
+        status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
+        if (result.status === 404) await loadAnswers();
+        else buttons.forEach((b) => { b.disabled = false; });
+        return;
+      }
+      await loadAnswers();
+      status("Removed. The assistant no longer uses this answer.", "ok");
+    });
+    return node;
+  }
+
+  function renderAnswers(data) {
+    $("answers").hidden = false;
+    $("answers-count").textContent = `${data.answers.filter((item) => !item.expired).length} live`;
+    $("answers-note").textContent = data.answers.length
+      ? "Newest first. The assistant answers from the live ones now; a use is a sent reply that cited the answer."
+      : "No answers are approved yet. An answer you approve above is listed here and is live at once.";
+    const newest = [...data.answers].sort((a, b) =>
+      (Date.parse(b.at) - Date.parse(a.at)) || (answerNumber(b) - answerNumber(a)));
+    $("answers-list").replaceChildren(...newest.map((item) => renderAnswer(item, data.stale_after_days)));
+  }
+
+  async function loadAnswers() {
+    const result = await call("GET", "/tab/assistant/answers");
+    if (result.status === 401) { expired(); return; }
+    if (!result.ok) {
+      $("answers").hidden = true;
+      return;
+    }
+    renderAnswers(result.data);
   }
 
   const ICON_GLYPHS = { heart: "\u2665", star: "\u2605", leaf: "\u2766", sun: "\u2600" };
@@ -967,7 +1042,11 @@
     if (!session() && !(await autoSignIn())) { showWho(); return; }
     showWho();
     if (view === "overview") await loadView("/tab/assistant/overview", renderOverview);
-    else if (view === "knowledge") { await loadView("/tab/assistant/knowledge", renderKnowledge); await loadSuggestions(); }
+    else if (view === "knowledge") {
+      await loadView("/tab/assistant/knowledge", renderKnowledge);
+      await loadSuggestions();
+      await loadAnswers();
+    }
     else if (view === "responses") { await loadView("/tab/assistant/responses", renderResponses); await fillTryInboxes(); }
     else if (view === "identity") await loadView("/tab/assistant/identity", renderIdentity);
     else if (view === "models") await loadView("/tab/assistant/models", renderModels);

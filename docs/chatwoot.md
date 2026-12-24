@@ -460,13 +460,19 @@ Each one has its question, answer and keywords as editable fields, the checks it
 - **Approve** saves the answer as a new version of the approved answers and the suggestion leaves the list. It is disabled, with the reason beside it, while an edit is unsaved, or in a service with no store for approved answers (`can_approve` false); the service refuses it too.
 - **Reject** needs a reason and ends the suggestion; the question is not suggested again for 90 days.
 
-The console does not list approved answers, remove them or count their use yet; those come in a separate change.
+Below the review list, **Answers your team approved** lists the [approved answers](#approved-answers) newest first, with how many are live.
+Each shows its question, the day it was approved, any last day, and how many sent replies cited it in the last 90 days.
+An answer past its last day is marked expired and is not counted as live.
+An answer approved in the review list appears here at once.
+**Remove** asks first, saying the assistant stops using the answer at once; **Cancel** keeps it.
+Confirmed, the answer leaves the list and the assistant stops using it on its next message.
+The version before the removal still holds it, so it can be restored through the endpoints below; the console has no restore button.
 
 The **Overview** adds four figures for the last seven days: gaps found (suggestions written, and repeats that joined a waiting one), closed (approved), waiting (now), and used in replies.
-Used in replies shows a dash until the console counts replies that cited an approved answer.
+Used in replies counts sent replies in those days that cited an approved answer; a reply that cited two answers counts once.
 They are counts only; no view shows a visitor's message text.
 
-Not built: a list of approved answers with Remove, a view where the agent who replied confirms a suggestion first, and a view ranking every gap, including questions nobody answered.
+Not built: editing, adding or keeping approved answers in the console, a view where the agent who replied confirms a suggestion first, and a view ranking every gap, including questions nobody answered.
 
 ## Approved answers
 
@@ -494,6 +500,7 @@ The Markdown export holds the answers only, one entry each, in the same format a
 An answer may carry an expiry date; after it the assistant no longer uses it.
 An answer that no sent reply has cited in 90 days is listed as stale, and an administrator keeps it (which restarts the count) or removes it.
 Citations are recorded when a reply is sent, as the answer's id and a time, never its text.
+They are kept for 400 days, also after the answer is removed, so a removal never lowers a count of replies already sent and a restored answer keeps its count.
 
 ### Endpoints
 
@@ -501,7 +508,7 @@ Administrators only; the changing ones also check the page's origin.
 
 | Endpoint | What it does |
 |---|---|
-| `GET /tab/assistant/answers` | Lists the answers with their expiry and last citation, and the stale ones. |
+| `GET /tab/assistant/answers` | Lists the answers with their expiry, last citation and how many sent replies cited each in the last 90 days (`cited`), and the stale ones. |
 | `POST /tab/assistant/answers` | Adds an answer by hand. |
 | `POST /tab/assistant/answers/{id}/edit` | Replaces an answer's title, keywords, text or expiry. |
 | `POST /tab/assistant/answers/{id}/remove` | Removes an answer. |

@@ -146,7 +146,7 @@ class Gaps(BaseModel):
     waiting: int = Field(..., description="Suggestions waiting now")
     used: Optional[int] = Field(
         None,
-        description="Sent replies that cited an approved answer; null until the console counts them",
+        description="Sent replies that cited an approved answer; null in a service that keeps no approved answers",
     )
 
 
@@ -499,6 +499,9 @@ class ApprovedAnswer(BaseModel):
         description="The suggestion it was approved from, none for one written by hand",
     )
     last_cited: Optional[AwareDatetime] = Field(None, description="When a sent reply last cited it")
+    cited: int = Field(
+        ..., description="Sent replies that cited it in the last stale_after_days days"
+    )
     unused_days: int = Field(
         ...,
         description="Days since a reply cited it, an administrator kept it, or it was saved",
