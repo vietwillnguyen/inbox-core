@@ -353,11 +353,12 @@ hostcmd set-client e2echarlie "$(git -C "$list" rev-parse main)" && fail "set-cl
 hostcmd resume e2echarlie || fail "resuming charlie failed"
 ok "set-client on a paused client is refused and the client stays down until resumed"
 
-# --- the seed makes the bot once; the console's step broker changes it after that ------------
-# Each client's step broker (compose.client.yaml) holds its administrator's token; the seed, told
-# it runs (BOT_STEP_BROKER), sets the bot's name and icon when it makes the bot and attaches it
-# to an inbox the first time it sees the inbox, and never again. Run from bravo's service
-# container, which mounts the broker's socket.
+# --- the seed makes the bot once; the step broker changes it after that ----------------------
+# Each client's step broker (compose.client.yaml) holds its administrator's token. The seed, told
+# it runs (BOT_STEP_BROKER), sets the bot's name and icon when it makes the bot and attaches it to
+# an inbox the first time it sees the inbox, and never again. A client file that changes the
+# agent's name or icon reaches the bot through the broker when the service imports it. Run from
+# bravo's service container, which mounts the broker's socket.
 bravo_bot=$(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.id, b.access_token.token].join(':') }.join(',')")
 bot_commit() { # message, agent name, icon
   cd "$list"
@@ -368,29 +369,50 @@ bot_commit() { # message, agent name, icon
   cd "$src"
   hostcmd run || fail "a run after: $1 failed"
 }
+bot_name() { rails "puts AgentBot.where(account_id: $b_account).first.name"; }
+bot_avatar() { rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?"; }
+bot_count() { rails "puts AgentBot.where(account_id: $b_account).count"; }
+driver() { docker exec ic-e2ebravo /app/.venv/bin/python /tmp/step_broker_real.py "$@" 2>&1; }
+# A file change to the agent's name and icon reaches the bot (the avatar was absent before).
+[ "$(bot_avatar)" = false ] || fail "the bot had an avatar before the test"
 bot_commit "bravo names its agent and an icon in its file" "Bramble helper" heart
-[ "$(rails "puts AgentBot.where(account_id: $b_account).count")" = 1 ] || fail "the seed made a second bot"
-[ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" != "Bramble helper" ] || fail "the seed renamed a bot the console owns"
-[ "$(rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?")" = false ] || fail "the seed set the icon of a bot the console owns"
+[ "$(bot_count)" = 1 ] || fail "the change made a second bot"
+[ "$(bot_name)" = "Bramble helper" ] || fail "the file's agent name did not reach the bot: $(bot_name)"
+[ "$(bot_avatar)" = true ] || fail "the file's agent icon did not reach the bot"
 docker cp "$src/deploy/tests/step_broker_real.py" ic-e2ebravo:/tmp/step_broker_real.py
-broker_out=$(docker exec ic-e2ebravo /app/.venv/bin/python /tmp/step_broker_real.py exercise 2>&1) || fail "the step broker against real Chatwoot: $broker_out"
+broker_out=$(driver exercise) || fail "the step broker against real Chatwoot: $broker_out"
 exit_inbox=$(sed -n 's/^INBOX //p' <<<"$broker_out")
 [ -n "$exit_inbox" ] || fail "the exercise named no inbox: $broker_out"
-[ "$(rails "puts AgentBot.where(account_id: $b_account).count")" = 1 ] || fail "the broker made a second bot"
-[ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" = "Thistle broker" ] || fail "the broker's rename did not reach the bot"
-[ "$(rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?")" = false ] || fail "the broker left the avatar after removing it"
+[ "$(bot_count)" = 1 ] || fail "the broker made a second bot"
+[ "$(bot_name)" = "Thistle broker" ] || fail "the broker's rename did not reach the bot"
 [ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 0 ] || fail "the bot is still attached to the inbox the broker detached it from"
-bot_commit "bravo names its agent again" "Fern helper" sun
-[ "$(rails "puts AgentBot.where(account_id: $b_account).count")" = 1 ] || fail "the seed made a second bot after the console's changes"
-[ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" = "Thistle broker" ] || fail "the seed put back the name the console changed"
-[ "$(rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?")" = false ] || fail "the seed put back an icon the console removed"
+out=$(driver icon none) || fail "removing the icon: $out"
+[ "$(bot_avatar)" = false ] || fail "the broker did not remove the avatar"
+out=$(driver icon leaf) || fail "uploading an icon: $out"
+[ "$(bot_avatar)" = true ] || fail "the broker did not upload the avatar"
+out=$(driver icon none) || fail "removing the icon again: $out"
+[ "$(bot_avatar)" = false ] || fail "the broker did not remove the uploaded avatar"
+# A client file that changes neither name nor icon, and a seed run, leave the console's changes.
+cd "$list"
+printf '# a comment, so the file changes and is imported again\n' >> clients/e2ebravo/client.toml
+git commit --quiet -am "bravo's file changes elsewhere"
+git push --quiet "$work/list.git" main
+cd "$src"
+hostcmd run || fail "a run after an unrelated file change failed"
+[ "$(bot_count)" = 1 ] || fail "the seed made a second bot after the console's changes"
+[ "$(bot_name)" = "Thistle broker" ] || fail "the seed put back the name the console changed"
+[ "$(bot_avatar)" = false ] || fail "the seed put back an icon the console removed"
 [ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 0 ] || fail "the seed attached the bot to an inbox the console turned it off for"
+# A file that renames the agent again reaches the bot.
+bot_commit "bravo names its agent again" "Fern helper" sun
+[ "$(bot_name)" = "Fern helper" ] || fail "the file's new agent name did not reach the bot: $(bot_name)"
+[ "$(bot_avatar)" = true ] || fail "the file's new agent icon did not reach the bot"
 # The seed runs recreated the container, which lost the copied file.
 docker cp "$src/deploy/tests/step_broker_real.py" ic-e2ebravo:/tmp/step_broker_real.py
-docker exec ic-e2ebravo /app/.venv/bin/python /tmp/step_broker_real.py attach "$exit_inbox" >/dev/null || fail "attaching the bot again failed"
+out=$(driver attach "$exit_inbox") || fail "attaching the bot again failed: $out"
 [ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 1 ] || fail "the bot is not attached after the broker attached it"
 [ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.id, b.access_token.token].join(':') }.join(',')")" = "$bravo_bot" ] || fail "the bot or its token changed"
-ok "the seed leaves the bot's name, icon and inboxes to the console, and the step broker renames, changes and removes the icon of, detaches and attaches the one bot on a real Chatwoot"
+ok "a client file's agent name and icon reach the one bot, the step broker renames, uploads and removes the icon of, detaches and attaches it, and a seed run keeps what the console changed"
 
 # --- a refused change of administrator costs nobody their sign-in -------------------------
 admin_id=$(rails "puts User.find_by(email: 'admin@e2ebravo.example.com').id")

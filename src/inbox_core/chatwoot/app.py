@@ -75,6 +75,8 @@ from inbox_core.chatwoot.host_steps import (
     BrokerUnreachableError,
     HostSteps,
     SecretLayer,
+    Step,
+    StepFailed,
 )
 from inbox_core.chatwoot.live import Assembled, LiveSettings, file_digest
 from inbox_core.chatwoot.model_console import (
@@ -475,6 +477,32 @@ def host_steps_from_env(env: Mapping[str, str]) -> HostSteps | None:
     return BrokerHostSteps(path) if path else None
 
 
+def follow_file_bot(
+    steps: HostSteps | None, before: Mapping[str, Any], after: Mapping[str, Any]
+) -> None:
+    """Make Chatwoot's bot take the name and icon a newly imported client file changed.
+
+    The account seed leaves the bot alone on a host with a step broker, so without this
+    the disclosure would name the assistant one thing and Chatwoot's bot another. A
+    failure is logged and the version still runs: the console's publish repairs the bot.
+    """
+    if steps is None:
+        return
+    try:
+        old = ClientConfig.from_mapping(before, "the earlier version").agent
+        new = ClientConfig.from_mapping(after, "the imported file").agent
+        step = Step(
+            "bot_profile",
+            name=new.name if new.name != old.name else None,
+            icon=(new.icon or "") if new.icon != old.icon else None,
+        )
+        if step.name is not None or step.icon is not None:
+            steps.run([step])
+    except (StepFailed, ConfigError) as exc:
+        why = exc.reason if isinstance(exc, StepFailed) else "the settings do not read"
+        logger.warning("the bot was not changed to the imported file's name or icon (%s)", why)
+
+
 def settings_candidates(
     versions: SqlAlchemySettingsVersions,
     file_config: ClientConfig,
@@ -863,10 +891,13 @@ def build_service(
             # import; a console change survives a restart that finds them as
             # they were.
             golden, golden_digest = golden_file_cases(source)
+            before = versions.current()
             try:
-                versions.import_file(
+                imported = versions.import_file(
                     settings_mapping, digest, golden=golden, golden_digest=golden_digest
                 )
+                if imported is not None and before is not None:
+                    follow_file_bot(steps, before.mapping, imported.mapping)
             except SettingsRejected as exc:
                 # The file is valid or it would not have loaded; a screen that
                 # refuses it must not stop the service.

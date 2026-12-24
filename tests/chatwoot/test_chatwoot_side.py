@@ -604,3 +604,32 @@ class TestTheBrokerAndTheChecksUnderTheirLimits:
 
 def self_publish_hook(stack: Stack, base: int) -> Any:
     return TestASecretIsTypedOnce().publish_hook(stack, base)
+
+
+class TestAnImportedFileChangesTheBot:
+    def test_a_new_name_and_icon_in_the_client_file_reach_the_one_bot(
+        self, broker_socket: str, account: Account
+    ) -> None:
+        from inbox_core.chatwoot.app import follow_file_bot
+
+        follow_file_bot(steps_for(broker_socket), example(), named(example(), "Fern helper", "sun"))
+        assert account.bots[0]["name"] == "Fern helper"
+        assert account.avatars == [(7, "sun.png")]
+
+    def test_a_file_that_changes_neither_touches_nothing(
+        self, broker_socket: str, account: Account
+    ) -> None:
+        from inbox_core.chatwoot.app import follow_file_bot
+
+        follow_file_bot(steps_for(broker_socket), example(), example())
+        assert not [c for c in account.calls if c[0] != "GET"]
+
+    def test_an_unreachable_broker_is_logged_and_does_not_stop_the_import(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from inbox_core.chatwoot.app import follow_file_bot
+
+        follow_file_bot(
+            BrokerHostSteps(str(tmp_path / "none.sock")), example(), named(example(), "Fern helper")
+        )
+        assert "was not changed to the imported file's name" in caplog.text

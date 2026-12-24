@@ -3,9 +3,9 @@
 Run inside the client's service container, which mounts the broker's socket; it needs
 only the standard library, as the broker does.
 
-  step_broker_real.py exercise   rename the bot twice, upload and remove its icon, and turn
-                                 the bot off for the account's first inbox, printing
-                                 ``ok ...`` per step and ``INBOX <id>``
+  step_broker_real.py exercise   rename the bot twice and turn the bot off for the account's
+                                 first inbox, printing ``ok ...`` per step and ``INBOX <id>``
+  step_broker_real.py icon NAME  upload the icon NAME, or remove the icon for ``none``
   step_broker_real.py attach ID  turn the bot back on for inbox ID
 
 Exits 1 at the first thing the broker or Chatwoot does not do.
@@ -59,6 +59,9 @@ def main(argv: list[str]) -> int:
         steps({"kind": "bot_inbox", "inbox": int(argv[1]), "on": True})
         check("the bot is attached again", on(int(argv[1])))
         return 0
+    if argv[:1] == ["icon"] and len(argv) == 2:
+        steps({"kind": "bot_profile", "icon": "" if argv[1] == "none" else argv[1]})
+        return 0
     if argv != ["exercise"]:
         print(__doc__)
         return 2
@@ -69,10 +72,6 @@ def main(argv: list[str]) -> int:
     for name in ("Bramble broker", "Thistle broker"):
         steps({"kind": "bot_profile", "name": name})
         check(f"renamed to {name}", call({"op": "view"})["bot"]["name"] == name)
-    steps({"kind": "bot_profile", "icon": "leaf"})
-    check("an icon is uploaded", True)
-    steps({"kind": "bot_profile", "icon": ""})
-    check("the icon is removed", True)
     inbox = next(row["id"] for row in view["inboxes"] if row["on"])
     steps({"kind": "bot_inbox", "inbox": inbox, "on": False})
     check("the bot is detached", not on(inbox))
