@@ -32,8 +32,17 @@ import pytest
 from inbox_core.chatwoot.host_steps import BrokerHostSteps
 from inbox_core.config import read_config_mapping
 from inbox_core.examples.demo import EXAMPLE_DIR
+from inbox_core.settings_checks import CheckResult
 from tests.chatwoot.conftest import Stack, build_stack
-from tests.chatwoot.test_live_settings import SETTINGS, get, post, publish
+from tests.chatwoot.test_live_settings import (
+    SETTINGS,
+    get,
+    lower_threshold,
+    post,
+    publish,
+    runs_recorded,
+    when_golden_runs_end,
+)
 from tests.test_notify import RECEIVED  # registers the inboxcoretest scheme
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -633,3 +642,77 @@ class TestAnImportedFileChangesTheBot:
             BrokerHostSteps(str(tmp_path / "none.sock")), example(), named(example(), "Fern helper")
         )
         assert "was not changed to the imported file's name" in caplog.text
+
+
+class TestAPublishHeldForTheGoldenSet:
+    """A publish that lets the assistant answer more waits for its golden-set test first.
+
+    The captain asked for "golden set before the assistant answers more" and for
+    Chatwoot-side changes that run before a version publishes; a held publish must
+    change nothing in Chatwoot, keep no secret, and complete in full after the pass.
+    """
+
+    def widening(self, base: int) -> dict[str, Any]:
+        draft = named(with_notifications(lower_threshold()), "Thistle helper")
+        return {
+            "settings": draft,
+            "base": base,
+            "assistant_inboxes": {"1": False},
+            "secrets": {"TEAM_HOOK": HOOK},
+        }
+
+    def test_the_hold_calls_nothing_and_the_pass_does_all_of_it(
+        self,
+        console: Stack,
+        account: Account,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        ended = when_golden_runs_end(monkeypatch)
+        seen: list[str | None] = []
+
+        def passes(_config: Any, runtime: Any, _cases: Any) -> CheckResult:
+            layer = runtime._secret_layer
+            seen.append(layer.env().get("TEAM_HOOK") if layer else None)
+            return CheckResult("golden_set", "passed", "43 cases: made-up result.")
+
+        monkeypatch.setattr("inbox_core.chatwoot.live.check_golden", passes)
+        base = versions(console)
+        body = self.widening(base)
+        held = post(console, f"{SETTINGS}/publish", body)
+        assert held.status_code == 202, held.text
+        assert ended.wait(timeout=10)
+        assert [c for c in account.calls if c[0] != "GET"] == []
+        assert not (tmp_path / "state" / "step-secrets.json").exists()
+        assert seen == [HOOK]
+        assert versions(console) == base
+        done = post(console, f"{SETTINGS}/publish", body)
+        assert done.status_code == 200, done.text
+        assert account.bots[0]["name"] == "Thistle helper"
+        assert account.attached == {2: 7}
+        assert json.loads((tmp_path / "state" / "step-secrets.json").read_text()) == {
+            "TEAM_HOOK": HOOK
+        }
+
+    def test_a_secret_the_draft_does_not_read_is_refused_before_any_golden_run(
+        self, console: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        when_golden_runs_end(monkeypatch)
+        body = self.widening(versions(console))
+        body["settings"] = lower_threshold()
+        response = post(console, f"{SETTINGS}/publish", body)
+        assert response.status_code == 422, response.text
+        assert "cannot be saved" in response.json()["error"]
+        assert runs_recorded(console) == 0
+
+    def test_a_host_without_a_broker_refuses_before_any_golden_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        when_golden_runs_end(monkeypatch)
+        stack = build_stack(tmp_path)
+        try:
+            response = post(stack, f"{SETTINGS}/publish", self.widening(versions(stack)))
+            assert response.status_code == 503, response.text
+            assert runs_recorded(stack) == 0
+        finally:
+            stack.parts.store.close()

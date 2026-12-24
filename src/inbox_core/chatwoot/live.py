@@ -567,6 +567,7 @@ class LiveSettings:
             config, report = check_draft(mapping, live=self.config, runtime=self, golden=cases)
         if config is None or not report.passed:
             raise PublishRefused(422, "The draft did not pass its checks", report.as_data())
+        self._refuse_side_early(config, side, typed)
         if report.widened:
             # The golden run starts a thread, which copies the typed secrets from here.
             with self.typing(typed):
@@ -595,24 +596,33 @@ class LiveSettings:
         """Let the checks build with the secrets typed in the draft."""
         return self._secret_layer.typing(typed) if self._secret_layer else nullcontext()
 
-    def _run_steps(
+    def _refuse_side_early(
         self, config: ClientConfig, side: SideChanges | None, typed: Mapping[str, str]
     ) -> None:
-        """Do what the draft changes in Chatwoot and the secret store, or refuse the publish."""
+        """Refuse a publish whose Chatwoot or secret side cannot be done, before any billed run.
+
+        These checks call nothing, so they run before the golden-set hold: a typed secret
+        the draft no longer reads must not wait minutes for a run to be refused.
+        """
         problems = secret_problems_for(config, typed)
         if problems:
             raise PublishRefused(
                 422, "A secret typed with the draft cannot be saved", {"problems": problems}
             )
+        if self._host_steps is None and ((side and side.inboxes) or typed):
+            raise PublishRefused(
+                503,
+                "No step broker runs here, so Chatwoot and the secret store stay as they are",
+                {"problems": ["nothing was changed and no version was saved"]},
+            )
+
+    def _run_steps(
+        self, config: ClientConfig, side: SideChanges | None, typed: Mapping[str, str]
+    ) -> None:
+        """Do what the draft changes in Chatwoot and the secret store, or refuse the publish."""
         inboxes = dict(side.inboxes) if side else {}
         steps_host = self._host_steps
         if steps_host is None:
-            if inboxes or typed:
-                raise PublishRefused(
-                    503,
-                    "No step broker runs here, so Chatwoot and the secret store stay as they are",
-                    {"problems": ["nothing was changed and no version was saved"]},
-                )
             return
         attached: dict[int, bool] = {}
         if inboxes:
