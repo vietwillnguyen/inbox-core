@@ -365,3 +365,39 @@ class TestTheModesCommand:
     def test_refuses_an_inbox_without_its_id(self) -> None:
         with pytest.raises(SystemExit):
             main(["modes", "--inbox", "web:Channel::WebWidget"])
+
+
+class TestTheQuestionsCommand:
+    """The deploy gate asks the questions the running service holds, not the file's."""
+
+    def test_prints_the_questions_of_the_newest_saved_version_not_the_mounted_file(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        import copy
+
+        from sqlalchemy import create_engine
+
+        from inbox_core.config import read_config_mapping
+        from inbox_core.settings_versions import SqlAlchemySettingsVersions
+        from inbox_core.store.sqlalchemy import create_schema
+
+        monkeypatch.delenv("INBOX_CORE_CONFIG", raising=False)
+        url = f"sqlite:///{tmp_path / 'questions.db'}"
+        monkeypatch.setenv("INBOX_CORE_DATABASE_URL", url)
+        assert main(["questions"]) == 0
+        assert json.loads(capsys.readouterr().out) == []
+        changed = copy.deepcopy(dict(read_config_mapping(EXAMPLE_DIR / "client.toml")))
+        changed["smoke"] = {"question": "Where is the library?", "answer_contains": ["Maple"]}
+        engine = create_engine(url)
+        create_schema(engine)
+        SqlAlchemySettingsVersions(engine).save(
+            changed, base=0, author="Dana", note="", source="console"
+        )
+        engine.dispose()
+        assert main(["questions"]) == 0
+        assert json.loads(capsys.readouterr().out) == [
+            {"question": "Where is the library?", "answer_contains": ["Maple"]}
+        ]

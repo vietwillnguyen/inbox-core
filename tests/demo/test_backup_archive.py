@@ -304,3 +304,53 @@ def test_pack_and_unpack_stream_through_pipes(tmp_path: Path) -> None:
     assert unpacker.wait(timeout=30) == 0
     assert packer.wait(timeout=30) == 0
     assert (target / "audit" / "audit.jsonl").read_text() == '{"n": 1}\n'
+
+
+def test_a_backup_carries_every_settings_version_and_a_restore_brings_them_back(
+    tmp_path: Path,
+) -> None:
+    """The versions live in the service's database, so a backup holds them."""
+    from sqlalchemy import create_engine
+
+    from inbox_core.settings_versions import SqlAlchemySettingsVersions
+    from inbox_core.store.sqlalchemy import create_schema
+
+    volume = tmp_path / "volume"
+    volume.mkdir()
+    engine = create_engine(f"sqlite:///{volume / 'inbox-core.db'}")
+    create_schema(engine)
+    versions = SqlAlchemySettingsVersions(engine)
+    one = {"agent": {"name": "Mai"}, "delivery": {"mode": "draft"}}
+    two = {"agent": {"name": "Linh"}, "delivery": {"mode": "draft"}}
+    versions.import_file(one, "digest-of-the-file")
+    versions.save(two, base=1, author="Dana", note="a friendlier name", source="console")
+    versions.save(one, base=2, author="Dana", note="put it back", source="restore")
+    before = versions.history()
+    engine.dispose()
+
+    data = _pack(volume)
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    (restored / "stale.txt").write_text("from the host being restored over")
+    backup_archive.unpack_volume(restored, io.BytesIO(data))
+
+    engine = create_engine(f"sqlite:///{restored / 'inbox-core.db'}")
+    try:
+        after = SqlAlchemySettingsVersions(engine)
+        assert after.history() == before
+        assert [(v.number, v.source, v.author) for v in after.history()] == [
+            (3, "restore", "Dana"),
+            (2, "console", "Dana"),
+            (1, "file", "client.toml"),
+        ]
+        current = after.current()
+        assert current is not None
+        assert current.mapping == one
+        # The restored host's mounted file is the one last imported: nothing is added.
+        assert after.import_file(one, "digest-of-the-file") is None
+        # A newer file the host brought is a new version after the restored ones.
+        newer = after.import_file(two, "digest-of-a-newer-file")
+        assert newer is not None
+        assert (newer.number, newer.source) == (4, "file")
+    finally:
+        engine.dispose()

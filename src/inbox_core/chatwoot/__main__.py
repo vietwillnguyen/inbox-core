@@ -61,12 +61,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="ID:TYPE",
         help="an inbox id and its Chatwoot channel type, such as 3:Channel::WebWidget",
     )
+    commands.add_parser("questions", help="the known questions of the settings it runs, as JSON")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     if args.command == "modes":
         return _modes(args.inbox, parser)
     if args.command == "report":
         return _report(args.since, args.until, parser)
+    if args.command == "questions":
+        return _questions(parser)
 
     from inbox_core.chatwoot.settings import ChatwootSettings
 
@@ -154,6 +157,30 @@ def _modes(inboxes: Sequence[str], parser: argparse.ArgumentParser) -> int:
         ],
     }
     print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+def _questions(parser: argparse.ArgumentParser) -> int:
+    from pathlib import Path
+
+    from inbox_core.chatwoot.app import running_config
+    from inbox_core.chatwoot.settings import SettingsError
+    from inbox_core.config import ConfigError
+    from inbox_core.examples.demo import EXAMPLE_DIR
+
+    config_path = os.environ.get("INBOX_CORE_CONFIG", "").strip()
+    try:
+        config = running_config(
+            Path(config_path or EXAMPLE_DIR / "client.toml"),
+            os.environ.get("INBOX_CORE_DATABASE_URL", "").strip(),
+        )
+    except (ConfigError, SettingsError) as exc:
+        parser.error(str(exc))
+    asked = [
+        {"question": found.question, "answer_contains": list(found.answer_contains)}
+        for found in config.smoke_checks
+    ]
+    print(json.dumps(asked, sort_keys=True))
     return 0
 
 

@@ -101,8 +101,22 @@ daily_cap_usd = 5                           # this client's own daily model cap,
 routes = ["gemini", "openrouter"]           # first route first; gemini and openrouter are billed
 ```
 
+`[modes]` and `set-mode` are the host's override: they apply over the live version of the client's settings, whoever last changed it.
+The service returns the override as `overrides` in its settings view; no console view shows it yet.
+`set-mode NAME default` drops only what `set-mode` set, and a mode that `hosting.toml` `[modes]` names still applies until it is removed from the list.
+
 A client's files (`client.toml` and its knowledge) are read at a full commit id, fetched by that id so git checks every object, and checked with the same check as the demo's `client_info.py check` before the service is touched.
 A branch is followed only when `source.branch` or `follow-client` says so.
+
+### Settings changed in the console
+
+Each client's administrators change its settings in the console while its service runs ([chatwoot.md](chatwoot.md#settings-you-can-change-while-it-runs)).
+The versions live in that client's own database, on its own data volume, so they are separate for every client and the host holds none.
+
+- **A release or restart never replaces the live version.** The host recreates a client's container and keeps its volume, and the service starts on the newest version it can build.
+- **A new commit of the client's settings is a new version.** A changed `client.toml` at the new commit is imported at the next start as the next version, shown in History as from file; a comment-only change adds nothing, and a console change made since is kept as the version before it; the golden cases saved in the console carry into the new version.
+- **The channel check asks the service.** The known questions come from the running service's live settings, not from the file at the commit.
+- **Backups carry the versions.** A client's archive holds its service data, whose database has every version and its history, so `restore client` brings them back with the conversations, and imports the mounted file afterwards only if it differs from the last file the restored history imported.
 
 ## The model gateway
 
@@ -183,7 +197,7 @@ It writes two kinds of archive to the bucket that [`deploy/hosted/aws`](../deplo
 | Archive | Under | Holds |
 | --- | --- | --- |
 | Chatwoot, whole | `hosted/chatwoot/` | the shared database and the shared files, with their settings |
-| One client | `hosted/clients/<name>/` | its service data, its audit records, its generated secrets and people, its Chatwoot tokens, and its run-time settings (modes, commit, followed branch) |
+| One client | `hosted/clients/<name>/` | its service data (with every version of its settings and their history), its audit records, its generated secrets and people, its Chatwoot tokens, and its run-time settings (modes, commit, followed branch) |
 
 The bucket keeps the rules of the demo's: the project's Region (`ap-southeast-2`), server-side encryption, TLS only, no delete by the server, and 30 days.
 The host reads the bucket's name from the host setting `BACKUP_BUCKET`, which Terraform writes to Parameter Store.
@@ -211,12 +225,14 @@ A restore that fails after the clients were stopped leaves them stopped and tell
 Recovery onto a replacement server is not supported yet.
 Both restores put a backup back on the host that made it.
 A new host creates new Chatwoot accounts and new secrets, so `restore client` refuses a backup whose account id is not the client's now, and the shared database and the clients' secrets would have to come back together.
-Until that is built, a lost server means adding the clients again from the list.
+Until that is built, a lost server means adding the clients again from the list, and every settings version saved in the console is lost with it, since each lives only on its client's data volume.
+Before a planned move, export each version you need from History as TOML (`GET /tab/assistant/settings/versions/N/export`) into the client's repository and name that commit in the list.
+The export holds the settings only: the golden cases saved with a version come back only through a backup and restore.
 
 ### Checks
 
 Each client has a check of its channels every day (07:00 UTC) and after each change to it (a new release, a changed mode, a changed commit or a restore).
-The check is the demo's smoke test, run for that client alone against its own Chatwoot account.
+The check is the demo's smoke test, run for that client alone against its own Chatwoot account, asking the known questions of the settings its service runs now ([Settings changed in the console](#settings-changed-in-the-console)).
 A change to a client's model routes or key is checked by its own gate instead, with `--models` ([the model gateway](#the-model-gateway)), and its outcome is the change's, not a check's; a change to the cap alone is not checked.
 VN Labs hears an outcome again only when its words change, so the same failure, or the same pass, is told once.
 The other clients are still checked.

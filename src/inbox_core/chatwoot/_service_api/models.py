@@ -365,6 +365,10 @@ class SettingsLive(BaseModel):
     note: Optional[str] = None
     source: Optional[str] = None
     golden_set: bool = Field(..., description="Whether the running version has golden cases")
+    overrides: Optional[Dict[str, Any]] = Field(
+        None,
+        description="The host's delivery-mode override (mode, channels, inboxes), which wins over every version and cannot be changed here. Empty when the host overrides nothing.",
+    )
 
 
 class SettingsVersionSummary(BaseModel):
