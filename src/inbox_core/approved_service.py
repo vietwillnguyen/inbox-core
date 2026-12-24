@@ -250,8 +250,13 @@ class ApprovedAnswers:
         source: AnswersSource,
         by: str,
         note: str,
+        check: bool = True,
     ) -> AnswersVersion:
-        """Save ``change`` of the newest version as the next one, again if another save won."""
+        """Save ``change`` of the newest version as the next one, again if another save won.
+
+        ``check`` is False for a removal, which only narrows what the assistant says and so
+        must never be refused by a rule that changed or a question a model missed once.
+        """
         for _ in range(_SAVE_ATTEMPTS):
             found = self._versions.current()
             base = found.number if found else 0
@@ -259,7 +264,8 @@ class ApprovedAnswers:
             answers, next_id, checked = change(list(before), found.next_id if found else 1)
             if found is not None and answers == before:
                 return found
-            self._check(answers, before=before, checked=checked)
+            if check:
+                self._check(answers, before=before, checked=checked)
             try:
                 saved = self._versions.save(
                     answers, base=base, next_id=next_id, author=by, note=note, source=source
@@ -401,7 +407,7 @@ class ApprovedAnswers:
                 raise AnswerNotFoundError(answer_id)
             return kept, next_id, []
 
-        self._apply(change, source="manual", by=by, note=f"removed {answer_id}")
+        self._apply(change, source="manual", by=by, note=f"removed {answer_id}", check=False)
         self._versions.forget_uses([answer_id])
 
     def keep(self, answer_id: str, *, by: str) -> None:
@@ -416,15 +422,16 @@ class ApprovedAnswers:
         old = self._versions.get(number)
         if old is None:
             raise AnswerNotFoundError(f"version {number}")
-        previous = {a.id for a in self.answers()}
 
         def change(
             answers: list[ApprovedAnswer], next_id: int
         ) -> tuple[list[ApprovedAnswer], int, list[str]]:
-            # A restored answer is checked again as the client's rules are now; ids already
-            # used stay used, so an answer removed since is never given to another.
+            # An answer that comes back in a form it does not have now is checked again as the
+            # client's rules are now; ids already used stay used, so an answer removed since is
+            # never given to another.
             top = max([next_id, old.next_id])
-            return list(old.answers), top, [a.id for a in old.answers if a.id not in previous]
+            now = {a.id: a for a in answers}
+            return list(old.answers), top, [a.id for a in old.answers if now.get(a.id) != a]
 
         return self._apply(change, source="restore", by=by, note=f"restored version {number}")
 

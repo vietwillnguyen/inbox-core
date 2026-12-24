@@ -238,6 +238,7 @@ Both restores put a backup back on the host that made it.
 A new host creates new Chatwoot accounts and new secrets, so `restore client` refuses a backup whose account id is not the client's now, and the shared database and the clients' secrets would have to come back together.
 Until that is built, a lost server means adding the clients again from the list, and every settings version and every approved-answers version saved in the console is lost with it, since each lives only on its client's data volume.
 Before a planned move, export each version you need from History as TOML (`GET /tab/assistant/settings/versions/N/export`) into the client's repository and name that commit in the list.
+Approved answers export as Markdown (`GET /tab/assistant/answers/versions/N/export`), which is the same file format as the hand-written answers file.
 The export holds the settings only: the golden cases saved with a version come back only through a backup and restore.
 
 ### Checks

@@ -279,6 +279,8 @@ approved_answer_uses = Table(
     Column("answer_id", String(32), nullable=False, index=True),
     Column("kind", String(8), nullable=False),
     Column("at", DateTime, nullable=False, index=True),
+    # The rows one reply wrote share this key, so replies can be counted apart from citations.
+    Column("reply", String(32), nullable=False, default=""),
 )
 
 

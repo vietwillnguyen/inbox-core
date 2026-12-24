@@ -176,7 +176,7 @@ def test_uses_say_when_each_answer_was_last_cited_and_how_many_in_a_week(
     }
     assert versions.last_uses()["approved-2"] == START + timedelta(days=3)
     assert versions.citations_since(START + timedelta(days=1)) == 1
-    assert versions.citations_since(START) == 3
+    assert versions.citations_since(START) == 2
 
 
 def test_removed_answers_and_old_uses_are_forgotten(versions: SqlAlchemyApprovedAnswers) -> None:

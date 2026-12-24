@@ -339,6 +339,19 @@ def test_a_removed_answer_leaves_the_knowledge_and_its_number_is_never_reused(ri
     assert again.id == "approved-2"
 
 
+def test_a_removal_is_never_refused_by_a_rule_added_since_the_others_were_saved(rig: Rig) -> None:
+    """The captain's ruling on INC-139's review: a removal only narrows what is said."""
+    rig.add()
+    rig.add(title="Do you lend ladders?", text="Ladders under three metres are lent.")
+    rig.config = replace(rig.config, knowledge=KnowledgePolicy(deny=(r"(?i)pressure washer",)))
+    with pytest.raises(AnswerRefusedError):
+        rig.add(title="Do you lend hoses?", text="Hoses are lent with the washer.")
+
+    rig.manager.remove("approved-2", by="Dana")
+
+    assert [a.id for a in rig.manager.answers()] == ["approved-1"]
+
+
 def test_an_earlier_version_is_restored_as_a_new_version(rig: Rig) -> None:
     rig.add()
     rig.manager.remove("approved-1", by="Dana")
@@ -361,6 +374,23 @@ def test_a_restored_answer_is_checked_again_as_the_rules_are_now(rig: Rig) -> No
         rig.manager.restore(1, by="Sam")
 
     assert refused.value.rule == "secret"
+
+
+def test_restoring_an_answer_that_still_exists_under_a_title_a_file_now_has_is_refused(
+    rig: Rig,
+) -> None:
+    """The version was saved before a hand-written answer took its title."""
+    old = ApprovedAnswer("approved-1", "Opening hours", ("hours",), ANSWER, None, "Dana", START)
+    rig.versions.save([old], base=0, next_id=2, author="Dana", note="", source="manual")
+    rig.manager.edit(
+        "approved-1", title="washer loans", keywords=["washer"], text=ANSWER, expires=None, by="Sam"
+    )
+
+    with pytest.raises(AnswerRefusedError) as refused:
+        rig.manager.restore(1, by="Sam")
+
+    assert refused.value.rule == "hand_written_title"
+    assert rig.versions.latest_number() == 2
 
 
 def test_two_administrators_saving_at_once_keep_both_answers(rig: Rig) -> None:

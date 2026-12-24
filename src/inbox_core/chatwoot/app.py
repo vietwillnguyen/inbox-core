@@ -663,7 +663,6 @@ def build_service(
                     entries,
                     knowledge_file=Path(knowledge_path),
                     sources=config.knowledge.sources if config is not None else (),
-                    config_dir=Path(config_path).parent if config_path else None,
                 )
             else:
                 entries = load_markdown_knowledge(EXAMPLE_DIR / "knowledge.md")

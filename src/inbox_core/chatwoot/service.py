@@ -1420,7 +1420,7 @@ class ChatwootService:
         )
 
     async def approve_suggestion(self, request: Request, suggestion_id: int) -> Any:
-        """Approve a waiting suggestion, if approved answers have a home."""
+        """Approve a waiting suggestion into the approved answers."""
         return await self._decide_suggestion(
             request,
             lambda console, session: console.approve(int(suggestion_id), by=session.reviewer),

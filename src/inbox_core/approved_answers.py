@@ -24,9 +24,10 @@ encrypted, as the knowledge file is not.
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 from sqlalchemy import Engine, delete, func, insert, select
@@ -289,15 +290,16 @@ class SqlAlchemyApprovedAnswers:
     # ---- uses ------------------------------------------------------------------------
 
     def record_uses(self, answer_ids: Sequence[str], *, kind: Literal["cited", "kept"]) -> None:
-        """One use row for each distinct id, now."""
+        """One use row per distinct id, now; the rows of one call share a key for their reply."""
         unique = list(dict.fromkeys(answer_ids))
         if not unique:
             return
         stamp = as_naive_utc(self._clock())
+        reply = uuid.uuid4().hex
         with self._engine.begin() as connection:
             connection.execute(
                 insert(approved_answer_uses),
-                [{"answer_id": item, "kind": kind, "at": stamp} for item in unique],
+                [{"answer_id": item, "kind": kind, "at": stamp, "reply": reply} for item in unique],
             )
 
     def last_uses(self) -> dict[str, datetime]:
@@ -324,9 +326,7 @@ class SqlAlchemyApprovedAnswers:
         """How many replies cited an approved answer from ``since`` on."""
         with self._engine.connect() as connection:
             found = connection.execute(
-                select(func.count())
-                .select_from(approved_answer_uses)
-                .where(
+                select(func.count(approved_answer_uses.c.reply.distinct())).where(
                     approved_answer_uses.c.kind == "cited",
                     approved_answer_uses.c.at >= as_naive_utc(since),
                 )
@@ -350,8 +350,3 @@ class SqlAlchemyApprovedAnswers:
                 delete(approved_answer_uses).where(approved_answer_uses.c.at < as_naive_utc(before))
             )
         return int(result.rowcount or 0)
-
-
-def stale_before(now: datetime) -> datetime:
-    """The moment before which an answer's last use makes it stale."""
-    return now - timedelta(days=STALE_AFTER_DAYS)

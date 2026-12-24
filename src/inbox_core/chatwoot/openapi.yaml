@@ -836,8 +836,10 @@ paths:
       tags: [console]
       summary: Approve a waiting suggestion into the knowledge
       description: >-
-        For Chatwoot administrators only, from the tab's own origin. Refused
-        with 409 while approved answers have no home to live in; nothing then
+        For Chatwoot administrators only, from the tab's own origin. The
+        entry becomes an approved answer after the knowledge gate, the
+        whole-knowledge size limit and the known questions are checked; a
+        failed check is refused with 422 naming the rule, and nothing then
         changes.
       security:
         - tabSession: []
@@ -855,7 +857,12 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
         "409":
-          description: Already decided, or approved answers have no home yet
+          description: Already decided
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: A check failed; the message names the rule, never the text
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}

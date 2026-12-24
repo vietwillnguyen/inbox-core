@@ -137,6 +137,37 @@ def test_a_title_equal_to_a_hand_written_one_is_refused_with_its_reason(stack: S
     assert listed(stack)["answers"] == []
 
 
+def test_an_answer_that_would_break_a_known_question_is_refused_by_the_real_service(
+    tmp_path: Path,
+) -> None:
+    """The service's own known-question wiring: the client names the question it must keep."""
+    from inbox_core.examples.demo import EXAMPLE_DIR
+
+    client = tmp_path / "client-with-a-known-question.toml"
+    client.write_text(
+        (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+        + '\n[smoke]\nquestion = "When are you open?"\nanswer_contains = ["Wednesday"]\n',
+        encoding="utf-8",
+    )
+    built = worker(tmp_path, env={"INBOX_CORE_CONFIG": str(client)})
+    try:
+        shadowing = {
+            "title": "When are you open?",
+            "keywords": ["when", "open", "opening", "hours", "times", "closed", "today"],
+            "answer": "We are open when the notice board by the door says we are open.",
+        }
+
+        refused = post(built, "/tab/assistant/answers", shadowing)
+
+        assert refused.status_code == 422
+        assert "known question" in refused.json()["error"]
+        assert listed(built)["answers"] == []
+        harmless = post(built, "/tab/assistant/answers", {**shadowing, "answer": "Open Wednesday."})
+        assert harmless.status_code == 200, harmless.text
+    finally:
+        built.parts.store.close()
+
+
 def test_an_answer_with_a_secret_in_it_is_refused(stack: Stack) -> None:
     refused = post(
         stack,

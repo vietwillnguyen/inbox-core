@@ -1065,6 +1065,7 @@ def build_router(api: ServiceApi) -> APIRouter:
         responses={
             404: {"model": Problem},
             409: {"model": Problem},
+            422: {"model": Problem},
             401: {"model": Problem},
             403: {"model": Problem},
         },

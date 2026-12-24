@@ -356,7 +356,7 @@ When history is on and the conversation cannot be read (the token is refused, Ch
 ## Suggested answers from people's replies
 
 When a person answers something the assistant could not, the service can write one suggested question-and-answer entry from that person's own words, check it in code and keep it, encrypted, for an administrator to review.
-It never changes what the assistant says: a suggestion is only a proposal until an administrator approves it, and approving is refused until approved answers have a home to live in.
+It never changes what the assistant says: a suggestion is only a proposal until an administrator approves it, and approving moves it into the approved answers ([Approved answers](#approved-answers)).
 
 ### Turning it on
 
@@ -459,6 +459,7 @@ The retriever lists the knowledge in this order: the hand-written answers file, 
 The order breaks ties between equal matches and is the order whole-knowledge answering reads.
 A title equal to a hand-written one is refused, and so is a title another approved answer already has.
 Before every save the service runs the knowledge gate (secrets and the other gate rules), the whole-knowledge size limit and the known questions; a known question that already failed before the change does not block it.
+A removal skips these checks: it only narrows what the assistant says, so a rule that changed since, or a known question a model missed once, never keeps a wrong answer live.
 Every worker reloads when the newest version number moves, once per message; a message already being answered keeps the knowledge it started with.
 
 ### Versions, restore and export

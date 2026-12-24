@@ -33,18 +33,15 @@ from inbox_core.approved_answers import SqlAlchemyApprovedAnswers
 from inbox_core.config import KnowledgeSource
 from inbox_core.knowledge import (
     DEFAULT_STOPWORDS,
-    WHOLE_LIMIT,
     InMemoryRetriever,
     KnowledgeEntry,
     Passage,
     Retriever,
     WholeKnowledge,
-    load_markdown_knowledge,
 )
 from inbox_core.knowledge.sync import GENERATED_MARK
 
 __all__ = [
-    "WHOLE_LIMIT",
     "LiveKnowledge",
     "LiveTitles",
     "layered",
@@ -58,15 +55,15 @@ def split_layers(
     *,
     knowledge_file: Path | None,
     sources: Sequence[KnowledgeSource],
-    config_dir: Path | None,
 ) -> tuple[tuple[KnowledgeEntry, ...], tuple[KnowledgeEntry, ...]]:
     """The loaded entries as ``(hand-written, synced)``, each in file order.
 
     A knowledge file a person wrote (it lacks the header a sync writes) is hand-written whole.
-    A synced file puts the hand-written answers first, but does not say where they end, so they
-    are the entries whose ids are in the client's ``markdown`` sources, found relative to the
-    configuration file; one that cannot be read leaves its entries counted as synced, which only
-    means the title check for approved answers does not see them.
+    A synced file does not say where its hand-written answers end, but every entry a sync
+    builds has an id of its source's id, a hyphen and a digest (:mod:`inbox_core.knowledge.sync`,
+    :mod:`inbox_core.knowledge.instagram`). So an entry is synced when its id starts that way
+    for a configured source that is not ``markdown``, and hand-written otherwise. This reads
+    nothing but the configuration, because a host mounts only that file and the knowledge file.
     """
     if knowledge_file is None:
         return tuple(entries), ()
@@ -76,16 +73,9 @@ def split_layers(
         generated = False
     if not generated:
         return tuple(entries), ()
-    written: set[str] = set()
-    for source in sources:
-        if source.type != "markdown" or config_dir is None or not source.path:
-            continue
-        try:
-            written |= {e.id for e in load_markdown_knowledge(config_dir / source.path)}
-        except (OSError, ValueError):
-            logger.warning("a hand-written answers file could not be read for its entry ids")
-    hand = tuple(entry for entry in entries if entry.id in written)
-    synced = tuple(entry for entry in entries if entry.id not in written)
+    prefixes = tuple(f"{source.id}-" for source in sources if source.type != "markdown")
+    hand = tuple(entry for entry in entries if not entry.id.startswith(prefixes))
+    synced = tuple(entry for entry in entries if entry.id.startswith(prefixes))
     return hand, synced
 
 
@@ -160,8 +150,7 @@ class LiveKnowledge:
 
     def _build(self, approved: Sequence[KnowledgeEntry], number: int) -> KnowledgeView:
         entries = layered(self._hand, approved, self._synced)
-        taken = {entry.id for entry in (*self._hand, *self._synced)}
-        kept = tuple(entry for entry in approved if entry.id not in taken)
+        kept = tuple(entry for entry in entries if entry in approved)
         return KnowledgeView(
             entries,
             kept,
@@ -194,11 +183,6 @@ class LiveKnowledge:
     def entries(self) -> tuple[KnowledgeEntry, ...]:
         """Every entry now, in order."""
         return self._view.entries
-
-    @property
-    def tokens(self) -> int:
-        """The estimated size of the knowledge now, as a whole-knowledge generator is given it."""
-        return self._view.whole.tokens
 
     def view(self) -> KnowledgeView:
         """The knowledge as it is now, fixed: later versions never change it."""

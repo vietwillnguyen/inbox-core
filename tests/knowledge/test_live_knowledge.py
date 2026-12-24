@@ -14,7 +14,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import Engine, create_engine
 
-from inbox_core.approved_answers import ApprovedAnswer, SqlAlchemyApprovedAnswers
+from inbox_core.approved_answers import (
+    AnswersVersion,
+    ApprovedAnswer,
+    SqlAlchemyApprovedAnswers,
+)
 from inbox_core.config import KnowledgeSource
 from inbox_core.knowledge import KnowledgeEntry
 from inbox_core.knowledge.live import LiveKnowledge, layered, split_layers
@@ -105,47 +109,61 @@ def test_a_message_in_flight_keeps_the_knowledge_it_began_with(engine: Engine) -
     ]
 
 
-def test_a_version_that_cannot_be_read_changes_nothing(engine: Engine) -> None:
-    versions = SqlAlchemyApprovedAnswers(engine)
-    knowledge = LiveKnowledge([HAND], [SYNCED], answers=versions)
-    engine.dispose()
+def test_a_database_that_cannot_be_read_leaves_the_knowledge_as_it_was(engine: Engine) -> None:
     broken = LiveKnowledge(
         [HAND],
         [SYNCED],
-        answers=SqlAlchemyApprovedAnswers(
-            create_engine("sqlite:///" + str(Path("/nonexistent-dir") / "x.db"))
-        ),
+        answers=SqlAlchemyApprovedAnswers(create_engine("sqlite:////nonexistent-dir/x.db")),
     )
 
     broken.catch_up()
 
     assert [e.id for e in broken.entries] == ["H-1", "S-1"]
-    assert knowledge.number == 0
+
+
+def test_a_saved_version_that_cannot_be_built_keeps_the_old_view_running(engine: Engine) -> None:
+    class Unbuildable(SqlAlchemyApprovedAnswers):
+        def get(self, number: int) -> AnswersVersion | None:
+            if number == 2:
+                raise ValueError("this version cannot be built")
+            return super().get(number)
+
+    versions = Unbuildable(engine)
+    save(versions, APPROVED)
+    knowledge = LiveKnowledge([HAND], [SYNCED], answers=versions)
+    assert [e.id for e in knowledge.entries] == ["H-1", "approved-1", "S-1"]
+
+    save(versions)
+    knowledge.catch_up()
+    knowledge.catch_up()
+
+    assert [e.id for e in knowledge.entries] == ["H-1", "approved-1", "S-1"]
+    assert knowledge.number == 1
 
 
 def test_a_hand_written_file_is_wholly_hand_written(tmp_path: Path) -> None:
     file = tmp_path / "answers.md"
     file.write_text("## H-1 Opening hours\nOpen Wednesday and Saturday.\n", encoding="utf-8")
 
-    hand, synced = split_layers([HAND], knowledge_file=file, sources=(), config_dir=tmp_path)
+    hand, synced = split_layers([HAND], knowledge_file=file, sources=())
 
     assert (hand, synced) == ((HAND,), ())
 
 
-def test_a_synced_file_is_split_by_the_clients_markdown_sources(tmp_path: Path) -> None:
-    (tmp_path / "knowledge").mkdir()
-    (tmp_path / "knowledge" / "answers.md").write_text(
-        "## H-1 Opening hours\nOpen Wednesday and Saturday, ten to four.\n", encoding="utf-8"
-    )
+def test_a_synced_file_is_split_by_its_synced_sources_ids_alone(tmp_path: Path) -> None:
+    """A host mounts the configuration and the knowledge file, not the markdown source."""
+    written = KnowledgeEntry("H-1", "Opening hours", "Open Wednesday and Saturday, ten to four.")
+    site = KnowledgeEntry("web-3f9a1c", "Ladder loans", "Ladders are lent on request.")
     synced_file = tmp_path / "knowledge.md"
-    synced_file.write_text(render([HAND, SYNCED]), encoding="utf-8")
-    sources = (KnowledgeSource(id="written", type="markdown", path="knowledge/answers.md"),)
-
-    hand, synced = split_layers(
-        [HAND, SYNCED], knowledge_file=synced_file, sources=sources, config_dir=tmp_path
+    synced_file.write_text(render([written, site]), encoding="utf-8")
+    sources = (
+        KnowledgeSource(id="written", type="markdown", path="knowledge/answers.md"),
+        KnowledgeSource(id="web", type="website", url="https://example.com"),
     )
 
-    assert (hand, synced) == ((HAND,), (SYNCED,))
+    hand, synced = split_layers([written, site], knowledge_file=synced_file, sources=sources)
+
+    assert (hand, synced) == ((written,), (site,))
 
 
 def test_whole_knowledge_answers_follow_an_approval_with_no_rebuild(engine: Engine) -> None:

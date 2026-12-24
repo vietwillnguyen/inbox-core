@@ -106,7 +106,7 @@ Four `[knowledge]` settings are read when answering, not only when syncing:
 - `whole_max_tokens` (optional, a whole number, 20,000 by default) is the largest knowledge, in estimated tokens (one per four bytes of UTF-8, see `knowledge.estimate_tokens`), that `answering = "whole"` accepts.
   Over it, the sync fails and writes nothing, and the service and `python -m inbox_core.evals groundedness` refuse to start, each with the knowledge's estimated size and the limit.
   It refuses rather than falling back to retrieval on purpose: a silent fallback would change which questions get answered, and how, without anyone deciding it.
-  The sync catches a knowledge base that has outgrown the limit before it is published, so only a hand-edited file can stop the service; the trade-off is that such a file stops the service rather than degrading it.
+  The sync catches a knowledge base that has outgrown the limit before it is published, so only a hand-edited file or the approved answers an administrator adds afterwards (which count toward the limit and are refused at save when they would pass it, but are counted again at start) can stop the service; the trade-off is that such a file stops the service rather than degrading it.
 
 ### Websites
 
