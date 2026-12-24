@@ -149,10 +149,10 @@ def check_entry(
             assert heading.inner_text() == "inbox-core"
             inside = page.frame_locator("#inbox-core-console")
 
-            def shot(name: str) -> None:
+            def shot(name: str, target: Any = None) -> None:
                 folder = os.environ.get("BROWSER_ENTRY_SHOTS")
                 if folder:
-                    page.screenshot(path=f"{folder}/{name}.png")
+                    (target or page).screenshot(path=f"{folder}/{name}.png")
 
             # No paste: the agent signed in to Chatwoot is signed in to the console.
             inside.locator("#who-name").wait_for(state="visible", timeout=30000)
@@ -285,7 +285,7 @@ def _paste_fallbacks(
     assert inside.locator("#sign-in-paste").is_visible(), "Sign out signed the agent in again"
     shot("2-paste-form-after-sign-out")
     seen.append("Sign out shows the paste form and nothing signs the agent in again")
-    _paste(inside, admin_token, agent_token, seen, shot)
+    _paste(inside, page, admin_token, agent_token, seen, shot)
 
     # Chatwoot's profile answer holds no access token (as when an account has API access off).
     # Chatwoot's own pages read the profile with XHR and are left alone; the script reads it with
@@ -297,6 +297,7 @@ def _paste_fallbacks(
     framed = unusable.frame_locator("#inbox-core-console")
     _wait_or_picture(unusable, framed.locator("#sign-in-paste"))
     refused_after = time.monotonic() - started
+    shot("2b-profile-without-token-paste-form", unusable)
     assert framed.locator("#who-name").is_hidden(), "an unusable profile signed someone in"
     seen.append(f"a profile answer with no token shows the paste form ({refused_after:.1f} s)")
     unusable.close()
@@ -321,9 +322,10 @@ def _paste_fallbacks(
     )
     framed = bare.frame_locator("#bare-frame")
     _wait_or_picture(bare, framed.locator("#sign-in-paste"))
+    shot("2c-script-absent-paste-form", bare)
     assert framed.locator("#who-name").is_hidden()
     seen.append("with the dashboard script absent the tab waits briefly, then shows the paste form")
-    _paste(framed, admin_token, agent_token, seen, shot)
+    _paste(framed, bare, admin_token, agent_token, seen, shot)
     bare_context.close()
 
 
@@ -395,17 +397,18 @@ def _conversation_tab(
     assert not framed.locator("body").evaluate("() => window.__pasteFormShown"), (
         "the paste form was drawn while the conversation tab signed in"
     )
-    shot("5-conversation-tab-signed-in")
+    shot("5-conversation-tab-signed-in", tab)
     seen.append(f"{where} signs the agent in with no pasted token")
     framed.locator("#sign-out").click()
     framed.locator("#sign-in-paste").wait_for(state="visible", timeout=10000)
     if conversation is not None:
-        _paste(framed, admin_token, agent_token, seen, shot, conversation=True)
+        _paste(framed, tab, admin_token, agent_token, seen, shot, conversation=True)
     tab.close()
 
 
 def _paste(
     inside: Any,
+    owner: Any,
     admin_token: str,
     agent_token: str,
     seen: list[str],
@@ -429,12 +432,12 @@ def _paste(
             seen.append(f"a pasted {kind} token signs in to the conversation tab")
         elif kind == "administrator":
             inside.locator("#view-overview").wait_for(state="visible", timeout=30000)
-            shot("3-administrator-overview")
+            shot("3-administrator-overview", owner)
             seen.append("a pasted administrator token signs in and lands on Overview")
         else:
             inside.locator("#not-admin").wait_for(state="visible", timeout=30000)
             assert inside.locator("#view-overview").is_hidden()
-            shot("4-agent-not-administrator")
+            shot("4-agent-not-administrator", owner)
             seen.append("a pasted agent token shows only the administrators-only message")
         inside.locator("#sign-out").click()
         inside.locator("#sign-in-paste").wait_for(state="visible", timeout=10000)
