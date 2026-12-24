@@ -53,7 +53,7 @@ A message that gave up stays in the queue, encrypted, until `POST /admin/retry` 
 - **A used-up bot quota (error 429):** the conversation gets the `handoff` label, is opened for staff and gets a private note saying why.
 - **The 7-day window:** the relay refuses a reply more than 168 hours after the customer's last message, with a private note, and the OA inbox is made with an `agent_reply_time_window` of 168 hours so Chatwoot's own window matches.
 - **Tokens:** an OA's access and refresh tokens are stored encrypted. The refresh token is single use, so each new pair is stored, committed, before the new access token is used.
-- **Logs:** message text and tokens never reach a log. The relay logs client names, kinds, ids, Zalo error codes and counts. The HTTP library's own request log is turned down because a Bot Platform address contains the bot's token.
+- **Logs:** message text and tokens never reach a log. The relay logs client names, kinds, ids, Zalo error codes and counts, to standard error at INFO and above. The HTTP library's own request log is turned down because a Bot Platform address contains the bot's token.
 
 ## Settings
 

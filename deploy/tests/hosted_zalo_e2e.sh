@@ -252,11 +252,13 @@ ok "a person's reply in the client's Chatwoot reaches the customer on Zalo"
 until_sent oa e2e-oa-user-1 BRAVO-FACT || fail "bravo's assistant's answer did not reach Zalo: $(zalo_sent oa e2e-oa-user-1)"
 ok "an Official Account customer's question is answered by that client's assistant on Zalo"
 docker logs "$relay" > "$work/relay.log" 2>&1
+# The relay's own line for bravo's approval: without it, an empty log would pass the checks below.
+grep -qF "zalo oa approved client=e2ebravo" "$work/relay.log" || fail "the relay's own log lines do not reach its container's log"
 for words in "opening hours" ALPHA-FACT BRAVO-FACT "Alpine Hiking Club" "$bot_token" "${fake[1]}"; do
   ! grep -qF -- "$words" "$work/relay.log" || fail "the relay's log holds a message's text or a secret"
 done
 ! grep -qF -- "$bot_token" "$work/add-alpha.out" || fail "zalo add printed the bot's token"
-ok "no message text, token or secret is in the relay's log or the agent's output"
+ok "the relay's log has its own lines and no message text, token or secret, nor does the agent's output"
 
 # --- settings, the host name and releases change only the relay -------------------------------
 echo "--- a settings change, a refused one, the host name off and on, a release"

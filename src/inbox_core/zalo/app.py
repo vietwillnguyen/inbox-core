@@ -365,6 +365,9 @@ def serve() -> None:  # pragma: no cover - process entry point
     """Run the relay with uvicorn; the access log is off because paths hold tokens."""
     import uvicorn
 
+    # The package gives its logger only a NullHandler, which drops every record until the
+    # application says where they go; here the relay is the application, and stderr is its log.
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     settings = ZaloSettings.from_env()
     relay = settings.build(httpx.Client())
     uvicorn.run(
