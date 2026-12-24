@@ -1,4 +1,4 @@
-"""A real browser on the real console: reviewing suggested answers, approved answers, the Overview.
+"""A real browser on the real console: reviewing suggested answers and the Overview.
 
 Intent: INC-134's layout A. The service runs for real (SQLite store, the packaged console
 assets, a fake Chatwoot behind it, no model); Chromium opens the console framed the way
@@ -30,7 +30,7 @@ from inbox_core.chatwoot.service import create_app
 from tests.chatwoot.conftest import Stack, build_stack
 from tests.chatwoot.fake import ADMIN_TOKEN, AGENT_TOKEN, OTHER_AGENT_TOKEN
 from tests.chatwoot.test_console_suggestions import made
-from tests.suggestions.support import FakeAnswerBook, FakeSuggester
+from tests.suggestions.support import FakeAnswerHome, FakeSuggester
 
 CHATWOOT_ORIGIN = "http://localhost:3910"
 DEPOSIT = {
@@ -47,7 +47,7 @@ def free_port() -> int:
 
 
 @contextmanager
-def running(tmp_path: Path, *, home: FakeAnswerBook | None) -> Iterator[tuple[Stack, str]]:
+def running(tmp_path: Path, *, home: FakeAnswerHome | None) -> Iterator[tuple[Stack, str]]:
     """The service on a local port with two waiting suggestions; the first was asked twice."""
     port = free_port()
     origin = f"http://127.0.0.1:{port}"
@@ -154,7 +154,6 @@ def check_console(shots: str | None = None) -> list[str]:
                 assert "No secrets or personal details" in first.inner_text()
                 similar = first.locator(".checks--note").inner_text()
                 assert re.search(r"Similar entry: TL-\d+ \S", similar), similar
-                assert inside.locator("#answers").is_hidden()
                 shot(page, "2-suggested-answers")
                 seen.append("two suggestions, most asked first; Approve disabled with its reason")
 
@@ -203,11 +202,9 @@ def check_console(shots: str | None = None) -> list[str]:
             finally:
                 browser.close()
 
-        # With a home (a stand-in): Approve works; the answer is listed with its uses; Remove.
-        book = FakeAnswerBook()
-        book.uses = {1: 4}
-        book.used_total = 7
-        with running(root / "with", home=book) as (stack, origin):
+        # With a home (a stand-in): Approve works and the suggestion leaves the list.
+        home = FakeAnswerHome()
+        with running(root / "with", home=home) as (stack, origin):
             browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
             try:
                 inside.locator('[data-view="knowledge"]').wait_for(timeout=15000)
@@ -217,28 +214,20 @@ def check_console(shots: str | None = None) -> list[str]:
                 approve = cards.first.locator('[data-action="approve"]')
                 assert approve.is_enabled()
                 approve.click()
-                inside.locator("#answers-list .rows__item").first.wait_for(timeout=15000)
-                row = inside.locator("#answers-list .rows__item").first.inner_text()
-                assert "Do you rent out cargo bikes?" in row, row
-                assert "used in 4 replies" in row, row
-                assert inside.locator("#suggestions-count").inner_text() == "1 waiting"
-                shot(page, "4-approved-answers")
-                seen.append("Approve moves it under Approved answers with its use count")
+                inside.locator("#suggestions-count", has_text="1 waiting").wait_for(timeout=15000)
+                assert home.approved == [1]
+                shot(page, "4-approved")
+                seen.append("Approve hands it to the home and the suggestion leaves the list")
 
                 inside.locator('[data-view="overview"]').click()
                 inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
                 figures = figures_of(inside)
-                assert figures == ["Gaps found 3", "Closed 1", "Waiting 1", "Used in replies 7"], (
+                assert figures == ["Gaps found 3", "Closed 1", "Waiting 1", "Used in replies -"], (
                     figures
                 )
                 shot(page, "5-overview-after-approve")
                 seen.append(f"Overview after approving: {figures}")
 
-                inside.locator('[data-view="knowledge"]').click()
-                inside.locator('#answers-list button:has-text("Remove")').click()
-                inside.locator("#answers-list .muted", has_text="None yet").wait_for(timeout=15000)
-                assert not book.answers
-                seen.append("Remove takes the answer out of use")
             except Exception:
                 if shots:
                     page.screenshot(path=f"{shots}/failure.png")

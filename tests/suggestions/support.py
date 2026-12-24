@@ -90,40 +90,13 @@ def words(*texts: Sequence[str] | str) -> tuple[str, ...]:
 
 
 @dataclass
-class FakeAnswerBook:
-    """A stand-in for the home of approved answers: keeps them in a list, counts nothing itself.
+class FakeAnswerHome:
+    """A stand-in for the home of approved answers: keeps what was approved, in a list.
 
-    The real home is another change; this holds only what the console reads and acts on.
-    ``uses`` maps an approved answer's id to the sent replies that cited it.
+    The real home is another change; this holds only what Approve needs to succeed.
     """
 
-    clock: Any = field(default=lambda: START)
-    answers: list[Any] = field(default_factory=list)
-    uses: dict[int, int] = field(default_factory=dict)
-    used_total: int = 0
+    approved: list[int] = field(default_factory=list)
 
     def add_answer(self, suggestion: Any, *, by: str) -> None:
-        from inbox_core.suggestions import ApprovedAnswer
-
-        number = len(self.answers) + 1
-        self.answers.append(
-            ApprovedAnswer(
-                id=number,
-                suggestion_id=suggestion.id,
-                title=suggestion.title or "",
-                approved_at=self.clock().replace(tzinfo=None),
-                used=self.uses.get(number, 0),
-            )
-        )
-
-    def approved_answers(self) -> Sequence[Any]:
-        return tuple(self.answers)
-
-    def remove_answer(self, answer_id: int, *, by: str) -> bool:
-        kept = [a for a in self.answers if a.id != answer_id]
-        found = len(kept) != len(self.answers)
-        self.answers = kept
-        return found
-
-    def used_since(self, since: datetime) -> int:
-        return self.used_total
+        self.approved.append(suggestion.id)

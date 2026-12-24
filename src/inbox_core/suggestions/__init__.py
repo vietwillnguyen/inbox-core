@@ -19,9 +19,6 @@ from __future__ import annotations
 
 from inbox_core.suggestions.admin import (
     AnswerHome,
-    AnswerNotFoundError,
-    ApprovedAnswer,
-    ApprovedAnswerBook,
     NotWaitingError,
     SuggestionAdmin,
     SuggestionNotFoundError,
@@ -62,9 +59,6 @@ __all__ = [
     "REJECT_REASONS",
     "TRIGGERS",
     "AnswerHome",
-    "AnswerNotFoundError",
-    "ApprovedAnswer",
-    "ApprovedAnswerBook",
     "Candidate",
     "CheckedEntry",
     "EvidenceReader",

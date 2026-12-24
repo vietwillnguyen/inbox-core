@@ -174,8 +174,6 @@ from inbox_core.review import (
 from inbox_core.settings_versions import to_toml
 from inbox_core.store import ConversationStore
 from inbox_core.suggestions import (
-    AnswerNotFoundError,
-    ApprovedAnswer,
     NoHomeError,
     NotWaitingError,
     SuggestionAdmin,
@@ -1004,7 +1002,7 @@ class ChatwootService:
     def _gap_figures(self, since: datetime, until: datetime) -> dict[str, int | None]:
         """Gaps found, closed and waiting, and sent replies that cited an approved answer.
 
-        The last is ``None`` while approved answers have no home that counts their use.
+        The last is ``None``: no home counts the replies that cited an approved answer yet.
         """
         console = self._suggestion_console()
         found = console.activity(since, until)
@@ -1012,7 +1010,7 @@ class ChatwootService:
             "found": found.found,
             "closed": found.closed,
             "waiting": found.waiting,
-            "used": console.used_since(since),
+            "used": None,
         }
 
     async def assistant_knowledge(self, request: Request) -> Any:
@@ -1380,25 +1378,9 @@ class ChatwootService:
         return data
 
     @staticmethod
-    def _answer_view(answer: ApprovedAnswer) -> dict[str, Any]:
-        """One approved answer as the console lists it: its question and how often it was used."""
-        return {
-            "id": answer.id,
-            "suggestion": answer.suggestion_id,
-            "title": answer.title,
-            "approved_at": answer.approved_at.replace(tzinfo=UTC).isoformat(),
-            "used": answer.used,
-            "last_used": answer.last_used.replace(tzinfo=UTC).isoformat()
-            if answer.last_used
-            else None,
-        }
-
-    @staticmethod
     def _suggestion_refusal(exc: Exception) -> _Refused:
         if isinstance(exc, SuggestionNotFoundError):
             return _Refused(404, "There is no such suggestion", "no such suggestion")
-        if isinstance(exc, AnswerNotFoundError):
-            return _Refused(404, "There is no such approved answer", "no such answer")
         if isinstance(exc, NotWaitingError):
             return _Refused(409, "This suggestion was already dealt with", "suggestion decided")
         if isinstance(exc, NoHomeError):
@@ -1426,9 +1408,7 @@ class ChatwootService:
                 return {
                     "suggestions": [self._suggestion_view(v) for v in views],
                     "can_approve": console.can_approve,
-                    "can_remove": console.can_remove,
                     "written": self._suggestion_writer is not None,
-                    "answers": [self._answer_view(a) for a in console.answers()],
                 }
 
             return await run_in_threadpool(read)
@@ -1484,23 +1464,6 @@ class ChatwootService:
                 int(suggestion_id), reason=str(body.reason), by=session.reviewer
             ),
         )
-
-    async def remove_answer(self, request: Request, answer_id: int) -> Any:
-        """Take an approved answer out of use; the assistant stops citing it at once."""
-        try:
-            self._origin(request)
-            session = await self._administrator(request)
-            console = self._suggestion_console()
-            try:
-                await run_in_threadpool(
-                    lambda: console.remove_answer(int(answer_id), by=session.reviewer)
-                )
-            except (AnswerNotFoundError, NoHomeError) as exc:
-                raise self._suggestion_refusal(exc) from None
-            self._count("suggestions", "answer removed by administrator")
-            return {"id": int(answer_id)}
-        except _Refused as refused:
-            return self._refuse(refused)
 
     async def try_suggestion(self, request: Request, suggestion_id: int) -> Any:
         """Answer a waiting suggestion's question with its entry added, sending nothing."""

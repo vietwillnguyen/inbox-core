@@ -151,13 +151,12 @@ Nothing reaches a visitor until an administrator approves it.
 Only Chatwoot administrators see the list: open **inbox-core** in Chatwoot's Settings list, then **Knowledge**.
 
 - **Overview** shows four figures for the last seven days under "Gaps in the knowledge": gaps found, closed, waiting, and replies that used an approved answer.
-  The last one shows a dash until approved answers have a home in your inbox-core.
+  The last one shows a dash until approved answers are in use in your inbox-core.
 - **Suggested answers** lists what waits, most asked first. Each has the question visitors ask, the answer and keywords, which you can edit, and the checks it passed.
   Press **Save changes** after an edit; if it fails a check, the page says which rule and keeps what you typed.
 - **Try the question** shows what the assistant would reply with this answer added. It sends nothing and keeps nothing, but it does call the model, so it costs what one message costs.
 - **Approve** makes the answer live. It is greyed out, with the reason beside it, while your inbox-core has no home for approved answers yet; you can still edit, try and reject.
 - **Reject** needs a reason: wrong, one-off or already covered. That question is not suggested again for 90 days.
-- **Answers your team approved** lists the live answers and how many replies used each. **Remove** takes one out of use at once.
 
 If the list says suggestions are off, ask the team that runs inbox-core to turn them on.
 

@@ -2,7 +2,7 @@
 //
 // "This conversation" shows the held draft and why the conversation's messages
 // were answered as they were. "Knowledge" also holds the suggested answers an administrator
-// reviews and the approved answers in use. "Overview", "Knowledge", "Responses", "Identity", "Model and cost" and "Settings"
+// reviews. "Overview", "Knowledge", "Responses", "Identity", "Model and cost" and "Settings"
 // are for Chatwoot administrators: the server refuses them to anyone else, so hiding their
 // buttons is only a courtesy. No view shows message text a person did not open.
 //
@@ -448,7 +448,7 @@
     $("overview-gaps-note").textContent = "A gap is closed when its answer is approved and live. " +
       (typeof gaps.used === "number"
         ? "Used in replies counts sent replies that cited an approved answer."
-        : "Used in replies is counted once approved answers have a home in this service.");
+        : "Used in replies is counted once approved answers are in use in this service.");
     const list = $("overview-gaps");
     list.replaceChildren();
     for (const [name, value] of [["Gaps found", gaps.found], ["Closed", gaps.closed], ["Waiting", gaps.waiting], ["Used in replies", gaps.used]]) {
@@ -638,42 +638,6 @@
     return node;
   }
 
-  function renderApproved(data) {
-    const shown = data.can_remove || data.answers.length > 0;
-    $("answers").hidden = !shown;
-    if (!shown) return;
-    $("answers-count").textContent = `${data.answers.length} live`;
-    $("answers-note").textContent = "Approved answers the assistant can cite. Removing one takes effect at once.";
-    const list = $("answers-list");
-    list.replaceChildren();
-    if (!data.answers.length) list.appendChild(el("li", "muted", "None yet."));
-    for (const answer of data.answers) {
-      const row = el("li", "rows__item");
-      const main = el("div", "rows__main");
-      main.appendChild(el("b", "", answer.title));
-      main.appendChild(el("span", "muted", `Approved ${when(answer.approved_at)}, used in ${answer.used} ${answer.used === 1 ? "reply" : "replies"}` +
-        (answer.last_used ? `, last ${when(answer.last_used)}` : "")));
-      row.appendChild(main);
-      const remove = el("button", "", "Remove");
-      remove.type = "button";
-      remove.setAttribute("aria-label", `Remove: ${answer.title}`);
-      remove.addEventListener("click", async () => {
-        remove.disabled = true;
-        const result = await call("POST", `/tab/assistant/answers/${answer.id}/remove`);
-        if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
-        if (!result.ok) {
-          remove.disabled = false;
-          status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
-          return;
-        }
-        await loadSuggestions();
-        status("Removed. The assistant no longer uses this answer.", "ok");
-      });
-      row.appendChild(remove);
-      list.appendChild(row);
-    }
-  }
-
   function renderSuggestions(data, fresh) {
     $("suggestions").hidden = false;
     $("suggestions-count").textContent = `${data.suggestions.length} waiting`;
@@ -695,7 +659,6 @@
     for (const item of data.suggestions) {
       list.appendChild(kept.get(String(item.id)) || renderSuggestion(item, data.can_approve));
     }
-    renderApproved(data);
   }
 
   async function loadSuggestions(fresh) {
@@ -703,7 +666,6 @@
     if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
     if (!result.ok) {
       $("suggestions").hidden = true;
-      $("answers").hidden = true;
       return;
     }
     renderSuggestions(result.data, fresh);
