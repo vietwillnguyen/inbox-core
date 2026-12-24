@@ -480,6 +480,11 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
         if shots:
             page.screenshot(path=f"{shots}/{name}.png")
 
+    def try_card(inside: Any, name: str) -> None:
+        # The console sits in a fixed-height frame; the card's own picture is whole.
+        if shots:
+            inside.locator("#try").screenshot(path=f"{shots}/{name}.png")
+
     with sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         (root / "admin").mkdir()
@@ -636,8 +641,17 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                     inside.locator("#try-reply").inner_text()
                     == "Welcome to the Brambleford Tool Library."
                 )
-                shot(page, "q5-try-a-message-menu")
+                try_card(inside, "q5-try-a-message-menu")
                 seen.append("Try a message shows the welcome menu and the buttons")
+
+                # The published Vietnamese words are what version 2 matches.
+                inside.locator("#try-text").fill("Giờ mở cửa nhé")
+                inside.locator("#try-button").click()
+                inside.locator("#try-steps", has_text="Quick reply").wait_for(timeout=30000)
+                steps = inside.locator("#try-steps").inner_text()
+                assert "TL-01" in steps and "Menu sent with it" in steps, steps
+                try_card(inside, "q6-try-published-vietnamese-words")
+                seen.append("Try a message answers the published Vietnamese words from the entry")
             except Exception:
                 if shots:
                     page.screenshot(path=f"{shots}/failure.png")
