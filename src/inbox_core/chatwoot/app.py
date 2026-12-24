@@ -484,7 +484,8 @@ def follow_file_bot(
 
     The account seed leaves the bot alone on a host with a step broker, so without this
     the disclosure would name the assistant one thing and Chatwoot's bot another. A
-    failure is logged and the version still runs: the console's publish repairs the bot.
+    failure is logged and the version still runs; the bot keeps its old name until a
+    different name is published from Settings.
     """
     if steps is None:
         return

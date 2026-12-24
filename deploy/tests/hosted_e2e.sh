@@ -392,9 +392,9 @@ out=$(driver icon leaf) || fail "uploading an icon: $out"
 [ "$(bot_avatar)" = true ] || fail "the broker did not upload the avatar"
 out=$(driver icon none) || fail "removing the icon again: $out"
 [ "$(bot_avatar)" = false ] || fail "the broker did not remove the uploaded avatar"
-# A client file that changes neither name nor icon, and a seed run, leave the console's changes.
+# A seed run and a restart with the same settings keep what the broker set.
 cd "$list"
-printf '# a comment, so the file changes and is imported again\n' >> clients/e2ebravo/client.toml
+printf '# a comment: the digest covers parsed settings, so this adds no version\n' >> clients/e2ebravo/client.toml
 git commit --quiet -am "bravo's file changes elsewhere"
 git push --quiet "$work/list.git" main
 cd "$src"
