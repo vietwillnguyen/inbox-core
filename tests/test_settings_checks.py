@@ -520,7 +520,7 @@ class TestQuickRepliesCheck:
             runtime,
         )
         assert result.status == "passed"
-        assert "states a time" in result.detail
+        assert "states a number that the entry does not" in result.detail
 
     def test_eleven_buttons_in_a_menu_fail_the_code_check(self, runtime: Runtime) -> None:
         many = [
