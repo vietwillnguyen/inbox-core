@@ -647,7 +647,7 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 # The published Vietnamese words are what version 2 matches.
                 inside.locator("#try-text").fill("Giờ mở cửa nhé")
                 inside.locator("#try-button").click()
-                inside.locator("#try-steps", has_text="Quick reply").wait_for(timeout=30000)
+                inside.locator("#try-steps", has_text="TL-01").wait_for(timeout=30000)
                 steps = inside.locator("#try-steps").inner_text()
                 assert "TL-01" in steps, steps
                 assert "Menu sent with it" in steps, steps
