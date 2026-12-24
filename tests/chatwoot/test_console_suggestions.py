@@ -105,11 +105,10 @@ def test_suggestions_older_than_seven_days_are_not_in_the_figures(pair: Any) -> 
     assert (gaps["found"], gaps["closed"], gaps["waiting"]) == (0, 0, 1)
 
 
-def test_a_service_without_suggestions_has_no_figures_to_show(tmp_path: Path) -> None:
+def test_a_client_with_suggestions_off_has_no_figures_to_show(tmp_path: Path) -> None:
     stack = build_stack(tmp_path)
     try:
-        body = overview(stack).json()
-        assert body["gaps"] == {"found": 0, "closed": 0, "waiting": 0, "used": None}
+        assert overview(stack).json().get("gaps") is None
         assert listed(stack).json()["written"] is False
     finally:
         stack.parts.store.close()

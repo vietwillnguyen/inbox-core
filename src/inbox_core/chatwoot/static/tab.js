@@ -544,7 +544,7 @@
     if (item.fact === "added") lines.push(["The person's edit added a fact the draft lacked", true]);
     if (item.fact === "corrected") lines.push(["The person's edit corrected a fact in the draft", true]);
     if (item.expires_on) lines.push([`Names a date: it stops being used after ${item.expires_on}`, true]);
-    if (item.similar_entry) lines.push([`Similar entry: ${item.similar_entry}. Approve only if this adds something; otherwise reject it as already covered`, true]);
+    if (item.similar_entry) lines.push([`Similar entry: ${item.similar_title ? item.similar_entry + " " + item.similar_title : item.similar_entry}. Approve only if this adds something; otherwise reject it as already covered`, true]);
     return lines;
   }
 
@@ -608,7 +608,7 @@
         answer: input("answer").value.trim(),
       });
       if (failed(result)) return;
-      await loadSuggestions();
+      await loadSuggestions(item.id);
       status("Saved. It passed the checks again.", "ok");
     }));
     action("approve").addEventListener("click", () => run(action("approve"), "Approving...", async () => {
@@ -674,7 +674,7 @@
     }
   }
 
-  function renderSuggestions(data) {
+  function renderSuggestions(data, fresh) {
     $("suggestions").hidden = false;
     $("suggestions-count").textContent = `${data.suggestions.length} waiting`;
     $("suggestions-note").textContent = !data.written
@@ -683,12 +683,22 @@
         ? "Written from your team's own replies, most asked first. Nothing reaches visitors until you approve it."
         : "Nothing is waiting. When a person answers a question the assistant could not, a suggestion appears here.";
     const list = $("suggestions-list");
+    // A reload replaces the cards, except those holding unsaved edits or a Try result that
+    // the administrator has not finished with; ``fresh`` is the one card just acted on.
+    const kept = new Map();
+    for (const node of list.children) {
+      const unsaved = !node.querySelector('[data-action="save"]').hidden;
+      const tried = !node.querySelector('[data-field="trial"]').hidden;
+      if (node.dataset.suggestion !== String(fresh) && (unsaved || tried)) kept.set(node.dataset.suggestion, node);
+    }
     list.replaceChildren();
-    for (const item of data.suggestions) list.appendChild(renderSuggestion(item, data.can_approve));
+    for (const item of data.suggestions) {
+      list.appendChild(kept.get(String(item.id)) || renderSuggestion(item, data.can_approve));
+    }
     renderApproved(data);
   }
 
-  async function loadSuggestions() {
+  async function loadSuggestions(fresh) {
     const result = await call("GET", "/tab/assistant/suggestions?status=waiting");
     if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
     if (!result.ok) {
@@ -696,7 +706,7 @@
       $("answers").hidden = true;
       return;
     }
-    renderSuggestions(result.data);
+    renderSuggestions(result.data, fresh);
   }
 
   const ICON_GLYPHS = { heart: "\u2665", star: "\u2605", leaf: "\u2766", sun: "\u2600" };

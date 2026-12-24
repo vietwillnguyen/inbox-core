@@ -995,7 +995,7 @@ class ChatwootService:
                 mode_for=lambda kind, inbox: self._pipeline.drafts.mode_for(kind, inbox),
                 kind_of=channel_kind,
                 outcomes=self._store.review_outcomes_between,
-                gaps=self._gap_figures if self._suggestion_admin is not None else None,
+                gaps=self._gap_figures if self._suggestion_writer is not None else None,
                 now=self._now(),
             )
         except _Refused as refused:
@@ -1369,6 +1369,7 @@ class ChatwootService:
             "decided_by": view.decided_by,
             "reject_reason": view.reject_reason,
             "similar_entry": view.similar_entry,
+            "similar_title": self._titles.get(view.similar_entry) if view.similar_entry else None,
             "fact": view.fact_change if view.fact_change in ("added", "corrected") else None,
             "language": view.language,
             "expires_on": view.expires_on.isoformat() if view.expires_on else None,

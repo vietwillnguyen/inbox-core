@@ -466,7 +466,7 @@ The **Overview** adds four figures for the last seven days: gaps found (suggesti
 Used in replies shows a dash until a home counts the sent replies that cited an approved answer.
 They are counts only; no view shows a visitor's message text.
 
-Only the layout chosen for this plan, the review list, is built: the agent-confirms-first conversation view and the ranked Gaps view are not.
+Not built: a view where the agent who replied confirms a suggestion first, and a view ranking every gap, including questions nobody answered.
 
 ## Approved answers
 
@@ -553,12 +553,14 @@ Everything below is read when the page asks, from files the service keeps: nothi
   History says how many earlier messages were read, or that the conversation could not be read; cost is not in the audit record yet and says so.
   Without `INBOX_CORE_AUDIT_PATH` the view says no audit record is kept.
 - **Overview** (administrators only): one row per inbox the administrator can see, as Chatwoot listed them at sign-in, each with its own delivery mode and where it was set (an inbox's own setting from `INBOX_CORE_MODE_INBOXES` shows here); for the last seven days, the messages handled, answered, held, handed off, how many hand-offs reached a person (no hand-off step failed), and drafts sent as written or edited (from the review queue).
+  A client with suggested answers on also gets four figures for the same days: gaps found, closed, waiting and used in replies ([the review list](#the-review-list-in-the-console)).
 - **Knowledge** (administrators only): each source in the client's configuration with what it provides, the last sync's time and result, entries kept, sections the secret gate refused, and the Instagram token's expiry.
   The sync writes these with `--status`; `INSTAGRAM_TOKEN_EXPIRES` (`YYYY-MM-DD`) in its environment records the expiry.
   *Add a source* takes a link to a website, a shared Drive folder or a Google Sheet and only records it as a request, then tells the operator through `INBOX_CORE_ALERT_URL` (the request's id and type, never the link; best effort, the request is kept either way).
   The page says it is recorded for the team that runs inbox-core and is not in the knowledge yet.
   The operator adds it to the client's configuration by hand.
   Turning a request into a reviewed configuration change, and syncing from the console, are not built yet.
+  Above the sources, administrators review suggested answers and see the approved answers in use ([the review list](#the-review-list-in-the-console)).
   Nothing writes the sync status in the nightly GitHub Actions run either, so without a `--status` file written where the service can read it the Knowledge view says no sync result is kept.
 
 - **Responses** (administrators only, read-only): the client's category table grouped by who answers (the assistant, coordinators, a senior person, nobody), each category with its description; the money rules (`triage.prices` and `triage.published_money_topics`); the tone (`[voice]`); the fixed replies (the holding message, the answer to "are you a bot?", the still-waiting note, and the client's own `[templates]`, built-in texts marked as such); and the AI disclosure line, with `{agent}` filled in.

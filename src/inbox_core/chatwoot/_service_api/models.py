@@ -160,7 +160,7 @@ class Overview(BaseModel):
     week: Dict[str, int]
     gaps: Optional[Gaps] = Field(
         None,
-        description="Suggested-answer figures of the same seven days; left out by a service that keeps no suggestions",
+        description="Suggested-answer figures of the same seven days; left out by a service that writes no suggestions",
     )
 
 
@@ -228,6 +228,9 @@ class Suggestion(BaseModel):
     similar_entry: Optional[str] = Field(
         None,
         description="The id of a knowledge entry that already answers nearly the same",
+    )
+    similar_title: Optional[str] = Field(
+        None, description="That entry's title, when the service knows it"
     )
     fact: Optional[Literal["added", "corrected"]] = Field(
         None, description="For an edited draft or a correction, what the person changed"

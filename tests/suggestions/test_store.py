@@ -248,3 +248,17 @@ def test_one_conversation_has_one_row(store: Any, clock: Clock) -> None:
         original=None,
         at=as_naive_utc(clock.now),
     )
+
+
+def test_activity_counts_what_was_found_and_closed_in_the_window(store: Any, clock: Clock) -> None:
+    """The Overview's figures: written plus repeats that joined, approved, and waiting now."""
+    first = written(store, clock)
+    written(store, clock, thread="conv-2", address="another@example.com", draft=ELECTRIC)
+    start = as_naive_utc(clock.now) - timedelta(days=7)
+    store.decide(first, "approved", by="Admin", now=clock.now)
+    found = store.activity(start, as_naive_utc(clock.now))
+    assert (found.found, found.closed, found.waiting) == (2, 1, 1)
+    later = store.activity(
+        as_naive_utc(clock.now) + timedelta(days=1), as_naive_utc(clock.now) + timedelta(days=8)
+    )
+    assert (later.found, later.closed, later.waiting) == (0, 0, 1)

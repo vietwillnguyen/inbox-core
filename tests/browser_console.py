@@ -14,6 +14,7 @@ folder that gets a picture of each step; a failure leaves ``failure.png`` there.
 from __future__ import annotations
 
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -151,6 +152,8 @@ def check_console(shots: str | None = None) -> list[str]:
                 hint = first.locator('[data-field="hint"]').inner_text()
                 assert "no home" in hint, hint
                 assert "No secrets or personal details" in first.inner_text()
+                similar = first.locator(".checks--note").inner_text()
+                assert re.search(r"Similar entry: TL-\d+ \S", similar), similar
                 assert inside.locator("#answers").is_hidden()
                 shot(page, "2-suggested-answers")
                 seen.append("two suggestions, most asked first; Approve disabled with its reason")
@@ -181,13 +184,18 @@ def check_console(shots: str | None = None) -> list[str]:
                 shot(page, "3-try-the-question")
                 seen.append("Try the question shows the reply; nothing was posted; still waiting")
 
+                cards.first.locator('[data-input="answer"]').fill("An edit not saved yet.")
                 second = cards.nth(1)
                 assert second.locator('[data-action="reject"]').is_disabled()
                 second.locator('[data-input="reason"]').select_option("already_covered")
                 second.locator('[data-action="reject"]').click()
                 inside.locator("#suggestions-count", has_text="1 waiting").wait_for(timeout=15000)
                 assert cards.count() == 1
+                kept = cards.first.locator('[data-input="answer"]').input_value()
+                assert kept == "An edit not saved yet.", kept
+                assert cards.first.locator('[data-field="trial"]').is_visible()
                 seen.append("Reject needs a reason, then the suggestion leaves the list")
+                seen.append("rejecting one card keeps another card's unsaved edit and Try result")
             except Exception:
                 if shots:
                     page.screenshot(path=f"{shots}/failure.png")
