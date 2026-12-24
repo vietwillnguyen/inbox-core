@@ -8,6 +8,8 @@ The tap test runs against the real widget, Chatwoot and service: the service pos
 ``input_select`` message, the widget's own API submits a value, and Chatwoot sends the signed
 ``message_updated`` the service answers. The Meta test runs Chatwoot's own sending code in a
 ``rails runner`` with the HTTP call to Meta replaced by a recorder, so nothing reaches Meta.
+The receive test feeds a Messenger quick reply and a WhatsApp button and list reply to
+Chatwoot's own parsers in a ``rails runner`` and reads the words back.
 """
 
 from __future__ import annotations

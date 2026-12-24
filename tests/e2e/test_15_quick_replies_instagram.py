@@ -7,9 +7,9 @@ records it. The module runs in draft mode, which sends a quick reply's fixed tex
 
 It shows, for Chatwoot v4.20.3: the menu goes out as numbered text (an ``input_select`` message
 is not drawn on Instagram), a bare number answers it, and a message that is only a button's words is
-answered as that button. A Messenger or WhatsApp tap reaches the service as those words; the
-proof run delivers one of each through the Meta stand-in, since only Chatwoot's own channel code
-shows it.
+answered as that button. A Messenger or WhatsApp tap reaches the service as those words; test_14's
+``test_chatwoot_turns_a_messenger_or_whatsapp_tap_into_the_buttons_words`` runs Chatwoot's own
+parsers on a Messenger quick reply and a WhatsApp button and list reply, with no Meta stand-in.
 """
 
 from __future__ import annotations
