@@ -701,7 +701,7 @@ paths:
           schema: {type: string, enum: [waiting, approved, rejected]}
       responses:
         "200":
-          description: The suggestions, most recent first
+          description: The suggestions
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SuggestionList"}
@@ -1830,6 +1830,28 @@ components:
         week:
           type: object
           additionalProperties: {type: integer}
+        gaps:
+          type: object
+          description: >-
+            Suggested-answer figures of the same seven days; left out by a service
+            that writes no suggestions
+          required: [found, closed, waiting]
+          properties:
+            found:
+              type: integer
+              description: Suggestions written, and repeats that joined a waiting one
+            closed:
+              type: integer
+              description: Suggestions approved
+            waiting:
+              type: integer
+              description: Suggestions waiting now
+            used:
+              type: integer
+              nullable: true
+              description: >-
+                Sent replies that cited an approved answer; null until the console
+                counts them
     KnowledgeSourceRow:
       type: object
       required: [id, type, provides, last_sync, result, token_expires, token_state]
@@ -1911,6 +1933,9 @@ components:
         similar_entry:
           type: string
           description: The id of a knowledge entry that already answers nearly the same
+        similar_title:
+          type: string
+          description: That entry's title, when the service knows it
         fact:
           type: string
           enum: [added, corrected]
@@ -1927,14 +1952,18 @@ components:
         answer: {type: string}
     SuggestionList:
       type: object
-      required: [suggestions, can_approve]
+      required: [suggestions, can_approve, written]
       properties:
         suggestions:
           type: array
+          description: Waiting ones come most asked first
           items: {$ref: "#/components/schemas/Suggestion"}
         can_approve:
           type: boolean
-          description: Whether approved answers have a home yet; false means Approve is refused
+          description: Whether approved answers can be saved here; false means Approve is refused
+        written:
+          type: boolean
+          description: Whether this service writes suggestions; false when the client has them off
     SuggestionTrial:
       type: object
       required: [handed_off, reason, cited]

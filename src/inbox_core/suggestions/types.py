@@ -24,6 +24,7 @@ __all__ = [
     "RejectReason",
     "Status",
     "Suggester",
+    "SuggestionActivity",
     "SuggestionDraft",
     "SuggestionRequest",
     "SuggestionStore",
@@ -112,6 +113,19 @@ class SuggestionView:
     title: str | None = field(default=None, repr=False)
     keywords: tuple[str, ...] = field(default=(), repr=False)
     answer: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class SuggestionActivity:
+    """Counts for the Overview: no text, only how many.
+
+    ``found`` is the suggestions written, plus the repeats that joined a waiting one, in the
+    window; ``closed`` the ones approved in the window; ``waiting`` the ones waiting now.
+    """
+
+    found: int
+    closed: int
+    waiting: int
 
 
 @dataclass(frozen=True)
@@ -274,6 +288,10 @@ class SuggestionStore(Protocol):
         reason: str | None = None,
     ) -> bool:
         """Approve or reject a waiting suggestion, once. False unless it is waiting."""
+        ...
+
+    def activity(self, since: datetime, until: datetime) -> SuggestionActivity:
+        """How many suggestions were found and closed between ``since`` and ``until``, and wait."""
         ...
 
     def rejected_since(self, digests: Sequence[str], since: datetime) -> bool:

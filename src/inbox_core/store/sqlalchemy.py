@@ -64,6 +64,7 @@ from inbox_core.suggestions.types import (
     Candidate,
     FactChange,
     Status,
+    SuggestionActivity,
     SuggestionView,
     Trigger,
 )
@@ -1252,6 +1253,26 @@ class SqlAlchemyConversationStore:
                 )
             )
         return int(result.rowcount or 0) == 1
+
+    def activity(self, since: datetime, until: datetime) -> SuggestionActivity:
+        """Suggestions found and closed in the window, and the ones waiting now."""
+        c = suggestions.c
+        window = (as_naive_utc(since), as_naive_utc(until))
+        found = select(func.count()).where(
+            c.written_at >= window[0],
+            c.written_at <= window[1],
+            or_(c.status.in_(("waiting", "approved", "rejected")), c.joined_to.is_not(None)),
+        )
+        closed = select(func.count()).where(
+            c.status == "approved", c.decided_at >= window[0], c.decided_at <= window[1]
+        )
+        waiting = select(func.count()).where(c.status == "waiting")
+        with self._engine.connect() as connection:
+            return SuggestionActivity(
+                found=int(connection.execute(found).scalar_one()),
+                closed=int(connection.execute(closed).scalar_one()),
+                waiting=int(connection.execute(waiting).scalar_one()),
+            )
 
     def rejected_since(self, digests: Sequence[str], since: datetime) -> bool:
         """Whether a question with one of these digests was rejected after ``since``."""

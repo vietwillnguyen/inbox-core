@@ -138,6 +138,18 @@ class OverviewInbox(BaseModel):
     )
 
 
+class Gaps(BaseModel):
+    found: int = Field(
+        ..., description="Suggestions written, and repeats that joined a waiting one"
+    )
+    closed: int = Field(..., description="Suggestions approved")
+    waiting: int = Field(..., description="Suggestions waiting now")
+    used: Optional[int] = Field(
+        None,
+        description="Sent replies that cited an approved answer; null until the console counts them",
+    )
+
+
 class Overview(BaseModel):
     inboxes: List[OverviewInbox] = Field(
         ...,
@@ -146,6 +158,10 @@ class Overview(BaseModel):
     audit_kept: bool
     since: str
     week: Dict[str, int]
+    gaps: Optional[Gaps] = Field(
+        None,
+        description="Suggested-answer figures of the same seven days; left out by a service that writes no suggestions",
+    )
 
 
 class KnowledgeSourceRow(BaseModel):
@@ -213,6 +229,9 @@ class Suggestion(BaseModel):
         None,
         description="The id of a knowledge entry that already answers nearly the same",
     )
+    similar_title: Optional[str] = Field(
+        None, description="That entry's title, when the service knows it"
+    )
     fact: Optional[Literal["added", "corrected"]] = Field(
         None, description="For an edited draft or a correction, what the person changed"
     )
@@ -226,10 +245,14 @@ class Suggestion(BaseModel):
 
 
 class SuggestionList(BaseModel):
-    suggestions: List[Suggestion]
+    suggestions: List[Suggestion] = Field(..., description="Waiting ones come most asked first")
     can_approve: bool = Field(
         ...,
-        description="Whether approved answers have a home yet; false means Approve is refused",
+        description="Whether approved answers can be saved here; false means Approve is refused",
+    )
+    written: bool = Field(
+        ...,
+        description="Whether this service writes suggestions; false when the client has them off",
     )
 
 

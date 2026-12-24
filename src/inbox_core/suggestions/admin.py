@@ -30,6 +30,7 @@ from inbox_core.suggestions.types import (
     REJECT_REASONS,
     NoHomeError,
     Status,
+    SuggestionActivity,
     SuggestionDraft,
     SuggestionStore,
     SuggestionView,
@@ -112,8 +113,17 @@ class SuggestionAdmin:
         """Whether approved answers have a home."""
         return self._home is not None
 
+    def activity(self, since: datetime, until: datetime) -> SuggestionActivity:
+        """The Overview's counts: found, closed and waiting, and no text."""
+        return self._suggestions.activity(since, until)
+
     def list(self, status: Status | None = None) -> tuple[SuggestionView, ...]:
-        """Suggestions of one status, or of every one an administrator reviews, newest first."""
+        """Suggestions of one status, or of every one an administrator reviews, newest first.
+
+        Waiting ones come most asked first, the order a person reviews them in.
+        """
+        if status == "waiting":
+            return self._suggestions.waiting()
         if status is not None:
             return self._suggestions.list(status)
         return tuple(

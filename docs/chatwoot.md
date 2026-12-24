@@ -440,13 +440,29 @@ All of them are for Chatwoot administrators only; the changing ones also check t
 
 | Endpoint | What it does |
 |---|---|
-| `GET /tab/assistant/suggestions?status=` | Lists suggestions (`waiting`, `approved` or `rejected`) with their text, and says whether approving is possible. |
+| `GET /tab/assistant/suggestions?status=` | Lists suggestions (`waiting`, `approved` or `rejected`) with their text, waiting ones most asked first. It also says whether approving is possible (`can_approve`) and whether this client writes suggestions (`written`). |
 | `POST /tab/assistant/suggestions/{id}/edit` | Replaces the title, keywords and answer; the checks run again, except that an administrator may add facts. |
 | `POST /tab/assistant/suggestions/{id}/try` | Runs Try a message on the suggestion's question over the knowledge plus its entry, sending and keeping nothing; it shares the console's trial limit. |
 | `POST /tab/assistant/suggestions/{id}/approve` | Moves the entry into the approved answers (see [Approved answers](#approved-answers)); the checks run once more, and a refusal names the rule. |
 | `POST /tab/assistant/suggestions/{id}/reject` | Rejects with a reason (`wrong`, `one_off` or `already_covered`). |
 
-The review screen that uses these is a separate piece of work; today they are reachable through the API only.
+### The review list in the console
+
+The console's **Knowledge** view shows the waiting suggestions above the knowledge sources, most asked first.
+Each one has its question, answer and keywords as editable fields, the checks it passed, any similar knowledge entry, and these buttons:
+
+- **Save changes** appears once a field is edited. The text passes the checks again; a refusal names the rule and keeps what was typed. **Approve** and **Try the question** wait until the edit is saved, so they always act on what is stored.
+- **Try the question** shows the reply the assistant would give with the entry added. It makes the same model calls as Try a message, sends nothing and keeps nothing.
+- **Approve** saves the answer as a new version of the approved answers and the suggestion leaves the list. It is disabled, with the reason beside it, while an edit is unsaved, or in a service with no store for approved answers (`can_approve` false); the service refuses it too.
+- **Reject** needs a reason and ends the suggestion; the question is not suggested again for 90 days.
+
+The console does not list approved answers, remove them or count their use yet; those come in a separate change.
+
+The **Overview** adds four figures for the last seven days: gaps found (suggestions written, and repeats that joined a waiting one), closed (approved), waiting (now), and used in replies.
+Used in replies shows a dash until the console counts replies that cited an approved answer.
+They are counts only; no view shows a visitor's message text.
+
+Not built: a list of approved answers with Remove, a view where the agent who replied confirms a suggestion first, and a view ranking every gap, including questions nobody answered.
 
 ## Approved answers
 
@@ -533,12 +549,14 @@ Everything below is read when the page asks, from files the service keeps: nothi
   History says how many earlier messages were read, or that the conversation could not be read; cost is not in the audit record yet and says so.
   Without `INBOX_CORE_AUDIT_PATH` the view says no audit record is kept.
 - **Overview** (administrators only): one row per inbox the administrator can see, as Chatwoot listed them at sign-in, each with its own delivery mode and where it was set (an inbox's own setting from `INBOX_CORE_MODE_INBOXES` shows here); for the last seven days, the messages handled, answered, held, handed off, how many hand-offs reached a person (no hand-off step failed), and drafts sent as written or edited (from the review queue).
+  A client with suggested answers on also gets four figures for the same days: gaps found, closed, waiting and used in replies ([the review list](#the-review-list-in-the-console)).
 - **Knowledge** (administrators only): each source in the client's configuration with what it provides, the last sync's time and result, entries kept, sections the secret gate refused, and the Instagram token's expiry.
   The sync writes these with `--status`; `INSTAGRAM_TOKEN_EXPIRES` (`YYYY-MM-DD`) in its environment records the expiry.
   *Add a source* takes a link to a website, a shared Drive folder or a Google Sheet and only records it as a request, then tells the operator through `INBOX_CORE_ALERT_URL` (the request's id and type, never the link; best effort, the request is kept either way).
   The page says it is recorded for the team that runs inbox-core and is not in the knowledge yet.
   The operator adds it to the client's configuration by hand.
   Turning a request into a reviewed configuration change, and syncing from the console, are not built yet.
+  Above the sources, administrators review suggested answers ([the review list](#the-review-list-in-the-console)).
   Nothing writes the sync status in the nightly GitHub Actions run either, so without a `--status` file written where the service can read it the Knowledge view says no sync result is kept.
 
 - **Responses** (administrators only, read-only): the client's category table grouped by who answers (the assistant, coordinators, a senior person, nobody), each category with its description; the money rules (`triage.prices` and `triage.published_money_topics`); the tone (`[voice]`); the fixed replies (the holding message, the answer to "are you a bot?", the still-waiting note, and the client's own `[templates]`, built-in texts marked as such); and the AI disclosure line, with `{agent}` filled in.

@@ -82,10 +82,23 @@
       <p class="muted" id="overview-note"></p>
       <dl class="facts facts--figures" id="overview-week"></dl>
     </section>
+    <section class="card" id="overview-gaps-card" hidden>
+      <h2>Gaps in the knowledge, last 7 days</h2>
+      <p class="muted" id="overview-gaps-note"></p>
+      <dl class="facts facts--figures" id="overview-gaps"></dl>
+    </section>
   </div>
 
   <div id="view-knowledge" class="stack" hidden>
     <p class="muted" id="knowledge-note"></p>
+    <section class="stack" id="suggestions" aria-labelledby="suggestions-title" hidden>
+      <div class="draft__head">
+        <h2 id="suggestions-title" class="section-title">Suggested answers</h2>
+        <span class="pill" id="suggestions-count"></span>
+      </div>
+      <p class="muted" id="suggestions-note"></p>
+      <div id="suggestions-list" class="stack"></div>
+    </section>
     <div id="knowledge-sources" class="stack"></div>
     <section class="card" id="knowledge-add">
       <h2>Add a source</h2>
@@ -228,6 +241,49 @@
   <div id="view-settings" class="stack" hidden></div>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <template id="suggestion-template">
+    <article class="card suggestion">
+      <div class="draft__head">
+        <span class="pill pill--kind" data-field="kind"></span>
+        <span class="draft__when muted" data-field="when"></span>
+      </div>
+      <div class="field">
+        <label data-for="title">Question visitors ask</label>
+        <input data-input="title" type="text" maxlength="400" spellcheck="true">
+      </div>
+      <div class="field">
+        <label data-for="answer">Answer</label>
+        <textarea data-input="answer" rows="5" maxlength="4000" spellcheck="true"></textarea>
+      </div>
+      <div class="field">
+        <label data-for="keywords">Keywords, separated by commas</label>
+        <input data-input="keywords" type="text" spellcheck="false">
+      </div>
+      <ul class="checks" data-field="checks"></ul>
+      <div data-field="trial" class="trial" hidden>
+        <h3>With this answer, the assistant would reply</h3>
+        <pre class="try__reply" data-field="trial-reply"></pre>
+        <p class="muted" data-field="trial-note"></p>
+      </div>
+      <div class="row">
+        <button type="button" class="primary" data-action="approve">Approve</button>
+        <button type="button" data-action="try">Try the question</button>
+        <button type="button" data-action="save" hidden>Save changes</button>
+      </div>
+      <p class="hint" data-field="hint"></p>
+      <div class="row row--reject">
+        <label data-for="reason">Why reject it?</label>
+        <select data-input="reason">
+          <option value="">Choose a reason</option>
+          <option value="wrong">Wrong</option>
+          <option value="one_off">One-off</option>
+          <option value="already_covered">Already covered</option>
+        </select>
+        <button type="button" data-action="reject" disabled>Reject</button>
+      </div>
+    </article>
+  </template>
 
   <template id="draft-template">
     <article class="card draft">

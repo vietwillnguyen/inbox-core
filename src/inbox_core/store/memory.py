@@ -31,6 +31,7 @@ from inbox_core.suggestions.types import (
     Candidate,
     FactChange,
     Status,
+    SuggestionActivity,
     SuggestionView,
     Trigger,
 )
@@ -864,6 +865,29 @@ class InMemoryConversationStore:
             found.decided_at = as_naive_utc(now)
             found.reject_reason = reason
             return True
+
+    def activity(self, since: datetime, until: datetime) -> SuggestionActivity:
+        """Suggestions found and closed in the window, and the ones waiting now."""
+        low, high = as_naive_utc(since), as_naive_utc(until)
+        with self._lock:
+            rows = list(self._suggestions.values())
+        return SuggestionActivity(
+            found=sum(
+                1
+                for r in rows
+                if r.written_at is not None
+                and low <= r.written_at <= high
+                and (r.status in ("waiting", "approved", "rejected") or r.joined_to is not None)
+            ),
+            closed=sum(
+                1
+                for r in rows
+                if r.status == "approved"
+                and r.decided_at is not None
+                and low <= r.decided_at <= high
+            ),
+            waiting=sum(1 for r in rows if r.status == "waiting"),
+        )
 
     def rejected_since(self, digests: Sequence[str], since: datetime) -> bool:
         """Whether a question with one of these digests was rejected after ``since``."""

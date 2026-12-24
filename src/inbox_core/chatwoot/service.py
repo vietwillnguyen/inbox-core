@@ -993,10 +993,26 @@ class ChatwootService:
                 mode_for=lambda kind, inbox: self._pipeline.drafts.mode_for(kind, inbox),
                 kind_of=channel_kind,
                 outcomes=self._store.review_outcomes_between,
+                gaps=self._gap_figures if self._suggestion_writer is not None else None,
                 now=self._now(),
             )
         except _Refused as refused:
             return self._refuse(refused)
+
+    def _gap_figures(self, since: datetime, until: datetime) -> dict[str, int | None]:
+        """Gaps found, closed and waiting, and sent replies that cited an approved answer.
+
+        The last is ``None``: the console does not count the replies that cited an approved
+        answer yet.
+        """
+        console = self._suggestion_console()
+        found = console.activity(since, until)
+        return {
+            "found": found.found,
+            "closed": found.closed,
+            "waiting": found.waiting,
+            "used": None,
+        }
 
     async def assistant_knowledge(self, request: Request) -> Any:
         """Each knowledge source with its last sync, and the sources requested but not added yet."""
@@ -1352,6 +1368,7 @@ class ChatwootService:
             "decided_by": view.decided_by,
             "reject_reason": view.reject_reason,
             "similar_entry": view.similar_entry,
+            "similar_title": self._titles.get(view.similar_entry) if view.similar_entry else None,
             "fact": view.fact_change if view.fact_change in ("added", "corrected") else None,
             "language": view.language,
             "expires_on": view.expires_on.isoformat() if view.expires_on else None,
@@ -1392,6 +1409,7 @@ class ChatwootService:
                 return {
                     "suggestions": [self._suggestion_view(v) for v in views],
                     "can_approve": console.can_approve,
+                    "written": self._suggestion_writer is not None,
                 }
 
             return await run_in_threadpool(read)
