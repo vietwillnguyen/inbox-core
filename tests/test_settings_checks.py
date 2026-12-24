@@ -19,6 +19,7 @@ import copy
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, cast
 
 import pytest
@@ -302,6 +303,7 @@ class TestGoldenSetByRisk:
         assert [(r.name, r.status) for r in report.results] == [
             ("code", "passed"),
             ("known_questions", "passed"),
+            ("quick_replies", "skipped"),
             ("golden_set", "skipped"),
         ]
         assert runtime.asked == [QUESTION]
@@ -357,7 +359,7 @@ class TestGoldenFitInEveryReport:
         )
         assert config is not None
         assert report.passed
-        golden_result = report.results[2]
+        golden_result = report.results[3]
         assert golden_result.status == "skipped"
         assert "4 of 43 golden cases do not fit the draft" in golden_result.detail
         fit = report.as_data()["golden_fit"]
@@ -369,7 +371,7 @@ class TestGoldenFitInEveryReport:
     def test_a_draft_whose_cases_fit_says_so(self, runtime: Runtime) -> None:
         mapping, cases = moved_with_its_cases()
         _, report = check_draft(mapping, live=config_of(example()), runtime=runtime, golden=cases)
-        assert "All 43 golden cases fit the draft." in report.results[2].detail
+        assert "All 43 golden cases fit the draft." in report.results[3].detail
         assert report.as_data()["golden_fit"]["fits"] is True
 
     def test_a_draft_whose_code_checks_fail_reports_no_fit(self, runtime: Runtime) -> None:
@@ -401,7 +403,7 @@ class TestCode:
         assert config is None
         assert not report.passed
         assert len(report.results[0].problems) >= 2
-        assert [r.status for r in report.results[1:]] == ["skipped", "skipped"]
+        assert [r.status for r in report.results[1:]] == ["skipped", "skipped", "skipped"]
         assert runtime.asked == []
 
     def test_a_secret_is_refused_without_echoing_it(self, runtime: Runtime) -> None:
@@ -464,3 +466,67 @@ class TestKnownQuestions:
             "delivery is off",
         )
         assert self.run(runtime).status == "skipped"
+
+
+def quick_draft(buttons: list[dict[str, Any]], **table: Any) -> dict[str, Any]:
+    mapping = example()
+    mapping["quick_replies"] = {"buttons": buttons, **table}
+    return mapping
+
+
+def quick_result(mapping: dict[str, Any], runtime: Runtime) -> Any:
+    _, report = check_draft(mapping, live=None, runtime=runtime)
+    return next(r for r in report.results if r.name == "quick_replies")
+
+
+class TestQuickRepliesCheck:
+    """Intent (quick replies): the publish check needs a current entry for every button."""
+
+    def test_a_draft_with_no_buttons_skips_the_check(self, runtime: Runtime) -> None:
+        assert quick_result(example(), runtime).status == "skipped"
+
+    def test_a_button_whose_entry_is_not_in_the_knowledge_fails(self, runtime: Runtime) -> None:
+        draft = quick_draft([{"id": "ghost", "words": {"en": "Ghost"}, "entry": "NOPE"}])
+        result = quick_result(draft, runtime)
+        assert result.status == "failed"
+        assert "NOPE" in result.problems[0]
+
+    def test_a_button_whose_entry_has_expired_fails(self, runtime: Runtime) -> None:
+        old = KnowledgeEntry("OLD", "Sale", "Ends soon.", expires=date(2020, 1, 1))
+        runtime.knowledge = lambda: {"OLD": old}  # type: ignore[method-assign]
+        result = quick_result(
+            quick_draft([{"id": "sale", "words": {"en": "Sale"}, "entry": "OLD"}]), runtime
+        )
+        assert result.status == "failed"
+        assert "expired" in result.problems[0]
+
+    def test_a_missing_language_or_reply_only_warns(self, runtime: Runtime) -> None:
+        result = quick_result(
+            quick_draft([{"id": "where", "words": {"en": "Where"}, "entry": "TL-02"}]), runtime
+        )
+        assert result.status == "passed"
+        assert "TL-02 has no 'es' reply" in result.detail
+        assert "no words in 'es'" in result.detail
+
+    def test_a_reply_stating_an_unlisted_fact_warns(self, runtime: Runtime) -> None:
+        entry = KnowledgeEntry(
+            "TL-01", "Hours", "Open 5pm to 8pm.", replies=(("en", "Open 9am to 6pm."),)
+        )
+        runtime.knowledge = lambda: {"TL-01": entry}  # type: ignore[method-assign]
+        result = quick_result(
+            quick_draft(
+                [{"id": "hours", "words": {"en": "Hours", "es": "Horario"}, "entry": "TL-01"}]
+            ),
+            runtime,
+        )
+        assert result.status == "passed"
+        assert "states a number that the entry does not" in result.detail
+
+    def test_eleven_buttons_in_a_menu_fail_the_code_check(self, runtime: Runtime) -> None:
+        many = [
+            {"id": f"b{n}", "words": {"en": f"Button {n}"}, "entry": "TL-01", "in_welcome": True}
+            for n in range(11)
+        ]
+        config, report = check_draft(quick_draft(many), live=None, runtime=runtime)
+        assert config is None
+        assert not report.passed

@@ -15,6 +15,7 @@
 #                      instagram, whatsapp, email, zalo) or a Chatwoot inbox id; each mode command
 #                      replaces the ones before it
 #   sources on|off     restart the service with delivery.show_sources on or off
+#   quick on|off       restart the service with the quick replies in quick_replies.toml on or off
 #   stop-service       stop only the inbox-core service (to see Chatwoot's fallback)
 #   start-service      start it again
 #   retention DAYS     delete Chatwoot transcripts and core content older than DAYS
@@ -105,6 +106,7 @@ ENV
   fi
   [ -f .local/mode ] || echo "${INBOX_CORE_MODE:-auto}" > .local/mode
   [ -f .local/sources ] || echo off > .local/sources
+  [ -f .local/quick ] || echo off > .local/quick
   write_client_config
 }
 
@@ -117,6 +119,9 @@ write_client_config() {
   sed -e 's/^daily_send_cap = .*/daily_send_cap = 1000/' \
     -e "s/^\\[delivery\\]\$/[delivery]\\nshow_sources = ${show}/" \
     ../../src/inbox_core/examples/tool_library/client.toml > .local/client.toml
+  if [ "$(cat .local/quick 2>/dev/null)" = on ]; then
+    cat quick_replies.toml >> .local/client.toml
+  fi
   # Not a secret, and the service runs as its own user: readable by all.
   chmod 644 .local/client.toml
 }
@@ -270,6 +275,13 @@ case "${1:-help}" in
     write_client_config
     "${COMPOSE[@]}" up -d --build --force-recreate inbox-core
     wait_for "${SERVICE_ORIGIN}/healthz" "inbox-core with sources $2" 60
+    ;;
+  quick)
+    case "${2:-}" in on|off) ;; *) echo "usage: $0 quick on|off" >&2; exit 2;; esac
+    echo "$2" > .local/quick
+    write_client_config
+    "${COMPOSE[@]}" up -d --build --force-recreate inbox-core
+    wait_for "${SERVICE_ORIGIN}/healthz" "inbox-core with quick replies $2" 60
     ;;
   seed) require_up; seed ;;
   stop-service) "${COMPOSE[@]}" stop inbox-core ;;

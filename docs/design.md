@@ -337,7 +337,7 @@ The groundedness evaluation judges the handler's text against the knowledge entr
 It marks phrase matches and ranks them first, then the rest, each by score; a phrase match never changes a score.
 It ignores case and accents, so "lop hoc" finds "Lớp học" and "cafe" finds "café"; the trade-off is that words differing only in their accents, such as Spanish "si" and "sí", are the same search term.
   The default stop list holds English, Spanish and Vietnamese function words ("các", "bạn", "của", "cho", "mình"), folded the same way, so "bạn" also drops "bàn" and "bán"; question words such as "đâu" and "khi nào" stay search terms.
-`load_markdown_knowledge` reads `## <id> <title>` sections, each optionally starting with a `Keywords:` line, which is how an English entry can be found by a question in another language, a `URL:` line naming the entry's public page, and an `Expires: YYYY-MM-DD` line, in any order.
+`load_markdown_knowledge` reads `## <id> <title>` sections, each optionally starting with a `Keywords:` line, which is how an English entry can be found by a question in another language, a `URL:` line naming the entry's public page, an `Expires: YYYY-MM-DD` line, and `Reply:` or `Reply (xx):` lines that only a quick reply tap sends (see [`quick-replies.md`](quick-replies.md)), in any order.
 That file can be written by hand or built by `python -m inbox_core.knowledge sync` from a website, a link-shared Drive folder, an Instagram account's own post captions and hand-written answers, behind a secret gate and a reviewed pull request ([`knowledge-sync.md`](knowledge-sync.md)).
 `ExtractiveGenerator` returns the best passage verbatim; `adapters.litellm.LiteLLMGenerator` asks a model, under instructions rendered from the client config by `prompts.render_answer_instructions`.
 Those instructions name the organisation but leave out its summary: the summary is a fact the context does not hold, and with weak context a model answered from it.
@@ -526,6 +526,7 @@ Errors name the setting, the key id and caller-supplied ids, never key material 
 2. Record: the conversation and the inbound row are written before any side effect; a conversation a person owns is `left_for_person`, unless the assistant steps back in (see "Stepping back in after an unanswered hand-off").
 3. Guard: `dropped`, or straight to a person unclassified.
    A message that only asks whether the assistant is a bot gets the fixed identity answer here, with no classifier call (see "The identity question").
+   Right after it, a tap, a button's words or listed phrase, a bare number on Instagram or Zalo, or a greeting alone is answered from one knowledge entry, in code, with no classifier call (see [quick-replies.md](quick-replies.md)).
 4. Read the conversation so far, when the client sets `[history]` (see below), then triage: the classifier with bounded retries (default 3 attempts, backoff 0.5 s then 2 s); still unavailable means `needs_admin` with the fallback category.
 5. Handle and deliver: only `auto_answer`, only within the per-conversation reply cap, and only while delivery is not `off`.
 6. Hand off: the holding message (the client's fixed text, so sent in `draft` mode too), the notifier, then the pause, then `handled`.
@@ -551,7 +552,10 @@ flowchart TD
     owns -- "no, but a hand-off nobody<br/>answered within reengage_after_hours" --> guard
     guard -- drop --> dropped(["dropped"])
     guard -- "hand_off, unclassified" --> handoff
-    guard -- pass --> triage["Triage: classifier with retries,<br/>then derive_tier from the client's table"]
+    guard -- pass --> quick{"A quick reply?<br/>tap, button words, number, greeting"}
+    quick -- "yes: fixed text, or the model<br/>from that one entry" --> deliver
+    quick -- "talk to a person, or no<br/>answer possible" --> handoff
+    quick -- no --> triage["Triage: classifier with retries,<br/>then derive_tier from the client's table"]
     triage -- skip --> skipped(["skipped"])
     triage -- "needs_admin or needs_executive,<br/>or classifier unavailable" --> handoff
     triage -- auto_answer --> gates{"Delivery not off and<br/>under the reply cap?"}
@@ -597,7 +601,7 @@ They are never stored, logged, put in an exception or written to the audit recor
 - **Privacy.**
   Turning history on sends up to `history.turns` earlier messages, the team's own replies included, to the model provider; the client's privacy wording must cover that first.
 - **The service's fixed texts are not answers.**
-  The holding message, the still-waiting note and the identity answer are left out of the history, so a visitor who writes again after a hand-off nobody answered is not handed off again.
+  The holding message, the still-waiting note, the identity answer and a quick reply's fixed text (its numbered menu lines too) are left out of the history, so a visitor who writes again after a hand-off nobody answered is not handed off again.
 - **Fail closed.**
   If history is on and the reader fails, the message is handed to a person with the tag `history:unavailable` and the classifier is not called.
 

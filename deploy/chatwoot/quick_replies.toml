@@ -1,0 +1,33 @@
+
+# Quick replies for the end-to-end suite: appended to the example's configuration by
+# "stack.sh quick on". Each button answers from one knowledge entry (the Reply: line of
+# TL-01 and TL-02, or the model from TL-06, which has none).
+[quick_replies.welcome]
+en = "Welcome to the Brambleford Tool Library."
+es = "Bienvenida a la Biblioteca de Herramientas de Brambleford."
+
+[[quick_replies.buttons]]
+id = "hours"
+entry = "TL-01"
+phrases = ["when are you open"]
+next = ["where"]
+in_welcome = true
+[quick_replies.buttons.words]
+en = "Opening hours"
+es = "Horario"
+
+[[quick_replies.buttons]]
+id = "where"
+entry = "TL-02"
+in_welcome = true
+[quick_replies.buttons.words]
+en = "Where are you"
+es = "Dónde estamos"
+
+[[quick_replies.buttons]]
+id = "join"
+entry = "TL-06"
+in_welcome = true
+[quick_replies.buttons.words]
+en = "How to join"
+es = "Cómo unirse"

@@ -39,6 +39,8 @@ __all__ = [
     "FIXED_KINDS",
     "HOLDING_KIND",
     "IDENTITY",
+    "QUICK_REPLY_KIND",
+    "QUICK_WELCOME_KIND",
     "REVIEW_OUTCOMES",
     "STILL_WAITING_KIND",
     "Conversation",
@@ -64,7 +66,14 @@ HOLDING_KIND = "holding"
 STILL_WAITING_KIND = "still_waiting"
 IDENTITY = "identity"
 """The handler, category, classifier and reply kind recorded for an identity answer."""
-FIXED_KINDS = frozenset({HOLDING_KIND, STILL_WAITING_KIND, IDENTITY})
+QUICK_REPLY_KIND = "quick_reply"
+"""The reply kind of a quick reply sent as fixed text (:mod:`inbox_core.quick_replies`)."""
+QUICK_WELCOME_KIND = "quick_welcome"
+"""The reply kind of the welcome menu a greeting gets: it answers nothing, so it is not counted
+as one of the conversation's bot replies (``max_bot_replies_per_conversation``)."""
+FIXED_KINDS = frozenset(
+    {HOLDING_KIND, STILL_WAITING_KIND, IDENTITY, QUICK_REPLY_KIND, QUICK_WELCOME_KIND}
+)
 """Reply kinds that are fixed text, not a handler's answer."""
 
 ReviewOutcome = Literal["sent_as_written", "sent_edited", "discarded", "expired"]
@@ -209,7 +218,7 @@ class ConversationStore(Protocol):
     def finish_outbound(
         self, message_id: int, *, action: str, provider_ref: str | None, held_because: str = ""
     ) -> None:
-        """Record what delivery did. ``held`` and ``sent`` count as a bot reply."""
+        """Record what delivery did; ``held`` and ``sent`` count as a bot reply, not the welcome."""
         ...
 
     def get_message(self, message_id: int) -> StoredMessage | None:

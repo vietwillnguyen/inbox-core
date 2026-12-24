@@ -14,9 +14,11 @@ from typing import Literal
 
 from inbox_core.crypto import FieldCipher
 from inbox_core.messages import IncomingMessage
+from inbox_core.quick_replies import Offer
 from inbox_core.store import (
     BODY_CONTEXT,
     BOT_REPLY_ACTIONS,
+    QUICK_WELCOME_KIND,
     REVIEW_ACTIONS,
     SENDER_CONTEXT,
     SUBJECT_CONTEXT,
@@ -107,6 +109,7 @@ class InMemoryConversationStore:
         self._leases: dict[int, tuple[str, datetime]] = {}
         self._reminders: set[str] = set()
         self._handoff_codes: dict[int, str] = {}
+        self._offers: dict[str, Offer] = {}
         self._suggestions: dict[int, _Suggestion] = {}
 
     def _now(self) -> datetime:
@@ -269,7 +272,7 @@ class InMemoryConversationStore:
     def finish_outbound(
         self, message_id: int, *, action: str, provider_ref: str | None, held_because: str = ""
     ) -> None:
-        """Record the delivery outcome; ``held`` and ``sent`` count as a bot reply."""
+        """Record the outcome; ``held`` and ``sent`` count as a bot reply, not the welcome."""
         with self._lock:
             row = self._row(message_id)
             row.message = replace(
@@ -278,7 +281,7 @@ class InMemoryConversationStore:
                 provider_ref=provider_ref,
                 held_because=held_because or None,
             )
-            if action in BOT_REPLY_ACTIONS:
+            if action in BOT_REPLY_ACTIONS and row.message.kind != QUICK_WELCOME_KIND:
                 conversation = self._conversations[row.message.conversation_id]
                 self._conversations[conversation.id] = replace(
                     conversation, bot_reply_count=conversation.bot_reply_count + 1
@@ -581,6 +584,32 @@ class InMemoryConversationStore:
                     found.title = found.keywords = found.answer = None
                 found.original = None
                 found.sender_key = ""
+
+    def record_offer(
+        self,
+        provider_ref: str,
+        conversation_id: int,
+        version: int,
+        items: tuple[tuple[str, str], ...],
+        language: str,
+    ) -> None:
+        """Keep a quick reply menu, by the id of the message that carried it."""
+        with self._lock:
+            self._offers.setdefault(
+                provider_ref,
+                Offer(provider_ref, conversation_id, version, items, language, self._now()),
+            )
+
+    def offer_by_ref(self, provider_ref: str) -> Offer | None:
+        """The menu carried by this message, if this service sent one."""
+        with self._lock:
+            return self._offers.get(provider_ref)
+
+    def latest_offer(self, conversation_id: int) -> Offer | None:
+        """The conversation's newest menu, if any."""
+        with self._lock:
+            found = [o for o in self._offers.values() if o.conversation_id == conversation_id]
+            return max(found, key=lambda o: o.created_at, default=None)
 
     def record_handoff_code(self, message_id: int, conversation_id: int, code: str) -> None:
         """Remember why a message was handed off; the first code recorded stays."""

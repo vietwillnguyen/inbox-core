@@ -511,7 +511,11 @@ class TestPublishLive:
         started = asked.json()["golden_run"]
         assert started["status"] == "running"
         assert started["digest"] == asked.json()["digest"] == plain["digest"]
-        assert [c["name"] for c in asked.json()["checks"]] == ["code", "known_questions"]
+        assert [c["name"] for c in asked.json()["checks"]] == [
+            "code",
+            "known_questions",
+            "quick_replies",
+        ]
         assert ended.wait(timeout=10)
         done = get(live, f"{SETTINGS}/golden/{started['id']}").json()
         assert done["status"] == "done"

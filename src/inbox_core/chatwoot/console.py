@@ -31,6 +31,7 @@ import ipaddress
 import json
 import logging
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -48,6 +49,7 @@ from inbox_core.config import (
 from inbox_core.delivery import ModeChoice, mode_origin
 from inbox_core.knowledge import is_public_url
 from inbox_core.pipeline import HISTORY_UNAVAILABLE, UNAVAILABLE
+from inbox_core.quick_replies import QUICK_REPLY
 from inbox_core.store import IDENTITY
 from inbox_core.trial import Trial
 
@@ -361,6 +363,7 @@ class WeekFigures:
     held: int = 0
     handed_off: int = 0
     handed_off_reached: int = 0
+    by_quick_reply: int = 0
 
 
 def figures_between(
@@ -374,7 +377,7 @@ def figures_between(
 
     ``real_only`` leaves out the host's own checks (records whose ``check`` is true).
     """
-    messages = answered = held = handed = reached = 0
+    messages = answered = held = handed = reached = quick = 0
     for record in records:
         when = _moment(record["at"])
         decision = record["decision"]
@@ -386,11 +389,38 @@ def figures_between(
             continue
         messages += 1
         answered += decision == "answered"
+        quick += decision == "answered" and record.get("handler") == QUICK_REPLY
         held += decision == "answer_held"
         if decision == "handed_off":
             handed += 1
             reached += not record["handoff_failures"]
-    return WeekFigures(messages, answered, held, handed, reached)
+    return WeekFigures(messages, answered, held, handed, reached, quick)
+
+
+def most_tapped(
+    records: Iterable[Mapping[str, Any]], start: datetime, *, limit: int = 5
+) -> list[dict[str, Any]]:
+    """The buttons tapped most since ``start`` (naive UTC), as ``{button, taps}``, most first.
+
+    Read from the audit records' ``quick_reply:<button id>`` tags: ids and counts, never what a
+    visitor wrote. A greeting's welcome menu is not a button, so it is not counted.
+    """
+    counts: Counter[str] = Counter()
+    prefix = f"{QUICK_REPLY}:"
+    for record in records:
+        when = _moment(record["at"])
+        if (
+            when is None
+            or when < start
+            or record.get("check")
+            or record.get("handler") != QUICK_REPLY
+        ):
+            continue
+        for tag in record.get("tags") or ():
+            if isinstance(tag, str) and tag.startswith(prefix) and tag != f"{prefix}welcome":
+                counts[tag.removeprefix(prefix)] += 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return [{"button": name, "taps": taps} for name, taps in ranked[:limit]]
 
 
 def _week(records: Iterable[Mapping[str, Any]], since: datetime) -> WeekFigures:
@@ -445,6 +475,7 @@ def overview_view(
             }
         )
     records = reader() if reader is not None else None
+    tapped: list[dict[str, Any]] = []
     reviewed = outcomes(since, naive)
     week: dict[str, Any] = {
         "drafts_sent_as_written": reviewed.get("sent_as_written", 0),
@@ -452,11 +483,13 @@ def overview_view(
     }
     if records is not None:
         week.update(asdict(_week(records, since)))
+        tapped = most_tapped(records, since)
     view: dict[str, Any] = {
         "inboxes": rows,
         "audit_kept": records is not None,
         "since": since.replace(tzinfo=UTC).isoformat(),
         "week": week,
+        "most_tapped": tapped,
     }
     if gaps is not None:
         view["gaps"] = gaps(since, naive)

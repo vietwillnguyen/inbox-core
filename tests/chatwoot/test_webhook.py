@@ -144,7 +144,10 @@ class TestClassify:
             ),
             (message_payload(10, 1, "x", message_type="activity"), "activity or template message"),
             (message_payload(10, 1, "x", message_type="template"), "activity or template message"),
-            (message_payload(10, 1, "x", event="message_updated"), "not a new message"),
+            (
+                message_payload(10, 1, "x", event="message_updated"),
+                "a message update that is not a tap",
+            ),
             ({"event": "conversation_status_changed", "id": 10}, "not a new message"),
             ({"event": "webwidget_triggered"}, "not a new message"),
             ({"event": "message_created", "id": "x", "conversation": {}}, "no ids"),

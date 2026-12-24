@@ -332,7 +332,7 @@ Each heading with text under it becomes one entry:
   Text before the first heading is titled with the page or document.
 - **keywords**: the headings above it and the page or document title.
 - **url**: the page's or document's link, when `link_to_source` is on.
-- **expires**: for an upcoming event from Instagram, its last day, written as an `Expires: YYYY-MM-DD` line after any `Keywords:` and `URL:` lines.
+- **expires**: for an upcoming event from Instagram, its last day, written as an `Expires: YYYY-MM-DD` line after any `Keywords:` and `URL:` lines, and before any `Reply:` lines (see [`quick-replies.md`](quick-replies.md)).
   An answer never uses an entry after that day in the organisation's `delivery.timezone`, whichever retriever found it.
   The line is optional, and a reader older than it reads it as the first line of the entry's text, so a file with it still loads; upgrade the service before syncing an Instagram source, because an older one would keep showing an event after its day.
 
@@ -348,7 +348,8 @@ It looks for:
 - access keys and tokens in well-known formats, and private key blocks;
 - email addresses;
 - phone numbers, found with `phonenumbers` in the formats of `phone_regions` (`["US"]` unless set) and in international format from anywhere;
-- the client's own `deny` regular expressions, reported as `deny pattern 1`, `deny pattern 2` and so on.
+- the client's own `deny` regular expressions, reported as `deny pattern 1`, `deny pattern 2` and so on;
+- the same things in an entry's `Reply:` lines, and a reply that states a number, link or email address that its entry does not (`reply states a fact the entry does not`).
 
 A finding names the source, the entry id and the rule, never the value or the entry's title, which may hold it:
 

@@ -15,6 +15,9 @@ that the delivery id has not been seen. It returns a rejection reason, or
 None. The service then re-fetches the message from Chatwoot's API with the
 bot's token and acts on what the API says, never on the webhook body, so even
 a leaked secret cannot make the service act on a message that does not exist.
+A tap is the one exception to reading the text: the message is the menu this
+service posted, so what a tap says is read from the menu the service stored
+(:meth:`inbox_core.quick_replies.QuickReplies.tap_of`), not from the body.
 
 **Events.** The bot receives every event in its inbox. Only three matter:
 
@@ -27,6 +30,13 @@ a leaked secret cannot make the service act on a message that does not exist.
   records from Meta's echo (it skips echoes of what it sent itself,
   ``lib/integrations/facebook/message_creator.rb``). The core treats it as
   "a person replied" and the bot stays silent there.
+- ``quick_reply_tap``: ``message_updated`` for an ``input_select`` message that now carries
+  ``submitted_values``, which is how Chatwoot reports a visitor tapping a button on website chat.
+  Chatwoot sends the same event when a visitor only reads a message, with no submitted value
+  (that one is ignored), and accepts any value from the visitor's side, so the service reads a
+  tap only for a menu it stored, and only a value that menu offered
+  (:meth:`inbox_core.quick_replies.QuickReplies.tap_of`). The event carries the values only,
+  never anything a visitor typed.
 - ``conversation_resolved``: whoever resolved it (an agent, an automation, or
   the visitor with the widget's "End conversation"), the conversation is
   finished, so the service gives it back to the bot. Chatwoot does the same:
@@ -37,7 +47,7 @@ a leaked secret cannot make the service act on a message that does not exist.
 
 Everything else is ``ignored``: the bot's own messages (sender ``agent_bot``),
 private notes, activity and template messages, other outgoing messages with no
-sender (automations), ``message_updated``, other status changes and
+sender (automations), a ``message_updated`` with no tap, other status changes and
 ``webwidget_triggered``. The webhook body's types are only a first
 sort; the re-fetched message or conversation decides.
 """
@@ -68,7 +78,9 @@ __all__ = [
 MAX_SKEW_SECONDS = 300
 """How far a webhook's timestamp may be from now, either way."""
 
-EventKind = Literal["visitor_message", "agent_reply", "conversation_resolved", "ignored"]
+EventKind = Literal[
+    "visitor_message", "agent_reply", "quick_reply_tap", "conversation_resolved", "ignored"
+]
 
 
 def signature_for(secret: str, timestamp: str, raw_body: bytes) -> str:
@@ -159,6 +171,7 @@ class WebhookEvent:
     attachments: int = 0
     inbox_id: int | None = None
     channel_type: str = ""
+    values: tuple[str, ...] = ()
 
 
 def _int(value: object) -> int | None:
@@ -202,7 +215,16 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
     # A message payload's "conversation" is Chatwoot's webhook form, whose
     # "id" is the display id the API and the dashboard use.
     conversation_id = _int(conversation.get("id"))
-    message_id = _int(payload.get("id")) if event == "message_created" else None
+    message_id = (
+        _int(payload.get("id")) if event in ("message_created", "message_updated") else None
+    )
+    attributes = _mapping(payload.get("content_attributes"))
+    submitted = attributes.get("submitted_values")
+    values = tuple(
+        str(_mapping(item).get("value"))
+        for item in (submitted if isinstance(submitted, list) else [])
+        if isinstance(_mapping(item).get("value"), str)
+    )
     files = payload.get("attachments")
     _, attachments = read_message(
         payload.get("content"),
@@ -212,7 +234,7 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
         files,
     )
 
-    def made(kind: EventKind, why: str = "") -> WebhookEvent:
+    def made(kind: EventKind, why: str = "", taps: tuple[str, ...] = ()) -> WebhookEvent:
         return WebhookEvent(
             kind,
             event,
@@ -223,8 +245,20 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
             attachments,
             inbox_id=inbox_id,
             channel_type=channel_type,
+            values=taps,
         )
 
+    if (
+        event == "message_updated"
+        and payload.get("content_type") == "input_select"
+        and payload.get("private") is not True
+        and conversation_id is not None
+        and message_id is not None
+        and values
+    ):
+        return made("quick_reply_tap", taps=values)
+    if event == "message_updated":
+        return made("ignored", "a message update that is not a tap")
     if event != "message_created":
         return made("ignored", "not a new message")
     if conversation_id is None or message_id is None:

@@ -10,6 +10,12 @@ Every message takes the same steps, in this order:
    honest identity answer (:mod:`inbox_core.fixed_replies`) here, with no
    model call, like the holding message: sent in ``draft`` mode too, within
    the send caps but not the per-conversation reply cap, nothing in ``off``.
+   **Quick reply.** Right after that, a tap, a button's words or listed phrase,
+   a bare number answering a numbered menu, or a greeting alone is answered
+   from one knowledge entry (:mod:`inbox_core.quick_replies`): its fixed
+   ``Reply:`` text, or the model asked with that one entry alone, with no
+   classifier call. "Talk to a person" hands off. A greeting's welcome menu is
+   not counted against the per-conversation reply cap.
 4. **Read the conversation so far.** A client that sets ``[history]`` has the
    pipeline's :class:`inbox_core.history.HistoryReader` give the last few
    earlier messages (:mod:`inbox_core.history`), which the classifier and the
@@ -118,7 +124,7 @@ from typing import Literal, Protocol, runtime_checkable
 from inbox_core.alerts import OperatorAlerts, model_failure_kind
 from inbox_core.channels.email import EmailDetails
 from inbox_core.checks import check_reply
-from inbox_core.config import ClientConfig, ConfigError, DeliveryPolicy
+from inbox_core.config import ClientConfig, ConfigError, DeliveryPolicy, QuickButton
 from inbox_core.delivery import (
     HANDLER_APPROVAL,
     Delivery,
@@ -135,7 +141,7 @@ from inbox_core.delivery import (
 )
 from inbox_core.fixed_replies import identity_question
 from inbox_core.guards import Guard, SenderFloodGuard, default_guards, run_guards
-from inbox_core.handlers import HandlerRegistry, HandlerRequest, Retrieved, Source
+from inbox_core.handlers import Handler, HandlerRegistry, HandlerRequest, Retrieved, Source
 from inbox_core.handoff import (
     HandOffActions,
     HandOffPurpose,
@@ -147,11 +153,14 @@ from inbox_core.handoff import (
 from inbox_core.history import HistoryReader, bound_turns
 from inbox_core.messages import IncomingMessage, OutboundReply
 from inbox_core.notify import Notifications
+from inbox_core.quick_replies import QUICK_REPLY, Match, MenuOffer, Plan, QuickReplies
 from inbox_core.review import DraftReview
 from inbox_core.store import (
     FIXED_KINDS,
     HOLDING_KIND,
     IDENTITY,
+    QUICK_REPLY_KIND,
+    QUICK_WELCOME_KIND,
     STILL_WAITING_KIND,
     Conversation,
     ConversationStore,
@@ -566,6 +575,9 @@ class Pipeline:
     may step back in (see the module docstring); off unless the channel says so.
     ``history`` reads the conversation so far for a client that sets
     ``[history]`` (:mod:`inbox_core.history`); required then, ignored otherwise.
+    ``quick_replies`` answers a tap or a matching message from one knowledge entry, right after
+    the identity question (:mod:`inbox_core.quick_replies`); a client with no ``[quick_replies]``
+    buttons is unaffected.
 
     Concurrency: each call takes the conversation's lease in the store before
     it reads or changes anything in that conversation, waiting up to
@@ -596,6 +608,7 @@ class Pipeline:
         alerts: OperatorAlerts | None = None,
         history: HistoryReader | None = None,
         suggestions: SuggestionStore | None = None,
+        quick_replies: QuickReplies | None = None,
         answer_uses: Callable[[Sequence[str]], None] | None = None,
         sees_person_replies: bool = False,
         lease_ttl: timedelta = timedelta(seconds=120),
@@ -625,6 +638,7 @@ class Pipeline:
         self._actions = handoff_actions if handoff_actions is not None else NoHandOffActions()
         self._sees_person_replies = sees_person_replies
         self._suggestions = suggestions
+        self._quick = quick_replies
         self._answer_uses = answer_uses
         if lease_ttl <= timedelta(0) or lease_wait < 0 or lease_poll <= 0:
             raise ValueError("lease_ttl and lease_poll must be positive, lease_wait not negative")
@@ -767,6 +781,11 @@ class Pipeline:
             ),
         )
         self._live = parts
+
+    @property
+    def quick_replies(self) -> QuickReplies | None:
+        """The quick replies this pipeline answers from, or None when it has none."""
+        return self._quick
 
     @property
     def drafts(self) -> DraftReview:
@@ -1154,6 +1173,12 @@ class Pipeline:
             self._hand_off(message, conversation, row, self._identity_decision(asked), draft)
             return
 
+        if self._quick is not None:
+            found = self._quick.match(message, self._config, conversation.id)
+            if found is not None:
+                self._quick_reply(message, conversation, row, found, draft)
+                return
+
         try:
             message = self._with_history(message, draft)
         except _HistoryUnavailable:
@@ -1215,6 +1240,8 @@ class Pipeline:
         # as "Thank you." must not hide a real answer that ends with it.
         # Delivery puts the disclosure line, a blank line, then the text.
         fixed = {" ".join(text.split()) for text in self._config.fixed_reply_texts()}
+        if self._quick is not None:
+            fixed |= self._quick.fixed_texts(self._config)
         lines = [
             " ".join(self._config.with_agent_name(line).split())
             for line in self._config.delivery.disclosure.values()
@@ -1223,12 +1250,16 @@ class Pipeline:
         answers = [
             turn
             for turn in found
-            if turn.role != "assistant" or " ".join(turn.text.split()) not in fixed
+            if turn.role != "assistant" or " ".join(self._plain(turn.text).split()) not in fixed
         ]
         turns = bound_turns(answers, limit=policy.turns, max_chars=policy.max_chars)
         draft.history_turns = len(turns)
         draft.history_answers = sum(1 for turn in turns if turn.role == "assistant")
         return replace(message, history=turns)
+
+    def _plain(self, text: str) -> str:
+        """``text`` without the numbered menu a quick reply may have added."""
+        return text if self._quick is None else self._quick.without_menu(text)
 
     @staticmethod
     def _identity_decision(language: str) -> TriageDecision:
@@ -1284,6 +1315,145 @@ class Pipeline:
         self._delivered(message, row, decision, delivered, draft)
         return None
 
+    @staticmethod
+    def _quick_decision(language: str, *, hand_off: bool) -> TriageDecision:
+        """The decision recorded for a quick reply: no classifier was asked, the tier is code's."""
+        return TriageDecision(
+            category=QUICK_REPLY,
+            language=language,
+            confidence=1.0,
+            asks_for_human=hand_off,
+            mentions_money_or_commitment=False,
+            classifier=QUICK_REPLY,
+            tier="needs_admin" if hand_off else "auto_answer",
+        )
+
+    def _quick_reply(
+        self,
+        message: IncomingMessage,
+        conversation: Conversation,
+        row: StoredMessage,
+        found: Match,
+        draft: _Draft,
+    ) -> None:
+        """Answer a quick reply, or hand off: "Talk to a person", or a reply that cannot go out.
+
+        The audit record names the handler and the button, never the visitor's words.
+        """
+        quick = self._quick
+        assert quick is not None  # noqa: S101 - narrowing for the type checker
+        plan = quick.plan(found, self._config)
+        decision = self._quick_decision(plan.language, hand_off=plan.hand_off)
+        draft.take(decision)
+        draft.handler = QUICK_REPLY
+        draft.tags = (f"{QUICK_REPLY}:{found.button.id if found.button else 'welcome'}",)
+        if plan.hand_off:
+            draft.reason = "the visitor chose to talk to a person"
+            self._hand_off(message, conversation, row, decision, draft)
+            return
+        if plan.text is None:
+            reason = self._answer_from_entry(message, conversation, row, plan, decision, draft)
+        else:
+            reason = self._send_quick(message, conversation, row, plan, decision, draft)
+        if reason is None:
+            return
+        draft.reason = reason
+        handed = decision.with_tier(draft.escalate_to or "needs_admin")
+        draft.take(handed)
+        self._hand_off(message, conversation, row, handed, draft)
+
+    def _send_quick(
+        self,
+        message: IncomingMessage,
+        conversation: Conversation,
+        row: StoredMessage,
+        plan: Plan,
+        decision: TriageDecision,
+        draft: _Draft,
+    ) -> str | None:
+        """Send the entry's own reply, or the welcome text, as fixed text; why not, if not.
+
+        Fixed text, so not bounded by the per-conversation reply cap: the send caps and the
+        flood guard bound it, as they bound the identity answer.
+        """
+        quick = self._quick
+        assert quick is not None  # noqa: S101
+        assert plan.text is not None  # noqa: S101
+        text, buttons, offered = quick.compose(plan, plan.text, self._config, message.channel_kind)
+        if plan.entry is not None:
+            draft.sources = (plan.entry.id,)
+            draft.cited = (Source(plan.entry.id, plan.entry.title, 1.0, plan.entry.url, "", True),)
+        reply = OutboundReply(
+            thread_key=message.thread_key,
+            in_reply_to=message.provider_message_id,
+            to_address=message.sender_address,
+            text=text,
+            language=plan.language,
+            kind=QUICK_WELCOME_KIND if plan.match.kind == "greeting" else QUICK_REPLY_KIND,
+            sources=draft.sources,
+            extension=buttons,
+        )
+        try:
+            delivered = self._deliver_once(conversation, row, reply, draft, fixed_text=True)
+        except _Unfinished:
+            return "an earlier delivery attempt did not finish"
+        except (_PersonTookOver, _Incomplete):
+            raise
+        except Exception as exc:
+            logger.warning(
+                "delivery failed for %s: %s", message.provider_message_id, type(exc).__name__
+            )
+            return f"delivery failed ({type(exc).__name__})"
+        if delivered.action == "none":
+            return delivered.held_because or "delivery is off"
+        self._keep_offer(delivered, conversation, plan, offered)
+        self._delivered(message, row, decision, delivered, draft)
+        return None
+
+    def _answer_from_entry(
+        self,
+        message: IncomingMessage,
+        conversation: Conversation,
+        row: StoredMessage,
+        plan: Plan,
+        decision: TriageDecision,
+        draft: _Draft,
+    ) -> str | None:
+        """Answer from the one entry with the model, for a visitor whose language has no reply."""
+        quick = self._quick
+        assert quick is not None  # noqa: S101
+        assert plan.entry is not None  # noqa: S101
+        handler = quick.one_entry_handler(plan.entry)
+        if handler is None:
+            return "no model to answer a quick reply from its entry"
+        # A tapped number or phrase is no question: the model is asked the button's own words.
+        button = plan.match.button
+        asked = message
+        if button is not None:
+            words = button.label(plan.language, self._config.triage.default_language)
+            asked = replace(message, text=words)
+        return self._answer(asked, conversation, row, decision, draft, handler=handler, plan=plan)
+
+    def _keep_offer(
+        self,
+        delivered: DeliveryResult,
+        conversation: Conversation,
+        plan: Plan,
+        offered: Sequence[QuickButton],
+    ) -> None:
+        """Remember the menu a sent reply carried, so a tap on it can be answered.
+
+        Best effort: a store that cannot keep it costs one menu that cannot be tapped, never
+        the reply that went out.
+        """
+        quick = self._quick
+        if quick is None or delivered.action != "sent":
+            return
+        try:
+            quick.keep(delivered.provider_ref, conversation.id, plan, offered, self._config)
+        except Exception as exc:
+            logger.warning("quick reply menu not kept (%s)", type(exc).__name__)
+
     def _fallback(self, *, classifier: str) -> TriageDecision:
         policy = self._config.triage
         return TriageDecision(
@@ -1336,8 +1506,15 @@ class Pipeline:
         row: StoredMessage,
         decision: TriageDecision,
         draft: _Draft,
+        *,
+        handler: Handler | None = None,
+        plan: Plan | None = None,
     ) -> str | None:
-        """Answer the message, or return why a person must instead."""
+        """Answer the message, or return why a person must instead.
+
+        ``handler`` replaces the category's own, and ``plan`` is a quick reply's menu to send
+        with the answer.
+        """
         if draft.mode is DeliveryMode.OFF:
             return "delivery is off"
         cap = self._config.delivery.max_bot_replies_per_conversation
@@ -1350,7 +1527,9 @@ class Pipeline:
         if conversation.bot_reply_count >= cap and not resuming:
             return f"bot reply cap reached ({cap} per conversation)"
 
-        handler = self._handlers.for_category(decision.category)
+        # A quick reply's own tag, set before the model was asked, stays on the record.
+        kept_tags = draft.tags
+        handler = handler or self._handlers.for_category(decision.category)
         draft.handler = handler.name
         try:
             result = handler.handle(HandlerRequest(message, decision, self._config))
@@ -1362,7 +1541,7 @@ class Pipeline:
                 type(exc).__name__,
             )
             return f"handler {handler.name} failed ({type(exc).__name__})"
-        draft.tags = result.tags
+        draft.tags = (*kept_tags, *result.tags)
         draft.retrieved = result.retrieved
         if result.outcome == "hand_off":
             draft.reason_code = result.code
@@ -1383,14 +1562,14 @@ class Pipeline:
         # Payment details first, for every client: an invented account number
         # is money lost, so it never reaches the sender (docs/design.md, "Prices").
         if checks.payments.unstated:
-            draft.tags = (*result.tags, "payment:unstated")
+            draft.tags = (*kept_tags, *result.tags, "payment:unstated")
             draft.escalate_to = "needs_executive"
             return UNSTATED_PAYMENT
         if checks.prices.unstated:
-            draft.tags = (*result.tags, "price:unstated")
+            draft.tags = (*kept_tags, *result.tags, "price:unstated")
             draft.escalate_to = "needs_executive"
             return UNSTATED_PRICE
-        tags = list(result.tags)
+        tags = [*kept_tags, *result.tags]
         if checks.prices.states_prices:
             tags.append("price:stated")
         if checks.payments.gives_payment_details:
@@ -1408,6 +1587,12 @@ class Pipeline:
             text = with_public_links(
                 text, result.sources, self._config.links_label(decision.language)
             )
+        offered: Sequence[QuickButton] = ()
+        buttons: MenuOffer | None = None
+        if plan is not None and self._quick is not None:
+            text, buttons, offered = self._quick.compose(
+                plan, text, self._config, message.channel_kind
+            )
         reply = OutboundReply(
             thread_key=message.thread_key,
             in_reply_to=message.provider_message_id,
@@ -1416,6 +1601,7 @@ class Pipeline:
             language=decision.language,
             kind=result.kind,
             sources=tuple(source.id for source in result.sources),
+            extension=buttons,
         )
         draft.sources = reply.sources
         draft.cited = result.sources
@@ -1438,6 +1624,8 @@ class Pipeline:
             )
             return f"delivery failed ({type(exc).__name__})"
 
+        if plan is not None:
+            self._keep_offer(delivered, conversation, plan, offered)
         self._delivered(message, row, decision, delivered, draft)
         return None
 

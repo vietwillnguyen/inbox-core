@@ -1876,6 +1876,16 @@ components:
               description: >-
                 Sent replies that cited an approved answer; null until the console
                 counts them
+        most_tapped:
+          type: array
+          description: The quick reply buttons tapped most in the week, most first
+          items: {$ref: "#/components/schemas/TappedButton"}
+    TappedButton:
+      type: object
+      required: [button, taps]
+      properties:
+        button: {type: string, description: The button's id}
+        taps: {type: integer}
     KnowledgeSourceRow:
       type: object
       required: [id, type, provides, last_sync, result, token_expires, token_state]

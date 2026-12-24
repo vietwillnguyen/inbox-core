@@ -148,6 +148,18 @@ class Visitor:
         )
         return payload
 
+    def submit(self, message_id: int, title: str, value: str) -> None:
+        """Tap a button of an ``input_select`` message, as the widget does."""
+        self._call(
+            "PATCH",
+            f"/api/v1/widget/messages/{message_id}",
+            {"message": {"submitted_values": [{"title": title, "value": value}]}},
+        )
+
+    def menus(self) -> list[dict[str, Any]]:
+        """The ``input_select`` messages the visitor can tap, oldest first."""
+        return [m for m in self.messages() if m.get("content_type") == "input_select"]
+
     def replies(self) -> list[str]:
         """What the visitor sees from the organisation: outgoing, public messages."""
         return [

@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from inbox_core.acceptance import states_acceptance
 from inbox_core.delivery import DeliveryMode, ModeSettings
 from inbox_core.fixed_replies import IDENTITY_LANGUAGES, IDENTITY_TEXTS, STILL_WAITING_TEXTS
-from inbox_core.knowledge import is_public_url
+from inbox_core.knowledge import fold, is_public_url
 from inbox_core.payments import check_payment_details
 from inbox_core.prices import check_prices
 
@@ -45,12 +45,15 @@ __all__ = [
     "KNOWLEDGE_SOURCE_TYPES",
     "MAX_AGENT_NAME",
     "MAX_BACKSTOP_REPLIES",
+    "MAX_BUTTON_WORDS",
     "MAX_DISCLOSURE",
     "MAX_DISCLOSURE_AFTER_HOURS",
     "MAX_HISTORY_CHARS",
     "MAX_HISTORY_TURNS",
     "MAX_INSTAGRAM_POSTS",
     "MAX_LINKS_LABEL",
+    "MAX_MENU_BUTTONS",
+    "MAX_NEXT_BUTTONS",
     "MAX_PUBLISHED_MONEY_TOPICS",
     "MAX_REENGAGE_AFTER_HOURS",
     "MAX_SIGN_OFF",
@@ -58,6 +61,8 @@ __all__ = [
     "MAX_SMOKE_QUESTIONS",
     "MAX_VOICE_TONE",
     "NOTIFY_EVENTS",
+    "PERSON_BUTTON",
+    "PERSON_WORDS",
     "PRICE_POLICIES",
     "VOICE_EMOJI",
     "VOICE_FORMALITY",
@@ -77,6 +82,8 @@ __all__ = [
     "NotifyEvent",
     "Organisation",
     "PricePolicy",
+    "QuickButton",
+    "QuickRepliesPolicy",
     "QuietHours",
     "SmokeCheck",
     "SuggestionsPolicy",
@@ -86,6 +93,7 @@ __all__ = [
     "VoicePolicy",
     "VoiceStyle",
     "VoiceWarmth",
+    "fold_words",
     "load_config",
     "load_voice",
     "read_config_mapping",
@@ -1449,6 +1457,261 @@ class SmokeCheck:
             raise ConfigError(problems)
 
 
+PERSON_BUTTON = "person"
+"""The id of the built-in "Talk to a person" button, on every menu; its words may be replaced."""
+
+PERSON_WORDS: Mapping[str, str] = MappingProxyType(
+    {"en": "Talk to a person", "vi": "Gặp nhân viên"}
+)
+"""The built-in words of :data:`PERSON_BUTTON`, by language."""
+
+MAX_MENU_BUTTONS = 10
+"""The most buttons in one menu, "Talk to a person" included: WhatsApp's list limit."""
+
+MAX_BUTTON_WORDS = 20
+"""The most characters in a button's words: Messenger's quick reply title limit."""
+
+MAX_NEXT_BUTTONS = 3
+"""The most next buttons a fixed answer offers: the most WhatsApp draws as reply buttons."""
+
+MAX_PHRASES = 20
+"""The most listed phrases for one button."""
+
+MAX_PHRASE = 200
+"""The longest listed phrase, in characters."""
+
+MAX_WELCOME = 1000
+"""The longest welcome text, in characters."""
+
+_BUTTON_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+
+
+@dataclass(frozen=True)
+class QuickButton:
+    """One quick reply button: its words, the knowledge entry it answers from, and what follows.
+
+    ``words`` are what the visitor sees and may type, by language. ``entry`` is the id of the
+    knowledge entry whose reply a tap sends (:attr:`inbox_core.knowledge.KnowledgeEntry.replies`);
+    settings hold no answer text, so a fact is edited in one place. ``phrases`` are typed messages
+    that count as a tap. ``next`` are up to :data:`MAX_NEXT_BUTTONS` buttons offered after the
+    answer, and ``in_welcome`` puts the button in the menu a greeting gets. The built-in
+    :data:`PERSON_BUTTON` has no entry: it hands the conversation to a person.
+    """
+
+    id: str
+    words: Mapping[str, str]
+    entry: str = ""
+    phrases: tuple[str, ...] = ()
+    next: tuple[str, ...] = ()
+    in_welcome: bool = False
+
+    def __post_init__(self) -> None:
+        problems = []
+        where = f"quick_replies.buttons[{self.id!r}]"
+        if not isinstance(self.id, str) or not _BUTTON_ID.fullmatch(self.id):
+            problems.append(
+                "quick_replies button ids are lower-case letters, digits, hyphens and "
+                "underscores, at most 32 characters"
+            )
+        words: object = self.words
+        if not isinstance(words, Mapping) or not words:
+            problems.append(f"{where}.words must be a table of words by language")
+        else:
+            for code, text in words.items():
+                if not isinstance(text, str) or not text.strip():
+                    problems.append(f"{where}.words.{code} must be non-empty text")
+                elif len(text) > MAX_BUTTON_WORDS:
+                    problems.append(
+                        f"{where}.words.{code} is {len(text)} characters; at most "
+                        f"{MAX_BUTTON_WORDS}, Messenger's limit"
+                    )
+            object.__setattr__(self, "words", MappingProxyType(dict(words)))
+        entry: object = self.entry
+        if not isinstance(entry, str):
+            problems.append(f"{where}.entry must be a knowledge entry id")
+        elif self.id == PERSON_BUTTON:
+            if self.entry:
+                problems.append(f"{where} hands off to a person and names no entry")
+        elif not self.entry:
+            problems.append(f"{where}.entry must name the knowledge entry it answers from")
+        for name in ("phrases", "next"):
+            value: object = getattr(self, name)
+            if isinstance(value, list):
+                value = tuple(value)
+                object.__setattr__(self, name, value)
+            if not isinstance(value, tuple) or not all(
+                isinstance(item, str) and item.strip() for item in value
+            ):
+                problems.append(f"{where}.{name} must be a list of non-empty strings")
+        if isinstance(self.phrases, tuple):
+            if len(self.phrases) > MAX_PHRASES:
+                problems.append(f"{where}.phrases lists more than {MAX_PHRASES}")
+            if any(len(item) > MAX_PHRASE for item in self.phrases if isinstance(item, str)):
+                problems.append(f"{where}.phrases are at most {MAX_PHRASE} characters each")
+        if isinstance(self.next, tuple):
+            if len(self.next) > MAX_NEXT_BUTTONS:
+                problems.append(f"{where}.next lists more than {MAX_NEXT_BUTTONS} buttons")
+            if len(set(self.next)) != len(self.next):
+                problems.append(f"{where}.next lists a button twice")
+            if self.id in self.next:
+                problems.append(f"{where}.next lists the button itself")
+        if self.id == PERSON_BUTTON and self.next:
+            problems.append(f"{where} hands off to a person and offers no next buttons")
+        in_welcome: object = self.in_welcome
+        if not isinstance(in_welcome, bool):
+            problems.append(f"{where}.in_welcome must be true or false")
+        if problems:
+            raise ConfigError(problems)
+
+    def label(self, language: str, default: str) -> str:
+        """The button's words in ``language``, else the default language's, else any."""
+        return (
+            self.words.get(language) or self.words.get(default) or next(iter(self.words.values()))
+        )
+
+
+@dataclass(frozen=True)
+class QuickRepliesPolicy:
+    """The menu a visitor is offered and the buttons in it, answered from knowledge, not the model.
+
+    ``welcome`` is the text over the menu a greeting gets, by language. ``buttons`` are the
+    client's; :data:`PERSON_BUTTON` is added to every menu with its built-in words unless the
+    client lists a button of that id, which replaces it. Two levels at most: a welcome button may
+    offer ``next`` buttons, and those offer none. Empty (no buttons) means off.
+    """
+
+    welcome: Mapping[str, str] = field(default_factory=dict)
+    buttons: tuple[QuickButton, ...] = ()
+
+    def __post_init__(self) -> None:
+        buttons: object = self.buttons
+        if isinstance(buttons, list):
+            object.__setattr__(self, "buttons", tuple(buttons))
+        welcome: object = self.welcome
+        problems = []
+        if not isinstance(welcome, Mapping) or not all(
+            isinstance(code, str) and isinstance(text, str) and text.strip()
+            for code, text in (welcome.items() if isinstance(welcome, Mapping) else ())
+        ):
+            problems.append("quick_replies.welcome must be a table of non-empty text by language")
+        else:
+            for code, text in welcome.items():
+                if len(text) > MAX_WELCOME:
+                    problems.append(
+                        f"quick_replies.welcome.{code} is over {MAX_WELCOME} characters"
+                    )
+            object.__setattr__(self, "welcome", MappingProxyType(dict(welcome)))
+        if not self.buttons and self.welcome:
+            problems.append("quick_replies.welcome is set but there are no buttons")
+        if problems:
+            raise ConfigError(problems)
+        problems.extend(self._menu_problems())
+        if problems:
+            raise ConfigError(problems)
+
+    def _menu_problems(self) -> list[str]:
+        problems: list[str] = []
+        ids = [button.id for button in self.buttons]
+        for name in sorted({i for i in ids if ids.count(i) > 1}):
+            problems.append(f"quick_replies has two buttons with the id {name!r}")
+        if not self.buttons:
+            return problems
+        known = {button.id for button in self.all_buttons()}
+        for button in self.buttons:
+            for name in button.next:
+                if name not in known:
+                    problems.append(
+                        f"quick_replies.buttons[{button.id!r}].next names {name!r}, "
+                        "which is not a button"
+                    )
+        if problems:
+            return problems
+        offered = {name for button in self.buttons for name in button.next}
+        for button in self.buttons:
+            if button.id in offered and button.next:
+                problems.append(
+                    f"quick_replies has three levels: {button.id!r} is offered after an answer "
+                    "and offers buttons of its own; at most two levels"
+                )
+        menus = {"the welcome menu": self.welcome_menu()}
+        menus.update(
+            {f"the menu after {b.id!r}": self.menu_after(b) for b in self.buttons if b.next}
+        )
+        for title, menu in menus.items():
+            if len(menu) > MAX_MENU_BUTTONS:
+                problems.append(
+                    f"{title} has {len(menu)} buttons; at most {MAX_MENU_BUTTONS}, "
+                    "Talk to a person included"
+                )
+            languages = {code for button in menu for code in button.words}
+            for code in sorted(languages):
+                seen: dict[str, str] = {}
+                for button in menu:
+                    words = button.words.get(code)
+                    if words is None:
+                        continue
+                    key = fold_words(words)
+                    if key in seen:
+                        problems.append(
+                            f"{title} has the same {code!r} words on {seen[key]!r} and "
+                            f"{button.id!r}"
+                        )
+                    seen[key] = button.id
+        return problems
+
+    @property
+    def enabled(self) -> bool:
+        """Whether any quick reply is set: a client with no buttons has none."""
+        return bool(self.buttons)
+
+    def all_buttons(self) -> tuple[QuickButton, ...]:
+        """The client's buttons, then the built-in person button unless they replaced it."""
+        if any(button.id == PERSON_BUTTON for button in self.buttons):
+            return self.buttons
+        return (*self.buttons, QuickButton(PERSON_BUTTON, dict(PERSON_WORDS)))
+
+    def button(self, button_id: str) -> QuickButton | None:
+        """The button with this id, or None."""
+        return next((b for b in self.all_buttons() if b.id == button_id), None)
+
+    def _with_person(self, buttons: Iterable[QuickButton]) -> tuple[QuickButton, ...]:
+        listed = tuple(buttons)
+        person = self.button(PERSON_BUTTON)
+        if person is None or any(button.id == PERSON_BUTTON for button in listed):
+            return listed
+        return (*listed, person)
+
+    def welcome_menu(self) -> tuple[QuickButton, ...]:
+        """The buttons a greeting is offered, "Talk to a person" last."""
+        if not self.buttons:
+            return ()
+        return self._with_person(b for b in self.buttons if b.in_welcome)
+
+    def menu_after(self, button: QuickButton) -> tuple[QuickButton, ...]:
+        """The buttons offered after ``button``'s answer; empty when it offers none."""
+        found = [b for name in button.next if (b := self.button(name)) is not None]
+        return self._with_person(found) if found else ()
+
+    def every_menu(self) -> tuple[tuple[QuickButton, ...], ...]:
+        """The welcome menu, then each menu a button's answer offers."""
+        menus = [self.welcome_menu()]
+        menus.extend(self.menu_after(b) for b in self.buttons if b.next)
+        return tuple(menu for menu in menus if menu)
+
+    def welcome_text(self, language: str, default: str) -> str:
+        """The welcome text for ``language``, else the default language's, else any, else empty."""
+        return (
+            self.welcome.get(language)
+            or self.welcome.get(default)
+            or next(iter(self.welcome.values()), "")
+        )
+
+
+def fold_words(text: str) -> str:
+    """``text`` as a visitor's typing is compared: no case, accents or punctuation."""
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", fold(text)).split())
+
+
 @dataclass(frozen=True)
 class ClientConfig:
     """Everything a client configures about the core, as one validated object.
@@ -1481,6 +1744,7 @@ class ClientConfig:
     history: HistoryPolicy = field(default_factory=HistoryPolicy)
     suggestions: SuggestionsPolicy = field(default_factory=SuggestionsPolicy)
     agent: AgentIdentity = field(default_factory=AgentIdentity)
+    quick_replies: QuickRepliesPolicy = field(default_factory=QuickRepliesPolicy)
     smoke: SmokeCheck | None = None
     smoke_checks: tuple[SmokeCheck, ...] = ()
 
@@ -1534,6 +1798,14 @@ class ClientConfig:
             problems.append(f"delivery.links_label has a label for unconfigured language {code!r}")
         for code in sorted(set(self.voice.languages) - set(languages)):
             problems.append(f"voice.languages has a style for unconfigured language {code!r}")
+        for code in sorted(set(self.quick_replies.welcome) - set(languages)):
+            problems.append(f"quick_replies.welcome has text for unconfigured language {code!r}")
+        for button in self.quick_replies.buttons:
+            for code in sorted(set(button.words) - set(languages)):
+                problems.append(
+                    f"quick_replies.buttons[{button.id!r}].words has words for unconfigured "
+                    f"language {code!r}"
+                )
         if (
             self.history.enabled
             and self.delivery.max_bot_replies_per_conversation > MAX_BACKSTOP_REPLIES
@@ -1753,6 +2025,7 @@ class _Reader:
             "history",
             "suggestions",
             "agent",
+            "quick_replies",
             "smoke",
         )
         root = self.table(data, "the configuration", sections)
@@ -1767,6 +2040,7 @@ class _Reader:
         history = self.history(root.get("history", {}))
         suggestions = self.suggestions(root.get("suggestions", {}))
         agent = self.agent(root.get("agent", {}))
+        quick_replies = self.quick_replies(root.get("quick_replies", {}))
         smoke = self.smoke(root["smoke"]) if "smoke" in root else None
         templates = root.get("templates", {})
         if not isinstance(templates, Mapping):
@@ -1782,6 +2056,7 @@ class _Reader:
             or history is None
             or suggestions is None
             or agent is None
+            or quick_replies is None
             or ("smoke" in root and smoke is None)
         ):
             return None
@@ -1797,8 +2072,33 @@ class _Reader:
                 history=history,
                 suggestions=suggestions,
                 agent=agent,
+                quick_replies=quick_replies,
                 smoke_checks=smoke or (),
             )
+        )
+
+    def quick_replies(self, data: object) -> QuickRepliesPolicy | None:
+        """The [quick_replies] table: ``welcome`` text by language and [[quick_replies.buttons]]."""
+        table = self.table(data, "quick_replies", ("welcome", "buttons"))
+        if table is None:
+            return None
+        raw = table.get("buttons", [])
+        if not isinstance(raw, list):
+            self.problems.append("quick_replies.buttons must be a list of tables")
+            return None
+        keys = ("id", "words", "entry", "phrases", "next", "in_welcome")
+        buttons: list[QuickButton] = []
+        for number, item in enumerate(raw, start=1):
+            found = self.table(item, f"quick_replies.buttons[{number}]", keys)
+            if found is None:
+                return None
+            known = {key: value for key, value in found.items() if key in keys}
+            button = self._build(lambda known=known: QuickButton(**known))  # type: ignore[misc]
+            if button is None:
+                return None
+            buttons.append(button)
+        return self._build(
+            lambda: QuickRepliesPolicy(welcome=table.get("welcome", {}), buttons=tuple(buttons))
         )
 
     def smoke(self, data: object) -> tuple[SmokeCheck, ...] | None:

@@ -12,7 +12,9 @@ It looks for:
 - email addresses;
 - phone numbers, found with ``phonenumbers`` in the formats of the client's
   ``knowledge.phone_regions`` and in international format from anywhere;
-- the client's own ``knowledge.deny`` regular expressions.
+- the client's own ``knowledge.deny`` regular expressions;
+- the same things in an entry's ``Reply:`` lines, and a reply that states a number,
+  link or email address its entry does not.
 
 Values listed in ``knowledge.allow`` (an organisation's published address or
 phone number) are let through. A finding names the source, the entry and the
@@ -33,6 +35,7 @@ import phonenumbers
 
 from inbox_core.config import KnowledgePolicy
 from inbox_core.knowledge import KnowledgeEntry, fold
+from inbox_core.knowledge.replies import reply_problems
 
 __all__ = [
     "DEFAULT_RULES",
@@ -127,7 +130,9 @@ def _entry_rules(
     allowed: tuple[frozenset[str], frozenset[str]],
 ) -> list[str]:
     allowed_texts, allowed_phones = allowed
-    raw = "\n".join((entry.title, *entry.keywords, entry.text))
+    raw = "\n".join(
+        (entry.title, *entry.keywords, entry.text, *(text for _, text in entry.replies))
+    )
     tripped = []
     for name, rule in rules:
         for candidate in (raw, fold(raw)):
@@ -137,6 +142,8 @@ def _entry_rules(
                 break
     if _phone_hits(raw, policy.phone_regions, allowed_phones):
         tripped.append("phone number")
+    if any(reply_problems(entry, code) for code, _ in entry.replies):
+        tripped.append("reply states a fact the entry does not")
     return tripped
 
 
