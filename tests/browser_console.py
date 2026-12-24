@@ -213,6 +213,27 @@ def check_console(shots: str | None = None) -> list[str]:
                 cards.first.wait_for(timeout=15000)
                 approve = cards.first.locator('[data-action="approve"]')
                 assert approve.is_enabled()
+                # With a home, an unsaved edit still holds Approve back until it is saved.
+                original = cards.first.locator('[data-input="answer"]').input_value()
+                cards.first.locator('[data-input="answer"]').fill(original + " Edited.")
+                assert approve.is_disabled()
+                assert (
+                    "Save your changes first"
+                    in cards.first.locator('[data-field="hint"]').inner_text()
+                )
+                cards.first.locator('[data-input="answer"]').fill(original)
+                assert approve.is_enabled()
+                seen.append("with a home, an unsaved edit holds Approve back until it is saved")
+
+                # Ten trials already used this minute: the eleventh is refused in words.
+                service = stack.parts.service
+                with service._lock:
+                    service._trials.extend([service._clock()] * 10)
+                cards.first.locator('[data-action="try"]').click()
+                inside.locator("#status.error").wait_for(timeout=15000)
+                assert "Too many trials" in inside.locator("#status").inner_text()
+                assert cards.first.locator('[data-field="trial-reply"]').is_hidden()
+                seen.append("an eleventh trial in a minute is refused with its reason")
                 approve.click()
                 inside.locator("#suggestions-count", has_text="1 waiting").wait_for(timeout=15000)
                 assert home.approved == [1]
