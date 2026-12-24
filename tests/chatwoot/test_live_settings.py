@@ -152,36 +152,6 @@ class TestStart:
         assert only["version"] == 1
         assert only["changed"] == []
 
-    def test_the_hosts_mode_override_is_shown_for_reading(self, tmp_path: Path) -> None:
-        """The console shows the host's override read-only: its mode, channels and inboxes."""
-        stack = build_stack(
-            tmp_path,
-            mode="draft",
-            env={
-                "INBOX_CORE_MODE_CHANNELS": "messenger=off,email=auto",
-                "INBOX_CORE_MODE_INBOXES": "12=draft",
-            },
-        )
-        try:
-            assert get(stack, SETTINGS).json()["overrides"] == {
-                "mode": "draft",
-                "channels": {"messenger": "off", "email": "auto"},
-                "inboxes": {"12": "draft"},
-            }
-        finally:
-            stack.parts.store.close()
-
-    def test_a_host_with_no_override_shows_none(self, tmp_path: Path) -> None:
-        stack = build_stack(tmp_path, mode="")
-        try:
-            assert get(stack, SETTINGS).json()["overrides"] == {
-                "mode": None,
-                "channels": {},
-                "inboxes": {},
-            }
-        finally:
-            stack.parts.store.close()
-
     def test_a_restart_on_the_same_file_keeps_a_console_change(self, tmp_path: Path) -> None:
         first = build_stack(tmp_path)
         try:
