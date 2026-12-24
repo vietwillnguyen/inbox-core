@@ -36,7 +36,10 @@ def test_public_messages_are_created_only_by_send_message_and_notes_are_private(
     ]
     source = (PACKAGE / "chatwoot" / "api.py").read_text()
     assert "return self._create_message(conversation_id, text, private=True)" in source
-    assert "return self._create_message(conversation_id, text, private=False)" in source
+    assert (
+        "return self._create_message(conversation_id, text, private=False, buttons=buttons)"
+        in source
+    )
 
 
 def test_the_generated_create_message_call_has_one_caller() -> None:

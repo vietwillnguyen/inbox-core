@@ -150,18 +150,9 @@ class Gaps(BaseModel):
     )
 
 
-class Overview(BaseModel):
-    inboxes: List[OverviewInbox] = Field(
-        ...,
-        description="The administrator's inboxes as Chatwoot listed them at sign-in",
-    )
-    audit_kept: bool
-    since: str
-    week: Dict[str, int]
-    gaps: Optional[Gaps] = Field(
-        None,
-        description="Suggested-answer figures of the same seven days; left out by a service that writes no suggestions",
-    )
+class TappedButton(BaseModel):
+    button: str = Field(..., description="The button's id")
+    taps: int
 
 
 class KnowledgeSourceRow(BaseModel):
@@ -668,6 +659,23 @@ class Status(StrEnum):
     waiting = "waiting"
     approved = "approved"
     rejected = "rejected"
+
+
+class Overview(BaseModel):
+    inboxes: List[OverviewInbox] = Field(
+        ...,
+        description="The administrator's inboxes as Chatwoot listed them at sign-in",
+    )
+    audit_kept: bool
+    since: str
+    week: Dict[str, int]
+    gaps: Optional[Gaps] = Field(
+        None,
+        description="Suggested-answer figures of the same seven days; left out by a service that writes no suggestions",
+    )
+    most_tapped: Optional[List[TappedButton]] = Field(
+        None, description="The quick reply buttons tapped most in the week, most first"
+    )
 
 
 class SettingsReport(BaseModel):

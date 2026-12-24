@@ -124,6 +124,7 @@ from inbox_core.pipeline import (
     LoggingAuditSink,
     Pipeline,
 )
+from inbox_core.quick_replies import QuickReplies
 from inbox_core.settings_checks import known_question_problems
 from inbox_core.settings_versions import (
     SettingsRejected,
@@ -792,6 +793,8 @@ def build_service(
             )
         counts_replies = suggestions_written(settings, kind, suggester, enabled=suggestions_on)
 
+        settings_live: list[LiveSettings] = []
+
         def make_pipeline(cfg: ClientConfig, built: Assembled, trail: AuditSink) -> Pipeline:
             return Pipeline(
                 config=cfg,
@@ -814,6 +817,15 @@ def build_service(
                 # Meta's apps as echoes (inbox_core.chatwoot.webhook).
                 sees_person_replies=True,
                 suggestions=store if counts_replies else None,
+                quick_replies=QuickReplies(
+                    store=store,
+                    entries=knowledge.by_id,
+                    # A menu's values name the settings version it was posted under.
+                    version=lambda: settings_live[0].running if settings_live else running,
+                    # Built when a tap needs the model, so a key changed at run time is used.
+                    generator=lambda: make_generator(pipeline.config),
+                    clock=now,
+                ),
                 answer_uses=lambda ids: approved_answers.record_citations(ids),
                 clock=now,
             )
@@ -961,6 +973,7 @@ def build_service(
                 failed=versions.latest_number() if running != versions.latest_number() else 0,
             )
             live.use_alerts(built.alerts)
+            settings_live.append(live)
             service.use_live_settings(live)
         every = (*modes.override.every_mode(), *modes.client.every_mode())
         if all(mode is DeliveryMode.OFF for mode in every):

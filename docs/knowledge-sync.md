@@ -332,7 +332,7 @@ Each heading with text under it becomes one entry:
   Text before the first heading is titled with the page or document.
 - **keywords**: the headings above it and the page or document title.
 - **url**: the page's or document's link, when `link_to_source` is on.
-- **expires**: for an upcoming event from Instagram, its last day, written as an `Expires: YYYY-MM-DD` line after any `Keywords:` and `URL:` lines.
+- **expires**: for an upcoming event from Instagram, its last day, written as an `Expires: YYYY-MM-DD` line after any `Keywords:` and `URL:` lines, and before any `Reply:` lines (see [`quick-replies.md`](quick-replies.md)).
   An answer never uses an entry after that day in the organisation's `delivery.timezone`, whichever retriever found it.
   The line is optional, and a reader older than it reads it as the first line of the entry's text, so a file with it still loads; upgrade the service before syncing an Instagram source, because an older one would keep showing an event after its day.
 

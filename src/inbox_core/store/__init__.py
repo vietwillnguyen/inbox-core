@@ -39,6 +39,7 @@ __all__ = [
     "FIXED_KINDS",
     "HOLDING_KIND",
     "IDENTITY",
+    "QUICK_REPLY_KIND",
     "REVIEW_OUTCOMES",
     "STILL_WAITING_KIND",
     "Conversation",
@@ -64,7 +65,9 @@ HOLDING_KIND = "holding"
 STILL_WAITING_KIND = "still_waiting"
 IDENTITY = "identity"
 """The handler, category, classifier and reply kind recorded for an identity answer."""
-FIXED_KINDS = frozenset({HOLDING_KIND, STILL_WAITING_KIND, IDENTITY})
+QUICK_REPLY_KIND = "quick_reply"
+"""The reply kind of a quick reply sent as fixed text (:mod:`inbox_core.quick_replies`)."""
+FIXED_KINDS = frozenset({HOLDING_KIND, STILL_WAITING_KIND, IDENTITY, QUICK_REPLY_KIND})
 """Reply kinds that are fixed text, not a handler's answer."""
 
 ReviewOutcome = Literal["sent_as_written", "sent_edited", "discarded", "expired"]

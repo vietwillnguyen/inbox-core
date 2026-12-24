@@ -519,3 +519,26 @@ class TestWaitingForAPerson:
         finally:
             one.close()
             two.close()
+
+
+def test_a_store_keeps_a_quick_reply_menu_by_the_message_that_carried_it(
+    store: Any, clock: Clock
+) -> None:
+    """Intent (quick replies): a website tap is read against the menu this service posted."""
+    items = (("hours", "Opening hours"), ("person", "Talk to a person"))
+    store.record_offer("501", 3, 9, items, "en")
+    found = store.offer_by_ref("501")
+    assert found is not None
+    assert (found.conversation_id, found.version, found.items, found.language) == (
+        3,
+        9,
+        items,
+        "en",
+    )
+    assert store.offer_by_ref("502") is None
+    assert store.latest_offer(4) is None
+    clock.now += timedelta(minutes=1)
+    store.record_offer("503", 3, 9, items[:1], "en")
+    latest = store.latest_offer(3)
+    assert latest is not None
+    assert latest.provider_ref == "503"

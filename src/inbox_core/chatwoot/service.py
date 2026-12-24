@@ -162,8 +162,14 @@ from inbox_core.handoff import (
     HandOffRequest,
 )
 from inbox_core.knowledge.live import LiveKnowledge
-from inbox_core.messages import IncomingMessage, OutboundReply, make_sender_key
+from inbox_core.messages import (
+    ChannelExtension,
+    IncomingMessage,
+    OutboundReply,
+    make_sender_key,
+)
 from inbox_core.pipeline import AuditRecord, Pipeline
+from inbox_core.quick_replies import Tap
 from inbox_core.review import (
     DraftContentUnavailableError,
     DraftNotFoundError,
@@ -526,7 +532,7 @@ class ChatwootService:
             if delay is not None:
                 self._sleep(delay)
         self._count("processed", "fallback")
-        if event.kind == "visitor_message":
+        if event.kind in ("visitor_message", "quick_reply_tap"):
             delivered = record.delivery if record is not None else ""
             self._fall_back(
                 conversation_id,
@@ -550,12 +556,19 @@ class ChatwootService:
         if conversation.account_id != self._settings.account_id:
             raise _Refused(0, "", "another account")
         latest = conversation.latest
-        if latest is None or message_id > latest.id:
+        tap = event.kind == "quick_reply_tap"
+        if not tap and (latest is None or message_id > latest.id):
             raise _Refused(0, "", "message not found in Chatwoot")
         attachments = event.attachments
         subject = email.subject if email is not None else ""
-        details = email.details if email is not None else None
-        if latest.id == message_id:
+        details: ChannelExtension | None = email.details if email is not None else None
+        provider_id = str(message_id)
+        if tap:
+            # The tap is read from the menu this service stored, never from the event's text.
+            details, text = self._tap(event, conversation_id)
+            provider_id = f"{message_id}:tap"
+            attachments = 0
+        elif latest is not None and latest.id == message_id:
             self._check_facts(event, latest)
             text = latest.content
             attachments = latest.attachments
@@ -589,7 +602,7 @@ class ChatwootService:
             IncomingMessage(
                 channel=CHANNEL,
                 thread_key=thread_key,
-                provider_message_id=str(message_id),
+                provider_message_id=provider_id,
                 sender_key=sender_key,
                 sender_address=f"chatwoot-conversation:{conversation_id}",
                 text=text,
@@ -611,6 +624,22 @@ class ChatwootService:
             elif record.decision not in NOT_HANDLED_NOW and AUTOMATED_LABEL in conversation.labels:
                 self._no_longer_machine_mail(conversation_id)
         return record
+
+    def _tap(self, event: WebhookEvent, conversation_id: int) -> tuple[Tap, str]:
+        """The tap a signed update makes on a menu this service posted, and the button's words.
+
+        Refused, and counted, when the message is not a menu of this conversation, the pipeline
+        has no quick replies, or none of the submitted values is one the menu offered.
+        """
+        quick = self._pipeline.quick_replies
+        offer = quick.store.offer_by_ref(str(event.message_id)) if quick is not None else None
+        stored = self._store.find_conversation(CHANNEL, str(conversation_id))
+        if quick is None or offer is None or stored is None or offer.conversation_id != stored.id:
+            raise _Refused(0, "", "not a menu this service posted")
+        found = quick.tap_of(offer, event.values)
+        if found is None:
+            raise _Refused(0, "", "a value the menu did not offer")
+        return found, dict(offer.items)[found.button_id]
 
     def _no_longer_machine_mail(self, conversation_id: int) -> None:
         """Take ``automated`` off a conversation whose new message is not machine mail."""

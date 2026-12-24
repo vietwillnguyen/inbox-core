@@ -12,6 +12,7 @@ message text.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -35,6 +36,9 @@ from inbox_core.chatwoot._chatwoot_api.api.messages import (
 )
 from inbox_core.chatwoot._chatwoot_api.api.profile import fetch_profile
 from inbox_core.chatwoot._chatwoot_api.client import AuthenticatedClient
+from inbox_core.chatwoot._chatwoot_api.models import (
+    conversation_message_create_payload_content_attributes as content_attributes,
+)
 from inbox_core.chatwoot._chatwoot_api.models.assign_a_conversation_body import (
     AssignAConversationBody,
 )
@@ -315,12 +319,26 @@ class ChatwootApi:
             raise ChatwootError(operation, int(response.status_code))
         return response
 
-    def _create_message(self, conversation_id: int, text: str, *, private: bool) -> str | None:
+    def _create_message(
+        self,
+        conversation_id: int,
+        text: str,
+        *,
+        private: bool,
+        buttons: Sequence[tuple[str, str]] = (),
+    ) -> str | None:
         # Chatwoot renders Liquid in every message it creates; escaped, the
         # text renders back to itself (inbox_core.chatwoot.email).
         body = ConversationMessageCreatePayload(
             content=escape_liquid(text), message_type="outgoing", private=private
         )
+        if buttons:
+            body.content_type = "input_select"
+            body.content_attributes = (
+                content_attributes.ConversationMessageCreatePayloadContentAttributes.from_dict(
+                    {"items": [{"title": words, "value": value} for value, words in buttons]}
+                )
+            )
         operation = "private note" if private else "send message"
         response = self._check(
             operation,
@@ -331,14 +349,19 @@ class ChatwootApi:
         created = _int(getattr(response.parsed, "id", None))
         return None if created is None else str(created)
 
-    def send_message(self, conversation_id: int, text: str) -> str | None:
+    def send_message(
+        self, conversation_id: int, text: str, *, buttons: Sequence[tuple[str, str]] = ()
+    ) -> str | None:
         """Post a public reply the visitor sees. Returns Chatwoot's message id.
+
+        ``buttons`` are ``(value, words)`` pairs: the message is then Chatwoot's own
+        ``input_select`` bot message, which website chat, Messenger and WhatsApp draw as buttons.
 
         The connection's transport to the public. Only
         :meth:`inbox_core.chatwoot.sink.ChatwootReplySink.send_to_public` calls
         it, which a test checks over the package source.
         """
-        return self._create_message(conversation_id, text, private=False)
+        return self._create_message(conversation_id, text, private=False, buttons=buttons)
 
     def add_private_note(self, conversation_id: int, text: str) -> str | None:
         """Post a note only agents see."""

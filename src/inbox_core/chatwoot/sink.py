@@ -35,6 +35,7 @@ from inbox_core.chatwoot.api import ChatwootApi, ChatwootError
 from inbox_core.chatwoot.meta import REPLY_LIMITS, fits_every_channel, split_reply
 from inbox_core.handoff import HandOffRequest
 from inbox_core.messages import OutboundReply
+from inbox_core.quick_replies import MENU_BODY_LIMIT, MenuOffer
 
 __all__ = ["ChatwootHandOff", "ChatwootReplySink", "conversation_id_of"]
 
@@ -65,20 +66,32 @@ class ChatwootReplySink:
         Returns the id of the last message posted.
         """
         conversation_id = conversation_id_of(reply.thread_key)
-        parts = self._parts(conversation_id, reply.text)
+        menu = reply.extension_as(MenuOffer)
+        posts: list[tuple[str, tuple[tuple[str, str], ...]]] = [
+            (part, ()) for part in self._parts(conversation_id, reply.text)
+        ]
+        if menu is not None:
+            # Buttons travel with the last part; one too long for a button message goes first,
+            # and a short prompt carries the buttons after it.
+            last = posts[-1][0]
+            if len(last) > MENU_BODY_LIMIT:
+                posts.append((menu.prompt or "-", menu.items))
+            else:
+                posts[-1] = (last, menu.items)
         sent: str | None = None
-        for number, part in enumerate(parts):
+        for number, (part, buttons) in enumerate(posts):
             if number and not self._taken_by_meta(conversation_id, sent):
                 self._cut_short(
-                    conversation_id, number - 1, len(parts), f"Meta refused part {number}"
+                    conversation_id, number - 1, len(posts), f"Meta refused part {number}"
                 )
                 break
             try:
-                sent = self._api.send_message(conversation_id, part)
+                extra = {"buttons": buttons} if buttons else {}
+                sent = self._api.send_message(conversation_id, part, **extra)
             except ChatwootError as exc:
                 if number == 0:
                     raise
-                self._cut_short(conversation_id, number, len(parts), f"HTTP {exc.status}")
+                self._cut_short(conversation_id, number, len(posts), f"HTTP {exc.status}")
                 break
         return sent
 

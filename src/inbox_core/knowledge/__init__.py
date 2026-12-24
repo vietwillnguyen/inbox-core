@@ -174,6 +174,9 @@ the intent of the question (opening hours, location).
 """
 
 
+MAX_REPLIES = 8
+"""The most ``Reply:`` lines one entry may carry: one per language."""
+
 WHOLE_LIMIT = 100_000
 """The most entries a whole-knowledge answer asks for: more than any knowledge base has."""
 
@@ -231,6 +234,7 @@ class KnowledgeEntry:
     keywords: tuple[str, ...] = ()
     url: str | None = None
     expires: date | None = None
+    replies: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         if self.url is not None and not is_public_url(self.url):
@@ -245,6 +249,16 @@ class KnowledgeEntry:
     def is_current(self, today: date) -> bool:
         """Whether the entry may be used on ``today``: it has no expiry, or not yet past it."""
         return self.expires is None or today <= self.expires
+
+    def reply(self, language: str) -> str | None:
+        """The short reply a quick reply tap sends in ``language``, or None when there is none.
+
+        Written inside the entry (``Reply:`` for English, ``Reply (vi):`` for another language),
+        it is sent as it is on a tap and never shown to the model as knowledge. Whether its
+        times, amounts, links and emails come from the entry's own text is checked by
+        :func:`inbox_core.knowledge.replies.reply_problems`.
+        """
+        return dict(self.replies).get(language)
 
 
 @dataclass(frozen=True)
@@ -503,6 +517,9 @@ class WholeKnowledge:
 _KEYWORDS = re.compile(r"^keywords:\s*(.*)$", re.IGNORECASE)
 _URL = re.compile(r"^url:\s*(.*)$", re.IGNORECASE)
 _EXPIRES = re.compile(r"^expires:\s*(.*)$", re.IGNORECASE)
+_REPLY = re.compile(r"^reply(?:\s*\(\s*([a-z]{2,8})\s*\))?:\s*(.*)$", re.IGNORECASE)
+REPLY_LANGUAGE = "en"
+"""The language of a plain ``Reply:`` line."""
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -541,9 +558,15 @@ def parse_markdown_knowledge(text: str, name: str = "knowledge") -> tuple[Knowle
         keywords: tuple[str, ...] = ()
         url: str | None = None
         expires: date | None = None
-        for _ in range(3):
+        replies: dict[str, str] = {}
+        for _ in range(3 + MAX_REPLIES):
             head_line = lines[0].strip() if lines else ""
-            if not keywords and (match := _KEYWORDS.match(head_line)):
+            if (match := _REPLY.match(head_line)) and match.group(2).strip():
+                code = (match.group(1) or REPLY_LANGUAGE).lower()
+                if code in replies:
+                    raise ValueError(f"{name}: entry {entry_id!r} has two replies in {code!r}")
+                replies[code] = " ".join(match.group(2).split())
+            elif not keywords and (match := _KEYWORDS.match(head_line)):
                 keywords = tuple(word.strip() for word in match.group(1).split(",") if word.strip())
             elif url is None and (match := _URL.match(head_line)):
                 url = match.group(1).strip()
@@ -559,7 +582,15 @@ def parse_markdown_knowledge(text: str, name: str = "knowledge") -> tuple[Knowle
             raise ValueError(f"{name}: duplicate entry id {entry_id!r}")
         try:
             entries.append(
-                KnowledgeEntry(entry_id, title.strip(), body_text, keywords, url, expires)
+                KnowledgeEntry(
+                    entry_id,
+                    title.strip(),
+                    body_text,
+                    keywords,
+                    url,
+                    expires,
+                    tuple(sorted(replies.items())),
+                )
             )
         except ValueError as exc:
             raise ValueError(f"{name}: {exc}") from None

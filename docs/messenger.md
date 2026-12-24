@@ -352,6 +352,9 @@ Everything the website chat does, plus three things that only come up on Meta ch
 - **Photos, voice notes and stickers with no text** go to a person with the holding message, instead of being dropped as empty.
   A photo that comes with text is answered from the text.
 - **The 24-hour window** for approved drafts, above.
+- **Quick replies.**
+  Chatwoot draws a menu as Messenger quick-reply buttons and Messenger sends a tap back as the button's words, so a tap is a message that is only a button's words ([quick-replies.md](quick-replies.md)).
+  Turn Business Suite's automatic answers off for the Page and write them as buttons, or one message is answered twice.
 
 The bot reads which kind of inbox a conversation is in from Chatwoot, so the same code serves any Page, and Instagram ([instagram.md](instagram.md)), which Chatwoot also gives a reply window, gets the same refusal with its own name.
 

@@ -47,6 +47,7 @@ from sqlalchemy.exc import DatabaseError, IntegrityError
 
 from inbox_core.crypto import FieldCipher
 from inbox_core.messages import IncomingMessage
+from inbox_core.quick_replies import Offer
 from inbox_core.store import (
     BODY_CONTEXT,
     BOT_REPLY_ACTIONS,
@@ -78,6 +79,7 @@ __all__ = [
     "golden_runs",
     "handoff_codes",
     "metadata",
+    "quick_offers",
     "settings_golden",
     "settings_versions",
     "suggestions",
@@ -167,6 +169,19 @@ handoff_codes = Table(
     Column("message_id", Integer, ForeignKey("inbox_messages.id"), primary_key=True),
     Column("conversation_id", Integer, nullable=False),
     Column("code", String(32), nullable=False),
+    Column("created_at", DateTime, nullable=False),
+)
+
+
+quick_offers = Table(
+    "inbox_quick_offers",
+    metadata,
+    # Ids and the client's own button words, never a visitor's text.
+    Column("provider_ref", String(64), primary_key=True),
+    Column("conversation_id", Integer, nullable=False, index=True),
+    Column("version", Integer, nullable=False),
+    Column("items", Text, nullable=False),
+    Column("language", String(16), nullable=False),
     Column("created_at", DateTime, nullable=False),
 )
 
@@ -290,8 +305,8 @@ def create_schema(engine: Engine) -> None:
 
     An older database gains ``inbox_reminders``, ``inbox_settings_versions``,
     ``inbox_golden_runs``, ``inbox_settings_golden``, ``inbox_suggestions``,
-    ``inbox_handoff_codes``, ``inbox_approved_answer_versions`` and
-    ``inbox_approved_answer_uses``.
+    ``inbox_handoff_codes``, ``inbox_approved_answer_versions``,
+    ``inbox_approved_answer_uses`` and ``inbox_quick_offers``.
 
     Safe when several processes open one new database at once, as the service
     and a scheduled job do when they start together: ``create_all`` checks
@@ -908,6 +923,68 @@ class SqlAlchemyConversationStore:
             .where(condition, c.status == "approved")
             .values(original_encrypted=None, sender_key="")
         )
+
+    def record_offer(
+        self,
+        provider_ref: str,
+        conversation_id: int,
+        version: int,
+        items: tuple[tuple[str, str], ...],
+        language: str,
+    ) -> None:
+        """Keep a quick reply menu, by the id of the message that carried it."""
+        try:
+            with self._engine.begin() as connection:
+                connection.execute(
+                    insert(quick_offers).values(
+                        provider_ref=provider_ref,
+                        conversation_id=conversation_id,
+                        version=version,
+                        items=json.dumps([list(item) for item in items]),
+                        language=language,
+                        created_at=self._now(),
+                    )
+                )
+        except IntegrityError:
+            return
+
+    @staticmethod
+    def _offer(row: RowMapping) -> Offer:
+        return Offer(
+            provider_ref=row["provider_ref"],
+            conversation_id=row["conversation_id"],
+            version=row["version"],
+            items=tuple((str(a), str(b)) for a, b in json.loads(row["items"])),
+            language=row["language"],
+            created_at=row["created_at"],
+        )
+
+    def offer_by_ref(self, provider_ref: str) -> Offer | None:
+        """The menu carried by this message, if this service sent one."""
+        with self._engine.connect() as connection:
+            row = (
+                connection.execute(
+                    select(quick_offers).where(quick_offers.c.provider_ref == provider_ref)
+                )
+                .mappings()
+                .first()
+            )
+        return None if row is None else self._offer(row)
+
+    def latest_offer(self, conversation_id: int) -> Offer | None:
+        """The conversation's newest menu, if any."""
+        with self._engine.connect() as connection:
+            row = (
+                connection.execute(
+                    select(quick_offers)
+                    .where(quick_offers.c.conversation_id == conversation_id)
+                    .order_by(quick_offers.c.created_at.desc())
+                    .limit(1)
+                )
+                .mappings()
+                .first()
+            )
+        return None if row is None else self._offer(row)
 
     def record_handoff_code(self, message_id: int, conversation_id: int, code: str) -> None:
         """Remember why a message was handed off; the first code recorded stays."""

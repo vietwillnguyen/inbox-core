@@ -426,6 +426,7 @@
     const figures = [
       ["Messages", data.week.messages],
       ["Answered", data.week.answered],
+      ["By a quick reply", data.week.by_quick_reply],
       ["Held for review", data.week.held],
       ["Handed off", data.week.handed_off],
       ["Hand-offs that reached a person", data.week.handed_off_reached],
@@ -436,6 +437,13 @@
       const cell = el("div");
       cell.appendChild(el("dt", "", name));
       cell.appendChild(el("dd", "", typeof value === "number" ? String(value) : "-"));
+      week.appendChild(cell);
+    }
+    const tapped = (data.most_tapped || []).map((item) => `${item.button} (${item.taps})`);
+    if (tapped.length) {
+      const cell = el("div");
+      cell.appendChild(el("dt", "", "Most tapped"));
+      cell.appendChild(el("dd", "", tapped.join(", ")));
       week.appendChild(cell);
     }
     renderGaps(data.gaps);

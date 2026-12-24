@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Any, Literal, Protocol, cast
 
 from inbox_core.config import ClientConfig, ConfigError, DeliveryPolicy, TriagePolicy
@@ -43,6 +44,7 @@ from inbox_core.evals.metrics import percentage
 from inbox_core.evals.runners import evaluate_groundedness, evaluate_triage
 from inbox_core.handlers import Handler
 from inbox_core.knowledge import KnowledgeEntry, fold
+from inbox_core.knowledge.replies import reply_problems
 from inbox_core.settings_versions import (
     SettingsRejected,
     normalise_golden,
@@ -359,6 +361,64 @@ def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult
     )
 
 
+def _quick_replies(config: ClientConfig, runtime: DraftRuntime, today: date) -> CheckResult:
+    """The draft's quick replies against the knowledge: each button needs a current entry.
+
+    The limits and the two levels are checked when the draft is read as a configuration
+    (:class:`inbox_core.config.QuickRepliesPolicy`), so a draft over them fails the code check.
+    Here a button whose entry is missing or expired fails the publish, and a missing language or
+    a reply that states a fact its entry does not only warns: that button is answered by the
+    model from its entry instead.
+    """
+    policy = config.quick_replies
+    if not policy.enabled:
+        return CheckResult("quick_replies", "skipped", "The draft sets no quick replies.")
+    entries = runtime.knowledge()
+    failures: list[str] = []
+    warnings: list[str] = []
+    languages = tuple(config.triage.languages)
+    for button in policy.buttons:
+        if not button.entry:
+            continue
+        entry = entries.get(button.entry)
+        if entry is None:
+            failures.append(
+                f"button {button.id!r} answers from entry {button.entry}, "
+                "which is not in the knowledge"
+            )
+            continue
+        if not entry.is_current(today):
+            failures.append(
+                f"button {button.id!r} answers from entry {button.entry}, which has expired"
+            )
+            continue
+        for code in languages:
+            if code not in button.words:
+                warnings.append(f"button {button.id!r} has no words in {code!r}")
+            warnings.extend(reply_problems(entry, code))
+            if entry.reply(code) is None:
+                warnings.append(f"entry {button.entry} has no {code!r} reply: the model answers it")
+    for code in languages:
+        if policy.welcome and code not in policy.welcome:
+            warnings.append(f"the welcome text has no {code!r} text")
+    menus = len(policy.every_menu())
+    summary = f"{len(policy.buttons)} buttons in {menus} menus."
+    if failures:
+        return CheckResult(
+            "quick_replies",
+            "failed",
+            f"{len(failures)} quick reply buttons cannot be answered.",
+            tuple(failures),
+        )
+    if warnings:
+        return CheckResult(
+            "quick_replies",
+            "passed",
+            f"{summary} {len(warnings)} warnings: " + "; ".join(warnings[:6]),
+        )
+    return CheckResult("quick_replies", "passed", f"{summary} Every button has a current entry.")
+
+
 def check_golden(
     config: ClientConfig, runtime: DraftRuntime, golden: Sequence[Mapping[str, Any]]
 ) -> CheckResult:
@@ -449,11 +509,13 @@ def check_draft(
     if config is None:
         skipped = (
             CheckResult("known_questions", "skipped", "The code checks failed."),
+            CheckResult("quick_replies", "skipped", "The code checks failed."),
             CheckResult("golden_set", "skipped", "The code checks failed."),
         )
         return None, CheckReport((code, *skipped))
     widened = widened_by(live, config)
     known = _known_questions(config, runtime)
+    quick = _quick_replies(config, runtime, datetime.now(config.delivery.zone).date())
     fit = golden_fit(golden, config)
     if widened:
         golden_result = CheckResult(
@@ -469,7 +531,7 @@ def check_draft(
             "The golden set is an optional test; it was not run." + _fit_sentence(fit),
         )
     return config, CheckReport(
-        (code, known, golden_result),
+        (code, known, quick, golden_result),
         widened=widened,
         golden_required=bool(widened),
         golden_fit=fit,

@@ -24,7 +24,12 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from inbox_core.config import KnowledgeSource
-from inbox_core.knowledge import KnowledgeEntry, fold, parse_markdown_knowledge
+from inbox_core.knowledge import (
+    REPLY_LANGUAGE,
+    KnowledgeEntry,
+    fold,
+    parse_markdown_knowledge,
+)
 
 __all__ = [
     "GENERATED_MARK",
@@ -349,6 +354,10 @@ def render(entries: Sequence[KnowledgeEntry], *, header: str = _HEADER) -> str:
         if entry.expires:
             # Last of the three: a reader that predates it keeps the others.
             lines.append(f"Expires: {entry.expires.isoformat()}")
+        for code, reply in entry.replies:
+            lines.append(
+                f"Reply: {reply}" if code == REPLY_LANGUAGE else f"Reply ({code}): {reply}"
+            )
         lines.append(entry.text)
         blocks.append("\n".join(lines) + "\n")
     text = "\n".join(blocks)

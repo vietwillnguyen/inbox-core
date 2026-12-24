@@ -1,0 +1,283 @@
+"""Quick replies on Chatwoot: the tap event, the posted menu, the stored offer, the figures.
+
+Intent (INC-133, approved plan): a website tap arrives as Chatwoot's signed ``message_updated``
+for an ``input_select`` message this service posted, with the submitted value; Chatwoot sends
+the same event on a read, accepts any value and accepts a replacement, so only the first value
+the stored menu offered counts, once. Overview adds "by a quick reply" and "most tapped";
+the publish check names a button whose entry is missing or expired.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from inbox_core.chatwoot.api import ConversationFacts, MessageFacts
+from inbox_core.chatwoot.console import figures_between, most_tapped
+from inbox_core.chatwoot.sink import ChatwootReplySink
+from inbox_core.chatwoot.webhook import classify_event
+from inbox_core.examples.demo import EXAMPLE_DIR
+from inbox_core.messages import OutboundReply
+from inbox_core.quick_replies import MenuOffer, item_value
+from tests.chatwoot.conftest import Stack, build_stack, message_payload
+
+MENU = "v1:hours"
+
+
+def tap_payload(
+    conversation_id: int,
+    message_id: int,
+    values: list[str],
+    *,
+    content_type: str = "input_select",
+) -> dict[str, Any]:
+    """``message_updated`` as Chatwoot sends it after a visitor submits an input_select."""
+    payload = message_payload(
+        conversation_id, message_id, "Choose one:", message_type="outgoing", event="message_updated"
+    )
+    payload["content_type"] = content_type
+    payload["content_attributes"] = {
+        "items": [{"title": "Hours", "value": MENU}],
+        "submitted_values": [{"title": "Hours", "value": value} for value in values],
+    }
+    return payload
+
+
+class TestTheTapEvent:
+    def test_a_submitted_value_is_a_tap(self) -> None:
+        event = classify_event(tap_payload(10, 7, [MENU]))
+        assert (event.kind, event.values, event.message_id) == ("quick_reply_tap", (MENU,), 7)
+
+    def test_a_read_with_no_value_is_ignored(self) -> None:
+        event = classify_event(tap_payload(10, 7, []))
+        assert event.kind == "ignored"
+
+    def test_an_update_of_another_kind_of_message_is_ignored(self) -> None:
+        event = classify_event(tap_payload(10, 7, [MENU], content_type="text"))
+        assert event.kind == "ignored"
+
+    def test_a_private_note_is_never_a_tap(self) -> None:
+        payload = tap_payload(10, 7, [MENU])
+        payload["private"] = True
+        assert classify_event(payload).kind == "ignored"
+
+
+# ---- the service, over a fake Chatwoot -------------------------------------------------
+
+
+KNOWLEDGE = """# Brambleford Tool Library
+
+## TL-01 Opening hours
+Reply: We are open Wednesdays 5pm to 8pm and Saturdays 10am to 2pm.
+The library is open on Wednesdays from 5pm to 8pm and on Saturdays from 10am to 2pm.
+
+## TL-02 Location
+The library is in the old bus depot at 4 Mill Yard.
+"""
+
+QUICK = """
+[quick_replies.welcome]
+en = "Welcome to the library."
+
+[[quick_replies.buttons]]
+id = "hours"
+entry = "TL-01"
+in_welcome = true
+[quick_replies.buttons.words]
+en = "Opening hours"
+es = "Horario"
+
+[[quick_replies.buttons]]
+id = "where"
+entry = "TL-02"
+in_welcome = true
+[quick_replies.buttons.words]
+en = "Where are you"
+"""
+
+
+def quick_stack(tmp_path: Path, mode: str = "auto") -> Stack:
+    source = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+    config = tmp_path / "client.toml"
+    config.write_text(source + QUICK, encoding="utf-8")
+    knowledge = tmp_path / "knowledge.md"
+    knowledge.write_text(KNOWLEDGE, encoding="utf-8")
+    return build_stack(
+        tmp_path,
+        mode=mode,
+        env={"INBOX_CORE_CONFIG": str(config), "INBOX_CORE_KNOWLEDGE": str(knowledge)},
+    )
+
+
+def menu_posts(stack: Stack, conversation_id: int) -> list[dict[str, Any]]:
+    return [
+        body
+        for kind, cid, body in stack.chatwoot.writes
+        if kind == "message"
+        and cid == conversation_id
+        and body.get("content_type") == "input_select"
+    ]
+
+
+def test_a_greeting_posts_the_welcome_menu_and_a_tap_on_it_is_answered_once(
+    tmp_path: Path,
+) -> None:
+    stack = quick_stack(tmp_path)
+    stack.visitor_says(10, 1, "hello")
+    (menu,) = menu_posts(stack, 10)
+    assert menu["content"] == "Welcome to the library."
+    items = menu["content_attributes"]["items"]
+    assert [i["title"] for i in items] == ["Opening hours", "Where are you", "Talk to a person"]
+    posted_id = stack.chatwoot.next_id
+    value = items[0]["value"]
+    quick = stack.parts.pipeline.quick_replies
+    assert quick is not None
+    version = quick.version()
+    assert value == item_value(version, "hours")
+
+    # Chatwoot sends message_updated on a read too: no value, no answer.
+    stack.webhook(tap_payload(10, posted_id, []))
+    before = len(stack.chatwoot.public_messages(10))
+    response = stack.webhook(tap_payload(10, posted_id, [value]))
+    assert response.status_code == 200
+    answers = stack.chatwoot.public_messages(10)
+    assert len(answers) == before + 1
+    assert answers[-1].startswith("We are open Wednesdays 5pm to 8pm")
+
+    # A replacement value for the same menu is not answered again.
+    stack.webhook(tap_payload(10, posted_id, [value]))
+    assert len(stack.chatwoot.public_messages(10)) == before + 1
+    taps = [r for r in stack.audit.records if "quick_reply:hours" in r.tags]
+    assert [(r.handler, r.delivery) for r in taps] == [("quick_reply", "sent")]
+
+
+def test_a_value_the_menu_did_not_offer_is_refused(tmp_path: Path) -> None:
+    stack = quick_stack(tmp_path)
+    stack.visitor_says(10, 1, "hello")
+    posted_id = stack.chatwoot.next_id
+    before = len(stack.chatwoot.public_messages(10))
+    stack.webhook(tap_payload(10, posted_id, ["v1:ghost"]))
+    assert len(stack.chatwoot.public_messages(10)) == before
+
+
+def test_a_tap_on_a_message_this_service_never_posted_is_refused(tmp_path: Path) -> None:
+    stack = quick_stack(tmp_path)
+    stack.visitor_says(10, 1, "hello")
+    before = len(stack.chatwoot.public_messages(10))
+    stack.webhook(tap_payload(10, 999, [MENU]))
+    assert len(stack.chatwoot.public_messages(10)) == before
+
+
+@dataclass
+class SinkApi:
+    """Just the calls the sink makes; keeps each post's text and buttons."""
+
+    posted: list[tuple[str, tuple[tuple[str, str], ...]]] = field(default_factory=list)
+
+    def send_message(
+        self, conversation_id: int, text: str, *, buttons: Sequence[tuple[str, str]] = ()
+    ) -> str | None:
+        self.posted.append((text, tuple(buttons)))
+        return str(len(self.posted))
+
+    def get_conversation(self, conversation_id: int) -> ConversationFacts:
+        latest = MessageFacts(
+            id=len(self.posted),
+            message_type="outgoing",
+            private=False,
+            sender_type="AgentBot",
+            content=self.posted[-1][0] if self.posted else "",
+            status="sent",
+            source_id=f"mid-{len(self.posted)}",
+        )
+        return ConversationFacts(
+            id=conversation_id,
+            account_id=1,
+            inbox_id=1,
+            status="open",
+            labels=(),
+            contact_id=50,
+            latest=latest,
+            channel="Channel::Whatsapp",
+        )
+
+    def add_private_note(self, conversation_id: int, text: str) -> str | None:
+        return None
+
+
+def menu_reply(text: str) -> OutboundReply:
+    return OutboundReply(
+        thread_key="7",
+        in_reply_to="1",
+        to_address="x",
+        text=text,
+        language="en",
+        kind="quick_reply",
+        extension=MenuOffer((("v1:hours", "Opening hours"),), prompt="Choose one:"),
+    )
+
+
+class TestTheMenuOnTheWire:
+    """WhatsApp's button message body is at most 1,024 characters."""
+
+    def test_buttons_travel_with_a_short_answer(self) -> None:
+        api = SinkApi()
+        ChatwootReplySink(api).send_to_public(menu_reply("We open at nine."))  # type: ignore[arg-type]
+        assert api.posted == [("We open at nine.", (("v1:hours", "Opening hours"),))]
+
+    def test_a_long_answer_goes_first_and_a_short_prompt_carries_the_buttons(self) -> None:
+        api = SinkApi()
+        long = "We open at nine. " * 80
+        ChatwootReplySink(api).send_to_public(menu_reply(long.strip()))  # type: ignore[arg-type]
+        assert [buttons for _, buttons in api.posted] == [(), (("v1:hours", "Opening hours"),)]
+        assert api.posted[0][0] == long.strip()
+        assert api.posted[1][0] == "Choose one:"
+
+
+# ---- Overview ---------------------------------------------------------------------------
+
+
+def record(at: datetime, handler: str, tags: tuple[str, ...] = (), **more: Any) -> dict[str, Any]:
+    return {
+        "at": at.replace(tzinfo=None).isoformat(),
+        "handler": handler,
+        "tags": list(tags),
+        "delivery": "sent",
+        "tier": "auto_answer",
+        "decision": "answered",
+        "check": False,
+        **more,
+    }
+
+
+def test_the_week_counts_answers_given_by_a_quick_reply_apart_from_the_rest() -> None:
+    now = datetime(2026, 6, 1, 12, tzinfo=UTC)
+    records = [
+        record(now, "quick_reply", ("quick_reply:hours",)),
+        record(
+            now, "quick_reply", ("quick_reply:where",), decision="handed_off", handoff_failures=[]
+        ),
+        record(now, "grounded_answer"),
+    ]
+    week = figures_between(records, (now - timedelta(days=7)).replace(tzinfo=None))
+    assert (week.messages, week.answered, week.by_quick_reply) == (3, 2, 1)
+
+
+def test_most_tapped_counts_buttons_by_tag_and_skips_the_welcome() -> None:
+    now = datetime(2026, 6, 1, 12, tzinfo=UTC)
+    week = now - timedelta(days=7)
+    records = [
+        record(now, "quick_reply", ("quick_reply:hours",)),
+        record(now, "quick_reply", ("quick_reply:hours",)),
+        record(now, "quick_reply", ("quick_reply:where",)),
+        record(now, "quick_reply", ("quick_reply:welcome",)),
+        record(now - timedelta(days=30), "quick_reply", ("quick_reply:where",)),
+        record(now, "grounded_answer"),
+    ]
+    assert most_tapped(records, week.replace(tzinfo=None)) == [
+        {"button": "hours", "taps": 2},
+        {"button": "where", "taps": 1},
+    ]

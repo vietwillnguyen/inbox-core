@@ -7,12 +7,15 @@ A few entries name a public page with a `URL:` line, on the reserved `.example` 
 ## TL-01 Opening hours
 Keywords: when, open, opening, hours, times, closed, today, sunday, monday, tuesday, thursday, friday, horario, abierto, abren, cierran, hora, sábado, sabado, miércoles, miercoles
 URL: https://brambleford-tools.example/visit
+Reply: We are open on Wednesdays from 5pm to 8pm and on Saturdays from 10am to 2pm.
+Reply (es): Abrimos los miércoles de 5pm a 8pm y los sábados de 10am a 2pm.
 The library is open on Wednesdays from 5pm to 8pm and on Saturdays from 10am to 2pm.
 It is closed on every other day.
 
 ## TL-02 Location
 Keywords: where, address, located, find, entrance, dónde, donde, dirección, direccion, ubicación, ubicacion, encuentra
 URL: https://brambleford-tools.example/visit
+Reply: We are in the old bus depot at 4 Mill Yard, behind the market hall. Look for the green door.
 The library is in the old bus depot at 4 Mill Yard, behind the Brambleford market hall.
 The entrance is the green door on the side of the building.
 
