@@ -600,7 +600,7 @@ So any `set-mode` for every channel replaces the client file's channel and inbox
 The smoke test that gates each change expects every inbox it checks to be handled in that inbox's own mode.
 
 `set-mode` and the user data's `DEMO_MODE`, `DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` are the host's override: they apply over the settings an administrator changes in the console, so a delivery mode changed there takes effect for the channels and inboxes the host does not name.
-The service returns the override as `overrides` in `GET /tab/assistant/settings`; no console view shows it yet.
+The service returns the override as `overrides` in `GET /tab/assistant/settings`; the console's Settings view shows it read only in Delivery and Channels ([the Settings view](chatwoot.md)).
 `set-mode default` drops only what `set-mode` set: a mode the user data names (`DEMO_MODE`, `DEMO_MODE_CHANNELS`, `DEMO_MODE_INBOXES`) still applies over the live version until it is removed from the user data.
 
 ### Settings an administrator changed in the console

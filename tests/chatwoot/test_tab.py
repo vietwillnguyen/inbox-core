@@ -135,6 +135,12 @@ class TestThePage:
         for sink in (".innerHTML", ".outerHTML", "insertAdjacentHTML", "document.write", "eval("):
             assert sink not in script.text
         assert "event.origin !== CHATWOOT_ORIGIN" in script.text
+        settings_script = draft_stack.client.get("/tab/assets/settings.js")
+        assert settings_script.status_code == 200
+        assert settings_script.headers["content-type"].startswith("text/javascript")
+        for sink in (".innerHTML", ".outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+            assert sink not in settings_script.text
+        assert 'src="/tab/assets/settings.js"' in draft_stack.client.get("/tab").text
         assert draft_stack.client.get("/tab/assets/tab.css").status_code == 200
         assert draft_stack.client.get("/tab/assets/other.js").status_code == 422
 
