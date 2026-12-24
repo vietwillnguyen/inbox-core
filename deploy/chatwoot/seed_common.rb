@@ -30,8 +30,11 @@ end
 # Chatwoot's DASHBOARD_SCRIPTS installation setting adds to every dashboard page
 # (app/views/layouts/vueapp.html.erb in v4.20.3; its Super Admin page does not list
 # the setting, so it is written here, as the other installation settings are).
-# The script reads no cookie or token and calls no Chatwoot API; it adds a link after
-# "Agent bots", and a click frames the account's console over the main area. It holds
+# It adds a link after "Agent bots", and a click frames the account's console over the main
+# area. It also signs the agent in to the drafts tab and the console without a paste: when a
+# frame at exactly the account's console origin asks, it reads the signed-in agent's own access
+# token from Chatwoot's GET /api/v1/profile, with the session cookie the dashboard keeps, and
+# posts it to that frame at that origin and nowhere else. It never logs or stores the token. It holds
 # one console address for each account that has inbox-core, so accounts added later
 # are merged into what is stored and an account removed is taken out, never replacing
 # the others. deploy/tests/dashboard_entry_test.sh evaluates this file and runs SCRIPT in a DOM.
@@ -41,9 +44,9 @@ module DashboardEntry
   ADDRESS = %r{\Ahttps?://[^\s"'<>\\]+\z}
 
   SCRIPT = <<~'JS'.freeze
-    // inbox-core: a link to the console in Chatwoot's Settings list, after "Agent bots".
-    // No cookie, no token and no Chatwoot API call; it adds the link and a frame, and nothing
-    // else, and adds nothing when the account has no console or the list is not on the page.
+    // inbox-core: a link to the console in Chatwoot's Settings list, after "Agent bots", and the
+    // signed-in agent's own access token for the inbox-core frame that asks for it. It adds the link,
+    // a frame and that answer, and nothing else, and adds nothing when the account has no console.
     (function () {
       "use strict";
       try {
@@ -148,6 +151,68 @@ module DashboardEntry
           follow();
           sync();
         }
+
+        var ASK = "inbox-core:token-request";
+        var GIVE = "inbox-core:token";
+        var REFUSE = "inbox-core:token-unavailable";
+
+        function consoleOrigin() {
+          var where = address();
+          if (!where) return null;
+          try { return new URL(where).origin; } catch (_) { return null; }
+        }
+
+        // Chatwoot's own sign-in state: the cookie its dashboard keeps for the headers every API call carries.
+        function sessionHeaders() {
+          var found = /(?:^|;\s*)cw_d_session_info=([^;]*)/.exec(document.cookie);
+          if (!found) return null;
+          var info = JSON.parse(decodeURIComponent(found[1]));
+          var names = ["access-token", "token-type", "client", "expiry", "uid"];
+          var headers = { Accept: "application/json" };
+          for (var i = 0; i < names.length; i++) {
+            if (typeof info[names[i]] !== "string" || !info[names[i]]) return null;
+            headers[names[i]] = info[names[i]];
+          }
+          return headers;
+        }
+
+        // The signed-in agent's own access token, from Chatwoot's profile; null for anything else.
+        function ownToken() {
+          return Promise.resolve().then(function () {
+            var headers = sessionHeaders();
+            if (!headers) return null;
+            return window.fetch("/api/v1/profile", { headers: headers, credentials: "same-origin", cache: "no-store" });
+          }).then(function (response) {
+            return response && response.ok ? response.json() : null;
+          }).then(function (profile) {
+            var token = profile && profile.access_token;
+            return typeof token === "string" && token.length >= 8 && token.length <= 256 ? token : null;
+          }).catch(function () { return null; });
+        }
+
+        function inFrame(source) {
+          var frames = document.querySelectorAll("iframe");
+          for (var i = 0; i < frames.length; i++) if (frames[i].contentWindow === source) return true;
+          return false;
+        }
+
+        // Only a frame of this dashboard page whose origin is exactly the open account's console
+        // address is answered, and the answer goes to that origin: a request from anywhere else
+        // gets nothing, not even a refusal.
+        window.addEventListener("message", function (event) {
+          try {
+            var origin = consoleOrigin();
+            var data = event.data;
+            if (!origin || event.origin !== origin || !event.source || !inFrame(event.source)) return;
+            if (!data || typeof data !== "object" || data.type !== ASK) return;
+            var source = event.source;
+            ownToken().then(function (token) {
+              try {
+                source.postMessage(token ? { type: GIVE, token: token } : { type: REFUSE }, origin);
+              } catch (_) { /* the frame went away */ }
+            });
+          } catch (_) { /* leave Chatwoot as it is */ }
+        });
 
         document.addEventListener("click", function (event) {
           var link = event.target && event.target.closest ? event.target.closest("aside a") : null;

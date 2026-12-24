@@ -15,6 +15,12 @@
 // for; the server decides what this signed-in agent may see and do. The
 // agent's identity comes from the session the server minted after checking
 // their own Chatwoot token with Chatwoot.
+//
+// The token comes without a paste when the dashboard script (DashboardEntry in
+// deploy/chatwoot/seed_common.rb) answers: this page asks its parent, the script reads the signed-in
+// agent's own token from Chatwoot's profile and posts it back to this page's exact origin, and it is
+// exchanged at /tab/session as a pasted one is. The token is held in a variable only for that
+// exchange, never kept and never logged. Without an answer the paste form below is the way in.
 "use strict";
 
 (() => {
@@ -46,6 +52,18 @@
   };
   let memorySession = null;
   const session = () => storage.get() || memorySession;
+
+  // Wire format shared with the dashboard script; changing a name here changes it there.
+  const TOKEN_REQUEST = "inbox-core:token-request";
+  const TOKEN_ANSWER = "inbox-core:token";
+  const TOKEN_REFUSED = "inbox-core:token-unavailable";
+  // A parent without the script never answers; this is how long that is waited for.
+  const AUTO_WAIT_MS = 4000;
+  // A session the server refuses straight after a sign-in must not loop through signing in again.
+  const AUTO_RETRY_AFTER_MS = 10000;
+  let autoOff = false;
+  let autoRunning = null;
+  let autoLastSuccess = 0;
 
   function status(text, kind) {
     const el = $("status");
@@ -88,8 +106,85 @@
     memorySession = null;
     view = CONSOLE ? "overview" : "conversation";
     showWho();
-    show("sign-in");
+    showSignIn(false);
     status(message || "", message ? "error" : "");
+  }
+
+  // The sign-in card: while Chatwoot is asked for the token the paste form waits out of sight.
+  function showSignIn(waiting) {
+    show("sign-in");
+    $("sign-in-auto").hidden = !waiting;
+    $("sign-in-paste").hidden = waiting;
+  }
+
+  // A session that ended: ask the dashboard again, and fall back to the form with the reason.
+  async function expired() {
+    signOut("Your session ended. Sign in again.");
+    if (await autoSignIn()) { status(""); await refresh(); }
+    else status("Your session ended. Sign in again.", "error");
+  }
+
+  const refresh = () => (CONSOLE ? enterConsole() : loadActive());
+
+  function requestAgentToken() {
+    return new Promise((resolve) => {
+      let timer = null;
+      const finish = (token) => {
+        window.removeEventListener("message", onAnswer);
+        window.clearTimeout(timer);
+        resolve(token);
+      };
+      function onAnswer(event) {
+        if (event.origin !== CHATWOOT_ORIGIN || event.source !== window.parent) return;
+        const data = event.data;
+        if (!data || typeof data !== "object") return;
+        if (data.type === TOKEN_ANSWER && typeof data.token === "string" && data.token) finish(data.token);
+        else if (data.type === TOKEN_REFUSED) finish(null);
+      }
+      window.addEventListener("message", onAnswer);
+      timer = window.setTimeout(() => finish(null), AUTO_WAIT_MS);
+      window.parent.postMessage({ type: TOKEN_REQUEST }, CHATWOOT_ORIGIN);
+    });
+  }
+
+  // True when the dashboard's own sign-in gave a session. Every other outcome leaves the paste form.
+  function autoSignIn() {
+    if (autoRunning) return autoRunning;
+    if (autoOff || window.parent === window || Date.now() - autoLastSuccess < AUTO_RETRY_AFTER_MS) {
+      showSignIn(false);
+      return Promise.resolve(false);
+    }
+    showSignIn(true);
+    status("");
+    autoRunning = (async () => {
+      let token = await requestAgentToken();
+      const result = token ? await createSession(token) : null;
+      token = null;
+      if (result && result.ok) {
+        autoLastSuccess = Date.now();
+        return true;
+      }
+      showSignIn(false);
+      if (result) status((result.data && result.data.error) || `Sign-in failed (HTTP ${result.status}).`, "error");
+      return false;
+    })().finally(() => { autoRunning = null; });
+    return autoRunning;
+  }
+
+  // Exchanges a Chatwoot access token, pasted or from the dashboard, for this tab's session.
+  async function createSession(chatwootToken) {
+    const result = await call("POST", "/tab/session", { chatwoot_token: chatwootToken });
+    if (!result.ok) return result;
+    const current = {
+      token: result.data.session_token,
+      agent_id: result.data.agent_id,
+      agent_name: result.data.agent_name,
+      administrator: result.data.administrator === true,
+      expires_at: result.data.expires_at,
+    };
+    memorySession = current;
+    storage.set(current);
+    return result;
   }
 
   async function call(method, path, body) {
@@ -183,7 +278,7 @@
   }
 
   async function afterAction(result, success) {
-    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { expired(); return; }
     await load();
     if (result.ok) status(success, "ok");
     else status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
@@ -191,10 +286,10 @@
 
   async function load() {
     if (!conversationId) return;
-    if (!session()) { showWho(); show("sign-in"); return; }
+    if (!session() && !(await autoSignIn())) { showWho(); return; }
     showWho();
     const result = await call("GET", `/tab/conversations/${conversationId}/drafts`);
-    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { expired(); return; }
     if (!result.ok) {
       show("empty");
       status((result.data && result.data.error) || `Could not load drafts (HTTP ${result.status}).`, "error");
@@ -205,8 +300,8 @@
 
   // The console opened from Chatwoot's Settings: administrator views only.
   async function enterConsole() {
+    if (!session() && !(await autoSignIn())) { showWho(); return; }
     showWho();
-    if (!session()) { show("sign-in"); return; }
     if (!session().administrator) { show("not-admin"); return; }
     if (view === "conversation") view = "overview";
     show("empty");
@@ -228,7 +323,7 @@
 
   async function loadView(path, onData, noteId) {
     const result = await call("GET", path);
-    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { expired(); return; }
     if (!result.ok) {
       status((result.data && result.data.error) || `Could not load this view (HTTP ${result.status}).`, "error");
       return;
@@ -650,7 +745,7 @@
 
   async function sendModelChange(path, body, done) {
     const result = await call("POST", path, body);
-    if (result.status === 401) { signOut("Your session ended. Sign in again."); return false; }
+    if (result.status === 401) { expired(); return false; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return false;
@@ -661,7 +756,8 @@
   }
 
   async function loadActive() {
-    if (!session()) { showWho(); show("sign-in"); return; }
+    if (!session() && !(await autoSignIn())) { showWho(); return; }
+    showWho();
     if (view === "overview") await loadView("/tab/assistant/overview", renderOverview);
     else if (view === "knowledge") await loadView("/tab/assistant/knowledge", renderKnowledge);
     else if (view === "responses") { await loadView("/tab/assistant/responses", renderResponses); await fillTryInboxes(); }
@@ -686,7 +782,7 @@
     button.disabled = true;
     const result = await call("POST", "/tab/assistant/knowledge/requests", { link: input.value.trim() });
     button.disabled = false;
-    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { expired(); return; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return;
@@ -706,7 +802,7 @@
     if (inbox) body.inbox_id = Number(inbox);
     const result = await call("POST", "/tab/assistant/try", body);
     button.disabled = false;
-    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { expired(); return; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return;
@@ -726,7 +822,7 @@
       icon: chosen ? chosen.value : null,
     });
     button.disabled = false;
-    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { expired(); return; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return;
@@ -751,7 +847,7 @@
     $("key-button").disabled = true;
     const result = await call("POST", "/tab/assistant/models/key", body);
     $("key-button").disabled = false;
-    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { expired(); return; }
     if (!result.ok) {
       status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
       return;
@@ -766,28 +862,23 @@
     const button = $("sign-in-button");
     button.disabled = true;
     status("Checking with Chatwoot...");
-    const result = await call("POST", "/tab/session", { chatwoot_token: input.value.trim() });
+    const result = await createSession(input.value.trim());
     input.value = "";
     button.disabled = false;
     if (!result.ok) {
       status((result.data && result.data.error) || `Sign-in failed (HTTP ${result.status}).`, "error");
       return;
     }
-    const current = {
-      token: result.data.session_token,
-      agent_id: result.data.agent_id,
-      agent_name: result.data.agent_name,
-      administrator: result.data.administrator === true,
-      expires_at: result.data.expires_at,
-    };
-    memorySession = current;
-    storage.set(current);
     status("");
     if (CONSOLE) await enterConsole();
     else await loadActive();
   });
 
-  $("sign-out").addEventListener("click", () => signOut(""));
+  $("sign-out").addEventListener("click", () => {
+    // A person who signs out asked not to be signed in again until the page is opened anew.
+    autoOff = true;
+    signOut("");
+  });
 
   window.addEventListener("message", (event) => {
     if (event.origin !== CHATWOOT_ORIGIN || event.source !== window.parent) return;
@@ -811,8 +902,9 @@
     view = "overview";
     enterConsole();
   } else {
-    show(session() ? "drafts" : "sign-in");
     showWho();
+    if (session()) show("drafts");
+    else autoSignIn().then((signedIn) => { if (signedIn) { showWho(); show("drafts"); if (conversationId) loadActive(); } });
     window.parent.postMessage("chatwoot-dashboard-app:fetch-info", CHATWOOT_ORIGIN);
   }
 })();

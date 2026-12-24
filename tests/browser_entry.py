@@ -1,4 +1,9 @@
-"""A real browser on a real Chatwoot: the inbox-core entry in Settings and its frame.
+"""A real browser on a real Chatwoot: the inbox-core entry in Settings, its frame and its sign-in.
+
+The frame signs the signed-in agent in with no pasted token (the dashboard script reads the agent's
+own token from Chatwoot's profile and gives it to that frame only), refuses to give it to a frame at
+any other origin, and shows the paste form when the script is absent or Chatwoot's profile answer
+is not usable.
 
 Run after each Chatwoot upgrade (docs/chatwoot.md, "The Settings entry"), by the demo's and the
 host's end-to-end tests, or by hand:
@@ -18,10 +23,29 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
+import time
 from typing import Any
 
 ENTRY_LABEL = "inbox-core"
+
+# A frame at another origin asks for the token the way the tab does, and keeps what it hears.
+PROBE = (
+    "<script>window.__asked=true;window.__heard=[];addEventListener('message',e=>window.__heard.push(e.data));"
+    "parent.postMessage({type:'inbox-core:token-request'},'*')</script>"
+)
+
+WATCH_PASTE_FORM = """
+if (location.pathname === '/tab') {
+  window.__pasteFormShown = false;
+  new MutationObserver(() => {
+    const card = document.getElementById('sign-in');
+    const form = document.getElementById('sign-in-paste');
+    if (card && form && !card.hidden && !form.hidden) window.__pasteFormShown = true;
+  }).observe(document, { subtree: true, attributes: true, childList: true });
+}
+"""
 
 
 def check_entry(
@@ -59,6 +83,8 @@ def check_entry(
             page = browser.new_page(viewport={"width": 1366, "height": 800})
             errors: list[str] = []
             page.on("pageerror", lambda error: errors.append(str(error)))
+            # Whether the console's paste form is ever drawn, in the frame or any other.
+            page.add_init_script(WATCH_PASTE_FORM)
             page.goto(f"{chatwoot}/app/login")
             page.get_by_placeholder("example@companyname.com").fill(email)
             page.get_by_placeholder("Password").fill(password)
@@ -104,8 +130,6 @@ def check_entry(
             heading = page.frame_locator("#inbox-core-console").locator("h1")
             heading.wait_for(timeout=15000)
             assert heading.inner_text() == "inbox-core"
-            sign_in = page.frame_locator("#inbox-core-console").locator("#sign-in, #tabs")
-            sign_in.first.wait_for(timeout=15000)
             inside = page.frame_locator("#inbox-core-console")
 
             def shot(name: str) -> None:
@@ -113,29 +137,42 @@ def check_entry(
                 if folder:
                     page.screenshot(path=f"{folder}/{name}.png")
 
-            shot("1-entry-and-sign-in")
-            if admin_token:
-                inside.locator("#token").fill(admin_token)
-                inside.locator("#sign-in-button").click()
-                inside.locator("#view-overview").wait_for(state="visible", timeout=30000)
-                assert inside.locator('[data-view="conversation"]').is_hidden()
-                assert inside.locator("#view-conversation").is_hidden()
-                shot("2-administrator-overview")
-                seen.append("an administrator signs in inside the frame and lands on Overview")
-            if agent_token:
-                if admin_token:
-                    inside.locator("#sign-out").click()
-                inside.locator("#token").fill(agent_token)
-                inside.locator("#sign-in-button").click()
-                inside.locator("#not-admin").wait_for(state="visible", timeout=30000)
-                assert inside.locator("#view-overview").is_hidden()
-                shot("3-agent-not-administrator")
-                seen.append(
-                    "an agent who is not an administrator sees only the administrators-only message"
-                )
-                inside.locator("#sign-out").click()
+            # No paste: the agent signed in to Chatwoot is signed in to the console.
+            inside.locator("#who-name").wait_for(state="visible", timeout=30000)
+            assert inside.locator("#who-name").inner_text().startswith("Signed in as ")
+            assert inside.locator("#sign-in").is_hidden(), "the console asked for a pasted token"
+            assert not inside.locator("body").evaluate("() => window.__pasteFormShown"), (
+                "the paste form was drawn while signing in"
+            )
+            assert inside.locator("#view-overview").is_visible(), (
+                "the administrator has no Overview"
+            )
+            assert "token" not in page.url.lower(), "a token is in the page's address"
+            assert "token" not in src, "a token is in the frame's address"
+            shot("1-signed-in-with-no-paste")
+            seen.append(
+                "the console signs in "
+                + inside.locator("#who-name").inner_text().removeprefix("Signed in as ")
+                + " with no pasted token and opens on Overview"
+            )
+
+            probes = _probe_other_origins(page)
+            seen.append(f"{probes} frames at other origins asked for the token and heard nothing")
+
             width = f"{frame_box['width']:.0f}px"
             seen.append(f"frame {src} fills the main area ({width} wide) and shows the console")
+
+            _paste_fallbacks(
+                page,
+                chatwoot,
+                account,
+                console_origin,
+                inside,
+                seen,
+                admin_token,
+                agent_token,
+                shot,
+            )
 
             page.reload()
             page.locator("main #inbox-core-console").wait_for(timeout=30000)
@@ -162,6 +199,128 @@ def check_entry(
         finally:
             browser.close()
     return seen
+
+
+def _probe_other_origins(page: Any) -> int:
+    """Frames at the Chatwoot origin and at opaque origins ask for the token; none may hear it.
+
+    Returns how many frames asked. Each reports that it asked, so a frame the browser refused to
+    load fails the check instead of passing it by silence.
+    """
+    page.evaluate(
+        """probe => {
+          const add = (attributes) => {
+            const frame = document.createElement('iframe');
+            frame.className = 'inbox-core-probe';
+            for (const [name, value] of Object.entries(attributes)) frame.setAttribute(name, value);
+            document.body.appendChild(frame);
+          };
+          add({ srcdoc: probe });
+          add({ srcdoc: probe, sandbox: 'allow-scripts' });
+          add({ src: 'data:text/html,' + encodeURIComponent(probe) });
+        }""",
+        PROBE,
+    )
+    frames = page.locator("iframe.inbox-core-probe")
+    page.wait_for_timeout(2500)
+    asked = 0
+    for handle in frames.element_handles():
+        inside = handle.content_frame()
+        assert inside is not None, "a probe frame did not load"
+        assert inside.evaluate("() => window.__asked === true"), "a probe frame did not ask"
+        heard = inside.evaluate("() => window.__heard")
+        assert heard == [], f"a frame at another origin was answered: {heard}"
+        asked += 1
+    page.evaluate(
+        "() => document.querySelectorAll('iframe.inbox-core-probe').forEach(f => f.remove())"
+    )
+    return asked
+
+
+def _paste_fallbacks(
+    page: Any,
+    chatwoot: str,
+    account: int,
+    src: str,
+    inside: Any,
+    seen: list[str],
+    admin_token: str,
+    agent_token: str,
+    shot: Any,
+) -> None:
+    """The paste form where nothing signs in: after Sign out, bad profile answer, no script."""
+    inside.locator("#sign-out").click()
+    inside.locator("#sign-in-paste").wait_for(state="visible", timeout=10000)
+    page.wait_for_timeout(1500)
+    assert inside.locator("#sign-in-paste").is_visible(), "Sign out signed the agent in again"
+    shot("2-paste-form-after-sign-out")
+    seen.append("Sign out shows the paste form and nothing signs the agent in again")
+    _paste(inside, admin_token, agent_token, seen, shot)
+
+    # Chatwoot answers the profile with something that holds no token: the script refuses at once.
+    unusable = page.context.new_page()
+    unusable.route("**/api/v1/profile", lambda route: route.fulfill(json={"id": 1}))
+    unusable.goto(f"{chatwoot}/app/accounts/{account}/dashboard#inbox-core")
+    started = time.monotonic()
+    framed = unusable.frame_locator("#inbox-core-console")
+    framed.locator("#sign-in-paste").wait_for(state="visible", timeout=30000)
+    refused_after = time.monotonic() - started
+    assert framed.locator("#who-name").is_hidden(), "an unusable profile signed someone in"
+    seen.append(f"a profile answer with no token shows the paste form ({refused_after:.1f} s)")
+    _paste(framed, admin_token, agent_token, seen, shot)
+    unusable.close()
+
+    # No script (an upgrade, the mobile app): nobody answers; the tab waits, then falls back.
+    bare = page.context.new_page()
+
+    def strip(route: Any) -> None:
+        response = route.fetch()
+        body = response.text()
+        stripped = re.sub(r"<script>\s*// inbox-core:.*?</script>", "", body, flags=re.S)
+        assert stripped != body, "the dashboard script was not in Chatwoot's page"
+        route.fulfill(response=response, body=stripped)
+
+    bare.route(f"**/app/accounts/{account}/dashboard", strip)
+    bare.goto(f"{chatwoot}/app/accounts/{account}/dashboard")
+    bare.locator("main").wait_for(timeout=60000)
+    bare.wait_for_timeout(1500)
+    assert bare.locator("#inbox-core-entry").count() == 0, "the script ran after it was removed"
+    bare.evaluate(
+        """address => {
+          const frame = document.createElement('iframe');
+          frame.id = 'bare-frame';
+          frame.src = address;
+          frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:50';
+          document.body.appendChild(frame);
+        }""",
+        src,
+    )
+    framed = bare.frame_locator("#bare-frame")
+    framed.locator("#sign-in-paste").wait_for(state="visible", timeout=30000)
+    assert framed.locator("#who-name").is_hidden()
+    seen.append("with the dashboard script absent the tab waits briefly, then shows the paste form")
+    _paste(framed, admin_token, agent_token, seen, shot)
+    bare.close()
+
+
+def _paste(inside: Any, admin_token: str, agent_token: str, seen: list[str], shot: Any) -> None:
+    """Paste tokens into the form: an administrator reaches Overview, an agent the message."""
+    if admin_token:
+        inside.locator("#token").fill(admin_token)
+        inside.locator("#sign-in-button").click()
+        inside.locator("#view-overview").wait_for(state="visible", timeout=30000)
+        assert inside.locator("#view-conversation").is_hidden()
+        shot("3-administrator-overview")
+        seen.append("a pasted administrator token signs in and lands on Overview")
+        inside.locator("#sign-out").click()
+    if agent_token:
+        inside.locator("#token").fill(agent_token)
+        inside.locator("#sign-in-button").click()
+        inside.locator("#not-admin").wait_for(state="visible", timeout=30000)
+        assert inside.locator("#view-overview").is_hidden()
+        shot("4-agent-not-administrator")
+        seen.append("a pasted agent token shows only the administrators-only message")
+        inside.locator("#sign-out").click()
 
 
 def main(argv: list[str] | None = None) -> int:

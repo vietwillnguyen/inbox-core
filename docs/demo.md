@@ -267,7 +267,7 @@ Behind the tunnel every request reaches the proxy from cloudflared, so the rate 
 ### Approving drafts
 
 Repair advice waits in the dashboard with the `draft-pending` label.
-Open the conversation and its `inbox-core settings` tab; sign in to the tab once per session with your personal access token (avatar, Profile settings, Access token).
+Open the conversation and its `inbox-core settings` tab; the tab signs you in with your dashboard sign-in (where it cannot, paste your personal access token: avatar, Profile settings, Access token).
 Send, edit and send, or discard; a staff note records who did what.
 Chatwoot assigns the held draft to the owner and notifies them (see [How it behaves](#how-it-behaves)); a draft no one approves is never sent, and the reset deletes it with its conversation.
 The notification is the dashboard's own (the bell, and the browser's push notifications if the owner allows them), and an email as well once Chatwoot can send email ([Email from Chatwoot](#email-from-chatwoot)).
