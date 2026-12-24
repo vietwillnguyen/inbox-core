@@ -373,7 +373,7 @@ bot_commit "bravo names its agent and an icon in its file" "Bramble helper" hear
 [ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" != "Bramble helper" ] || fail "the seed renamed a bot the console owns"
 [ "$(rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?")" = false ] || fail "the seed set the icon of a bot the console owns"
 docker cp "$src/deploy/tests/step_broker_real.py" ic-e2ebravo:/tmp/step_broker_real.py
-broker_out=$(docker exec ic-e2ebravo python3 /tmp/step_broker_real.py exercise 2>&1) || fail "the step broker against real Chatwoot: $broker_out"
+broker_out=$(docker exec ic-e2ebravo /app/.venv/bin/python /tmp/step_broker_real.py exercise 2>&1) || fail "the step broker against real Chatwoot: $broker_out"
 exit_inbox=$(sed -n 's/^INBOX //p' <<<"$broker_out")
 [ -n "$exit_inbox" ] || fail "the exercise named no inbox: $broker_out"
 [ "$(rails "puts AgentBot.where(account_id: $b_account).count")" = 1 ] || fail "the broker made a second bot"
@@ -385,7 +385,7 @@ bot_commit "bravo names its agent again" "Fern helper" sun
 [ "$(rails "puts AgentBot.where(account_id: $b_account).first.name")" = "Thistle broker" ] || fail "the seed put back the name the console changed"
 [ "$(rails "puts AgentBot.where(account_id: $b_account).first.avatar.attached?")" = false ] || fail "the seed put back an icon the console removed"
 [ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 0 ] || fail "the seed attached the bot to an inbox the console turned it off for"
-docker exec ic-e2ebravo python3 /tmp/step_broker_real.py attach "$exit_inbox" >/dev/null || fail "attaching the bot again failed"
+docker exec ic-e2ebravo /app/.venv/bin/python /tmp/step_broker_real.py attach "$exit_inbox" >/dev/null || fail "attaching the bot again failed"
 [ "$(rails "puts AgentBotInbox.where(inbox_id: $exit_inbox).count")" = 1 ] || fail "the bot is not attached after the broker attached it"
 [ "$(rails "puts AgentBot.where(account_id: $b_account).map { |b| [b.id, b.access_token.token].join(':') }.join(',')")" = "$bravo_bot" ] || fail "the bot or its token changed"
 ok "the seed leaves the bot's name, icon and inboxes to the console, and the step broker renames, changes and removes the icon of, detaches and attaches the one bot on a real Chatwoot"

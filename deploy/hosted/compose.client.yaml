@@ -37,7 +37,7 @@ services:
     pull_policy: never
     container_name: ${CLIENT_PROJECT}-steps
     user: "0"
-    entrypoint: ["python3", "/steps/step_broker.py", "serve"]
+    entrypoint: ["/app/.venv/bin/python", "/steps/step_broker.py", "serve"]
     env_file: ${CLIENT_DIR}/steps.env
     volumes:
       - steps_run:/run/steps
