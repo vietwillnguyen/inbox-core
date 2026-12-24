@@ -79,6 +79,8 @@
     versions: null,
     showHistory: false,
     restoring: null,
+    // A publish or restore the service held for its golden-set test: { path, body, verb, run }.
+    pending: null,
     note: "",
     busy: false,
     poll: 0,
@@ -415,7 +417,7 @@
           on: { click: () => { if (open) S.opened.delete(rule.name); else S.opened.add(rule.name); renderSection(); } },
         }, `${open ? "Hide" : "Show"} golden test cases (${cases.length})`),
         open ? [
-          h("p", { class: "hint" }, "Messages this category should catch. The optional golden-set test replays them against the draft."),
+          h("p", { class: "hint" }, "Messages this category should catch. The golden-set test replays them against the draft, and must pass before a change that lets the assistant answer more is published."),
           h("ul", { class: "rows" }, cases.map(caseCard)),
           h("div", { class: "row" }, h("button", { type: "button", on: { click: () => addCase(rule.name) } }, "Add a test case")),
         ] : null),
@@ -843,7 +845,7 @@
     notifications: notificationsSection, known: knownSection,
   };
 
-  // ---- the review panel: checks, golden fit, the optional golden-set test, publish ----------------
+  // ---- the review panel: checks, golden fit, the golden-set test, publish ----------------
 
   function problemsList(items) {
     return items && items.length ? h("ul", { class: "problems" }, items.map((p) => h("li", null, p))) : null;
@@ -862,7 +864,7 @@
         problemsList(check.problems)))),
       report.widened && report.widened.length
         ? h("p", { class: "note note--warn" }, `This change lets the assistant answer more on its own (${report.widened.join(", ")}). ` +
-          (report.golden_advised ? "Run the golden-set test first." : ""))
+          (report.golden_required ? "It is published only once the golden-set test passes on it, so Publish runs the test first." : ""))
         : null,
       fit
         ? h("div", { class: "note" + (badCases.length || fit.uncovered.length ? " note--warn" : "") },
@@ -880,7 +882,10 @@
   function goldenView() {
     const run = S.golden;
     if (!run) return null;
-    if (run.status !== "done") return h("p", { class: "muted", role: "status" }, "The golden-set test is running. It calls the model for each case.");
+    if (run.status !== "done") {
+      return h("p", { class: "muted", role: "status" }, "The golden-set test is running. It calls the model for each case." +
+        (S.pending && S.pending.run === run.id ? ` Nothing is ${S.pending.verb} yet: it is ${S.pending.verb} when the test passes, if you keep Settings open.` : ""));
+    }
     const check = run.check;
     return h("div", { class: "note" + (check && check.status === "failed" ? " note--warn" : "") },
       h("strong", null, `Golden-set test: ${check ? check.status : "done"}`),
@@ -909,6 +914,9 @@
     const bar = S.root.querySelector("#settings-bar");
     if (!bar) return;
     const changed = dirty();
+    const waiting = Boolean(S.pending);
+    // A change that answers more is tested when it is published, so the optional test gives way.
+    const required = Boolean(S.report && S.report.golden_required);
     const note = h("input", {
       type: "text", maxlength: 400, "aria-label": "Note for this version", placeholder: "Note for this version, such as what you changed and why", value: S.note,
       on: { input: (event) => { S.note = event.target.value; } },
@@ -916,9 +924,11 @@
     bar.replaceChildren(
       note,
       h("div", { class: "row" },
-        h("button", { type: "button", disabled: !changed || S.busy, on: { click: () => check(false) } }, "Check"),
-        h("button", { type: "button", disabled: S.busy || Boolean(S.golden && S.golden.status === "running"), title: "Replays the golden test cases through the model; optional, and it costs model calls", on: { click: () => check(true) } }, "Run the golden-set test"),
-        h("button", { type: "button", class: "primary", disabled: !changed || S.busy, on: { click: publish } }, "Publish"),
+        h("button", { type: "button", disabled: !changed || S.busy || waiting, on: { click: () => check(false) } }, "Check"),
+        required || waiting ? null
+          : h("button", { type: "button", disabled: S.busy || Boolean(S.golden && S.golden.status === "running"), title: "Replays the golden test cases through the model, which costs model calls. A change that lets the assistant answer more runs it when you publish.", on: { click: () => check(true) } }, "Run the golden-set test"),
+        h("button", { type: "button", class: "primary", disabled: !changed || S.busy || waiting, on: { click: publish } },
+          waiting ? "Waiting for the golden-set test" : required ? "Run the golden-set test and publish" : "Publish"),
         h("button", { type: "button", disabled: !changed || S.busy, on: { click: discard } }, "Discard changes"),
         h("span", { class: "muted" }, changed ? "Unpublished changes" : "Nothing changed")));
   }
@@ -941,6 +951,7 @@
 
   // A typed change keeps focus where it is: only the parts that depend on the draft redraw.
   function touched(structural) {
+    dropPending("You changed the draft, so nothing was published. Publish again to test the new draft.");
     S.report = null;
     S.refusal = null;
     renderNav();
@@ -949,7 +960,15 @@
     if (structural) renderSection();
   }
 
+  // A held publish goes live only as the draft that was tested: an edit, discard or newer version ends it.
+  function dropPending(message) {
+    if (!S.pending) return;
+    S.pending = null;
+    S.api.status(message, "error");
+  }
+
   function discard() {
+    dropPending("Nothing was published.");
     S.draft = clone(S.live.settings);
     S.cases = clone(S.live.golden_cases);
     S.added = new Set();
@@ -993,6 +1012,7 @@
     S.api.status(result.data.passed ? "The code checks pass." : "A check failed.", result.data.passed ? "ok" : "error");
     renderReview();
     renderSection();
+    renderBar();
     if (S.golden && S.golden.status === "running") pollGolden();
   }
 
@@ -1003,11 +1023,17 @@
       const result = await S.api.call("GET", `/tab/assistant/settings/golden/${encodeURIComponent(S.golden.id)}`);
       if (ticket !== S.poll) return;
       if (result.status === 401) { S.api.expired(); return; }
-      if (result.status === 404) { S.golden = null; renderReview(); renderBar(); return; }
+      if (result.status === 404) {
+        S.golden = null;
+        dropPending("The golden-set test is gone, so nothing was published.");
+        renderReview();
+        renderBar();
+        return;
+      }
       if (result.ok) {
         S.golden = result.data;
         renderReview();
-        if (result.data.status === "done") { renderBar(); return; }
+        if (result.data.status === "done") { renderBar(); await finishPending(); return; }
       }
       setTimeout(step, 2000);
     };
@@ -1015,36 +1041,67 @@
   }
 
   async function publish() {
-    S.refusal = null;
-    const result = await send("POST", "/tab/assistant/settings/publish", { ...payload(), base: S.live.version, note: S.note });
-    if (!result) return;
-    await afterWrite(result, "published");
+    await write("/tab/assistant/settings/publish", { ...payload(), base: S.live.version, note: S.note }, "published");
   }
 
   async function restore(version) {
-    S.refusal = null;
-    const result = await send("POST", "/tab/assistant/settings/restore", { version, base: S.live.version, note: S.note });
-    if (!result) return;
     S.restoring = null;
-    await afterWrite(result, "restored");
+    await write("/tab/assistant/settings/restore", { version, base: S.live.version, note: S.note }, "restored");
   }
 
-  async function afterWrite(result, verb) {
+  async function write(path, body, verb) {
+    S.refusal = null;
+    const result = await send("POST", path, body);
+    if (!result) return;
+    await afterWrite(result, { path, body, verb });
+  }
+
+  // Once the held publish's test is done: a pass sends the same publish again, which the
+  // service now saves; a failure publishes nothing.
+  async function finishPending() {
+    const pending = S.pending;
+    if (!pending || !S.golden || S.golden.id !== pending.run) return;
+    S.pending = null;
+    const check = S.golden.check;
+    if (!check || check.status !== "passed") {
+      S.api.status(`The golden-set test did not pass, so nothing was ${pending.verb}.`, "error");
+      renderBar();
+      return;
+    }
+    await write(pending.path, pending.body, pending.verb);
+  }
+
+  async function afterWrite(result, sent) {
+    const data = result.data || {};
+    if (result.status === 202 && data.held) {
+      S.pending = { ...sent, run: data.golden_run.id };
+      S.report = { ...data.report, digest: data.golden_run.digest };
+      S.golden = data.golden_run;
+      S.api.status(`Nothing is ${sent.verb} yet. This change lets the assistant answer more, so the golden-set test runs first.`, "ok");
+      renderReview();
+      renderSection();
+      renderBar();
+      if (S.golden.status === "done") await finishPending(); else pollGolden();
+      return;
+    }
     if (result.ok) {
       S.note = "";
       S.report = null;
       S.golden = null;
       await load();
-      S.api.status(`Version ${result.data.version} is ${verb} and ${result.data.running ? "running now" : "will run from the next message"}.`, "ok");
+      S.api.status(`Version ${data.version} is ${sent.verb} and ${data.running ? "running now" : "will run from the next message"}.`, "ok");
       return;
     }
-    const data = result.data || {};
     S.report = null;
-    S.refusal = { error: data.error || `That did not work (HTTP ${result.status}).`, changed: data.changed, problems: data.problems, stale: result.status === 409 };
-    if (data.checks) S.report = { passed: false, widened: [], golden_advised: false, checks: data.checks, golden_fit: data.golden_fit || null, digest: data.digest };
+    // A 409 is a newer version, unless it names the golden-set test of another draft that holds the publish.
+    const busy = result.status === 409 && data.golden_run ? data.golden_run : null;
+    S.refusal = { error: data.error || `That did not work (HTTP ${result.status}).`, changed: data.changed, problems: data.problems, stale: result.status === 409 && !busy };
+    if (data.checks) S.report = { passed: Boolean(data.passed), widened: data.widened || [], golden_required: Boolean(data.golden_required), checks: data.checks, golden_fit: data.golden_fit || null, digest: data.digest };
+    if (busy) { S.golden = busy; pollGolden(); }
     S.api.status(S.refusal.error, "error");
     renderReview();
     renderSection();
+    renderBar();
   }
 
   // ---- history ------------------------------------------------------------------------------
@@ -1110,6 +1167,7 @@
     S.added = new Set();
     S.report = null;
     S.refusal = null;
+    S.pending = null;
     if (S.showHistory) await loadVersions();
     draw();
   }
@@ -1118,13 +1176,13 @@
     if (S.golden && S.golden.status === "running") pollGolden();
   }
 
-  // Opened each time the Settings tab is chosen: a draft in progress is kept only while the
-  // running version is the one it was made from.
+  // Opened each time the Settings tab is chosen: a draft in progress, or a publish held for its
+  // golden-set test, is kept only while the running version is the one it was made from.
   async function open(api) {
     S.api = api;
     S.root = api.root;
     S.poll += 1;
-    if (S.live && S.draft && dirty()) {
+    if (S.live && S.draft && (dirty() || S.pending)) {
       const result = await api.call("GET", "/tab/assistant/settings");
       if (result.ok && result.data.version === S.live.version) {
         S.live = result.data;
@@ -1133,8 +1191,10 @@
         return;
       }
       if (result.ok) {
+        const held = S.pending;
         await load();
-        api.status(`Version ${result.data.version} went live while you were away, so your unpublished changes were dropped.`, "error");
+        api.status(`Version ${result.data.version} went live while you were away, so ` +
+          (held ? `nothing you were waiting on was ${held.verb}.` : "your unpublished changes were dropped."), "error");
         resumeGolden();
         return;
       }

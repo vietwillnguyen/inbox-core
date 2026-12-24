@@ -3,12 +3,14 @@
 Intent: the captain chose ``publish_checks`` = by_risk (code checks always, the
 client's known questions for every change) and later decided the golden set
 (executive recall 100 percent, groundedness 90 percent or more) is an optional
-test an administrator may run first, never required to publish. The plan's
-builder notes name what "answers more", which makes the test advised: a looser
-price rule, a new money topic, a lower threshold or minimum score, fewer
-approval categories and whole-knowledge answering. The captain then chose that
-the golden cases be kept with each settings version, so the test runs the
-draft's own cases and a draft that moves a category can carry its cases with it.
+test an administrator may run first. The plan's builder notes name what
+"answers more": a looser price rule, a new money topic, a lower threshold or
+minimum score, fewer approval categories and whole-knowledge answering. The
+captain then chose that the golden cases be kept with each settings version, so
+the test runs the draft's own cases and a draft that moves a category can carry
+its cases with it. Last, the captain asked that checks grow with risk: "golden
+set before the assistant answers more", so a change that widens is published
+only once the golden set passes, and one that widens nothing stays instant.
 """
 
 from __future__ import annotations
@@ -279,7 +281,7 @@ class TestWhatWidens:
         assert widened_by(config_of(before), config_of(after)) == ()
 
 
-class TestOptionalGoldenSet:
+class TestGoldenSetByRisk:
     def run(self, mapping: dict[str, Any], runtime: Runtime) -> Any:
         return check_draft(mapping, live=config_of(example()), runtime=runtime, golden=golden())
 
@@ -296,7 +298,7 @@ class TestOptionalGoldenSet:
         config, report = self.run(with_question(widened()), runtime)
         assert config is not None
         assert report.passed
-        assert report.golden_advised
+        assert report.golden_required
         assert [(r.name, r.status) for r in report.results] == [
             ("code", "passed"),
             ("known_questions", "passed"),
@@ -304,9 +306,10 @@ class TestOptionalGoldenSet:
         ]
         assert runtime.asked == [QUESTION]
 
-    def test_a_narrowing_change_is_not_advised_the_golden_set(self, runtime: Runtime) -> None:
+    def test_a_narrowing_change_does_not_require_the_golden_set(self, runtime: Runtime) -> None:
         _, report = self.run(narrowed(), runtime)
-        assert not report.golden_advised
+        assert not report.golden_required
+        assert report.as_data()["golden_required"] is False
 
     def test_asked_for_it_scores_the_golden_set(self, runtime: Runtime) -> None:
         golden = self.golden(widened(), runtime)

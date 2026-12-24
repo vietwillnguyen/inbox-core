@@ -10,7 +10,10 @@ the live version so every worker catches up; a version that fails to build
 changes nothing and alerts the operator; message content is never logged.
 The captain then chose that the golden test cases be kept with each version, so
 an administrator changes a category and its cases together and the optional
-golden-set test runs the draft's own cases.
+golden-set test runs the draft's own cases. Last, the captain asked that checks
+grow with risk, "golden set before the assistant answers more": a publish or
+restore that lets the assistant answer more waits until a golden-set run of
+that draft passes, and one that widens nothing stays instant.
 """
 
 from __future__ import annotations
@@ -33,7 +36,9 @@ from inbox_core.delivery import InMemorySendCaps
 from inbox_core.evals.golden import read_golden_cases
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.golden_runs import GoldenRuns
+from inbox_core.settings_checks import CheckResult
 from inbox_core.settings_versions import SqlAlchemySettingsVersions
+from inbox_core.store.sqlalchemy import golden_runs
 from tests.chatwoot.conftest import PUBLIC_ORIGIN, Stack, build_stack
 from tests.chatwoot.fake import ADMIN_TOKEN, OTHER_AGENT_TOKEN
 from tests.chatwoot.test_tab import bearer, session_of
@@ -133,6 +138,45 @@ def when_golden_runs_end(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
 
     monkeypatch.setattr(GoldenRuns, "finish", finish)
     return ended
+
+
+def golden_passes(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Every golden-set test passes with a made-up result, in place of a model; and its end."""
+    from inbox_core.chatwoot import live as live_module
+
+    monkeypatch.setattr(
+        live_module,
+        "check_golden",
+        lambda *_args: CheckResult("golden_set", "passed", "43 cases: made-up result."),
+    )
+    return when_golden_runs_end(monkeypatch)
+
+
+def after_golden(stack: Stack, path: str, body: dict[str, Any], ended: threading.Event) -> Any:
+    """Send a publish or restore that widens: held while its golden-set test runs, then again."""
+    ended.clear()
+    held = post(stack, path, body)
+    assert held.status_code == 202, held.text
+    assert ended.wait(timeout=10)
+    return post(stack, path, body)
+
+
+def runs_recorded(stack: Stack) -> int:
+    """How many golden-set runs the service's database holds."""
+    from sqlalchemy import func, select
+
+    live = stack.parts.service._live
+    assert live is not None
+    assert live._golden_runs is not None
+    with live._golden_runs._engine.connect() as connection:
+        return int(connection.execute(select(func.count()).select_from(golden_runs)).scalar_one())
+
+
+def lower_threshold() -> dict[str, Any]:
+    """The example at a lower confidence: it answers more, and every golden case still fits."""
+    wider = example()
+    wider["triage"]["confidence_threshold"] = 0.4
+    return wider
 
 
 @pytest.fixture
@@ -349,7 +393,7 @@ class TestPublishLive:
             stack.parts.store.close()
 
     def test_the_hosts_mode_override_is_shown_beside_the_version_and_survives_a_publish(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # set-mode and hosting.toml [modes] stay the host's override, over every version.
         stack = build_stack(
@@ -362,7 +406,9 @@ class TestPublishLive:
             assert get(stack, SETTINGS).json()["overrides"] == wanted
             changed = example()
             changed["delivery"]["mode"] = "auto"
-            assert publish(stack, changed, 1, "more automatic").status_code == 200
+            body = {"settings": changed, "base": 1, "note": "more automatic"}
+            published = after_golden(stack, f"{SETTINGS}/publish", body, golden_passes(monkeypatch))
+            assert published.status_code == 200
             view = get(stack, SETTINGS).json()
             assert view["version"] == 2
             assert view["overrides"] == wanted
@@ -433,21 +479,31 @@ class TestPublishLive:
         assert "plain-text-key-value" not in response.text
         assert get(live, f"{SETTINGS}/versions").json()["versions"][0]["version"] == 1
 
-    def test_a_widening_change_with_no_golden_set_is_published(self, live: Stack) -> None:
-        wider = example()
-        wider["triage"]["confidence_threshold"] = 0.4
-        response = publish(live, wider, 1)
-        assert response.status_code == 200
-        assert get(live, SETTINGS).json()["version"] == 2
+    def test_a_widening_change_with_no_golden_set_is_never_published(
+        self, live: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ended = when_golden_runs_end(monkeypatch)
+        held = publish(live, lower_threshold(), 1)
+        assert held.status_code == 202
+        assert ended.wait(timeout=10)
+        run = get(live, f"{SETTINGS}/golden/{held.json()['golden_run']['id']}").json()
+        assert run["check"]["status"] == "failed"
+        assert "no golden set" in run["check"]["detail"]
+        ended.clear()
+        again = publish(live, lower_threshold(), 1)
+        assert again.status_code == 202
+        assert again.json()["golden_run"]["id"] != run["id"]
+        assert ended.wait(timeout=10)
+        assert get(live, SETTINGS).json()["version"] == 1
 
-    def test_the_golden_set_is_an_optional_test_that_runs_in_the_background(
+    def test_a_check_that_asks_for_the_golden_set_runs_it_in_the_background(
         self, live: Stack, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         ended = when_golden_runs_end(monkeypatch)
         wider = example()
         wider["triage"]["confidence_threshold"] = 0.4
         plain = post(live, f"{SETTINGS}/check", {"settings": wider}).json()
-        assert plain["golden_advised"] is True
+        assert plain["golden_required"] is True
         assert plain.get("golden_run") is None
         assert next(c for c in plain["checks"] if c["name"] == "golden_set")["status"] == "skipped"
         asked = post(live, f"{SETTINGS}/check", {"settings": wider, "golden": True})
@@ -539,6 +595,146 @@ class TestPublishLive:
         assert other.status_code == 403
 
 
+class TestGoldenSetBeforeAnsweringMore:
+    def test_a_widening_publish_waits_for_a_passing_golden_set_and_then_goes_live(
+        self, live: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from inbox_core.chatwoot import live as live_module
+
+        ended = when_golden_runs_end(monkeypatch)
+        release = threading.Event()
+
+        def gated(*_args: Any) -> CheckResult:
+            release.wait(timeout=10)
+            return CheckResult("golden_set", "passed", "43 cases: made-up result.")
+
+        monkeypatch.setattr(live_module, "check_golden", gated)
+        held = publish(live, lower_threshold(), 1, "answer at a lower confidence")
+        assert held.status_code == 202, held.text
+        body = held.json()
+        assert body["held"] is True
+        assert body["golden_run"]["status"] == "running"
+        assert body["report"]["widened"] == ["triage.confidence_threshold"]
+        assert body["report"]["golden_required"] is True
+        assert get(live, SETTINGS).json()["version"] == 1
+        assert live.parts.pipeline.config.triage.confidence_threshold != 0.4
+        again = publish(live, lower_threshold(), 1, "answer at a lower confidence")
+        assert again.status_code == 202
+        assert again.json()["golden_run"]["id"] == body["golden_run"]["id"]
+        release.set()
+        assert ended.wait(timeout=10)
+        done = publish(live, lower_threshold(), 1, "answer at a lower confidence")
+        assert done.status_code == 200, done.text
+        assert done.json()["version"] == 2
+        assert live.parts.pipeline.config.triage.confidence_threshold == 0.4
+        assert runs_recorded(live) == 1
+
+    def test_a_widening_publish_whose_golden_set_fails_is_never_saved(
+        self, live: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from inbox_core.chatwoot import live as live_module
+
+        ended = when_golden_runs_end(monkeypatch)
+        monkeypatch.setattr(
+            live_module,
+            "check_golden",
+            lambda *_args: CheckResult(
+                "golden_set", "failed", "43 cases: made-up result.", ("executive recall 90.0%",)
+            ),
+        )
+        held = publish(live, lower_threshold(), 1)
+        assert held.status_code == 202
+        assert ended.wait(timeout=10)
+        ended.clear()
+        again = publish(live, lower_threshold(), 1)
+        assert again.status_code == 202
+        assert again.json()["golden_run"]["id"] != held.json()["golden_run"]["id"]
+        assert ended.wait(timeout=10)
+        assert [v["version"] for v in get(live, f"{SETTINGS}/versions").json()["versions"]] == [1]
+
+    def test_a_publish_that_widens_nothing_is_instant_and_starts_no_golden_run(
+        self, live: Stack
+    ) -> None:
+        narrower = example()
+        narrower["delivery"]["daily_send_cap"] = 12
+        response = publish(live, narrower, 1)
+        assert response.status_code == 200
+        assert response.json()["report"]["golden_required"] is False
+        assert get(live, SETTINGS).json()["version"] == 2
+        assert runs_recorded(live) == 0
+
+    def test_a_pass_lets_only_the_draft_it_tested_go_live(
+        self, live: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ended = golden_passes(monkeypatch)
+        tested = lower_threshold()
+        cases = get(live, SETTINGS).json()["golden_cases"]
+        checked = post(
+            live, f"{SETTINGS}/check", {"settings": tested, "golden": True, "golden_cases": cases}
+        )
+        assert checked.json()["golden_run"]["status"] == "running"
+        assert ended.wait(timeout=10)
+        other = lower_threshold()
+        other["triage"]["confidence_threshold"] = 0.3
+        ended.clear()
+        untested = publish(live, other, 1)
+        assert untested.status_code == 202
+        assert ended.wait(timeout=10)
+        assert get(live, SETTINGS).json()["version"] == 1
+        # The check's pass is for the tested draft, with no second run.
+        assert publish(live, tested, 1).status_code == 200
+        assert runs_recorded(live) == 2
+        assert live.parts.pipeline.config.triage.confidence_threshold == 0.4
+
+    def test_a_publish_joins_its_drafts_running_test_and_another_draft_is_told_which_runs(
+        self, live: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from inbox_core.chatwoot import live as live_module
+
+        ended = when_golden_runs_end(monkeypatch)
+        release = threading.Event()
+
+        def gated(*_args: Any) -> CheckResult:
+            release.wait(timeout=10)
+            return CheckResult("golden_set", "passed", "43 cases: made-up result.")
+
+        monkeypatch.setattr(live_module, "check_golden", gated)
+        draft = lower_threshold()
+        started = post(live, f"{SETTINGS}/check", {"settings": draft, "golden": True}).json()
+        run_id = started["golden_run"]["id"]
+        joined = publish(live, draft, 1)
+        assert joined.status_code == 202
+        assert joined.json()["golden_run"]["id"] == run_id
+        other = example()
+        other["delivery"]["daily_send_cap"] = 80
+        refused = publish(live, other, 1)
+        assert refused.status_code == 409
+        assert refused.json()["golden_run"]["id"] == run_id
+        assert refused.json()["widened"] == ["delivery.daily_send_cap"]
+        release.set()
+        assert ended.wait(timeout=10)
+        assert publish(live, draft, 1).status_code == 200
+        assert runs_recorded(live) == 1
+
+    def test_without_a_judge_a_widening_publish_never_goes_live(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The example's stand-in classifier has no judge, so the real golden-set run fails.
+        ended = when_golden_runs_end(monkeypatch)
+        stack = build_stack(tmp_path, env=WITH_GOLDEN)
+        try:
+            mapping, cases = moved()
+            body = {"settings": mapping, "golden_cases": cases, "base": 1}
+            held = post(stack, f"{SETTINGS}/publish", body)
+            assert held.status_code == 202
+            assert ended.wait(timeout=10)
+            run = get(stack, f"{SETTINGS}/golden/{held.json()['golden_run']['id']}").json()
+            assert run["check"]["detail"] == "This service has no judge to score answers."
+            assert get(stack, SETTINGS).json()["version"] == 1
+        finally:
+            stack.parts.store.close()
+
+
 class TestGoldenCasesWithTheSettings:
     @pytest.fixture
     def golden_live(self, tmp_path: Path) -> Iterator[Stack]:
@@ -565,17 +761,18 @@ class TestGoldenCasesWithTheSettings:
         assert {case["tier"] for case in left} == {"auto_answer"}
 
     def test_a_category_and_its_cases_are_published_as_one_version(
-        self, golden_live: Stack
+        self, golden_live: Stack, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mapping, cases = moved()
         checked = post(
             golden_live, f"{SETTINGS}/check", {"settings": mapping, "golden_cases": cases}
         ).json()
         assert checked["golden_fit"]["fits"] is True
-        response = post(
+        response = after_golden(
             golden_live,
             f"{SETTINGS}/publish",
             {"settings": mapping, "golden_cases": cases, "base": 1, "note": "reservations"},
+            golden_passes(monkeypatch),
         )
         assert response.status_code == 200, response.text
         assert response.json()["changed"] == [
@@ -617,10 +814,13 @@ class TestGoldenCasesWithTheSettings:
         assert publish(golden_live, changed, 1).status_code == 200
         assert get(golden_live, SETTINGS).json()["golden_cases"] == golden()
 
-    def test_a_restore_brings_back_the_versions_cases(self, golden_live: Stack) -> None:
+    def test_a_restore_brings_back_the_versions_cases(
+        self, golden_live: Stack, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         mapping, cases = moved()
         body = {"settings": mapping, "golden_cases": cases, "base": 1}
-        assert post(golden_live, f"{SETTINGS}/publish", body).status_code == 200
+        ended = golden_passes(monkeypatch)
+        assert after_golden(golden_live, f"{SETTINGS}/publish", body, ended).status_code == 200
         response = post(golden_live, f"{SETTINGS}/restore", {"version": 1, "base": 2})
         assert response.status_code == 200, response.text
         view = get(golden_live, SETTINGS).json()
@@ -631,13 +831,14 @@ class TestGoldenCasesWithTheSettings:
         )
 
     def test_a_restart_with_the_same_golden_file_keeps_the_consoles_cases(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         first = build_stack(tmp_path, env=WITH_GOLDEN)
         try:
             mapping, cases = moved()
             body = {"settings": mapping, "golden_cases": cases, "base": 1}
-            assert post(first, f"{SETTINGS}/publish", body).status_code == 200
+            ended = golden_passes(monkeypatch)
+            assert after_golden(first, f"{SETTINGS}/publish", body, ended).status_code == 200
         finally:
             first.parts.store.close()
         second = build_stack(tmp_path, env=WITH_GOLDEN)
@@ -682,16 +883,20 @@ class TestGoldenCasesWithTheSettings:
             stack.parts.store.close()
 
     def test_no_case_text_is_logged_through_an_import_a_check_and_a_publish(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mapping, cases = moved()
         cases[0]["text"] = CHATTY
+        ended = when_golden_runs_end(monkeypatch)
         with caplog.at_level(logging.DEBUG):
             stack = build_stack(tmp_path, env=WITH_GOLDEN)
             try:
                 body = {"settings": mapping, "golden_cases": cases}
                 post(stack, f"{SETTINGS}/check", {**body, "golden": True})
-                post(stack, f"{SETTINGS}/publish", {**body, "base": 1})
+                assert ended.wait(timeout=10)
+                passing = golden_passes(monkeypatch)
+                published = after_golden(stack, f"{SETTINGS}/publish", {**body, "base": 1}, passing)
+                assert published.status_code == 200
             finally:
                 stack.parts.store.close()
         assert "Zinnia" not in caplog.text
@@ -776,15 +981,30 @@ class TestRestoreAndExport:
             live.parts.service._config.organisation.summary == example()["organisation"]["summary"]
         )
 
-    def test_a_restore_that_lets_the_assistant_answer_more_needs_no_golden_set(
-        self, live: Stack
+    def test_a_restore_that_lets_the_assistant_answer_more_waits_for_the_golden_set(
+        self, live: Stack, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         narrow = example()
         narrow["delivery"]["daily_send_cap"] = 12
         assert publish(live, narrow, 1).status_code == 200
-        response = post(live, f"{SETTINGS}/restore", {"version": 1, "base": 2})
+        ended = golden_passes(monkeypatch)
+        restore = {"version": 1, "base": 2}
+        held = post(live, f"{SETTINGS}/restore", restore)
+        assert held.status_code == 202
+        assert held.json()["report"]["widened"] == ["delivery.daily_send_cap"]
+        assert get(live, SETTINGS).json()["version"] == 2
+        assert ended.wait(timeout=10)
+        response = post(live, f"{SETTINGS}/restore", restore)
         assert response.status_code == 200
         assert get(live, SETTINGS).json()["version"] == 3
+
+    def test_a_restore_that_widens_nothing_is_instant(self, live: Stack) -> None:
+        changed = example()
+        changed["organisation"]["summary"] = "a made-up lending library"
+        assert publish(live, changed, 1).status_code == 200
+        response = post(live, f"{SETTINGS}/restore", {"version": 1, "base": 2})
+        assert response.status_code == 200
+        assert runs_recorded(live) == 0
 
     def test_restoring_from_a_stale_base_or_a_missing_version_is_refused(self, live: Stack) -> None:
         changed = example()

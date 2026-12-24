@@ -24,6 +24,12 @@ It does four things:
   from the base the author named, with its golden cases. A draft that names
   no golden cases is checked and saved with the cases of the version it
   replaces, so an editor that never shows them cannot drop them.
+- **Golden set before answering more.** A draft that lets the assistant answer
+  more on its own than the running version is saved only once a golden-set
+  run of that exact draft, its settings and cases, has passed. Until then a
+  publish or restore of it starts that run (or joins it) and is held
+  (:class:`PublishHeld`); the same publish sent again after the pass is saved.
+  A draft that widens nothing is saved at once.
 
 Nothing here logs a setting's value or a message. Errors are logged by type.
 """
@@ -69,6 +75,7 @@ from inbox_core.trial import Trial
 __all__ = [
     "Assembled",
     "LiveSettings",
+    "PublishHeld",
     "PublishRefused",
     "RegistryHandler",
     "draft_digest",
@@ -88,16 +95,11 @@ def file_digest(mapping: Mapping[str, Any]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def draft_digest(
-    mapping: Mapping[str, Any], golden_cases: Sequence[Mapping[str, Any]] | None = None
-) -> str:
-    """The digest that identifies a draft: its settings, and its golden cases when it names them.
+def draft_digest(mapping: Mapping[str, Any], golden_cases: Sequence[Mapping[str, Any]]) -> str:
+    """The digest that identifies a draft: its settings and the golden cases it is tested with.
 
-    A draft that names no cases is tested against the running version's, and its
-    digest is its settings' :func:`file_digest`.
+    A golden-set run carries it, so a pass is known to be for exactly this draft.
     """
-    if golden_cases is None:
-        return file_digest(mapping)
     text = json.dumps(
         [mapping, list(golden_cases)], sort_keys=True, default=str, ensure_ascii=False
     )
@@ -124,6 +126,19 @@ class PublishRefused(Exception):  # noqa: N818 - a refusal the console explains,
         self.status = status
         self.error = error
         self.data = dict(data or {})
+
+
+class PublishHeld(Exception):  # noqa: N818 - a wait the console shows, not an error
+    """A draft that lets the assistant answer more was not saved: it waits for a golden-set run.
+
+    ``run`` is the run of this draft that started or was already going, and
+    ``report`` the draft's check report. Nothing was saved.
+    """
+
+    def __init__(self, run: Mapping[str, Any], report: CheckReport) -> None:
+        super().__init__("The publish waits for the golden-set test")
+        self.run = dict(run)
+        self.report = report
 
 
 class RegistryHandler:
@@ -342,13 +357,23 @@ class LiveSettings:
         _, report = check_draft(mapping, live=self.config, runtime=self, golden=cases)
         return report
 
+    def digest(
+        self,
+        mapping: Mapping[str, Any],
+        *,
+        golden_cases: Sequence[Mapping[str, Any]] | None = None,
+    ) -> str:
+        """The :func:`draft_digest` of a draft; ``golden_cases`` None for the running version's."""
+        cases = self._golden_of(self._running) if golden_cases is None else golden_cases
+        return draft_digest(mapping, cases)
+
     def start_golden(
         self,
         mapping: Mapping[str, Any],
         *,
         golden_cases: Sequence[Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Start the optional golden-set test on a draft in the background; one at a time.
+        """Start the golden-set test on a draft in the background; one at a time.
 
         The test takes minutes and a tunnel in front of the service ends a
         request after about 100 seconds, so the console starts it here and polls
@@ -368,18 +393,66 @@ class LiveSettings:
         if runs is None:
             raise PublishRefused(404, "This service keeps no golden-set test runs")
         try:
-            started = runs.start(draft_digest(mapping, golden_cases))
+            return self._start_run(runs, draft_digest(mapping, cases), config, cases)
         except GoldenBusy as busy:
             raise PublishRefused(
                 409, "A golden-set test is already running", {"golden_run": busy.run}
             ) from None
+
+    def _start_run(
+        self,
+        runs: GoldenRuns,
+        digest: str,
+        config: ClientConfig,
+        cases: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        """Record a run and score it in a thread. Raises :class:`GoldenBusy` if one goes."""
+        started = runs.start(digest)
         threading.Thread(
             target=self._run_golden,
-            args=(runs, started["id"], config, cases),
+            args=(runs, started["id"], config, tuple(cases)),
             name="golden-test",
             daemon=True,
         ).start()
         return started
+
+    def _require_golden(
+        self,
+        mapping: Mapping[str, Any],
+        config: ClientConfig,
+        cases: Sequence[Mapping[str, Any]],
+        report: CheckReport,
+    ) -> None:
+        """Return only if a golden-set run of this exact draft has passed; otherwise hold it.
+
+        Raises :class:`PublishHeld` with the run of this draft it started, or
+        joined when one was already going; :class:`PublishRefused` with 409
+        while another draft's run goes, so no second billed run starts, and
+        with 422 when this service keeps no runs to test it with.
+        """
+        runs = self._golden_runs
+        if runs is None:
+            raise PublishRefused(
+                422,
+                "This change lets the assistant answer more on its own, and this service "
+                "cannot run the golden-set test it must pass first",
+                report.as_data(),
+            )
+        # The cases the draft is saved with, so a pass is for exactly what goes live.
+        digest = draft_digest(mapping, cases)
+        if runs.passed(digest):
+            return
+        try:
+            run = self._start_run(runs, digest, config, cases)
+        except GoldenBusy as busy:
+            if busy.run["digest"] != digest:
+                raise PublishRefused(
+                    409,
+                    "A golden-set test of another draft is running",
+                    {**report.as_data(), "golden_run": busy.run},
+                ) from None
+            run = busy.run
+        raise PublishHeld(run, report)
 
     def _run_golden(
         self,
@@ -440,8 +513,11 @@ class LiveSettings:
         ``golden_cases`` are saved with it; None keeps the base version's.
         Returns the version, the report and whether this process now runs it.
         Raises :class:`PublishRefused` for a stale base (409), a draft that
-        cannot be saved or a check that failed (422). How the golden cases fit
-        the draft never refuses it.
+        cannot be saved or a check that failed (422). A draft that lets the
+        assistant answer more is saved only after a golden-set run of it
+        passed, and raises :class:`PublishHeld` until then
+        (:meth:`_require_golden`). How the golden cases fit the draft never
+        refuses it by itself; a run of cases that do not fit fails.
         """
         self.catch_up()
         try:
@@ -452,6 +528,8 @@ class LiveSettings:
         config, report = check_draft(mapping, live=self.config, runtime=self, golden=cases)
         if config is None or not report.passed:
             raise PublishRefused(422, "The draft did not pass its checks", report.as_data())
+        if report.widened:
+            self._require_golden(mapping, config, cases, report)
         try:
             saved = self._versions.save(
                 mapping, base=base, author=author, note=note, source=source, golden=cases

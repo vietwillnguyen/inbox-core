@@ -554,7 +554,8 @@ class SettingsDraft(BaseModel):
         description="The draft's golden test cases, each as a golden set file's [[cases]] holds it; when left out, the running version's",
     )
     golden: Optional[bool] = Field(
-        False, description="Also run the golden set, the optional test before a publish"
+        False,
+        description="Also start the golden-set test of this draft; a pass lets a publish of it go live even when it lets the assistant answer more",
     )
 
 
@@ -649,7 +650,10 @@ class Status(StrEnum):
 class SettingsReport(BaseModel):
     passed: bool
     widened: List[str]
-    golden_advised: bool
+    golden_required: bool = Field(
+        ...,
+        description="The draft lets the assistant answer more on its own, so a publish of it waits until a golden-set test of it passes",
+    )
     digest: Optional[str] = Field(
         None,
         description="Identifies the draft checked; a golden run with the same digest tests this draft. Present on a check, not on a publish report.",
@@ -662,6 +666,12 @@ class SettingsReport(BaseModel):
         None,
         description="The background golden-set test this check started, when asked for",
     )
+
+
+class SettingsHeld(BaseModel):
+    held: bool
+    golden_run: GoldenRun
+    report: SettingsReport
 
 
 class SettingsPublished(BaseModel):

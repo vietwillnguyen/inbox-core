@@ -1416,11 +1416,13 @@ paths:
       description: >-
         For Chatwoot administrators only, from the tab's own origin. Validates the
         draft whole, asks the client's known questions of it, and says how each
-        of its golden cases fits it, without a model call. With golden true it
-        also starts scoring the draft's golden cases in the background, an
-        optional test that a publish never requires, and returns its run id in
-        golden_run; poll the golden run for the result. One test runs at a
-        time. The model calls are real.
+        of its golden cases fits it, without a model call. golden_required says
+        the draft lets the assistant answer more on its own, so a publish of it
+        waits for a passing golden-set test. With golden true it also starts
+        scoring the draft's golden cases in the background and returns its run
+        id in golden_run; poll the golden run for the result, and a pass lets a
+        publish of the same draft go live. One test runs at a time. The model
+        calls are real.
       security:
         - tabSession: []
       requestBody:
@@ -1461,8 +1463,9 @@ paths:
       summary: A golden-set test's state and result
       description: >-
         For Chatwoot administrators only. The run id comes from a check that
-        asked for the golden set; poll until the status is done. The run is kept in
-        the service's database, so any worker answers.
+        asked for the golden set, or from a publish or restore held for it; poll
+        until the status is done. The run is kept in the service's database, so
+        any worker answers.
       security:
         - tabSession: []
       responses:
@@ -1542,9 +1545,14 @@ paths:
         For Chatwoot administrators only, from the tab's own origin. The draft
         names the version it was made from. It is refused when a newer version
         exists, with the names of the settings that changed, and when a check
-        fails. Its golden cases are saved in the same version; how they fit the
-        draft never refuses it. A saved version runs from the next message,
-        with no restart.
+        fails. A draft that lets the assistant answer more on its own than the
+        running version is saved only once a golden-set test of this exact
+        draft, its settings and golden cases, has passed in the last hour:
+        until then the publish starts that test, or joins it when it already
+        runs, saves nothing and answers 202; send the same publish again once
+        the run has passed. A draft that widens nothing is saved at once. Its
+        golden cases are saved in the same version. A saved version runs from
+        the next message, with no restart.
       security:
         - tabSession: []
       requestBody:
@@ -1558,8 +1566,15 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SettingsPublished"}
+        "202":
+          description: Nothing saved yet; the draft waits for the golden-set test in golden_run
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsHeld"}
         "409":
-          description: A newer version exists
+          description: >-
+            A newer version exists, or a golden-set test of another draft is
+            running (its run is in golden_run)
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SettingsRefusal"}
@@ -1585,8 +1600,10 @@ paths:
       summary: Publish an earlier version again as a new version
       description: >-
         For Chatwoot administrators only, from the tab's own origin. Brings back
-        the version's settings and its golden cases. Takes the same checks and
-        the same base rule as a publish.
+        the version's settings and its golden cases. Takes the same checks, the
+        same base rule and the same golden-set rule as a publish: a restore
+        that lets the assistant answer more than the running version answers
+        202 until a golden-set test of it has passed.
       security:
         - tabSession: []
       requestBody:
@@ -1600,13 +1617,20 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SettingsPublished"}
+        "202":
+          description: Nothing saved yet; the restore waits for the golden-set test in golden_run
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsHeld"}
         "404":
           description: There is no such version
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
         "409":
-          description: A newer version exists
+          description: >-
+            A newer version exists, or a golden-set test of another draft is
+            running (its run is in golden_run)
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SettingsRefusal"}
@@ -2397,7 +2421,9 @@ components:
         golden:
           type: boolean
           default: false
-          description: Also run the golden set, the optional test before a publish
+          description: >-
+            Also start the golden-set test of this draft; a pass lets a publish
+            of it go live even when it lets the assistant answer more
     SettingsTry:
       type: object
       required: [settings, text]
@@ -2484,13 +2510,17 @@ components:
           description: The draft's categories with no golden case
     SettingsReport:
       type: object
-      required: [passed, widened, golden_advised, checks]
+      required: [passed, widened, golden_required, checks]
       properties:
         passed: {type: boolean}
         widened:
           type: array
           items: {type: string}
-        golden_advised: {type: boolean}
+        golden_required:
+          type: boolean
+          description: >-
+            The draft lets the assistant answer more on its own, so a publish
+            of it waits until a golden-set test of it passes
         digest:
           type: string
           description: >-
@@ -2525,6 +2555,17 @@ components:
           description: The golden set's result, once done
           allOf:
             - $ref: "#/components/schemas/SettingsCheck"
+    SettingsHeld:
+      type: object
+      description: >-
+        A publish or restore that lets the assistant answer more, not saved
+        yet: it waits for the golden-set test in golden_run. Send the same
+        request again once that run is done and passed.
+      required: [held, golden_run, report]
+      properties:
+        held: {type: boolean}
+        golden_run: {$ref: "#/components/schemas/GoldenRun"}
+        report: {$ref: "#/components/schemas/SettingsReport"}
     SettingsPublished:
       type: object
       required: [version, running, changed, source, report]

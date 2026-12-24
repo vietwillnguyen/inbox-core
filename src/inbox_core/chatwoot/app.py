@@ -389,9 +389,9 @@ def golden_file_cases(env: Mapping[str, str]) -> tuple[list[dict[str, Any]] | No
     """The golden set file's cases to import with the client file, and their digest.
 
     ``(None, "")`` when ``INBOX_CORE_GOLDEN`` names no file, or names one that
-    cannot be read or cannot be kept with a version: the golden set is an
-    optional test, so a bad file is logged and the versions keep the cases
-    they have.
+    cannot be read or cannot be kept with a version: a bad file is logged and
+    the versions keep the cases they have, which a draft that lets the
+    assistant answer more is still tested against before it is published.
     """
     path = golden_path(env)
     if path is None:

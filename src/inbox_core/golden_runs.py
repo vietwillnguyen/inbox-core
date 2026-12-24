@@ -7,6 +7,10 @@ reach another worker; and the table lets one run go at a time for the whole
 client, so a retry after a dropped request is told which run is already going
 instead of starting another billed one. Only the result summary the check
 report gives is kept, never a message.
+
+A publish that lets the assistant answer more is saved only once a run of that
+exact draft has passed (:meth:`GoldenRuns.passed`), so a run is also the record
+a held publish waits on.
 """
 
 from __future__ import annotations
@@ -22,13 +26,21 @@ from sqlalchemy.exc import IntegrityError
 from inbox_core.store import as_naive_utc
 from inbox_core.store.sqlalchemy import golden_runs
 
-__all__ = ["KEPT_RUNS", "STALE_AFTER", "GoldenBusy", "GoldenRuns"]
+__all__ = ["KEPT_RUNS", "PASS_COUNTS_FOR", "STALE_AFTER", "GoldenBusy", "GoldenRuns"]
 
 KEPT_RUNS = 20
 """How many finished runs are kept, oldest dropped first."""
 
 STALE_AFTER = timedelta(minutes=30)
 """How long a run may go before it counts as lost, so a crash cannot block tests for ever."""
+
+PASS_COUNTS_FOR = timedelta(hours=1)
+"""How long after it started a passed run lets a publish of its draft go live.
+
+A pass proves the draft against the model and knowledge of that hour; a later
+publish of the same draft is tested again. It is longer than :data:`STALE_AFTER`,
+so every run that passes still counts when it ends.
+"""
 
 LOST: Mapping[str, Any] = {
     "name": "golden_set",
@@ -121,6 +133,23 @@ class GoldenRuns:
         with self._engine.connect() as connection:
             row = connection.execute(select(golden_runs).where(golden_runs.c.id == run_id)).first()
         return self._data(row) if row else None
+
+    def passed(self, digest: str) -> bool:
+        """Whether a run of this draft passed, started within :data:`PASS_COUNTS_FOR`."""
+        self._expire_lost()
+        since = as_naive_utc(self._clock() - PASS_COUNTS_FOR)
+        with self._engine.connect() as connection:
+            results = connection.execute(
+                select(golden_runs.c.result).where(
+                    golden_runs.c.digest == digest,
+                    golden_runs.c.running.is_(None),
+                    golden_runs.c.created_at >= since,
+                )
+            ).scalars()
+            return any(
+                isinstance(result, Mapping) and result.get("status") == "passed"
+                for result in results
+            )
 
     def _going(self) -> dict[str, Any] | None:
         with self._engine.connect() as connection:

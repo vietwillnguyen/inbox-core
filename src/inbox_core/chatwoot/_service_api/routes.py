@@ -49,6 +49,7 @@ from .models import (
     Session,
     SessionRequest,
     SettingsDraft,
+    SettingsHeld,
     SettingsLive,
     SettingsPublish,
     SettingsPublished,
@@ -931,6 +932,7 @@ def build_router(api: ServiceApi) -> APIRouter:
         summary="Save a draft as the next version and run it now",
         response_model=SettingsPublished,
         responses={
+            202: {"model": SettingsHeld},
             409: {"model": SettingsRefusal},
             422: {"model": SettingsRefusal},
             401: {"model": Problem},
@@ -950,6 +952,7 @@ def build_router(api: ServiceApi) -> APIRouter:
         summary="Publish an earlier version again as a new version",
         response_model=SettingsPublished,
         responses={
+            202: {"model": SettingsHeld},
             404: {"model": Problem},
             409: {"model": SettingsRefusal},
             422: {"model": SettingsRefusal},
