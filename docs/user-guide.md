@@ -15,7 +15,7 @@ How to run and deploy the stack is in [demo.md](demo.md) and [aws.md](aws.md); t
 | Reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview | Count conversations, response and resolution times |
 | Bot reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/bot | See how many conversations the assistant resolved or handed to a person |
 | The draft tab | The `inbox-core settings` tab inside a conversation in the dashboard (served from https://inbox-core-bot.vnlabs.dev/tab) | Send, edit or discard a reply the assistant is holding |
-| The console | **inbox-core** in Chatwoot's Settings list, after Bots (administrators; the same views are in the conversation's inbox-core settings tab) | Open the overview, knowledge, responses, identity, model and settings views without opening a conversation |
+| The console | **inbox-core** in Chatwoot's Settings list, after Bots (administrators; the same views are in the conversation's inbox-core settings tab) | Open the overview, knowledge (with suggested answers to review), responses, identity, model and settings views without opening a conversation |
 | The changelog | https://inbox-core.vnlabs.dev/changelog/ | See what changed in each deploy, in plain sentences |
 | The model in use | `sudo inbox-core-deploy models` in a shell on the server ([below](#the-model-which-one-answers-and-fallback)) | See which model answers first and which takes over when it fails |
 | Google AI Studio keys | https://aistudio.google.com/apikey | See the Gemini key the demo calls first, and its project |
@@ -143,6 +143,23 @@ Chatwoot's own statistics, signed in:
 - **Bot** (https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/bot): how many conversations the assistant resolved, and how many it handed to a person.
 
 The reports count only conversations that are still kept: the demo deletes old conversations if its retention setting (`DEMO_RESET_DAYS`) says so, and the visitor's page states the period in force (today it says conversations are kept until deleted on request).
+
+## Suggested answers
+
+When a person on your team answers a question the assistant could not, inbox-core can write one suggested answer from that person's own words, if your client has the feature turned on.
+Nothing reaches a visitor until an administrator approves it.
+Only Chatwoot administrators see the list: open **inbox-core** in Chatwoot's Settings list, then **Knowledge**.
+
+- **Overview** shows four figures for the last seven days under "Gaps in the knowledge": gaps found, closed, waiting, and replies that used an approved answer.
+  The last one shows a dash until approved answers have a home in your inbox-core.
+- **Suggested answers** lists what waits, most asked first. Each has the question visitors ask, the answer and keywords, which you can edit, and the checks it passed.
+  Press **Save changes** after an edit; if it fails a check, the page says which rule and keeps what you typed.
+- **Try the question** shows what the assistant would reply with this answer added. It sends nothing and keeps nothing, but it does call the model, so it costs what one message costs.
+- **Approve** makes the answer live. It is greyed out, with the reason beside it, while your inbox-core has no home for approved answers yet; you can still edit, try and reject.
+- **Reject** needs a reason: wrong, one-off or already covered. That question is not suggested again for 90 days.
+- **Answers your team approved** lists the live answers and how many replies used each. **Remove** takes one out of use at once.
+
+If the list says suggestions are off, ask the team that runs inbox-core to turn them on.
 
 ## Email
 

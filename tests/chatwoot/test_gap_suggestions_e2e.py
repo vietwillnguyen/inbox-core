@@ -312,7 +312,8 @@ def test_without_the_history_token_nothing_is_counted_or_kept(tmp_path: Path) ->
         )
         assert stack.parts.store.list() == ()
         assert stack.parts.store.handoff_code(1) is None
-        assert listed(stack).json() == {"suggestions": [], "can_approve": True}
+        body = listed(stack).json()
+        assert (body["suggestions"], body["can_approve"], body["written"]) == ([], True, False)
     finally:
         stack.parts.store.close()
 

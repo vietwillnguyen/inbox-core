@@ -440,13 +440,33 @@ All of them are for Chatwoot administrators only; the changing ones also check t
 
 | Endpoint | What it does |
 |---|---|
-| `GET /tab/assistant/suggestions?status=` | Lists suggestions (`waiting`, `approved` or `rejected`) with their text, and says whether approving is possible. |
+| `GET /tab/assistant/suggestions?status=` | Lists suggestions (`waiting`, `approved` or `rejected`) with their text, waiting ones most asked first. It also says whether approving is possible (`can_approve`), whether this client writes suggestions (`written`), and lists the approved answers in use with their use counts (`answers`, with `can_remove`). |
 | `POST /tab/assistant/suggestions/{id}/edit` | Replaces the title, keywords and answer; the checks run again, except that an administrator may add facts. |
 | `POST /tab/assistant/suggestions/{id}/try` | Runs Try a message on the suggestion's question over the knowledge plus its entry, sending and keeping nothing; it shares the console's trial limit. |
 | `POST /tab/assistant/suggestions/{id}/approve` | Moves the entry into the approved answers (see [Approved answers](#approved-answers)); the checks run once more, and a refusal names the rule. |
 | `POST /tab/assistant/suggestions/{id}/reject` | Rejects with a reason (`wrong`, `one_off` or `already_covered`). |
+| `POST /tab/assistant/answers/{id}/remove` | Takes an approved answer out of use. Refused with 409 while there is no home that can take one back. |
 
-The review screen that uses these is a separate piece of work; today they are reachable through the API only.
+### The review list in the console
+
+The console's **Knowledge** view shows the waiting suggestions above the knowledge sources, most asked first.
+Each one has its question, answer and keywords as editable fields, the checks it passed, any similar knowledge entry, and these buttons:
+
+- **Save changes** appears once a field is edited. The text passes the checks again; a refusal names the rule and keeps what was typed. **Approve** and **Try the question** wait until the edit is saved, so they always act on what is stored.
+- **Try the question** shows the reply the assistant would give with the entry added. It makes the same model calls as Try a message, sends nothing and keeps nothing.
+- **Approve** is disabled, with the reason beside it, while approved answers have no home (`can_approve` false). The service refuses it too.
+- **Reject** needs a reason and ends the suggestion; the question is not suggested again for 90 days.
+
+Below the list, **Answers your team approved** lists the approved answers with how many sent replies cited each, and **Remove** takes one out of use. It shows only when a home keeps approved answers.
+
+The home is an `ApprovedAnswerBook` (`inbox_core.suggestions.admin`): the object passed as `answer_home` to `build_service` lists approved answers, removes one and counts the replies that cited an answer.
+The console reads these through the home and holds none of it.
+
+The **Overview** adds four figures for the last seven days: gaps found (suggestions written, and repeats that joined a waiting one), closed (approved), waiting (now), and used in replies.
+Used in replies shows a dash until a home counts the sent replies that cited an approved answer.
+They are counts only; no view shows a visitor's message text.
+
+Only the layout chosen for this plan, the review list, is built: the agent-confirms-first conversation view and the ranked Gaps view are not.
 
 ## Approved answers
 

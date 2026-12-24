@@ -701,7 +701,7 @@ paths:
           schema: {type: string, enum: [waiting, approved, rejected]}
       responses:
         "200":
-          description: The suggestions, most recent first
+          description: The suggestions
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SuggestionList"}
@@ -817,6 +817,50 @@ paths:
               schema: {$ref: "#/components/schemas/Problem"}
         "503":
           description: This service cannot try an answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/{answer_id}/remove:
+    post:
+      operationId: remove_answer
+      tags: [console]
+      summary: Take an approved answer out of use
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The
+        assistant stops citing the answer at once. Refused with 409 while
+        approved answers have no home that can take one back.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/AnswerId"}
+      responses:
+        "200":
+          description: The answer is out of use
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AnswerRemoved"}
+        "404":
+          description: No such approved answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: Approved answers have no home yet
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no suggestions
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -1632,6 +1676,12 @@ components:
       scheme: bearer
       description: A session token from POST /tab/session, sent as Authorization Bearer.
   parameters:
+    AnswerId:
+      name: answer_id
+      in: path
+      required: true
+      description: The approved answer's id
+      schema: {type: integer, minimum: 1}
     SuggestionId:
       name: suggestion_id
       in: path
@@ -1830,6 +1880,28 @@ components:
         week:
           type: object
           additionalProperties: {type: integer}
+        gaps:
+          type: object
+          description: >-
+            Suggested-answer figures of the same seven days; left out by a service
+            that keeps no suggestions
+          required: [found, closed, waiting]
+          properties:
+            found:
+              type: integer
+              description: Suggestions written, and repeats that joined a waiting one
+            closed:
+              type: integer
+              description: Suggestions approved
+            waiting:
+              type: integer
+              description: Suggestions waiting now
+            used:
+              type: integer
+              nullable: true
+              description: >-
+                Sent replies that cited an approved answer; null while approved
+                answers have no home that counts their use
     KnowledgeSourceRow:
       type: object
       required: [id, type, provides, last_sync, result, token_expires, token_state]
@@ -1925,16 +1997,49 @@ components:
           type: array
           items: {type: string}
         answer: {type: string}
+    ApprovedAnswer:
+      type: object
+      required: [id, suggestion, title, approved_at, used]
+      properties:
+        id: {type: integer}
+        suggestion:
+          type: integer
+          description: The suggestion it was approved from
+        title: {type: string}
+        approved_at: {type: string, format: date-time}
+        used:
+          type: integer
+          description: Sent replies that cited it
+        last_used:
+          type: string
+          format: date-time
+          nullable: true
+    AnswerRemoved:
+      type: object
+      required: [id]
+      properties:
+        id: {type: integer}
     SuggestionList:
       type: object
-      required: [suggestions, can_approve]
+      required: [suggestions, can_approve, can_remove, written, answers]
       properties:
         suggestions:
           type: array
+          description: Waiting ones come most asked first
           items: {$ref: "#/components/schemas/Suggestion"}
         can_approve:
           type: boolean
           description: Whether approved answers have a home yet; false means Approve is refused
+        can_remove:
+          type: boolean
+          description: Whether the home lists approved answers and can take one back
+        written:
+          type: boolean
+          description: Whether this service writes suggestions; false when the client has them off
+        answers:
+          type: array
+          description: The approved answers in use, the most used first
+          items: {$ref: "#/components/schemas/ApprovedAnswer"}
     SuggestionTrial:
       type: object
       required: [handed_off, reason, cited]

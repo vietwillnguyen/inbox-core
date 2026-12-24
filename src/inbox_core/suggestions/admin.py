@@ -9,6 +9,9 @@ The service lets only Chatwoot administrators in; this class is what each consol
   suggested again for 90 days.
 * :meth:`SuggestionAdmin.trial` runs the question through the answer step with this entry
   added, a dry run that sends and keeps nothing.
+* :meth:`SuggestionAdmin.answers`, :meth:`SuggestionAdmin.remove_answer` and
+  :meth:`SuggestionAdmin.used_since` read and take back what a home keeps, when it is an
+  :class:`ApprovedAnswerBook`.
 * :meth:`SuggestionAdmin.approve` adds it to the home approved answers live in. Until a
   home is built, approving is refused (:class:`inbox_core.suggestions.types.NoHomeError`) and
   nothing changes.
@@ -30,6 +33,7 @@ from inbox_core.suggestions.types import (
     REJECT_REASONS,
     NoHomeError,
     Status,
+    SuggestionActivity,
     SuggestionDraft,
     SuggestionStore,
     SuggestionView,
@@ -37,6 +41,9 @@ from inbox_core.suggestions.types import (
 
 __all__ = [
     "AnswerHome",
+    "AnswerNotFoundError",
+    "ApprovedAnswer",
+    "ApprovedAnswerBook",
     "NotWaitingError",
     "SuggestionAdmin",
     "SuggestionNotFoundError",
@@ -58,6 +65,10 @@ class TrialUnavailableError(RuntimeError):
 
 class NotWaitingError(RuntimeError):
     """The suggestion was already decided, skipped or is not written yet."""
+
+
+class AnswerNotFoundError(LookupError):
+    """No approved answer has this id."""
 
 
 class SuggestionRefusedError(ValueError):
@@ -87,6 +98,39 @@ class AnswerHome(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ApprovedAnswer:
+    """One approved answer as the console lists it: its question, when approved, how often used.
+
+    ``used`` counts the sent replies that cited it. ``suggestion_id`` is the suggestion it was
+    approved from.
+    """
+
+    id: int
+    suggestion_id: int
+    title: str = field(repr=False)
+    approved_at: datetime
+    used: int
+    last_used: datetime | None = None
+
+
+@runtime_checkable
+class ApprovedAnswerBook(Protocol):
+    """What a home keeps beyond adding an answer: listing, taking back and counting use."""
+
+    def approved_answers(self) -> Sequence[ApprovedAnswer]:
+        """Every live approved answer, the most used first."""
+        ...
+
+    def remove_answer(self, answer_id: int, *, by: str) -> bool:
+        """Take an answer out of use. False when there is no such live answer."""
+        ...
+
+    def used_since(self, since: datetime) -> int:
+        """Sent replies since ``since`` that cited an approved answer."""
+        ...
+
+
 class SuggestionAdmin:
     """The administrator's actions over a :class:`SuggestionStore`."""
 
@@ -104,6 +148,8 @@ class SuggestionAdmin:
         self._config = config
         self._cipher = cipher
         self._home = home
+        book: object = home
+        self._book = book if isinstance(book, ApprovedAnswerBook) else None
         self._trial = trial
         self._clock = clock
 
@@ -112,8 +158,38 @@ class SuggestionAdmin:
         """Whether approved answers have a home."""
         return self._home is not None
 
+    @property
+    def can_remove(self) -> bool:
+        """Whether the home lists approved answers and can take one back."""
+        return self._book is not None
+
+    def activity(self, since: datetime, until: datetime) -> SuggestionActivity:
+        """The Overview's counts: found, closed and waiting, and no text."""
+        return self._suggestions.activity(since, until)
+
+    def used_since(self, since: datetime) -> int | None:
+        """Sent replies that cited an approved answer since ``since``; None without a home."""
+        return None if self._book is None else self._book.used_since(since)
+
+    def answers(self) -> tuple[ApprovedAnswer, ...]:
+        """The approved answers in use, or none while there is no home that lists them."""
+        return () if self._book is None else tuple(self._book.approved_answers())
+
+    def remove_answer(self, answer_id: int, *, by: str) -> None:
+        """Take an approved answer out of use, or raise why not."""
+        if self._book is None:
+            raise NoHomeError("approved answers have no home yet")
+        if not self._book.remove_answer(answer_id, by=by):
+            raise AnswerNotFoundError(f"no approved answer id={answer_id}")
+        logger.info("approved answer %s: removed by %s", answer_id, by)
+
     def list(self, status: Status | None = None) -> tuple[SuggestionView, ...]:
-        """Suggestions of one status, or of every one an administrator reviews, newest first."""
+        """Suggestions of one status, or of every one an administrator reviews, newest first.
+
+        Waiting ones come most asked first, the order a person reviews them in.
+        """
+        if status == "waiting":
+            return self._suggestions.waiting()
         if status is not None:
             return self._suggestions.list(status)
         return tuple(

@@ -419,8 +419,12 @@ def overview_view(
     kind_of: Callable[[str], str],
     outcomes: Callable[[datetime, datetime], dict[str, int]],
     now: datetime,
+    gaps: Callable[[datetime, datetime], dict[str, int | None]] | None = None,
 ) -> dict[str, Any]:
     """Each inbox with its own delivery mode, and the last seven days' figures.
+
+    ``gaps`` reads the suggested-answer figures of the same days; without it the figures are
+    left out of the answer, as a service that keeps no suggestions has none.
 
     ``inboxes`` are the administrator's inboxes as Chatwoot listed them at
     sign-in, as (id, channel type, name).
@@ -448,12 +452,15 @@ def overview_view(
     }
     if records is not None:
         week.update(asdict(_week(records, since)))
-    return {
+    view: dict[str, Any] = {
         "inboxes": rows,
         "audit_kept": records is not None,
         "since": since.replace(tzinfo=UTC).isoformat(),
         "week": week,
     }
+    if gaps is not None:
+        view["gaps"] = gaps(since, naive)
+    return view
 
 
 def _provides(source: KnowledgeSource) -> str:

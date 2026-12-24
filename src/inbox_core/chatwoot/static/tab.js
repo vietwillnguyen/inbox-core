@@ -1,7 +1,8 @@
 // The inbox-core tab: the console. Plain script, no dependencies, no innerHTML.
 //
 // "This conversation" shows the held draft and why the conversation's messages
-// were answered as they were. "Overview", "Knowledge", "Responses", "Identity", "Model and cost" and "Settings"
+// were answered as they were. "Knowledge" also holds the suggested answers an administrator
+// reviews and the approved answers in use. "Overview", "Knowledge", "Responses", "Identity", "Model and cost" and "Settings"
 // are for Chatwoot administrators: the server refuses them to anyone else, so hiding their
 // buttons is only a courtesy. No view shows message text a person did not open.
 //
@@ -437,6 +438,25 @@
       cell.appendChild(el("dd", "", typeof value === "number" ? String(value) : "-"));
       week.appendChild(cell);
     }
+    renderGaps(data.gaps);
+  }
+
+  // Gaps the assistant could not answer and people did: counts only, never a question's words.
+  function renderGaps(gaps) {
+    $("overview-gaps-card").hidden = !gaps;
+    if (!gaps) return;
+    $("overview-gaps-note").textContent = "A gap is closed when its answer is approved and live. " +
+      (typeof gaps.used === "number"
+        ? "Used in replies counts sent replies that cited an approved answer."
+        : "Used in replies is counted once approved answers have a home in this service.");
+    const list = $("overview-gaps");
+    list.replaceChildren();
+    for (const [name, value] of [["Gaps found", gaps.found], ["Closed", gaps.closed], ["Waiting", gaps.waiting], ["Used in replies", gaps.used]]) {
+      const cell = el("div");
+      cell.appendChild(el("dt", "", name));
+      cell.appendChild(el("dd", "", typeof value === "number" ? String(value) : "-"));
+      list.appendChild(cell);
+    }
   }
 
   const RESULT_TEXT = {
@@ -490,6 +510,193 @@
       row.appendChild(el("span", "pill", request.type.replace(/_/g, " ")));
       list.appendChild(row);
     }
+  }
+
+
+  // Suggested answers: written from people's replies, checked in code, decided here. Edits are
+  // saved by their own button; Approve and Try act on what is saved, so they wait for it.
+  const TRIGGER_TEXT = {
+    handoff_gap: "From a hand-off",
+    discarded_own: "From a replaced draft",
+    edited_fact: "From an edited draft",
+    after_auto: "From a correction",
+  };
+  const REASON_TEXT = { wrong: "wrong", one_off: "one-off", already_covered: "already covered" };
+
+  function keywordsOf(text) {
+    const seen = [];
+    for (const part of String(text).split(",")) {
+      const word = part.trim();
+      if (word && !seen.includes(word)) seen.push(word);
+    }
+    return seen;
+  }
+
+  function askedText(count) {
+    return count === 1 ? "asked once" : `asked ${count} times`;
+  }
+
+  function checkLines(item) {
+    const lines = [
+      ["No secrets or personal details; an edit is checked again", false],
+      ["Every amount, date and link was in the person's reply when it was written", false],
+    ];
+    if (item.fact === "added") lines.push(["The person's edit added a fact the draft lacked", true]);
+    if (item.fact === "corrected") lines.push(["The person's edit corrected a fact in the draft", true]);
+    if (item.expires_on) lines.push([`Names a date: it stops being used after ${item.expires_on}`, true]);
+    if (item.similar_entry) lines.push([`Similar entry: ${item.similar_entry}. Approve only if this adds something; otherwise reject it as already covered`, true]);
+    return lines;
+  }
+
+  function renderSuggestion(item, canApprove) {
+    const node = $("suggestion-template").content.firstElementChild.cloneNode(true);
+    const field = (name) => node.querySelector(`[data-field="${name}"]`);
+    const input = (name) => node.querySelector(`[data-input="${name}"]`);
+    const action = (name) => node.querySelector(`[data-action="${name}"]`);
+    const key = `suggestion-${item.id}`;
+    for (const name of ["title", "answer", "keywords", "reason"]) {
+      input(name).id = `${key}-${name}`;
+      node.querySelector(`[data-for="${name}"]`).htmlFor = `${key}-${name}`;
+    }
+    node.dataset.suggestion = String(item.id);
+    field("kind").textContent = `${TRIGGER_TEXT[item.trigger] || "From a reply"}, ${askedText(item.asked)}`;
+    field("when").textContent = when(item.written_at);
+    const saved = { title: item.title || "", answer: item.answer || "", keywords: item.keywords.join(", ") };
+    input("title").value = saved.title;
+    input("answer").value = saved.answer;
+    input("keywords").value = saved.keywords;
+    const checks = field("checks");
+    for (const [text, note] of checkLines(item)) checks.appendChild(el("li", note ? "checks--note" : "", text));
+
+    const dirty = () => input("title").value !== saved.title || input("answer").value !== saved.answer ||
+      keywordsOf(input("keywords").value).join(", ") !== keywordsOf(saved.keywords).join(", ");
+    const settle = () => {
+      const changed = dirty();
+      action("save").hidden = !changed;
+      action("save").disabled = false;
+      action("approve").disabled = changed || !canApprove;
+      action("try").disabled = changed;
+      action("reject").disabled = !input("reason").value;
+      field("hint").textContent = changed
+        ? "Save your changes first, then try or approve."
+        : canApprove ? "" : "Approve is not available yet: approved answers have no home in this service. You can still edit, try and reject.";
+    };
+    for (const name of ["title", "answer", "keywords"]) input(name).addEventListener("input", settle);
+    input("reason").addEventListener("change", settle);
+    settle();
+
+    const buttons = node.querySelectorAll("button");
+    const run = async (button, working, work) => {
+      buttons.forEach((b) => { b.disabled = true; });
+      const text = button.textContent;
+      if (working) { button.textContent = working; status(working); }
+      try { await work(); } finally { button.textContent = text; settle(); }
+    };
+    const failed = (result) => {
+      if (result.status === 401) { signOut("Your session ended. Sign in again."); return true; }
+      if (!result.ok) {
+        status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
+        if (result.status === 404 || result.status === 409) loadSuggestions();
+        return true;
+      }
+      return false;
+    };
+    action("save").addEventListener("click", () => run(action("save"), "Saving...", async () => {
+      const result = await call("POST", `/tab/assistant/suggestions/${item.id}/edit`, {
+        title: input("title").value.trim(),
+        keywords: keywordsOf(input("keywords").value),
+        answer: input("answer").value.trim(),
+      });
+      if (failed(result)) return;
+      await loadSuggestions();
+      status("Saved. It passed the checks again.", "ok");
+    }));
+    action("approve").addEventListener("click", () => run(action("approve"), "Approving...", async () => {
+      const result = await call("POST", `/tab/assistant/suggestions/${item.id}/approve`);
+      if (failed(result)) return;
+      await loadSuggestions();
+      status("Approved. The assistant can use this answer now.", "ok");
+    }));
+    action("reject").addEventListener("click", () => run(action("reject"), "Rejecting...", async () => {
+      const reason = input("reason").value;
+      const result = await call("POST", `/tab/assistant/suggestions/${item.id}/reject`, { reason });
+      if (failed(result)) return;
+      await loadSuggestions();
+      status(`Rejected as ${REASON_TEXT[reason] || reason}. This question is not suggested again for 90 days.`, "ok");
+    }));
+    action("try").addEventListener("click", () => run(action("try"), "Trying...", async () => {
+      const result = await call("POST", `/tab/assistant/suggestions/${item.id}/try`);
+      if (failed(result)) return;
+      const data = result.data;
+      field("trial").hidden = false;
+      field("trial-reply").textContent = data.reply || "No reply: the assistant would hand this question to a person.";
+      const used = data.cited.map((id) => (id === key ? "this answer" : id));
+      field("trial-note").textContent = (data.handed_off ? `It would still hand off: ${data.reason}. ` : "") +
+        (used.length ? `Sources: ${used.join(", ")}. ` : "") + "A dry run: nothing was sent or stored.";
+      status("Nothing was sent or stored.", "ok");
+    }));
+    return node;
+  }
+
+  function renderApproved(data) {
+    const shown = data.can_remove || data.answers.length > 0;
+    $("answers").hidden = !shown;
+    if (!shown) return;
+    $("answers-count").textContent = `${data.answers.length} live`;
+    $("answers-note").textContent = "Approved answers the assistant can cite. Removing one takes effect at once.";
+    const list = $("answers-list");
+    list.replaceChildren();
+    if (!data.answers.length) list.appendChild(el("li", "muted", "None yet."));
+    for (const answer of data.answers) {
+      const row = el("li", "rows__item");
+      const main = el("div", "rows__main");
+      main.appendChild(el("b", "", answer.title));
+      main.appendChild(el("span", "muted", `Approved ${when(answer.approved_at)}, used in ${answer.used} ${answer.used === 1 ? "reply" : "replies"}` +
+        (answer.last_used ? `, last ${when(answer.last_used)}` : "")));
+      row.appendChild(main);
+      const remove = el("button", "", "Remove");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `Remove: ${answer.title}`);
+      remove.addEventListener("click", async () => {
+        remove.disabled = true;
+        const result = await call("POST", `/tab/assistant/answers/${answer.id}/remove`);
+        if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+        if (!result.ok) {
+          remove.disabled = false;
+          status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
+          return;
+        }
+        await loadSuggestions();
+        status("Removed. The assistant no longer uses this answer.", "ok");
+      });
+      row.appendChild(remove);
+      list.appendChild(row);
+    }
+  }
+
+  function renderSuggestions(data) {
+    $("suggestions").hidden = false;
+    $("suggestions-count").textContent = `${data.suggestions.length} waiting`;
+    $("suggestions-note").textContent = !data.written
+      ? "This client has suggested answers off, so none are written. The team that runs inbox-core can turn them on."
+      : data.suggestions.length
+        ? "Written from your team's own replies, most asked first. Nothing reaches visitors until you approve it."
+        : "Nothing is waiting. When a person answers a question the assistant could not, a suggestion appears here.";
+    const list = $("suggestions-list");
+    list.replaceChildren();
+    for (const item of data.suggestions) list.appendChild(renderSuggestion(item, data.can_approve));
+    renderApproved(data);
+  }
+
+  async function loadSuggestions() {
+    const result = await call("GET", "/tab/assistant/suggestions?status=waiting");
+    if (result.status === 401) { signOut("Your session ended. Sign in again."); return; }
+    if (!result.ok) {
+      $("suggestions").hidden = true;
+      $("answers").hidden = true;
+      return;
+    }
+    renderSuggestions(result.data);
   }
 
   const ICON_GLYPHS = { heart: "\u2665", star: "\u2605", leaf: "\u2766", sun: "\u2600" };
@@ -778,7 +985,7 @@
     if (!session() && !(await autoSignIn())) { showWho(); return; }
     showWho();
     if (view === "overview") await loadView("/tab/assistant/overview", renderOverview);
-    else if (view === "knowledge") await loadView("/tab/assistant/knowledge", renderKnowledge);
+    else if (view === "knowledge") { await loadView("/tab/assistant/knowledge", renderKnowledge); await loadSuggestions(); }
     else if (view === "responses") { await loadView("/tab/assistant/responses", renderResponses); await fillTryInboxes(); }
     else if (view === "identity") await loadView("/tab/assistant/identity", renderIdentity);
     else if (view === "models") await loadView("/tab/assistant/models", renderModels);

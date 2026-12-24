@@ -138,6 +138,18 @@ class OverviewInbox(BaseModel):
     )
 
 
+class Gaps(BaseModel):
+    found: int = Field(
+        ..., description="Suggestions written, and repeats that joined a waiting one"
+    )
+    closed: int = Field(..., description="Suggestions approved")
+    waiting: int = Field(..., description="Suggestions waiting now")
+    used: Optional[int] = Field(
+        None,
+        description="Sent replies that cited an approved answer; null while approved answers have no home that counts their use",
+    )
+
+
 class Overview(BaseModel):
     inboxes: List[OverviewInbox] = Field(
         ...,
@@ -146,6 +158,10 @@ class Overview(BaseModel):
     audit_kept: bool
     since: str
     week: Dict[str, int]
+    gaps: Optional[Gaps] = Field(
+        None,
+        description="Suggested-answer figures of the same seven days; left out by a service that keeps no suggestions",
+    )
 
 
 class KnowledgeSourceRow(BaseModel):
@@ -225,11 +241,34 @@ class Suggestion(BaseModel):
     answer: Optional[str] = None
 
 
+class ApprovedAnswer(BaseModel):
+    id: int
+    suggestion: int = Field(..., description="The suggestion it was approved from")
+    title: str
+    approved_at: AwareDatetime
+    used: int = Field(..., description="Sent replies that cited it")
+    last_used: Optional[AwareDatetime] = None
+
+
+class AnswerRemoved(BaseModel):
+    id: int
+
+
 class SuggestionList(BaseModel):
-    suggestions: List[Suggestion]
+    suggestions: List[Suggestion] = Field(..., description="Waiting ones come most asked first")
     can_approve: bool = Field(
         ...,
         description="Whether approved answers have a home yet; false means Approve is refused",
+    )
+    can_remove: bool = Field(
+        ..., description="Whether the home lists approved answers and can take one back"
+    )
+    written: bool = Field(
+        ...,
+        description="Whether this service writes suggestions; false when the client has them off",
+    )
+    answers: List[ApprovedAnswer] = Field(
+        ..., description="The approved answers in use, the most used first"
     )
 
 
