@@ -84,7 +84,18 @@ def test_a_second_submission_of_the_same_menu_is_not_answered_twice(
     other = menu["content_attributes"]["items"][0]
     person.submit(int(menu["id"]), item["title"], item["value"])
     person.submit(int(menu["id"]), other["title"], other["value"])
-    quiet_for(lambda: len(person.replies()) == answered, 3)
+    quiet_for(lambda: len(person.replies()) > answered, 5)
+
+
+def test_a_value_the_menu_never_offered_is_not_answered(
+    visitor: Callable[[], Visitor],
+) -> None:
+    person = visitor()
+    person.say("hello")
+    menu = first_menu(person)
+    before = len(person.replies())
+    person.submit(int(menu["id"]), "Opening hours", "v1:not-a-button")
+    quiet_for(lambda: len(person.replies()) > before, 5)
 
 
 def test_a_button_with_no_reply_is_answered_from_its_entry_by_the_assistant(
@@ -126,29 +137,59 @@ items = [{ title: 'Opening hours', value: 'v1:hours' },
          { title: 'Talk to a person', value: 'v1:person' }]
 message = Message.new(content: 'Choose one:', content_type: 'input_select',
                       content_attributes: { items: items }, message_type: :outgoing)
+message.define_singleton_method(:conversation) { OpenStruct.new(inbox: Inbox.first) }
 fb = Facebook::SendOnFacebookService.allocate
 fb.define_singleton_method(:message) { message }
-fb.define_singleton_method(:contact) { OpenStruct.new(get_source_id: ->(_id) { 'psid-example' }) }
-fb.define_singleton_method(:inbox) { OpenStruct.new(id: 1) }
-fb.define_singleton_method(:merge_human_agent_tag) { |p| p.merge(messaging_type: 'RESPONSE') }
-messenger = fb.send(:fb_text_message_params)
+messenger = fb.send(:fb_text_message_payload)
 wa = Whatsapp::Providers::WhatsappCloudService.new(
   whatsapp_channel: OpenStruct.new(provider_config: { 'api_key' => 'x', 'phone_number_id' => '1' })
 )
 wa.send_message('+15555550100', message)
-puts({ messenger: messenger, whatsapp: Recorded::CALLS.last }.to_json)
+buttons = Recorded::CALLS.last
+more = items + [{ title: 'How to join', value: 'v1:join' }]
+long_menu = Message.new(content: 'Choose one:', content_type: 'input_select',
+                        content_attributes: { items: more }, message_type: :outgoing)
+long_menu.define_singleton_method(:conversation) { OpenStruct.new(inbox: Inbox.first) }
+wa.send_message('+15555550100', long_menu)
+puts({ messenger: messenger, whatsapp: buttons, list: Recorded::CALLS.last }.to_json)
 """
     )
     found = ruby_json(script)
-    quick = found["messenger"]["message"]["quick_replies"]
+    quick = found["messenger"]["quick_replies"]
     # Messenger sends back the button's title as its payload: a tap is the words.
     assert [q["title"] for q in quick] == ["Opening hours", "Where are you", "Talk to a person"]
     assert [q["payload"] for q in quick] == [q["title"] for q in quick]
     interactive = found["whatsapp"]["body"]["interactive"]
     assert interactive["type"] == "button"
-    buttons = interactive["action"]["buttons"]
+    # Chatwoot sends the action as a JSON string, not an object.
+    buttons = json.loads(interactive["action"])["buttons"]
     assert [b["reply"]["title"] for b in buttons] == [
         "Opening hours",
         "Where are you",
         "Talk to a person",
     ]
+    # More than three buttons is a list, whose rows are the same words.
+    listing = found["list"]["body"]["interactive"]
+    assert listing["type"] == "list"
+    rows = json.loads(listing["action"])["sections"][0]["rows"]
+    assert [r["title"] for r in rows] == [*(b["reply"]["title"] for b in buttons), "How to join"]
+
+
+def test_chatwoot_turns_a_messenger_or_whatsapp_tap_into_the_buttons_words() -> None:
+    found = ruby_json(
+        """
+messenger = Integrations::Facebook::MessageParser.new({ 'messaging' => {
+  'sender' => { 'id' => 'psid-example' }, 'recipient' => { 'id' => 'page-example' },
+  'message' => { 'mid' => 'm_example', 'text' => 'Opening hours',
+                 'quick_reply' => { 'payload' => 'Opening hours' } } } }.to_json).content
+helper = Class.new { include Whatsapp::IncomingMessageServiceHelpers }.new
+button = helper.send(:message_content,
+  { type: 'interactive', interactive: { type: 'button_reply',
+    button_reply: { id: 'v1:hours', title: 'Opening hours' } } })
+row = helper.send(:message_content,
+  { type: 'interactive', interactive: { type: 'list_reply',
+    list_reply: { id: 'v1:join', title: 'How to join' } } })
+puts({ messenger: messenger, button: button, row: row }.to_json)
+"""
+    )
+    assert found == {"messenger": "Opening hours", "button": "Opening hours", "row": "How to join"}
