@@ -32,6 +32,7 @@
     ["web_widget", "Website chat"],
     ["messenger", "Messenger"],
     ["instagram", "Instagram"],
+    ["whatsapp", "WhatsApp"],
     ["email", "Email"],
     ["zalo", "Zalo"],
   ];
@@ -747,7 +748,7 @@
     };
     return [
       h("h2", null, "Knowledge"),
-      h("p", { class: "hint" }, "Where answers are written from. These settings are saved and checked with each version. The knowledge sync and the daily check still read the client file mounted on the host, so a source added here is not fetched until the host's file has it too."),
+      h("p", { class: "hint" }, "Where answers are written from. These settings are saved and checked with each version. The knowledge sync still reads the client file mounted on the host, so a source added here is not fetched until the host's file has it too."),
       h("ul", { class: "rows rows--cards" }, sources.map(card)),
       h("div", { class: "row" }, h("button", {
         type: "button",
@@ -820,7 +821,7 @@
     const edit = (index, change) => { const list = smokeQuestions().map(clone); change(list[index]); writeQuestions(list); touched(); };
     return [
       h("h2", null, "Known questions"),
-      h("p", { class: "hint" }, `Each is asked, and its answer must contain the words you list, when a version is checked or published. The host's daily check still reads the mounted client file. Up to ${MAX_QUESTIONS}.`),
+      h("p", { class: "hint" }, `Each is asked, and its answer must contain the words you list, at every check and publish, and the host's channel check asks the version that is running. Up to ${MAX_QUESTIONS}.`),
       h("ul", { class: "rows rows--cards" }, questions.map((entry, index) => {
         const id = uid();
         return h("li", { class: "category" },
