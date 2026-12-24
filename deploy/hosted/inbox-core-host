@@ -1406,7 +1406,7 @@ client_remove() {
   [ ! -f "$d/image" ] || client_compose "$name" stop || true
   account=$(env_get "$d/tokens.env" CHATWOOT_ACCOUNT_ID)
   if [ -n "$account" ]; then
-    if ! ACCOUNT_ID=$account chatwoot_runner ACCOUNT_ID < "$(hosted_dir)/../chatwoot/account_destroy.rb" > /dev/null; then
+    if ! ACCOUNT_ID=$account chatwoot_runner ACCOUNT_ID < <(cd "$(hosted_dir)/../chatwoot" && cat seed_common.rb account_destroy.rb) > /dev/null; then
       printf 'a removal that failed: run remove again\n' > "$d/paused"
       die "${name}'s Chatwoot account could not be deleted; its service is stopped and its route is gone, and its data and account are still there"
     fi
@@ -2168,7 +2168,7 @@ chatwoot_reconcile_accounts() {
     IFS=$'\t' read -r id rname < "$entry"
     other=$(awk -F'\t' -v i="$id" '$1 == i {print $2}' <<<"$rows")
     if [ -n "$other" ] && [ "$other" = "$rname" ]; then
-      if ACCOUNT_ID=$id chatwoot_runner ACCOUNT_ID < "$(hosted_dir)/../chatwoot/account_destroy.rb" > /dev/null; then
+      if ACCOUNT_ID=$id chatwoot_runner ACCOUNT_ID < <(cd "$(hosted_dir)/../chatwoot" && cat seed_common.rb account_destroy.rb) > /dev/null; then
         log "the account of the removed client ${rname} came back with the restore and was deleted again" >&2
       else
         log "the account of the removed client ${rname} came back with the restore and could not be deleted: run its removal again" >&2

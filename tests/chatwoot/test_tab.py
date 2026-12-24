@@ -117,6 +117,17 @@ class TestThePage:
         assert f'data-chatwoot-origin="{CHATWOOT_ORIGIN}"' in response.text
         assert "<script>" not in response.text  # no inline script for the policy to allow
 
+    def test_the_settings_entry_may_frame_it_full_page_with_the_same_protection(
+        self, draft_stack: Stack
+    ) -> None:
+        """The inbox-core entry frames /tab?console=1 over Chatwoot's main area."""
+        plain = draft_stack.client.get("/tab")
+        framed = draft_stack.client.get("/tab?console=1")
+        assert framed.status_code == 200
+        assert framed.headers["content-security-policy"] == plain.headers["content-security-policy"]
+        assert f"frame-ancestors {CHATWOOT_ORIGIN}" in framed.headers["content-security-policy"]
+        assert 'id="not-admin"' in framed.text
+
     def test_its_assets(self, draft_stack: Stack) -> None:
         script = draft_stack.client.get("/tab/assets/tab.js")
         assert script.status_code == 200

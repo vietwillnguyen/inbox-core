@@ -36,7 +36,7 @@ Three host names point at the server:
 |---|---|
 | `DEMO_DOMAIN` (for example `demo.example.com`) | The visitor's page |
 | `chat.DEMO_DOMAIN` (or `DEMO_CHAT_HOST`) | Chatwoot: the widget's API and the owner's dashboard |
-| `bot.DEMO_DOMAIN` (or `DEMO_BOT_HOST`) | inbox-core's draft tab only (`/tab`), which the dashboard frames |
+| `bot.DEMO_DOMAIN` (or `DEMO_BOT_HOST`) | inbox-core's tab and console page only (`/tab`), which the dashboard frames |
 
 inbox-core's webhook, `/healthz` and `/metrics`, and the gateway are reachable only inside the compose network.
 
@@ -51,7 +51,7 @@ To run another client's configuration and knowledge in the bundle instead, on yo
   The demo turns `delivery.show_sources` on to show the feature: when an entry the answer used names a public page in a `URL:` line, the answer ends with a link to it, such as `More: https://quillmoor-cycles.example/visit`, which the widget shows as a link.
   Seven entries name one (opening hours and where the shop is share a page, rentals, the free class, gear advice, and the two price lists, which share a page); the pages are on the reserved `.example` domain and do not exist, so the links lead nowhere.
   An answer from an entry without a page has no line; see "Sources" in [design.md](design.md).
-- Repair advice (`repair_advice`) is drafted and held: the owner sends, edits or discards it from the `inbox-core drafts` tab in the dashboard, and the visitor sees nothing until then (`delivery.approval_categories`).
+- Repair advice (`repair_advice`) is drafted and held: the owner sends, edits or discards it from the `inbox-core settings` tab in the dashboard, and the visitor sees nothing until then (`delivery.approval_categories`).
   The held draft already ends with its link line, so the owner reviews exactly what the visitor will get.
 - A question about a listed price is answered: the shop sets `triage.prices = "published_prices_only"`, and its knowledge base lists made-up prices (a basic service £45, a full service £120, a puncture repair £12, a fitting £60, and day and week rental rates).
   "How much does a basic service cost?" gets the price list entry and a link to its page (`More: https://quillmoor-cycles.example/prices`).
@@ -201,7 +201,7 @@ The rate limits and the reset period have sensible defaults, listed in the file.
 ./deploy/demo/demo.sh up
 ```
 
-It generates the secrets into `deploy/demo/.local/`, builds the inbox-core image, starts everything, sets up Chatwoot (the shop's account, your administrator sign-in, named after the organisation, such as `Quillmoor Cycle Works Admin`, the widget inbox, the bot, the labels, the draft tab and the service-down rule) and waits until each part answers.
+It generates the secrets into `deploy/demo/.local/`, builds the inbox-core image, starts everything, sets up Chatwoot (the shop's account, your administrator sign-in, named after the organisation, such as `Quillmoor Cycle Works Admin`, the widget inbox, the bot, the labels, the draft tab, the inbox-core entry in Chatwoot's Settings list and the service-down rule) and waits until each part answers.
 The first run takes ten to twenty minutes on a small server, most of it pulling images and building; later runs take a minute or two.
 Running it again is safe: it keeps the data and the secrets.
 It ends by printing everything you can open (see [Everything you can open](#everything-you-can-open)).
@@ -266,7 +266,7 @@ Behind the tunnel every request reaches the proxy from cloudflared, so the rate 
 ### Approving drafts
 
 Repair advice waits in the dashboard with the `draft-pending` label.
-Open the conversation and its `inbox-core drafts` tab; sign in to the tab once per session with your personal access token (avatar, Profile settings, Access token).
+Open the conversation and its `inbox-core settings` tab; sign in to the tab once per session with your personal access token (avatar, Profile settings, Access token).
 Send, edit and send, or discard; a staff note records who did what.
 Chatwoot assigns the held draft to the owner and notifies them (see [How it behaves](#how-it-behaves)); a draft no one approves is never sent, and the reset deletes it with its conversation.
 The notification is the dashboard's own (the bell, and the browser's push notifications if the owner allows them), and an email as well once Chatwoot can send email ([Email from Chatwoot](#email-from-chatwoot)).

@@ -22,11 +22,16 @@
 
   <section class="card" id="outside" hidden>
     <h2>Open this from a conversation</h2>
-    <p class="muted">This page works inside Chatwoot, as a tab on a conversation.</p>
+    <p class="muted">This page works inside Chatwoot: as a tab on a conversation, and as inbox-core in Settings.</p>
+  </section>
+
+  <section class="card" id="not-admin" hidden>
+    <h2>The console is for administrators</h2>
+    <p class="muted">Your Chatwoot account is not an administrator of this account. Drafts held for review are in each conversation's inbox-core settings tab.</p>
   </section>
 
   <section class="card" id="sign-in" hidden>
-    <h2>Sign in to review drafts</h2>
+    <h2 id="sign-in-title">Sign in to review drafts</h2>
     <p class="muted">Paste your own Chatwoot access token. inbox-core asks Chatwoot who it belongs to, then forgets it.
       Your sign-in lasts a short while, in this browser tab only.</p>
     <form id="sign-in-form" class="form" autocomplete="off">

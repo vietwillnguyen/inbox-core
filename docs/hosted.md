@@ -23,8 +23,19 @@ The server runs one Chatwoot Community Edition with an account per client.
 Each client's inbox-core service is its own Docker Compose project (`ic-<name>`) on the shared network `inbox-core-hosted`, with its own data volume, keys, settings and Chatwoot account.
 All of them use one image per release.
 A proxy (Traefik) reads its routes from a watched folder, so a client's route appears and disappears without a restart.
-Only the client's draft tab is public; its webhook, `/healthz` and `/metrics` are not.
+Only the client's tab and console page are public; its webhook, `/healthz` and `/metrics` are not.
 One LiteLLM gateway, shared by every client and never published outside the network, serves the models (see [the model gateway](#the-model-gateway)).
+
+Chatwoot's Settings list carries one **inbox-core** entry that opens the signed-in account's own console ([the Settings entry](chatwoot.md#the-settings-entry)).
+There is one Chatwoot, so one dashboard script serves every account: each client's seed adds that account's console address (`https://<tab host>/tab?console=1`) to the installation setting `DASHBOARD_SCRIPTS`, keeping the others, and `remove` takes it out.
+An account is matched by its id in the page's address, so a client sees the entry only in its own account, and it opens only its own service; the console's administrator check refuses everyone else.
+A paused client keeps its entry until it is resumed or removed.
+After a Chatwoot upgrade, run the browser check (`tests/browser_entry.py`; `deploy/tests/hosted_e2e.sh` runs it when Playwright is installed).
+
+**The list is public.** Chatwoot serves the dashboard script on every page, the public sign-in page included, so anyone who opens the shared Chatwoot can read each hosted client's console host beside its Chatwoot account id.
+The hosts are one label per client under the wildcard domain, which neither DNS nor the wildcard certificate otherwise lists, so this reveals which clients the host serves.
+The hosts carry no credential, and each console still needs that account's administrator sign-in.
+Keeping the list private would need one console host routed by account id; that is not built.
 
 ## Terraform
 
@@ -281,4 +292,5 @@ Say so to anyone who asks.
 - `deploy/tests/hosted_ops_e2e.sh`: real Docker; backups, a client restored alone, Chatwoot restored, checks, alerts, reports and removal.
 - `deploy/tests/hosted_bootstrap_test.sh`: the bootstrap's files.
 - `deploy/tests/hosted_models_e2e.sh`: real Docker and a stand-in for OpenRouter; a model change that answers the gateway but classifies nothing is put back, held by `run` and tried again by `reload-models`, a new key put back, a change that classifies kept, and `revert-failed`.
-- `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; releases, rollbacks, followed and pinned files, a client dropped from the list.
+- `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; releases, rollbacks, followed and pinned files, a client dropped from the list; the dashboard script holding each client's own console address and, in a browser when Playwright is installed, the Settings entry and its frame.
+- `deploy/tests/dashboard_entry_test.sh`: the dashboard script's text as the seed merges accounts into it (a stand-in for Chatwoot's settings table in a Ruby container), and the script in a DOM built from Chatwoot v4.20.3's sidebar markup.

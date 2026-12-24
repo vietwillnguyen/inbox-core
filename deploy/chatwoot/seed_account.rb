@@ -4,8 +4,9 @@
 #
 # The hosted stack (deploy/hosted) runs it once per client against the shared
 # Chatwoot. The demo (stack.sh, demo.sh) runs it right after the installation
-# seed, in one script. It never changes an installation setting, another
-# account or the super admin.
+# seed, in one script. It changes one installation setting, only to add this
+# account's console address to DASHBOARD_SCRIPTS (DashboardEntry in seed_common.rb), and
+# never another account or the super admin.
 #
 # Prints KEY=VALUE lines on stdout: the CHATWOOT_ ones, which the scripts write
 # to their gitignored tokens file, and SEED_ADMIN_PASSWORD=kept when the
@@ -85,6 +86,9 @@ agent_email = ENV.fetch('CHATWOOT_AGENT_EMAIL') if test_fixtures
 agent_password = ENV.fetch('CHATWOOT_AGENT_PASSWORD') if test_fixtures
 bot_url = ENV.fetch('BOT_OUTGOING_URL')
 tab_url = ENV.fetch('DASHBOARD_APP_URL')
+# The same page, opened from the Settings entry (seed_common.rb, DashboardEntry) on its administrator views.
+console_url = "#{tab_url}#{tab_url.include?('?') ? '&' : '?'}console=1"
+raise "DASHBOARD_APP_URL must be an http(s) address, got #{tab_url}" unless console_url.match?(DashboardEntry::ADDRESS)
 widget_origin = ENV.fetch('WIDGET_ORIGIN')
 fallback_text = ENV.fetch('FALLBACK_TEXT')
 org_name = ENV['ACCOUNT_NAME'].presence || ENV.fetch('ORG_NAME', 'Brambleford Tool Library')
@@ -302,7 +306,10 @@ end
   account.labels.find_or_create_by!(title: title)
 end
 
-app = DashboardApp.find_or_initialize_by(account: account, title: 'inbox-core drafts')
+# Called "inbox-core drafts" until the console grew past drafts; an app seeded under that name is renamed, not duplicated.
+app = DashboardApp.find_by(account: account, title: 'inbox-core settings') ||
+      DashboardApp.find_or_initialize_by(account: account, title: 'inbox-core drafts')
+app.title = 'inbox-core settings'
 app.user ||= admin
 app.content = [{ type: 'frame', url: tab_url }]
 app.save!
@@ -434,6 +441,9 @@ else
     end
   end
 end
+
+# The console's entry in Chatwoot's Settings list; the other accounts' entries stay as they are.
+DashboardEntry.set(account.id, console_url)
 
 puts "CHATWOOT_ACCOUNT_ID=#{account.id}"
 puts "CHATWOOT_INBOX_ID=#{inbox.id}"

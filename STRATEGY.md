@@ -116,8 +116,9 @@ Hosted configuration and client data stay in a private repository.
 
 The console is inbox-core's own web page.
 Chatwoot shows it as the **inbox-core tab** through its built-in Dashboard Apps feature.
-Chatwoot runs unmodified, from its stock community image, so nothing patches Chatwoot and its upgrades need no change.
-Chatwoot shows a Dashboard App only inside a conversation, so the admin views open from any conversation's inbox-core tab.
+Chatwoot runs unmodified, from its stock community image, so nothing patches Chatwoot.
+A small script in Chatwoot's own dashboard-scripts setting adds an **inbox-core** entry to its Settings list, so after each Chatwoot upgrade a browser check of that entry runs (docs/chatwoot.md).
+Chatwoot shows a Dashboard App only inside a conversation, so the admin views open from that entry or from any conversation's inbox-core settings tab.
 
 Inside a conversation, the tab shows the held draft (built) and *why this reply*: the guard, triage, tier, knowledge used, checks and delivery, step by step, from the audit record (built as the draft tab; the step view is planned).
 
