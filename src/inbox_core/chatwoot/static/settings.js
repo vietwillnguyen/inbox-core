@@ -966,7 +966,7 @@
     renderBar();
     try {
       const result = await S.api.call(method, path, body);
-      if (result.status === 401) { S.api.signOut("Your session ended. Sign in again."); return null; }
+      if (result.status === 401) { S.api.expired(true); return null; }
       return result;
     } finally {
       S.busy = false;
@@ -1002,7 +1002,7 @@
       if (ticket !== S.poll || !S.golden) return;
       const result = await S.api.call("GET", `/tab/assistant/settings/golden/${encodeURIComponent(S.golden.id)}`);
       if (ticket !== S.poll) return;
-      if (result.status === 401) { S.api.signOut("Your session ended. Sign in again."); return; }
+      if (result.status === 401) { S.api.expired(); return; }
       if (result.status === 404) { S.golden = null; renderReview(); renderBar(); return; }
       if (result.ok) {
         S.golden = result.data;
@@ -1051,7 +1051,7 @@
 
   async function loadVersions() {
     const result = await S.api.call("GET", "/tab/assistant/settings/versions");
-    if (result.status === 401) { S.api.signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { S.api.expired(); return; }
     S.versions = result.ok ? result.data.versions : [];
   }
 
@@ -1099,7 +1099,7 @@
 
   async function load() {
     const result = await S.api.call("GET", "/tab/assistant/settings");
-    if (result.status === 401) { S.api.signOut("Your session ended. Sign in again."); return; }
+    if (result.status === 401) { S.api.expired(); return; }
     if (!result.ok) {
       S.api.status((result.data && result.data.error) || `Could not load the settings (HTTP ${result.status}).`, "error");
       return;

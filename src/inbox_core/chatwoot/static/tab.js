@@ -782,7 +782,7 @@
     else if (view === "responses") { await loadView("/tab/assistant/responses", renderResponses); await fillTryInboxes(); }
     else if (view === "identity") await loadView("/tab/assistant/identity", renderIdentity);
     else if (view === "models") await loadView("/tab/assistant/models", renderModels);
-    else if (view === "settings") await window.InboxSettings.open({ call, status, signOut, root: $("view-settings") });
+    else if (view === "settings") await window.InboxSettings.open({ call, status, expired, root: $("view-settings") });
     else { await load(); if (session()) await loadWhy(); }
   }
 
