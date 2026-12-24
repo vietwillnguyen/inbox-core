@@ -306,16 +306,23 @@ def _paste_fallbacks(
 
 
 def _first_conversation(page: Any, chatwoot: str, account: int, admin_token: str) -> int | None:
-    """The id of any conversation of the account, listed with the administrator's token."""
+    """The id of any conversation of the account, listed with the administrator's token.
+
+    Asked through the browser, on the open Chatwoot page, so the browser's host mappings apply.
+    """
     if not admin_token:
         return None
-    answer = page.context.request.get(
-        f"{chatwoot}/api/v1/accounts/{account}/conversations?status=all&assignee_type=all",
-        headers={"api_access_token": admin_token},
+    found = page.evaluate(
+        """async ([address, token]) => {
+          const answer = await fetch(address, { headers: { api_access_token: token } });
+          if (!answer.ok) return [];
+          return ((await answer.json()).data || {}).payload || [];
+        }""",
+        [
+            f"{chatwoot}/api/v1/accounts/{account}/conversations?status=all&assignee_type=all",
+            admin_token,
+        ],
     )
-    if not answer.ok:
-        return None
-    found = answer.json().get("data", {}).get("payload", [])
     return int(found[0]["id"]) if found else None
 
 
