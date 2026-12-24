@@ -184,6 +184,10 @@ class KnowledgeView(BaseModel):
     requests: List[SourceRequestRecord]
     can_request: bool
     operator_alerted: bool
+    changed_at: str = Field(
+        ...,
+        description="When the knowledge last changed, as a UTC ISO time the deploy sets, or empty when it is not known",
+    )
 
 
 class Keyword(RootModel[constr(min_length=1, max_length=200)]):

@@ -1939,7 +1939,7 @@ components:
         at: {type: string}
     KnowledgeView:
       type: object
-      required: [status_kept, result, at, detail, sources, requests, can_request, operator_alerted]
+      required: [status_kept, result, at, detail, sources, requests, can_request, operator_alerted, changed_at]
       properties:
         status_kept: {type: boolean}
         result: {type: string}
@@ -1953,6 +1953,11 @@ components:
           items: {$ref: "#/components/schemas/SourceRequestRecord"}
         can_request: {type: boolean}
         operator_alerted: {type: boolean}
+        changed_at:
+          type: string
+          description: >-
+            When the knowledge last changed, as a UTC ISO time the deploy sets, or empty
+            when it is not known
     SuggestionEdit:
       type: object
       required: [title, keywords, answer]

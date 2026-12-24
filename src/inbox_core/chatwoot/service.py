@@ -324,6 +324,7 @@ class ChatwootService:
         audit_reader: AuditReader | None = None,
         operator_alerts: OperatorAlerts | None = None,
         knowledge_status: Path | None = None,
+        knowledge_changed: str = "",
         source_requests: SourceRequests | None = None,
         identity_requests: IdentityRequests | None = None,
         model_console: ModelConsole | None = None,
@@ -348,6 +349,7 @@ class ChatwootService:
         self._audit_reader = audit_reader
         self._operator_alerts = operator_alerts
         self._knowledge_status = knowledge_status
+        self._knowledge_changed = knowledge_changed
         self._source_requests = source_requests
         self._identity_requests = identity_requests
         self._trials: deque[float] = deque()
@@ -1066,6 +1068,12 @@ class ChatwootService:
                 self._source_requests,
                 now=self._now(),
                 operator_alerted=self._operator_alerts is not None,
+                live_entries=(
+                    self._knowledge.source_counts(self._config.knowledge.sources)
+                    if self._knowledge is not None
+                    else None
+                ),
+                changed_at=self._knowledge_changed,
             )
         except _Refused as refused:
             return self._refuse(refused)

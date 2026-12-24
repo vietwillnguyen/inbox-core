@@ -852,6 +852,19 @@ It takes one replacement to move on, after which every change above is in place:
 
 The conversations, the generated secrets and the dashboard password of the old instance are lost, once, unless backups are set up on it first ([Set it up on the running instance](#set-it-up-on-the-running-instance), which also installs the newer agent): then step 1 is a backup, and a restore on the new instance brings them back ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)).
 
+### An instance made before the knowledge time
+
+The deploy agent that writes `DEMO_KNOWLEDGE_CHANGED`, the time the console's Knowledge view shows as when the knowledge last changed, comes with each tag, but the agent itself is installed at first boot only.
+Until it is replaced, the view shows each source's loaded entries and no time.
+On such an instance `grep -q DEMO_KNOWLEDGE_CHANGED /usr/local/sbin/inbox-core-deploy` fails.
+Once a tag with the change is deployed, install that tag's agent in place, which keeps the instance and its state, and redeploy:
+
+```sh
+grep -q DEMO_KNOWLEDGE_CHANGED /opt/inbox-core/deploy/gitops/inbox-core-deploy  # the deployed tag has it
+sudo install -m 0755 /opt/inbox-core/deploy/gitops/inbox-core-deploy /usr/local/sbin/inbox-core-deploy
+sudo inbox-core-deploy redeploy
+```
+
 ### An instance made before the models parameter
 
 On an instance made before the `models` parameter, the model is fixed in the user data (`DEMO_MODEL`), and the instance may read only the one key it was made with.

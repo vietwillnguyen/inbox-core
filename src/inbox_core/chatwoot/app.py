@@ -1008,6 +1008,7 @@ def build_service(
             audit_reader=console_audit_reader(audit),
             operator_alerts=built.alerts,
             knowledge_status=Path(status_path) if status_path else None,
+            knowledge_changed=source.get("INBOX_CORE_KNOWLEDGE_CHANGED", "").strip(),
             source_requests=source_requests_for(requests_path, config),
             identity_requests=identity_requests_for(identity_path, config),
             model_console=model_console,

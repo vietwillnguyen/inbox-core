@@ -473,12 +473,14 @@
     failed: "Last sync failed",
     held_back: "Read, but not written: another source was refused",
     never_synced: "Not synced yet",
+    live: "Live",
   };
 
   function renderKnowledge(data) {
     $("knowledge-note").textContent = data.status_kept
       ? (data.detail ? "The last sync failed: " + data.detail : "")
-      : "No sync result is kept here yet, so last sync times are not available.";
+      : (data.changed_at ? "Knowledge last changed " + when(data.changed_at) + ". " : "") +
+        "No sync result is kept here yet, so last sync times are not available.";
     const list = $("knowledge-sources");
     list.replaceChildren();
     for (const source of data.sources) {

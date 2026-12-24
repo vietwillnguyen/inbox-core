@@ -376,7 +376,7 @@ It exits 0 when the file was written or already current, 1 when the gate refused
 `--status status.json` writes the result as JSON for the tab's Knowledge view (ids, counts and the time only, never fetched text): per source what was read, kept, left out and refused by the gate, and whether the sync succeeded, was refused by the gate or failed.
 A failed run keeps the last good per-source counts and records the failure beside them.
 Set `INSTAGRAM_TOKEN_EXPIRES` (`YYYY-MM-DD`) to record when the Instagram token stops working; use the earlier of the token's two dates from Meta's Debug page (**Expires** can read Never, then use **Data access expires**).
-The service reads the file named by `INBOX_CORE_KNOWLEDGE_STATUS`; the sync must run where the service can read it.
+The service reads the file named by `INBOX_CORE_KNOWLEDGE_STATUS`; the sync must run where the service can read it. Without that file the console still shows each source's loaded entries and, when the host sets `INBOX_CORE_KNOWLEDGE_CHANGED`, when the knowledge last changed; it cannot show failures or refusals.
 Requests time out after 20 seconds and are retried twice with backoff on a dropped connection, a 429 or a 5xx.
 
 An Instagram source reads its token from `INSTAGRAM_ACCESS_TOKEN`, and a `model` its provider key from the provider's own variable, such as `OPENROUTER_API_KEY`.
