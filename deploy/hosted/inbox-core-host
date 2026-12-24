@@ -682,6 +682,9 @@ stage_client() {
   blob "$gitdir" "$commit" "${prefix}${H_KNOWLEDGE}" "$staging/knowledge.md" || return 1
   python3 -I "$(hosted_dir)/../demo/client_info.py" check "$staging/client.toml" "$staging/knowledge.md" \
     || { log "${name}: the files at ${commit} are not a usable client"; return 1; }
+  # When the knowledge last changed: COMMIT's time in UTC, shown by the console's Knowledge view.
+  TZ=UTC git -C "$gitdir" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$commit" \
+    > "$staging/changed" || return 1
   printf '%s\n' "$commit" > "$staging/commit"
   fingerprint "$name" "$commit" > "$staging/fingerprint"
 }
@@ -734,7 +737,9 @@ write_client_env() {
     || { log "${name}: the model key ${PARAM_PREFIX}/clients/${name}/INBOX_CORE_MODEL_API_KEY is not set"; return 1; }
   mode=$(cat "$d/mode" 2>/dev/null || true)
   [ -n "$mode" ] || mode=$H_MODE
-  local channels inboxes
+  local channels inboxes changed
+  # Empty for a client applied before the time was kept, until its files are next applied.
+  changed=$(cat "$d/files/knowledge-changed" 2>/dev/null || true)
   channels=$(merged_modes "$H_MODE_CHANNELS" "$d/mode-channels")
   inboxes=$(merged_modes "$H_MODE_INBOXES" "$d/mode-inboxes")
   {
@@ -760,6 +765,7 @@ INBOX_CORE_KNOWLEDGE=/config/knowledge.md
 INBOX_CORE_MODE=${mode}
 INBOX_CORE_MODE_CHANNELS=${channels}
 INBOX_CORE_MODE_INBOXES=${inboxes}
+INBOX_CORE_KNOWLEDGE_CHANGED=${changed}
 LITELLM_LOCAL_MODEL_COST_MAP=True
 ENV
     # The client's own INBOX_CORE_* parameters win over the defaults above, so
@@ -1128,6 +1134,8 @@ swap_files() {
   install -m 644 "$staging/client.toml" "$d/files/client.toml"
   install -m 644 "$staging/knowledge.md" "$d/files/knowledge.md"
   install -m 644 "$staging/hosting.toml" "$d/files/hosting.toml"
+  # Beside the files it describes, so a restore of files.prev puts it back with them.
+  install -m 644 "$staging/changed" "$d/files/knowledge-changed"
   install -m 600 "$staging/hosting.env" "$d/hosting.env"
   cp "$staging/commit" "$d/applied-commit"
   cp "$staging/fingerprint" "$d/applied-fingerprint"

@@ -595,7 +595,7 @@ settings_and_secrets() {
     # Knowledge view. A commit that cannot be read fails here, as it would in
     # prepare_client, so a failed fetch leaves the settings file as it was.
     local changed
-    client_fetch "$CLIENT_COMMIT" >/dev/null 2>&1 || return 1
+    client_fetch "$CLIENT_COMMIT" >&2 || return 1
     changed=$(TZ=UTC client_git show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$CLIENT_COMMIT") || return 1
     echo "DEMO_KNOWLEDGE_CHANGED=${changed}"
   fi

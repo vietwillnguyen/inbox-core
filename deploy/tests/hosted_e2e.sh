@@ -269,6 +269,9 @@ hostcmd follow-client e2echarlie next || fail "follow-client failed"
 grep -q CHARLIE-NEW "$state/clients/e2echarlie/files/knowledge.md" || fail "charlie does not run the followed branch's files"
 [ "$(cat "$state/clients/e2echarlie/applied-commit")" = "$next" ] || fail "the applied commit is not the branch's head"
 grep -q BRAVO-FACT "$state/clients/e2ebravo/files/knowledge.md" || fail "bravo's files changed with charlie's"
+next_time=$(date -u -d "@$(git -C "$work/list.git" show -s --format=%ct "$next")" +%Y-%m-%dT%H:%M:%SZ)
+grep -qx "INBOX_CORE_KNOWLEDGE_CHANGED=$next_time" "$state/clients/e2echarlie/service.env" \
+  || fail "charlie's service does not carry the followed commit's time $next_time"
 ok "a client that follows a branch runs that branch's newest files; another client's files are its own"
 
 hostcmd set-client e2echarlie "$broken" && fail "a client.toml that is not TOML was applied"
