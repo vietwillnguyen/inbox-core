@@ -432,22 +432,14 @@ class ReviewOutcome(BaseModel):
     reviewer: str
 
 
-class SettingsLive(BaseModel):
-    version: int
-    newest: int
-    settings: Dict[str, Any]
-    golden_cases: List[Dict[str, Any]] = Field(
+class QuickReplyEntry(BaseModel):
+    id: str
+    title: str
+    current: bool
+    expires: Optional[str] = None
+    replies: Dict[str, str] = Field(
         ...,
-        description="The golden test cases kept with this version, each a table as a golden set file's [[cases]] holds it: id, language, text, expected_category and expected_tier, and optionally the expected signals such as expected_asks_for_human, subject, history, must_mention, must_not_answer and note",
-    )
-    author: Optional[str] = None
-    at: Optional[str] = None
-    note: Optional[str] = None
-    source: Optional[str] = None
-    golden_set: bool = Field(..., description="Whether the running version has golden cases")
-    overrides: Optional[Dict[str, Any]] = Field(
-        None,
-        description="The host's delivery-mode override (mode, channels, inboxes), which wins over every version and cannot be changed here. Empty when the host overrides nothing.",
+        description="The entry's reply by language code; a language with none is absent",
     )
 
 
@@ -727,6 +719,33 @@ class Overview(BaseModel):
     )
     most_tapped: Optional[List[TappedButton]] = Field(
         None, description="The quick reply buttons tapped most in the week, most first"
+    )
+
+
+class SettingsLive(BaseModel):
+    version: int
+    newest: int
+    settings: Dict[str, Any]
+    golden_cases: List[Dict[str, Any]] = Field(
+        ...,
+        description="The golden test cases kept with this version, each a table as a golden set file's [[cases]] holds it: id, language, text, expected_category and expected_tier, and optionally the expected signals such as expected_asks_for_human, subject, history, must_mention, must_not_answer and note",
+    )
+    author: Optional[str] = None
+    at: Optional[str] = None
+    note: Optional[str] = None
+    source: Optional[str] = None
+    golden_set: bool = Field(..., description="Whether the running version has golden cases")
+    overrides: Optional[Dict[str, Any]] = Field(
+        None,
+        description="The host's delivery-mode override (mode, channels, inboxes), which wins over every version and cannot be changed here. Empty when the host overrides nothing.",
+    )
+    quick_reply_entries: Optional[List[QuickReplyEntry]] = Field(
+        None,
+        description="The knowledge entries a quick reply button may answer from: id, title, whether the entry is current today, and its reply in each language that has one. Read-only; a reply is edited in the knowledge, never here.",
+    )
+    quick_reply_texts: Optional[Dict[str, Any]] = Field(
+        None,
+        description="The words the service adds around a menu, by language, so the preview draws what visitors get: person (the built-in Talk to a person button), choose (over a menu after an answer), number_hint (after a numbered menu) and welcome (over the welcome menu when none is written).",
     )
 
 

@@ -878,7 +878,9 @@ def trial_view(
     ]
     if guard:
         return _trial_dict(trial, steps, mode_origin_text)
-    if trial.identity_answer:
+    if trial.quick_reply:
+        steps.extend(_quick_steps(trial, titles))
+    elif trial.identity_answer:
         steps.append(
             _step(
                 "triage",
@@ -963,6 +965,42 @@ def trial_view(
         )
     )
     return _trial_dict(trial, steps, mode_origin_text)
+
+
+def _quick_steps(trial: Trial, titles: Mapping[str, str]) -> list[dict[str, Any]]:
+    """The steps of a trial that was a quick reply: matched in code, no model asked."""
+    words = (
+        "a greeting, so it gets the welcome menu"
+        if trial.quick_reply == "welcome"
+        else f"the button {trial.quick_reply!r}"
+    )
+    steps = [
+        _step(
+            "quick_reply",
+            "Quick reply",
+            f"Matched in code as {words}. No classifier or model was asked.",
+            code=True,
+            items=[{"label": "Knowledge entry", "value": trial.quick_entry}]
+            if trial.quick_entry
+            else [],
+        )
+    ]
+    if trial.quick_entry and titles.get(trial.quick_entry):
+        steps[0]["items"][0]["value"] = f"{trial.quick_entry} {titles[trial.quick_entry]}"
+    if trial.menu:
+        steps.append(
+            _step(
+                "menu",
+                "Menu sent with it",
+                "Website chat, Messenger and WhatsApp draw these as buttons; Instagram and Zalo "
+                "as numbered lines; email gets no menu.",
+                code=True,
+                items=[
+                    {"label": f"Button {n}", "value": name} for n, name in enumerate(trial.menu, 1)
+                ],
+            )
+        )
+    return steps
 
 
 def _trial_triage(trial: Trial) -> str:

@@ -2321,6 +2321,33 @@ components:
             The host's delivery-mode override (mode, channels, inboxes), which
             wins over every version and cannot be changed here. Empty when the
             host overrides nothing.
+        quick_reply_entries:
+          type: array
+          description: >-
+            The knowledge entries a quick reply button may answer from: id, title,
+            whether the entry is current today, and its reply in each language that
+            has one. Read-only; a reply is edited in the knowledge, never here.
+          items: {$ref: "#/components/schemas/QuickReplyEntry"}
+        quick_reply_texts:
+          type: object
+          additionalProperties: true
+          description: >-
+            The words the service adds around a menu, by language, so the preview
+            draws what visitors get: person (the built-in Talk to a person button),
+            choose (over a menu after an answer), number_hint (after a numbered
+            menu) and welcome (over the welcome menu when none is written).
+    QuickReplyEntry:
+      type: object
+      required: [id, title, current, replies]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        current: {type: boolean}
+        expires: {type: string, nullable: true}
+        replies:
+          type: object
+          additionalProperties: {type: string}
+          description: The entry's reply by language code; a language with none is absent
     SettingsVersionSummary:
       type: object
       required: [version, author, at, note, source, changed]
