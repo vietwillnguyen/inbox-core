@@ -6,8 +6,10 @@ tells the service, and sends the service's reply to Instagram's send API, where 
 records it. The module runs in draft mode, which sends a quick reply's fixed text at once.
 
 It shows, for Chatwoot v4.20.3: the menu goes out as numbered text (an ``input_select`` message
-is not drawn on Instagram), a bare number answers it, and a Messenger or WhatsApp tap, which
-Meta delivers as the button's words, is answered the same way.
+is not drawn on Instagram), a bare number answers it, and a message that is only a button's words is
+answered as that button. A Messenger or WhatsApp tap reaches the service as those words; the
+proof run delivers one of each through the Meta stand-in, since only Chatwoot's own channel code
+shows it.
 """
 
 from __future__ import annotations
@@ -77,7 +79,7 @@ def test_a_number_nobody_offered_goes_the_normal_way(instagram: Instagram) -> No
     assert all(HOURS_REPLY not in text_of(s) for s in sends(report))
 
 
-def test_a_buttons_words_from_messenger_or_whatsapp_are_answered_as_a_tap(
+def test_a_buttons_words_typed_on_instagram_are_answered_as_that_button(
     instagram: Instagram,  # noqa: F811
 ) -> None:
     visitor = instagram.visitor()

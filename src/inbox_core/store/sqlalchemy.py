@@ -547,7 +547,7 @@ class SqlAlchemyConversationStore:
     def finish_outbound(
         self, message_id: int, *, action: str, provider_ref: str | None, held_because: str = ""
     ) -> None:
-        """Record the delivery outcome; ``held`` and ``sent`` count as a bot reply."""
+        """Record the outcome; ``held`` and ``sent`` count as a bot reply, not the welcome."""
         with self._engine.begin() as connection:
             row = self._one(connection, messages, message_id)
             connection.execute(

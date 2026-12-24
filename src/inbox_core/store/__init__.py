@@ -218,7 +218,7 @@ class ConversationStore(Protocol):
     def finish_outbound(
         self, message_id: int, *, action: str, provider_ref: str | None, held_because: str = ""
     ) -> None:
-        """Record what delivery did. ``held`` and ``sent`` count as a bot reply."""
+        """Record what delivery did; ``held`` and ``sent`` count as a bot reply, not the welcome."""
         ...
 
     def get_message(self, message_id: int) -> StoredMessage | None:

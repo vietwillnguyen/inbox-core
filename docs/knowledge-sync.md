@@ -348,7 +348,8 @@ It looks for:
 - access keys and tokens in well-known formats, and private key blocks;
 - email addresses;
 - phone numbers, found with `phonenumbers` in the formats of `phone_regions` (`["US"]` unless set) and in international format from anywhere;
-- the client's own `deny` regular expressions, reported as `deny pattern 1`, `deny pattern 2` and so on.
+- the client's own `deny` regular expressions, reported as `deny pattern 1`, `deny pattern 2` and so on;
+- the same things in an entry's `Reply:` lines, and a reply that states a number, link or email address that its entry does not (`reply states a fact the entry does not`).
 
 A finding names the source, the entry id and the rule, never the value or the entry's title, which may hold it:
 

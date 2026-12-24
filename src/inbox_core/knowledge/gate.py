@@ -12,7 +12,9 @@ It looks for:
 - email addresses;
 - phone numbers, found with ``phonenumbers`` in the formats of the client's
   ``knowledge.phone_regions`` and in international format from anywhere;
-- the client's own ``knowledge.deny`` regular expressions.
+- the client's own ``knowledge.deny`` regular expressions;
+- the same things in an entry's ``Reply:`` lines, and a reply that states a number,
+  link or email address its entry does not.
 
 Values listed in ``knowledge.allow`` (an organisation's published address or
 phone number) are let through. A finding names the source, the entry and the

@@ -272,7 +272,7 @@ class InMemoryConversationStore:
     def finish_outbound(
         self, message_id: int, *, action: str, provider_ref: str | None, held_because: str = ""
     ) -> None:
-        """Record the delivery outcome; ``held`` and ``sent`` count as a bot reply."""
+        """Record the outcome; ``held`` and ``sent`` count as a bot reply, not the welcome."""
         with self._lock:
             row = self._row(message_id)
             row.message = replace(

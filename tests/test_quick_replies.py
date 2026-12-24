@@ -20,6 +20,7 @@ from inbox_core.config import (
     PERSON_BUTTON,
     ClientConfig,
     ConfigError,
+    HistoryPolicy,
     QuickButton,
     QuickRepliesPolicy,
     read_config_mapping,
@@ -29,8 +30,9 @@ from inbox_core.handlers import ExtractiveGenerator, GenerationRequest
 from inbox_core.knowledge import KnowledgeEntry, parse_markdown_knowledge
 from inbox_core.knowledge.replies import reply_problems, stated_facts
 from inbox_core.knowledge.sync import render
-from inbox_core.messages import IncomingMessage
+from inbox_core.messages import HistoryTurn, IncomingMessage
 from inbox_core.quick_replies import (
+    NUMBER_HINT,
     MenuOffer,
     QuickReplies,
     Tap,
@@ -96,7 +98,7 @@ def client(mode: str = "auto") -> ClientConfig:
 class Kit:
     """A harness whose classifier must never be asked, plus the quick replies it runs."""
 
-    def __init__(self, mode: str = "auto", *, generator: Any = False) -> None:
+    def __init__(self, mode: str = "auto", *, generator: Any = False, history: Any = None) -> None:
         self.asked: list[GenerationRequest] = []
         self.classifier = FakeClassifier(default=signals("faq"))
         self.quick = QuickReplies(
@@ -108,8 +110,11 @@ class Kit:
             else (lambda: None),
             clock=lambda: NOW,
         )
+        policy = client(mode)
+        if history is not None:
+            policy = dataclasses.replace(policy, history=HistoryPolicy(turns=10, max_chars=2000))
         self.h: Harness = harness(
-            client=client(mode), classifier=self.classifier, quick_replies=self.quick
+            client=policy, classifier=self.classifier, quick_replies=self.quick, history=history
         )
         self.n = 0
 
@@ -290,16 +295,23 @@ def policy_of(**knowledge: Any) -> Any:
 
 
 @pytest.mark.parametrize(
-    ("reply", "text", "why"),
+    ("reply", "text", "problem"),
     [
-        ("Pay by transfer to account 123456789012.", "Pay at the desk.", "payment"),
-        ("Call +1 650 555 0100 to book.", "Call to book.", "contact"),
-        ("Email team@example.com to book.", "Email to book.", "contact"),
+        ("Pay with lightning:lnurlshopexample.", "Open 9am to 6pm.", "gives payment details"),
+        ("Sessions are $20 each.", "Groups of 20 are welcome.", "states a price"),
+        ("Call +1 650 555 0100 to book.", "Call +1 650 555 0100 to book.", "unlisted phone"),
+        ("Email team@example.com to book.", "Email team@example.com to book.", "unlisted email"),
     ],
-    ids=["payment-details", "unlisted-phone", "unlisted-email"],
+    ids=["payment-details", "price", "unlisted-phone", "unlisted-email"],
 )
-def test_a_reply_gets_the_checks_other_public_text_gets(reply: str, text: str, why: str) -> None:
-    assert reply_problems(entry_with(reply, text), "en", client().knowledge)
+def test_a_reply_gets_the_checks_other_public_text_gets(
+    reply: str, text: str, problem: str
+) -> None:
+    # The entry states every number and link of the reply, so only the named check can refuse it.
+    entry = entry_with(reply, text)
+    assert reply_problems(entry, "en") == ()
+    (found,) = reply_problems(entry, "en", client().knowledge)
+    assert problem in found
 
 
 def test_the_knowledge_gate_scans_reply_lines() -> None:
@@ -621,12 +633,50 @@ def test_the_numbered_menu_is_not_part_of_a_fixed_text_history_skips() -> None:
         assert " ".join(kit.quick.without_menu(sent.text).split()) in fixed
 
 
-@pytest.mark.parametrize("text", ["all good", "thanks team", "good morning team", "there", "shop"])
+def test_a_numbered_menu_and_welcome_never_reach_the_models_history() -> None:
+    class Reader:
+        """The conversation as the channel holds it: what the visitor said, what was sent."""
+
+        kit: Kit
+
+        def earlier(self, _message: IncomingMessage) -> list[HistoryTurn]:
+            turns = [HistoryTurn("customer", "hello")]
+            turns += [HistoryTurn("assistant", sent.text) for sent in self.kit.sent]
+            return turns
+
+    reader = Reader()
+    kit = Kit(history=reader)
+    reader.kit = kit
+    kit.say("hello", "instagram")
+    kit.tap("hours", "instagram")
+    assert all("1. " in sent.text for sent in kit.sent)
+    record = kit.say("Do you sell paint?", "instagram")
+    assert (record.history_turns, record.history_answers) == (1, 0)
+
+
+def test_a_replys_own_numbered_list_stays_before_the_menu_it_is_stripped_from() -> None:
+    own = "Steps:\n\n1. Bring ID\n2. Sign in"
+    menu = "\n\n1. Opening hours\n2. Where are you\n" + NUMBER_HINT["en"]
+    assert QuickReplies.without_menu(own + menu) == own
+
+
+@pytest.mark.parametrize("text", ["all good", "thanks team", "there", "shop"])
 def test_filler_words_alone_are_not_a_greeting(text: str) -> None:
     assert not is_greeting(text)
 
 
-@pytest.mark.parametrize("text", ["hi", "hello there", "Good morning, hi!", "xin chào", "hola"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "hi",
+        "hello there",
+        "Good morning, hi!",
+        "xin chào",
+        "hola",
+        "good morning team",
+        "Good evening",
+    ],
+)
 def test_an_opener_with_filler_is_a_greeting(text: str) -> None:
     assert is_greeting(text)
 

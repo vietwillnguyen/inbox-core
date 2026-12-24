@@ -98,11 +98,16 @@ _OPENERS: Mapping[str, str] = {
 }  # fmt: skip
 """The words that open a greeting, with the language each is written in. A message of only
 filler words, such as "all good" or "thanks team", is not a greeting without one."""
+_OPENING_PAIRS: Mapping[tuple[str, str], str] = {
+    ("good", "morning"): "en", ("good", "afternoon"): "en", ("good", "evening"): "en",
+}  # fmt: skip
+"""Two-word openers, which "good" alone is not."""
 _VIETNAMESE = re.compile(
     r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]", re.I
 )
 _MENU_SUFFIX = re.compile(
-    r"\s1\. .*(?:" + "|".join(re.escape(h) for h in NUMBER_HINT.values()) + r")\s*\Z", re.DOTALL
+    r"\n\n1\. (?:(?!\n\n).)*(?:" + "|".join(re.escape(h) for h in NUMBER_HINT.values()) + r")\s*\Z",
+    re.DOTALL,
 )
 _MAX_GREETING_WORDS = 5
 _NUMBER = re.compile(r"\d{1,2}")
@@ -180,8 +185,18 @@ def is_greeting(text: str) -> bool:
     return (
         0 < len(words) <= _MAX_GREETING_WORDS
         and all(w in _GREETING_WORDS for w in words)
-        and any(w in _OPENERS for w in words)
+        and _opener_language(words) is not None
     )
+
+
+def _opener_language(words: Sequence[str]) -> str | None:
+    """The language of the first opener among ``words``, a word or a pair, else None."""
+    for i, word in enumerate(words):
+        if word in _OPENERS:
+            return _OPENERS[word]
+        if (word, *words[i + 1 : i + 2]) in _OPENING_PAIRS:
+            return _OPENING_PAIRS[(word, words[i + 1])]
+    return None
 
 
 def language_of(text: str, default: str, languages: Sequence[str]) -> str:
@@ -190,9 +205,7 @@ def language_of(text: str, default: str, languages: Sequence[str]) -> str:
     Vietnamese is known by its letters, other languages by a greeting opener such as "hola".
     """
     found = (
-        "vi"
-        if _VIETNAMESE.search(text)
-        else next((_OPENERS[w] for w in fold_words(text).split() if w in _OPENERS), default)
+        "vi" if _VIETNAMESE.search(text) else _opener_language(fold_words(text).split()) or default
     )
     return found if found in languages else default
 

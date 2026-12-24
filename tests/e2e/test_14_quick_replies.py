@@ -80,9 +80,11 @@ def test_a_second_submission_of_the_same_menu_is_not_answered_twice(
     item = menu["content_attributes"]["items"][1]
     person.submit(int(menu["id"]), item["title"], item["value"])
     until(lambda: person.replies()[1:] or None, timeout=30)
+    answered = len(person.replies())
+    other = menu["content_attributes"]["items"][0]
     person.submit(int(menu["id"]), item["title"], item["value"])
-    sent = len(person.replies())
-    quiet_for(lambda: len(person.replies()) == sent, 3)
+    person.submit(int(menu["id"]), other["title"], other["value"])
+    quiet_for(lambda: len(person.replies()) == answered, 3)
 
 
 def test_a_button_with_no_reply_is_answered_from_its_entry_by_the_assistant(

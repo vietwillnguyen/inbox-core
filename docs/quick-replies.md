@@ -61,7 +61,10 @@ We are open Wednesdays from 5pm to 8pm and Saturdays from 10am to 2pm.
 
 A `Reply:` line is English; `Reply (xx):` is another language.
 Reply lines are not shown to the model as knowledge.
-Every time, amount, link and email in a reply must appear in the entry's own title, text or public link, ignoring case, accents and spacing, and the check runs every time the reply is sent.
+Every number (a time, an amount, a date), link and email address in a reply must appear as a whole in the entry's own title, text or public link, ignoring case, accents and spacing, so `$45` is not found in `$450`;
+the reply also passes the same payment-detail, price and unlisted-contact checks as any generated answer;
+and the sync's secret gate scans reply lines like the rest of the entry and refuses an entry whose reply states a fact it does not.
+The check also runs every time the reply is sent.
 A reply that fails is not sent as fixed text: the model answers from that one entry instead.
 A visitor whose language has no reply gets the same: an answer from that one entry alone, with the classifier skipped.
 
