@@ -17,3 +17,9 @@ def test_an_administrator_edits_previews_and_publishes_quick_replies_in_a_browse
     from tests.browser_console import check_quick_reply_editor
 
     assert check_quick_reply_editor()
+
+
+def test_an_administrator_edits_two_pages_as_one_draft_and_publishes_it_in_a_browser() -> None:
+    from tests.browser_console import check_pages
+
+    assert check_pages()

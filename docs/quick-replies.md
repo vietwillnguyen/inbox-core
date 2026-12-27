@@ -93,7 +93,7 @@ A publish that turns on quick replies or adds a button, phrase or welcome text i
 
 ## The editor
 
-An administrator edits quick replies in the console's Settings view, under "Quick replies", as a draft that is checked and published like any other setting.
+An administrator edits quick replies on the console's Assistant page, under "Quick replies", as a draft that is checked and published like any other setting.
 
 - The welcome text and each button's words are written per language, with a count to 20 characters for the words; a language with no words is marked.
 - A button's listed phrases are one list, one per line.

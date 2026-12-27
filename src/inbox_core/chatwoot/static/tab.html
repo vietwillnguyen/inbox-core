@@ -5,7 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>inbox-core</title>
 <link rel="stylesheet" href="/tab/assets/tab.css">
-<script src="/tab/assets/settings.js" defer></script>
+<script src="/tab/assets/draft.js" defer></script>
+<script src="/tab/assets/page-home.js" defer></script>
+<script src="/tab/assets/page-knowledge.js" defer></script>
+<script src="/tab/assets/page-assistant.js" defer></script>
+<script src="/tab/assets/page-who.js" defer></script>
+<script src="/tab/assets/page-channels.js" defer></script>
+<script src="/tab/assets/page-test.js" defer></script>
+<script src="/tab/assets/page-models.js" defer></script>
 <script src="/tab/assets/tab.js" defer></script>
 </head>
 <body>
@@ -50,12 +57,13 @@
 
   <nav class="tabs" id="tabs" aria-label="inbox-core views" hidden>
     <button type="button" class="tab-button" data-view="conversation" aria-current="page">This conversation</button>
-    <button type="button" class="tab-button" data-view="overview" data-admin hidden>Overview</button>
+    <button type="button" class="tab-button" data-view="home" data-admin hidden>Home</button>
     <button type="button" class="tab-button" data-view="knowledge" data-admin hidden>Knowledge</button>
-    <button type="button" class="tab-button" data-view="responses" data-admin hidden>Responses</button>
-    <button type="button" class="tab-button" data-view="identity" data-admin hidden>Identity</button>
-    <button type="button" class="tab-button" data-view="models" data-admin hidden>Model and cost</button>
-    <button type="button" class="tab-button" data-view="settings" data-admin hidden>Settings</button>
+    <button type="button" class="tab-button" data-view="assistant" data-admin hidden>Assistant</button>
+    <button type="button" class="tab-button" data-view="who" data-admin hidden>Who answers</button>
+    <button type="button" class="tab-button" data-view="channels" data-admin hidden>Channels</button>
+    <button type="button" class="tab-button" data-view="test" data-admin hidden>Test</button>
+    <button type="button" class="tab-button" data-view="models" data-admin hidden>Models</button>
   </nav>
 
   <div id="view-conversation" class="stack" hidden>
@@ -72,10 +80,18 @@
     </section>
   </div>
 
-  <div id="view-overview" class="stack" hidden>
+  <div id="view-home" class="stack" hidden>
     <section class="card">
-      <h2>Inboxes</h2>
-      <ul class="rows" id="overview-channels"></ul>
+      <h2>Where things are</h2>
+      <p class="muted">Every setting has one page. Changes you make on any page are one draft, published together with the bar at the bottom.</p>
+      <ul class="rows">
+        <li class="rows__item"><span class="rows__main"><b>Knowledge</b><span class="muted">About your organisation, the sources, suggested and approved answers.</span></span><button type="button" class="link" data-go="knowledge">Open</button></li>
+        <li class="rows__item"><span class="rows__main"><b>Assistant</b><span class="muted">Name, greeting and messages, languages, tone, limits, quick replies.</span></span><button type="button" class="link" data-go="assistant">Open</button></li>
+        <li class="rows__item"><span class="rows__main"><b>Who answers</b><span class="muted">Topics, who answers each, confidence, prices, approval.</span></span><button type="button" class="link" data-go="who">Open</button></li>
+        <li class="rows__item"><span class="rows__main"><b>Channels</b><span class="muted">Each inbox, its mode, and who is told.</span></span><button type="button" class="link" data-go="channels">Open</button></li>
+        <li class="rows__item"><span class="rows__main"><b>Test</b><span class="muted">Try a message, test cases and known questions.</span></span><button type="button" class="link" data-go="test">Open</button></li>
+        <li class="rows__item"><span class="rows__main"><b>Models</b><span class="muted">Which model answers first, keys and spend.</span></span><button type="button" class="link" data-go="models">Open</button></li>
+      </ul>
     </section>
     <section class="card">
       <h2>Last 7 days</h2>
@@ -90,26 +106,31 @@
   </div>
 
   <div id="view-knowledge" class="stack" hidden>
+    <div class="stack" data-slot="about"></div>
     <p class="muted" id="knowledge-note"></p>
     <section class="stack" id="suggestions" aria-labelledby="suggestions-title" hidden>
       <div class="draft__head">
         <h2 id="suggestions-title" class="section-title">Suggested answers</h2>
         <span class="pill" id="suggestions-count"></span>
       </div>
+      <p class="now-note">Approving, editing or rejecting a suggestion takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
       <p class="muted" id="suggestions-note"></p>
       <div id="suggestions-list" class="stack"></div>
     </section>
-    <section class="card" id="answers" aria-labelledby="answers-title" hidden>
+    <section class="card card--now" id="answers" aria-labelledby="answers-title" hidden>
       <div class="draft__head">
         <h2 id="answers-title">Answers your team approved</h2>
         <span class="pill pill--live" id="answers-count"></span>
       </div>
+      <p class="now-note">Removing an answer takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
       <p class="muted" id="answers-note"></p>
       <ul class="rows" id="answers-list"></ul>
     </section>
     <div id="knowledge-sources" class="stack"></div>
-    <section class="card" id="knowledge-add">
-      <h2>Add a source</h2>
+    <div class="stack" data-slot="sources"></div>
+    <section class="card card--now" id="knowledge-add">
+      <h2>Ask for a source</h2>
+      <p class="now-note">Takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
       <p class="muted">Paste a link to a website, a shared Drive folder or a Google Sheet. It is recorded for the team that runs inbox-core<span id="knowledge-alerted" hidden>, who are alerted</span>. Nothing is fetched, and it is not in your knowledge until they add it.</p>
       <form id="source-form" class="form" autocomplete="off">
         <div class="field">
@@ -121,33 +142,81 @@
       <h3 class="after-form">Requested, not added yet</h3>
       <ul class="rows" id="knowledge-requests"></ul>
     </section>
+    <div class="stack" data-slot="advanced"></div>
   </div>
 
-  <div id="view-responses" class="stack" hidden>
-    <p class="muted">What the assistant does with each kind of message, read from this client's configuration. To change any of it, use Settings.</p>
-    <div id="responses-groups" class="stack"></div>
+  <div id="view-assistant" class="stack" hidden>
+    <div class="stack" data-slot="profile"></div>
     <section class="card">
-      <h2>Money</h2>
+      <h2>Name and icon as the host has them</h2>
+      <p class="muted">Read only. The name fills {agent} in the disclosure line. The icon and the name Chatwoot's bot shows come from the host's client file when the team runs the seed.</p>
+      <dl class="facts" id="identity-facts"></dl>
+      <p class="muted" id="identity-disclosure" hidden></p>
+    </section>
+    <section class="card card--now" id="identity-change">
+      <h2>Ask the team for a change of name or icon</h2>
+      <p class="now-note">Takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
+      <p class="muted">Recorded for the team that runs inbox-core<span id="identity-alerted-note"></span>. A name changed in your draft fills {agent} in the disclosure line from the next message once it is published. The icon and Chatwoot's bot follow only once the host's client file has them and the team runs the seed.</p>
+      <form id="identity-form" class="form" autocomplete="off">
+        <div class="field">
+          <label for="identity-name">Name</label>
+          <input id="identity-name" name="name" type="text" maxlength="40" spellcheck="false">
+        </div>
+        <fieldset class="field" id="identity-icons"><legend>Icon</legend></fieldset>
+        <div class="row"><button type="submit" class="primary" id="identity-button">Request this change</button></div>
+      </form>
+      <h3 class="after-form">Waiting for review</h3>
+      <ul class="rows" id="identity-requests"></ul>
+    </section>
+    <div class="stack" data-slot="greeting"></div>
+    <div class="stack" data-slot="fixed"></div>
+    <div class="stack" data-slot="languages"></div>
+    <div class="stack" data-slot="tone"></div>
+    <div class="stack" data-slot="limits"></div>
+    <div class="stack" data-slot="quick"></div>
+    <section class="card">
+      <h2>What the running version says</h2>
+      <p class="muted">Read only: the tone, the fixed replies (built in ones too) and the AI disclosure line of the version that is live now. Change them in your draft above.</p>
+      <h3>Tone</h3>
+      <p class="muted" id="responses-voice-note"></p>
+      <dl class="facts" id="responses-voice"></dl>
+      <h3>Fixed replies</h3>
+      <p class="muted">Sent as written, with no model. They live here, not in Chatwoot's automation rules, so inbox-core's checks still apply.</p>
+      <ul class="rows rows--text" id="responses-fixed"></ul>
+      <h3>AI disclosure line</h3>
+      <p class="muted" id="responses-disclosure-note"></p>
+      <ul class="rows rows--text" id="responses-disclosure"></ul>
+    </section>
+  </div>
+
+  <div id="view-who" class="stack" hidden>
+    <div class="stack" data-slot="topics"></div>
+    <div class="stack" data-slot="answering"></div>
+    <div class="stack" data-slot="prices"></div>
+    <section class="card">
+      <h2>What the running version does</h2>
+      <p class="muted">Read only: what the assistant does with each kind of message in the version that is live now. Change it in your draft above.</p>
+      <div id="responses-groups" class="stack"></div>
+      <h3>Money</h3>
       <p id="responses-prices"></p>
       <p class="muted" id="responses-senior"></p>
       <h3>Published money topics</h3>
       <ul class="rows" id="responses-topics"></ul>
     </section>
+  </div>
+
+  <div id="view-channels" class="stack" hidden>
     <section class="card">
-      <h2>Tone</h2>
-      <p class="muted" id="responses-voice-note"></p>
-      <dl class="facts" id="responses-voice"></dl>
+      <h2>Inboxes right now</h2>
+      <p class="muted">Read only: each inbox Chatwoot lists, with the mode it runs in now.</p>
+      <ul class="rows" id="overview-channels"></ul>
     </section>
-    <section class="card">
-      <h2>Fixed replies</h2>
-      <p class="muted">Sent as written, with no model. They live here, not in Chatwoot's automation rules, so inbox-core's checks still apply.</p>
-      <ul class="rows rows--text" id="responses-fixed"></ul>
-    </section>
-    <section class="card">
-      <h2>AI disclosure line</h2>
-      <p class="muted" id="responses-disclosure-note"></p>
-      <ul class="rows rows--text" id="responses-disclosure"></ul>
-    </section>
+    <div class="stack" data-slot="answers"></div>
+    <div class="stack" data-slot="modes"></div>
+    <div class="stack" data-slot="notify"></div>
+  </div>
+
+  <div id="view-test" class="stack" hidden>
     <section class="card" id="try">
       <h2>Try a message</h2>
       <p class="muted">Runs the whole pipeline on a message you type, as a dry run: nothing is sent, nothing is stored and no audit record is written. It calls the model, so it costs what one message costs, except a quick reply, which is matched in code.</p>
@@ -172,35 +241,15 @@
         </div>
       </div>
     </section>
-  </div>
-
-  <div id="view-identity" class="stack" hidden>
-    <section class="card">
-      <h2>Name and icon</h2>
-      <p class="muted">The name fills {agent} in the disclosure line. The icon and the name Chatwoot's bot shows come from the host's client file when the team runs the seed.</p>
-      <dl class="facts" id="identity-facts"></dl>
-      <p class="muted" id="identity-disclosure" hidden></p>
-    </section>
-    <section class="card" id="identity-change">
-      <h2>Ask for a change</h2>
-      <p class="muted">Recorded for the team that runs inbox-core<span id="identity-alerted-note"></span>. A name changed in Settings fills {agent} in the disclosure line from the next message. The icon and Chatwoot's bot follow only once the host's client file has them and the team runs the seed.</p>
-      <form id="identity-form" class="form" autocomplete="off">
-        <div class="field">
-          <label for="identity-name">Name</label>
-          <input id="identity-name" name="name" type="text" maxlength="40" spellcheck="false">
-        </div>
-        <fieldset class="field" id="identity-icons"><legend>Icon</legend></fieldset>
-        <div class="row"><button type="submit" class="primary" id="identity-button">Request this change</button></div>
-      </form>
-      <h3 class="after-form">Waiting for review</h3>
-      <ul class="rows" id="identity-requests"></ul>
-    </section>
+    <div class="stack" data-slot="tests"></div>
+    <div class="stack" data-slot="known"></div>
   </div>
 
   <div id="view-models" class="stack" hidden>
     <p class="muted" id="models-note"></p>
-    <section class="card">
+    <section class="card card--now">
       <h2>Routes, first tried first</h2>
+      <p class="now-note">Takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
       <p class="muted">A call goes to the first route and, if it fails, to the next, so the visitor does not notice. A changed order is applied by restarting the model gateway alone; every channel is checked and the old order comes back if a check fails.</p>
       <ol class="rows" id="models-routes"></ol>
       <div class="row">
@@ -218,8 +267,9 @@
       <h2>Last 7 days</h2>
       <div id="models-tables" class="stack"></div>
     </section>
-    <section class="card" id="models-key-card">
+    <section class="card card--now" id="models-key-card">
       <h2>Replace a key</h2>
+      <p class="now-note">Takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
       <p class="muted">The key is written to the secret store once and is never shown again. Only its last four characters appear here.</p>
       <form id="key-form" class="form" autocomplete="off">
         <div class="field">
@@ -246,7 +296,12 @@
     </section>
   </div>
 
-  <div id="view-settings" class="stack" hidden></div>
+  <section id="dock" class="stack dock" hidden>
+    <div id="settings-version"></div>
+    <div id="settings-history"></div>
+    <section id="settings-review" class="stack" aria-live="polite"></section>
+    <section id="settings-bar" class="card settings__bar"></section>
+  </section>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>
 

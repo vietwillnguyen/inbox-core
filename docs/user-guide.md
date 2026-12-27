@@ -15,7 +15,7 @@ How to run and deploy the stack is in [demo.md](demo.md) and [aws.md](aws.md); t
 | Reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview | Count conversations, response and resolution times |
 | Bot reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/bot | See how many conversations the assistant resolved or handed to a person |
 | The draft tab | The `inbox-core settings` tab inside a conversation in the dashboard (served from https://inbox-core-bot.vnlabs.dev/tab) | Send, edit or discard a reply the assistant is holding |
-| The console | **inbox-core** in Chatwoot's Settings list, after Bots (administrators; the same views are in the conversation's inbox-core settings tab) | Open the overview, knowledge (with suggested answers to review), responses, identity, model and settings views without opening a conversation |
+| The console | **inbox-core** in Chatwoot's Settings list, after Bots (administrators; the same views are in the conversation's inbox-core settings tab) | Open the Home, Knowledge (with suggested answers to review), Assistant, Who answers, Channels, Test and Models pages without opening a conversation |
 | The changelog | https://inbox-core.vnlabs.dev/changelog/ | See what changed in each deploy, in plain sentences |
 | The model in use | `sudo inbox-core-deploy models` in a shell on the server ([below](#the-model-which-one-answers-and-fallback)) | See which model answers first and which takes over when it fails |
 | Google AI Studio keys | https://aistudio.google.com/apikey | See the Gemini key the demo calls first, and its project |
@@ -154,7 +154,7 @@ When a person on your team answers a question the assistant could not, inbox-cor
 Nothing reaches a visitor until an administrator approves it.
 Only Chatwoot administrators see the list: open **inbox-core** in Chatwoot's Settings list, then **Knowledge**.
 
-- **Overview** shows four figures for the last seven days under "Gaps in the knowledge": gaps found, closed, waiting, and replies that used an approved answer.
+- **Home** shows four figures for the last seven days under "Gaps in the knowledge": gaps found, closed, waiting, and replies that used an approved answer.
 - **Suggested answers** lists what waits, most asked first. Each has the question visitors ask, the answer and keywords, which you can edit, and the checks it passed.
   Press **Save changes** after an edit; if it fails a check, the page says which rule and keeps what you typed.
 - **Try the question** shows what the assistant would reply with this answer added. It sends nothing and keeps nothing, but it does call the model, so it costs what one message costs.

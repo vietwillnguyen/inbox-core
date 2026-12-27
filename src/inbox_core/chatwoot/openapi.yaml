@@ -112,7 +112,17 @@ paths:
           required: true
           schema:
             type: string
-            enum: [tab.js, settings.js, tab.css]
+            enum:
+              - tab.js
+              - draft.js
+              - page-home.js
+              - page-knowledge.js
+              - page-assistant.js
+              - page-who.js
+              - page-channels.js
+              - page-test.js
+              - page-models.js
+              - tab.css
       responses:
         "200":
           description: The asset

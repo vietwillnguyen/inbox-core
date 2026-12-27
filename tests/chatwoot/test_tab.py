@@ -129,18 +129,36 @@ class TestThePage:
         assert 'id="not-admin"' in framed.text
 
     def test_its_assets(self, draft_stack: Stack) -> None:
-        script = draft_stack.client.get("/tab/assets/tab.js")
-        assert script.status_code == 200
-        assert script.headers["content-type"].startswith("text/javascript")
-        for sink in (".innerHTML", ".outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-            assert sink not in script.text
-        assert "event.origin !== CHATWOOT_ORIGIN" in script.text
-        settings_script = draft_stack.client.get("/tab/assets/settings.js")
-        assert settings_script.status_code == 200
-        assert settings_script.headers["content-type"].startswith("text/javascript")
-        for sink in (".innerHTML", ".outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-            assert sink not in settings_script.text
-        assert 'src="/tab/assets/settings.js"' in draft_stack.client.get("/tab").text
+        """The shell and one script per page are served, none with a script sink (INC-195)."""
+        page = draft_stack.client.get("/tab").text
+        scripts = [
+            "tab.js",
+            "draft.js",
+            "page-home.js",
+            "page-knowledge.js",
+            "page-assistant.js",
+            "page-who.js",
+            "page-channels.js",
+            "page-test.js",
+            "page-models.js",
+        ]
+        for name in scripts:
+            script = draft_stack.client.get(f"/tab/assets/{name}")
+            assert script.status_code == 200, name
+            assert script.headers["content-type"].startswith("text/javascript")
+            for sink in (
+                ".innerHTML",
+                ".outerHTML",
+                "insertAdjacentHTML",
+                "document.write",
+                "eval(",
+            ):
+                assert sink not in script.text, (name, sink)
+            assert f'src="/tab/assets/{name}"' in page, name
+        assert (
+            "event.origin !== CHATWOOT_ORIGIN" in draft_stack.client.get("/tab/assets/tab.js").text
+        )
+        assert draft_stack.client.get("/tab/assets/settings.js").status_code == 422
         assert draft_stack.client.get("/tab/assets/tab.css").status_code == 200
         assert draft_stack.client.get("/tab/assets/other.js").status_code == 422
 

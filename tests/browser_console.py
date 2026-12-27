@@ -153,7 +153,7 @@ def check_console(shots: str | None = None) -> list[str]:
         with running(root / "without") as (stack, origin):
             browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
             try:
-                inside.locator("#view-overview").wait_for(state="visible", timeout=15000)
+                inside.locator("#view-home").wait_for(state="visible", timeout=15000)
                 inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
                 figures = figures_of(inside)
                 assert figures == ["Gaps found 3", "Closed 0", "Waiting 2", "Used in replies 0"], (
@@ -258,8 +258,12 @@ def check_console(shots: str | None = None) -> list[str]:
                 assert "Too many trials" in inside.locator("#status").inner_text()
                 assert cards.first.locator('[data-field="trial-reply"]').is_hidden()
                 seen.append("an eleventh trial in a minute is refused with its reason")
+                inside.locator("#settings-bar").wait_for(state="visible", timeout=15000)
+                assert inside.locator("#settings-count").inner_text() == "Nothing changed"
                 approve.click()
                 inside.locator("#suggestions-count", has_text="1 waiting").wait_for(timeout=15000)
+                assert inside.locator("#settings-count").inner_text() == "Nothing changed"
+                assert "takes effect at once" in inside.locator("#suggestions").inner_text()
                 same = {"Origin": origin}
                 signed = httpx.post(
                     f"{origin}/tab/session", json={"chatwoot_token": ADMIN_TOKEN}, headers=same
@@ -294,7 +298,7 @@ def check_console(shots: str | None = None) -> list[str]:
                 }
                 assert httpx.post(answers, json=old, headers=session).status_code == 200
 
-                reopen(inside, "overview", "#overview-gaps")
+                reopen(inside, "home", "#overview-gaps")
                 inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
                 figures = figures_of(inside)
                 assert figures == ["Gaps found 3", "Closed 1", "Waiting 1", "Used in replies 1"], (
@@ -355,7 +359,7 @@ def check_console(shots: str | None = None) -> list[str]:
                 seen.append("confirmed, Remove takes the answer out; the assistant stops using it")
 
                 # The reply the removed answer already served stays counted on the Overview.
-                reopen(inside, "overview", "#overview-gaps")
+                reopen(inside, "home", "#overview-gaps")
                 inside.locator("#overview-gaps div").first.wait_for(timeout=15000)
                 figures = figures_of(inside)
                 assert figures[-1] == "Used in replies 1", figures
@@ -492,8 +496,7 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
         with running_quick(root / "admin") as (_stack, origin):
             browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
             try:
-                inside.locator('[data-view="settings"]').click()
-                inside.locator('[data-section="quick"]').click()
+                inside.locator('[data-view="assistant"]').click()
                 outline = inside.locator("[data-outline] > li")
                 outline.first.wait_for(timeout=15000)
                 rows = [r.get_attribute("data-row") for r in outline.all()]
@@ -527,9 +530,10 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 seen.append("entry reply shown read-only; the language with no reply is marked")
                 editor.locator("[data-edit-knowledge]").click()
                 inside.locator("#view-knowledge").wait_for(state="visible", timeout=15000)
-                inside.locator('[data-view="settings"]').click()
-                inside.locator('[data-section="quick"]').click()
-                seen.append("Edit in Knowledge opens the Knowledge view; Settings returns")
+                inside.locator('[data-view="assistant"]').click()
+                seen.append(
+                    "Edit in Knowledge opens the Knowledge page; the Assistant page returns"
+                )
 
                 # Words: a counter to 20, a refusal past it, then a fixed edit in both languages.
                 en = inside.locator("[data-editor=hours] [data-words=en]")
@@ -629,7 +633,7 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 assert hours["next"] == ["where", "button-4", "button-5"]
                 seen.append("Publish saved version 2 with the words, entry and next buttons")
 
-                inside.locator('[data-view="responses"]').click()
+                inside.locator('[data-view="test"]').click()
                 inside.locator("#try-text").fill("hello")
                 inside.locator("#try-button").click()
                 inside.locator("#try-result").wait_for(state="visible", timeout=30000)
@@ -664,14 +668,168 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
             browser, page, inside = open_console(playwright, origin, OTHER_AGENT_TOKEN)
             try:
                 inside.locator("#not-admin").wait_for(state="visible", timeout=15000)
-                assert inside.locator("#view-settings").is_hidden()
+                assert inside.locator("#dock").is_hidden()
                 token = session_for(origin, OTHER_AGENT_TOKEN)
                 refused = httpx.get(
                     f"{origin}/tab/assistant/settings",
                     headers={"Authorization": f"Bearer {token}", "Origin": origin},
                 )
                 assert refused.status_code == 403
-                seen.append("an agent who is not an administrator sees no Settings and is refused")
+                seen.append("a non-administrator sees no console page or bar and is refused")
+            finally:
+                browser.close()
+    return seen
+
+
+def check_pages(shots: str | None = None) -> list[str]:
+    """Walk the seven pages as an administrator: one draft across pages, one bar, names before ids.
+
+    Intent (INC-195, part console-pages): the six tabs and the 14 Settings sections become seven
+    pages; a draft edited on two pages publishes as one version and History restores it; a card
+    that acts at once says so and never counts in the bar; inboxes, topics and sources are read by
+    name with the id or code name small beside them.
+    """
+    from playwright.sync_api import sync_playwright
+
+    seen: list[str] = []
+
+    def shot(page: Any, name: str) -> None:
+        if shots:
+            page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+
+    with sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "admin").mkdir()
+        with running_quick(root / "admin") as (_stack, origin):
+            browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+
+            # The stand-in gives only "Inbox 1"; Chatwoot would name it.
+            def rename(route: Any) -> None:
+                response = route.fetch()
+                text = response.text().replace('"Inbox 1"', '"Brambleford front desk"')
+                route.fulfill(response=response, body=text)
+
+            page.route("**/tab/assistant/overview", rename)
+            try:
+                inside.locator("#view-home").wait_for(state="visible", timeout=15000)
+                tabs = [t.strip() for t in inside.locator(".tab-button:visible").all_inner_texts()]
+                assert tabs == [
+                    "Home",
+                    "Knowledge",
+                    "Assistant",
+                    "Who answers",
+                    "Channels",
+                    "Test",
+                    "Models",
+                ], tabs
+                for gone in ("responses", "identity", "settings", "overview"):
+                    assert inside.locator(f'[data-view="{gone}"]').count() == 0, gone
+                seen.append(
+                    f"seven tabs, and Responses, Identity and Settings are not among them: {tabs}"
+                )
+                inside.locator("#settings-bar").wait_for(state="visible", timeout=15000)
+                assert inside.locator("#settings-count").inner_text() == "Nothing changed"
+                shot(page, "p1-home")
+
+                # One draft across pages: three pages edited, one bar counting them.
+                inside.locator('[data-view="knowledge"]').click()
+                inside.locator("#view-knowledge .card--draft").first.wait_for(timeout=15000)
+                heading = inside.locator("#view-knowledge .card--draft h2").first.inner_text()
+                assert heading == "About your organisation", heading
+                inside.locator("#view-knowledge .card--draft input").first.fill(
+                    "Brambleford Tool Library and Workshop"
+                )
+                shot(page, "p2-knowledge")
+                inside.locator('[data-view="assistant"]').click()
+                inside.locator("#view-assistant [data-slot=tone] textarea").first.wait_for(
+                    timeout=15000
+                )
+                inside.locator("#view-assistant [data-slot=tone] textarea").first.fill(
+                    "Friendly and plain, short sentences."
+                )
+                shot(page, "p3-assistant")
+                inside.locator('[data-view="channels"]').click()
+                inside.locator("#overview-channels li").first.wait_for(timeout=15000)
+                row = inside.locator("#overview-channels li").first
+                assert "Brambleford front desk" in row.inner_text(), row.inner_text()
+                assert row.locator(".code-name").inner_text() == "Inbox 1"
+                shot(page, "p4-channels")
+                inside.locator('[data-view="who"]').click()
+                inside.locator("#view-who [data-slot=topics] li.category").first.wait_for(
+                    timeout=15000
+                )
+                topic = inside.locator("#view-who [data-slot=topics] li.category").first
+                assert topic.locator("b").inner_text() == "Faq", topic.inner_text()
+                assert topic.locator(".code-name").inner_text() == "faq"
+                shot(page, "p5-who-answers")
+                inside.locator('[data-view="test"]').click()
+                inside.locator(
+                    "#view-test [data-slot=tests] button", has_text="Show tests for"
+                ).first.wait_for(timeout=15000)
+                shot(page, "p6-test")
+                inside.locator('[data-view="models"]').click()
+                inside.locator("#models-note").wait_for(state="attached", timeout=15000)
+                inside.locator("#models-key-card, #models-routes").first.wait_for(state="attached")
+                shot(page, "p7-models")
+                count = inside.locator("#settings-count").inner_text()
+                assert count.startswith("Unpublished changes on Knowledge, Assistant."), count
+                dots = [
+                    b.get_attribute("data-view")
+                    for b in inside.locator(".tab-button:has(.dot)").all()
+                ]
+                assert dots == ["knowledge", "assistant"], dots
+                seen.append(f"edits on two pages are one draft, counted once in the bar: {count}")
+
+                # A card that acts at once says so, and its action never counts in the bar.
+                notes = inside.locator("#view-models .card--now .now-note").all_inner_texts()
+                assert len(notes) == 2, notes
+                assert all("Takes effect at once" in n for n in notes), notes
+                assert inside.locator("#settings-count").inner_text() == count
+                seen.append("Models' cards say they take effect at once and leave the bar's count")
+
+                # Check and Publish from a page that holds none of the edits: one version.
+                inside.locator("#settings-bar button", has_text="Check").first.click()
+                inside.locator("#settings-report", has_text="The code checks pass").wait_for(
+                    timeout=15000
+                )
+                inside.locator("#settings-bar button.primary").click()
+                inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+                token = session_for(origin, ADMIN_TOKEN)
+                head = {"Authorization": f"Bearer {token}", "Origin": origin}
+                live = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
+                assert live["version"] == 2
+                assert (
+                    live["settings"]["organisation"]["name"]
+                    == "Brambleford Tool Library and Workshop"
+                )
+                assert live["settings"]["voice"]["tone"] == "Friendly and plain, short sentences."
+                assert inside.locator("#settings-count").inner_text() == "Nothing changed"
+                assert inside.locator(".tab-button .dot").count() == 0
+                seen.append(
+                    "one Publish saved both pages' edits as version 2; the bar and the dots cleared"
+                )
+
+                # History is in the same bar on every page; Restore publishes version 1 again as 3.
+                inside.locator("#settings-bar button", has_text="History").click()
+                inside.locator("#settings-history", has_text="Version 2, running").wait_for(
+                    timeout=15000
+                )
+                shot(page, "p8-history")
+                inside.locator('button[aria-label="Restore version 1"]').click()
+                inside.locator("#settings-history button.primary").click()
+                inside.locator("#status.ok", has_text="Version 3").wait_for(timeout=30000)
+                live = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
+                assert live["settings"]["organisation"]["name"] == "Brambleford Tool Library"
+                seen.append(
+                    "History restores version 1 from a page of another edit; it runs as version 3"
+                )
+                assert errors == [], errors
+            except Exception:
+                if shots:
+                    page.screenshot(path=f"{shots}/failure.png")
+                raise
             finally:
                 browser.close()
     return seen
@@ -679,7 +837,7 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
 
 def main() -> int:
     shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
-    for line in [*check_console(shots), *check_quick_reply_editor(shots)]:
+    for line in [*check_console(shots), *check_quick_reply_editor(shots), *check_pages(shots)]:
         print(line)
     return 0
 
