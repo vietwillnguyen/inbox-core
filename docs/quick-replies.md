@@ -87,7 +87,7 @@ WhatsApp takes at most 1,024 characters with buttons, so a longer answer is sent
 
 A quick reply is audited like any answer: the handler is `quick_reply`, the tag is `quick_reply:<button id>`, and no message content is kept.
 A person's conversation stays theirs: a quick reply never takes a conversation a person has replied in.
-The console's Overview adds "by a quick reply" to the week's answers and a "Most tapped" list.
+The console's Home page adds "by a quick reply" to the week's answers and a "Most tapped" list.
 
 A publish that turns on quick replies or adds a button, phrase or welcome text is not held for the golden-set test, since that test never reaches the quick-reply step; its checks are the publish checks above and the knowledge gate on each reply.
 

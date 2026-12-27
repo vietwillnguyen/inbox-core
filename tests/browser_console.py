@@ -733,7 +733,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert inside.locator("#settings-count").inner_text() == "Nothing changed"
                 shot(page, "p1-home")
 
-                # One draft across pages: three pages edited, one bar counting them.
+                # One draft across pages: two pages edited, one bar counting them.
                 inside.locator('[data-view="knowledge"]').click()
                 inside.locator("#view-knowledge .card--draft").first.wait_for(timeout=15000)
                 heading = inside.locator("#view-knowledge .card--draft h2").first.inner_text()
@@ -782,12 +782,15 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert dots == ["knowledge", "assistant"], dots
                 seen.append(f"edits on two pages are one draft, counted once in the bar: {count}")
 
-                # A card that acts at once says so, and its action never counts in the bar.
-                notes = inside.locator("#view-models .card--now .now-note").all_inner_texts()
+                # Pressing an at-once control leaving the bar alone is checked in check_console.
+                notes = inside.locator("#view-models .card--now .now-note")
+                notes.first.wait_for(state="visible", timeout=15000)
+                notes = notes.all_inner_texts()
                 assert len(notes) == 2, notes
                 assert all("Takes effect at once" in n for n in notes), notes
-                assert inside.locator("#settings-count").inner_text() == count
-                seen.append("Models' cards say they take effect at once and leave the bar's count")
+                seen.append(
+                    "Models' route and key cards say in words that they take effect at once"
+                )
 
                 # Check and Publish from a page that holds none of the edits: one version.
                 inside.locator("#settings-bar button", has_text="Check").first.click()

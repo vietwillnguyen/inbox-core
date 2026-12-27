@@ -678,7 +678,7 @@ LiteLLM's own dashboard, where a route can also be reordered live, is reached on
 
 ### Change the model from the console
 
-An administrator can reorder the model routes and replace a model key from the inbox-core tab's **Model and cost** view ([chatwoot.md](chatwoot.md)), at run time: nothing rebuilds an image or replaces the server.
+An administrator can reorder the model routes and replace a model key from the inbox-core tab's **Models** page ([chatwoot.md](chatwoot.md)), at run time: nothing rebuilds an image or replaces the server.
 The trade-off, which you chose: the service that serves the tab does not hold the permission to write Parameter Store.
 A small broker on the host (`deploy/aws/files/ssm-settings.py`, a systemd service) holds it, through the instance role, which may put exactly three parameters (`models`, `gemini-api-key`, `openrouter-api-key`, under `parameter_prefix`) and no other.
 The service reaches the broker over a Unix socket and never receives a key: the broker answers a read with whether each key is set, its last four characters and what OpenRouter says about its credit.
@@ -693,7 +693,7 @@ To turn it on, on a running instance (no replacement; the user data stays the sa
 2. Deploy a release tag that has `deploy/gitops/enable-settings.sh`.
 3. In a shell on the instance ([Shell access](#shell-access)), `sudo -i`, then run what `terraform output -raw settings_setup` prints.
    It installs the broker and its configuration (the parameter names come from Terraform's variables), the broker's service, the apply timer and `SETTINGS_COMMAND`, then redeploys so the service gets its socket.
-4. Open **Model and cost**: it shows the order, each key's last four characters and a form for each change.
+4. Open **Models**: it shows the order, each key's last four characters and a form for each change.
 
 The install copies the broker and the deploy agent from the deployed release once, and later releases do not replace them.
 After a release that changes `deploy/aws/files/ssm-settings.py` or `deploy/gitops/inbox-core-deploy`, run what `terraform output -raw settings_setup` prints again: it replaces what it wrote and restarts the broker.

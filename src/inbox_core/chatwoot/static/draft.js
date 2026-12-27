@@ -163,15 +163,6 @@
       children);
   }
 
-  // A card whose controls act when pressed. It says so in words and never counts in the bar.
-  function nowCard(title, note, ...children) {
-    return h("section", { class: "card card--now" },
-      h("h2", null, title),
-      h("p", { class: "now-note" }, "Takes effect at once. It is not part of your draft and does not count in the publish bar."),
-      note ? h("p", { class: "hint" }, note) : null,
-      children);
-  }
-
   // A fold whose open state survives a redraw of the draft.
   function fold(key, summary, ...children) {
     const open = S.opened.has(`fold:${key}`);
@@ -185,6 +176,7 @@
   // The parts of a page built from the draft are drawn into named places and redrawn together.
   function fill(root, places) {
     S.slots = [];
+    if (!S.live) return;
     for (const [name, build] of Object.entries(places)) {
       const node = root.querySelector(`[data-slot="${name}"]`);
       if (node) S.slots.push({ node, build });
@@ -739,35 +731,33 @@
     S.page = key;
     S.root = root;
     S.poll += 1;
-    let loaded = true;
     let away = "";
-    if (S.live && S.draft && (dirty() || S.pending)) {
+    if (S.live && S.draft) {
       const result = await api.call("GET", "/tab/assistant/settings");
       if (result.ok && result.data.version === S.live.version) {
         S.live = result.data;
       } else if (result.ok) {
         const held = S.pending;
-        loaded = await load();
-        away = `Version ${result.data.version} went live while you were away, so ` +
-          (held ? `nothing you were waiting on was ${held.verb}.` : "your unpublished changes were dropped.");
+        const lost = dirty() || held;
+        await load();
+        if (lost) {
+          away = `Version ${result.data.version} went live while you were away, so ` +
+            (held ? `nothing you were waiting on was ${held.verb}.` : "your unpublished changes were dropped.");
+        }
       } else {
-        loaded = await load();
+        await load();
       }
     } else {
-      loaded = await load();
+      await load();
     }
-    if (!loaded && !S.live) return;
-    await drawAll();
-    if (away) api.status(away, "error");
+    if (S.live) await drawAll();
+    else await drawPage();
+    if (away && S.live) api.status(away, "error");
     resumeGolden();
   }
 
-  function leave() {
-    S.poll += 1;
-  }
-
   window.InboxDraft = {
-    PAGES, MODES, S, define, enter, leave, pageChanged, changedPages, redraw, fill, drawAll, draftCard, nowCard, fold,
+    PAGES, MODES, S, define, enter, pageChanged, changedPages, redraw, fill, drawAll, draftCard, fold,
     h, clone, same, label, isTable, topicLabel, codeName, get, put, blank, languages, langName, categories, categoryNames,
     chatwootReady, secretState, inboxRow, inboxName, inboxLabel, changedInboxes, notificationVariables,
     uid, field, textField, numberField, selectField, checkField, listField, perLanguage, secretField,
