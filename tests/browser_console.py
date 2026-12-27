@@ -752,6 +752,45 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert inside.locator("#settings-count").inner_text() == "Nothing changed"
                 shot(page, "p1-home")
 
+                # Every form the table assigns is on its page, found by its card's heading.
+                homes = {
+                    "home": ["Last 7 days"],
+                    "knowledge": [
+                        "About your organisation",
+                        "Sources",
+                        "Advanced",
+                        "Ask for a source",
+                    ],
+                    "assistant": [
+                        "Profile",
+                        "Greeting and sign-off",
+                        "Fixed replies by topic",
+                        "Languages",
+                        "Tone",
+                        "Limits",
+                        "Quick replies",
+                    ],
+                    "who": ["Topics", "When the assistant answers", "Questions about prices"],
+                    "channels": [
+                        "Inboxes right now",
+                        "Where the assistant answers",
+                        "Delivery mode",
+                        "Tell the team",
+                    ],
+                    "test": ["Try a message", "Test cases", "Known questions"],
+                    "models": ["Routes, first tried first", "Spend", "Replace a key"],
+                }
+                for view, headings in homes.items():
+                    inside.locator(f'[data-view="{view}"]').click()
+                    inside.locator(f"#view-{view} h2", has_text=headings[-1]).first.wait_for(
+                        state="visible", timeout=15000
+                    )
+                    found = inside.locator(f"#view-{view} h2").all_inner_texts()
+                    for heading in headings:
+                        assert heading in found, (view, heading, found)
+                seen.append("every form the table names is on its page, found by its card heading")
+                inside.locator('[data-view="home"]').click()
+
                 # One draft across pages: two pages edited, one bar counting them.
                 inside.locator('[data-view="knowledge"]').click()
                 inside.locator("#view-knowledge .card--draft").first.wait_for(timeout=15000)
