@@ -5,7 +5,7 @@
 Meta requires a privacy policy, with a way to ask for deletion, before a Messenger, Instagram or WhatsApp app can go Live ([messenger.md](messenger.md#before-you-start), [instagram.md](instagram.md#before-you-start), [whatsapp.md](whatsapp.md#before-you-start)).
 One policy covers all three, whether they share one Meta app or not.
 Delete the WhatsApp wording, marked by `[WHATSAPP]`, if the organisation does not use WhatsApp.
-Below the line is a template written from what this setup actually stores: Chatwoot, the inbox-core assistant, and the AI model provider.
+Below the line is a template written from what this setup actually stores: Chatwoot, the inbox-core assistant, the AI model provider, and, where Google Translate is on, Google Cloud Translation.
 Before publishing it:
 
 - Fill in every `[BRACKETED]` value.
@@ -80,11 +80,11 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
   [EDITOR NOTE: keep the next sentence only if the OpenRouter account allows Safety Retention for Google models, its default for self-serve accounts; set to "ZDR only", OpenRouter refuses Gemini, so no Google model answers through it. Delete this note.]
   When the answer comes from a Google model, Google may keep a prompt its safety classifiers flag for up to 90 days, for abuse monitoring, and does not use it for training: [LINK TO GOOGLE'S SAFETY RETENTION TERMS].
 - **Google Cloud Translation, for our team.**
-  When a message arrives, its first 1,500 characters are sent to Google Cloud Translation to work out which language it is written in, so that our team knows how to answer it.
+  When a visitor starts a conversation, the first 1,500 characters of their first message are sent to Google Cloud Translation to work out which language it is written in, so that our team knows how to answer it.
   When a person on our team asks for a message to be translated, that message's text is sent to Google Cloud Translation for the translation, and the translation is shown to our team only.
   Nothing is translated back to you, and no reply is sent through Google.
   Google does not use this text for anything except providing the translation service, and does not use it to train or improve its translation models: [LINK TO GOOGLE'S CLOUD TRANSLATION DATA USAGE PAGE, https://docs.cloud.google.com/translate/data-usage].
-  [EDITOR NOTE: keep this bullet only while Google Translate is turned on in the Chatwoot installation; delete it, and the Google Cloud Translation line under Where it is stored, if it is off. Delete this note.]
+  [EDITOR NOTE: keep this bullet only while Google Translate is on for this client's Chatwoot account (Settings, Integrations, Google Translate); delete it, and the Google Cloud Translation line under Where it is stored, if it is off. Delete this note.]
 - **Replies from our team can help the assistant learn.**
   After a person on our team answers something the assistant could not answer, or edits or corrects an answer the assistant wrote, the assistant sends your question, that reply and, when there was one, the answer or draft it replaced to the same AI model provider, so that it can suggest a short question-and-answer entry for our team to review.
   Your name and our team members' names are taken out of what is kept, an entry may state only the amounts, dates and links that our team member wrote, one-off cases are dropped, and nothing is added to what the assistant knows until a person on our team approves it.
@@ -101,9 +101,9 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
   That record holds no message text and no name: it identifies the conversation only by a number and a one-way code.
   The assistant also keeps, encrypted, any question-and-answer entry it suggested from a reply of our team, until our team approves or rejects it.
 - **Google Cloud Translation.**
-  Google holds the text in memory while it produces the translation, and it does not keep the text for any other purpose. Some of it may be kept for several days to keep the service fast and reliable: [LINK TO GOOGLE'S CLOUD TRANSLATION DATA USAGE PAGE, and the Google Workspace security whitepaper section on Translate].
-  The service runs at global endpoints, so the text is not kept in one chosen region.
-  [EDITOR NOTE: keep only while Google Translate is on, as above. Delete this note.]
+  Google holds the text in memory only while it produces the translation, and does not keep it for any other purpose: [LINK TO GOOGLE'S CLOUD TRANSLATION DATA USAGE PAGE].
+  The service runs at global endpoints, so the text is processed in no region we choose.
+  [EDITOR NOTE: keep only while Google Translate is on for this client's Chatwoot account, as above. Delete this note.]
 - **Meta.**
   Messenger, Instagram and WhatsApp keep their own copy of the conversation, under [Meta's Privacy Policy](https://www.facebook.com/privacy/policy/).
   [WHATSAPP] For WhatsApp, Meta's own [WhatsApp Business terms and privacy notice](https://www.whatsapp.com/legal/business-terms/) apply too, and Meta handles the message as it passes between your phone and ours.

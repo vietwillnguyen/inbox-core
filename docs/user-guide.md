@@ -118,6 +118,8 @@ The common ones:
 | `attachment with no text` | The visitor sent a photo, voice note or sticker | Look at it and reply yourself |
 | starts with `nobody replied within N hours of the hand-off` | A handed-off conversation sat unanswered and the visitor wrote again; the assistant stepped back in for that message | Reply, so the visitor is not left waiting |
 
+If Google Translate is on for the account, **Translate** in a message's menu shows that one message in your dashboard language. It is for reading only: it does not translate a held draft in the draft tab, and it does not send your reply to the visitor in another language.
+
 Once you reply in a conversation, the assistant stays silent there until the conversation is resolved or marked Pending, which gives it back to the assistant.
 
 ### Approving drafts
