@@ -789,6 +789,22 @@ def check_pages(shots: str | None = None) -> list[str]:
                     for heading in headings:
                         assert heading in found, (view, heading, found)
                 seen.append("every form the table names is on its page, found by its card heading")
+                inside.locator('[data-view="knowledge"]').click()
+                inside.get_by_role("button", name="Add a source").click()
+                source = inside.locator("#view-knowledge [data-slot=sources] li.category").first
+                source.wait_for(state="visible", timeout=15000)
+                source.get_by_label("Url").fill("https://example.org/library")
+                # The title is drawn from the draft, so it follows the address on the next visit.
+                inside.locator('[data-view="home"]').click()
+                inside.locator('[data-view="knowledge"]').click()
+                source = inside.locator("#view-knowledge [data-slot=sources] li.category").first
+                source.wait_for(state="visible", timeout=15000)
+                title = source.locator("b").first.inner_text()
+                assert title == "Website \u00b7 https://example.org/library", title
+                assert source.locator(".code-name").first.inner_text(), title
+                seen.append(f"a source reads by kind and address with its id small: {title}")
+                shot(page, "p2b-sources")
+                source.get_by_role("button", name="Remove source").click()
                 inside.locator('[data-view="home"]').click()
 
                 # One draft across pages: two pages edited, one bar counting them.
