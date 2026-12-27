@@ -125,6 +125,42 @@ class TestAReplyFromTheInstagramApp:
         assert stack.chatwoot.writes[before:] == []
 
 
+class TestAnEchoWithNoWords:
+    """An echo with no sender and no text is counted as ignored and the bot keeps answering."""
+
+    @pytest.mark.parametrize("attachments", [0, 1])
+    def test_does_not_pause_the_bot(self, stack: Stack, attachments: int) -> None:
+        stack.chatwoot.conversation(33, channel=INSTAGRAM)
+        stack.chatwoot.message(
+            530,
+            33,
+            "",
+            message_type=1,
+            echo=True,
+            attachments=attachments,
+            attributes={"image_type": "ig_story_reply"},
+        )
+        stack.webhook(echo_payload(33, 530, ""))
+        assert stack.audit.records == []
+        assert stack.client.get("/metrics").json()["webhooks_ignored"] == {
+            "an echo with no sender and no text": 1
+        }
+        on_instagram(stack, 33, 531, QUESTION)
+        assert last_decision(stack) == "answered"
+
+    def test_is_ignored_when_something_newer_is_already_in_the_conversation(
+        self, stack: Stack
+    ) -> None:
+        stack.chatwoot.conversation(34, channel=INSTAGRAM)
+        stack.chatwoot.message(540, 34, "", message_type=1, echo=True)
+        stack.chatwoot.message(541, 34, QUESTION)
+        stack.webhook(echo_payload(34, 540, ""))
+        assert stack.audit.records == []
+        assert stack.client.get("/metrics").json()["webhooks_ignored"] == {
+            "an echo with no sender and no text": 1
+        }
+
+
 @pytest.fixture
 def held(tmp_path: Path) -> Iterator[Stack]:
     """Draft mode, Chatwoot passing replies on to Meta, and nothing held yet."""
