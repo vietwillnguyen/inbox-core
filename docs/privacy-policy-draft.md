@@ -101,8 +101,7 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
   That record holds no message text and no name: it identifies the conversation only by a number and a one-way code.
   The assistant also keeps, encrypted, any question-and-answer entry it suggested from a reply of our team, until our team approves or rejects it.
 - **Google Cloud Translation.**
-  Google's documentation says the text is held briefly in memory to return the result.
-  Its Workspace security whitepaper adds that some of it may be kept temporarily for several days to improve latency and reliability, so check that before publishing this line.
+  Google holds the text in memory while it produces the translation, and it does not keep the text for any other purpose. Some of it may be kept for several days to keep the service fast and reliable: [LINK TO GOOGLE'S CLOUD TRANSLATION DATA USAGE PAGE, and the Google Workspace security whitepaper section on Translate].
   The service runs at global endpoints, so the text is not kept in one chosen region.
   [EDITOR NOTE: keep only while Google Translate is on, as above. Delete this note.]
 - **Meta.**
