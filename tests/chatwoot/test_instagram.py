@@ -125,6 +125,30 @@ class TestAReplyFromTheInstagramApp:
         assert stack.chatwoot.writes[before:] == []
 
 
+class TestAnEchoWithNoWords:
+    """A story reply sent from outside Chatwoot paused the bot in a new conversation."""
+
+    @pytest.mark.parametrize("attachments", [0, 1])
+    def test_does_not_pause_the_bot(self, stack: Stack, attachments: int) -> None:
+        stack.chatwoot.conversation(33, channel=INSTAGRAM)
+        stack.chatwoot.message(
+            530,
+            33,
+            "",
+            message_type=1,
+            echo=True,
+            attachments=attachments,
+            attributes={"image_type": "ig_story_reply"},
+        )
+        stack.webhook(echo_payload(33, 530, ""))
+        assert stack.audit.records == []
+        assert stack.client.get("/metrics").json()["webhooks_ignored"] == {
+            "an echo with no sender and no text": 1
+        }
+        on_instagram(stack, 33, 531, QUESTION)
+        assert last_decision(stack) == "answered"
+
+
 @pytest.fixture
 def held(tmp_path: Path) -> Iterator[Stack]:
     """Draft mode, Chatwoot passing replies on to Meta, and nothing held yet."""

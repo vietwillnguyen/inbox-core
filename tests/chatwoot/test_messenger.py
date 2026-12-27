@@ -212,3 +212,15 @@ class TestTheReplyWindow:
             assert response.json()["error"].startswith(f"{name} only accepts")
         finally:
             stack.parts.store.close()
+
+
+class TestAnEchoWithNoWords:
+    """An echo with no sender and no text (sent from outside Chatwoot) does not pause the bot."""
+
+    def test_is_ignored_and_the_bot_keeps_answering(self, stack: Stack) -> None:
+        stack.chatwoot.conversation(13, channel=MESSENGER)
+        stack.chatwoot.message(310, 13, "", message_type=1, echo=True)
+        stack.webhook(echo_payload(13, 310, ""))
+        assert stack.audit.records == []
+        on_messenger(stack, 13, 311, QUESTION)
+        assert last_decision(stack) == "answered"

@@ -307,6 +307,12 @@ class _Refused(Exception):  # noqa: N818 - private control flow, not an error ty
         self.status, self.error, self.reason = status, error, reason
 
 
+class _Ignored(Exception):  # noqa: N818 - private control flow, not an error type
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 class ChatwootService:
     """Implements every operation in ``openapi.yaml``."""
 
@@ -530,6 +536,10 @@ class ChatwootService:
                     refused.reason,
                 )
                 return
+            except _Ignored as ignored:
+                self._count("ignored", ignored.reason)
+                logger.info("conversation %s: %s", conversation_id, ignored.reason)
+                return
             except Exception as exc:
                 failure = f"internal error ({type(exc).__name__})"
                 logger.warning(
@@ -584,6 +594,16 @@ class ChatwootService:
             attachments = 0
         elif latest is not None and latest.id == message_id:
             self._check_facts(event, latest)
+            if (
+                event.kind == "agent_reply"
+                and latest.sender_type == ""
+                and latest.external_echo
+                and not latest.content
+            ):
+                # Meta's echo of something sent from outside Chatwoot that carries
+                # no words (a story reply, a shared reel, a photo): nothing shows
+                # that a person is answering the visitor, so the bot keeps going.
+                raise _Ignored("an echo with no sender and no text")
             text = latest.content
             attachments = latest.attachments
             subject, details = latest.subject, latest.email
