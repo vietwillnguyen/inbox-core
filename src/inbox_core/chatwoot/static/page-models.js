@@ -15,7 +15,7 @@
   const when = (...args) => C().when(...args);
   const loadView = (...args) => C().loadView(...args);
 
-  // Model and cost. The order the page shows is local until "Apply this order";
+  // Models page. The order the page shows is local until "Apply this order";
   // the key field is cleared as soon as it is sent, whatever the answer.
   let routeOrder = [];
   let savedOrder = [];

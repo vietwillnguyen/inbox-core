@@ -500,7 +500,7 @@ paths:
         - tabSession: []
       responses:
         "200":
-          description: The Model and cost view
+          description: The Models page
           content:
             application/json:
               schema: {$ref: "#/components/schemas/ModelView"}

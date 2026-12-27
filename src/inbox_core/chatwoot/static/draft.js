@@ -696,8 +696,10 @@
   async function load() {
     const result = await S.api.call("GET", "/tab/assistant/settings");
     if (result.status === 401) { S.api.expired(); return false; }
+    S.loadError = "";
     if (!result.ok) {
-      S.api.status((result.data && result.data.error) || `Could not load the settings (HTTP ${result.status}).`, "error");
+      S.loadError = (result.data && result.data.error) || `Could not load the settings (HTTP ${result.status}).`;
+      S.api.status(S.loadError, "error");
       return false;
     }
     S.live = result.data;
@@ -751,7 +753,11 @@
       await load();
     }
     if (S.live) await drawAll();
-    else await drawPage();
+    else {
+      await drawPage();
+      // The page's own reads clear the status line, so the reason its draft cards are missing is set after them.
+      if (S.loadError) api.status(S.loadError, "error");
+    }
     if (away && S.live) api.status(away, "error");
     resumeGolden();
   }

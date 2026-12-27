@@ -178,7 +178,7 @@ services:
     env_file: .local/service.env
     volumes:
       - service_data:/data
-      # Numbers and names the spend watch writes, for the console's Model and cost view.
+      # Numbers and names the spend watch writes, for the console's Models page.
       - spend_snapshot:/spend:ro
       # The host's settings broker socket, where there is one (docs/aws.md).
       - ${DEMO_SETTINGS_SOCKET_DIR:-./.local/settings}:/settings

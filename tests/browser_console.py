@@ -714,6 +714,25 @@ def check_pages(shots: str | None = None) -> list[str]:
             page.route("**/tab/assistant/overview", rename)
             try:
                 inside.locator("#view-home").wait_for(state="visible", timeout=15000)
+
+                # A failed settings read leaves the at-once pages drawn and says why.
+                def refuse(route: Any) -> None:
+                    route.fulfill(
+                        status=500,
+                        content_type="application/json",
+                        body='{"error": "The settings are down."}',
+                    )
+
+                page.route("**/tab/assistant/settings", refuse)
+                page.reload()
+                inside.locator("#status.error", has_text="The settings are down.").wait_for(
+                    timeout=15000
+                )
+                inside.locator("#view-home .card").first.wait_for(state="visible", timeout=15000)
+                page.unroute("**/tab/assistant/settings")
+                page.reload()
+                inside.locator("#view-home").wait_for(state="visible", timeout=15000)
+                seen.append("a failed settings read keeps Home drawn and its reason on screen")
                 tabs = [t.strip() for t in inside.locator(".tab-button:visible").all_inner_texts()]
                 assert tabs == [
                     "Home",

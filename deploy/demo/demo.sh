@@ -631,7 +631,7 @@ LITELLM_LOCAL_MODEL_COST_MAP=True
 ENV
   # The console changes the model only where a host settings broker listens
   # (deploy/aws/files/ssm-settings.py): the agent names its directory. Without
-  # one the Model and cost view reads and changes nothing.
+  # one the Models page reads and changes nothing.
   if [ -n "${DEMO_SETTINGS_SOCKET_DIR:-}" ]; then
     echo "INBOX_CORE_MODEL_STORE_SOCKET=/settings/settings.sock" >> .local/service.env
   fi

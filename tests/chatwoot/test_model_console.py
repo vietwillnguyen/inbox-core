@@ -1,4 +1,4 @@
-"""The console's Model and cost view and its two run-time changes.
+"""The console's Models page and its two run-time changes.
 
 Intent (the captain's goal for the console, INC-18): show the route order, which
 route answered, today's spend against the daily cap, the last seven days by
