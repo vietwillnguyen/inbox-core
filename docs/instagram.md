@@ -274,7 +274,7 @@ Everything it does on Messenger ([messenger.md](messenger.md#what-inbox-core-doe
 - **Staff replies from outside Chatwoot.**
   A reply typed in the Instagram app or Meta Business Suite reaches Chatwoot as Meta's echo, recorded as an outgoing message with no sender; Chatwoot recognises the echoes of what it sent itself by Meta's message id.
   inbox-core treats the reply like one typed in Chatwoot: the bot stays silent in that conversation until someone resumes it.
-  An echo with no sender and no text (a story reply, a shared reel or a photo sent from outside Chatwoot) is recorded and ignored instead: Chatwoot's own copy of it is checked first, and the bot keeps answering.
+  An echo with no sender and no text (a story reply, a shared reel or a photo sent from outside Chatwoot) is counted under `webhooks_ignored` on `/metrics` instead (no audit record is written), and the bot keeps answering.
   So a photo-only reply sent from the Instagram app does not silence the bot; a reply with words does.
   Under Unified Login, Meta's send API names a message `new_ig_dm_item:...` and its echo of the same message `ig_dm_item:...`; Chatwoot treats the two as one message from v4.20.0, which is why the stack needs that version and not only for the sign-in.
   That match rests on the format Meta was seen to use, not on a documented conversion, so if Meta changes it, the bot's own answers start reading as a person replying and the bot goes quiet after its first answer in each conversation; the second question in step 1 of [the live test](#6-the-one-hour-live-test) shows it.

@@ -115,6 +115,7 @@ Do not put a proxy in front of it that can answer 500 or 429 on its behalf.
 - An outgoing, non-private message from a user (a person in the dashboard) is "a person replied": `Pipeline.person_replied`, after which the bot stays silent in that conversation until resumed.
   A reply in a `pending` conversation opens it first, since a person now owns it.
   So is a reply staff typed outside Chatwoot, in Meta Business Suite or the Facebook or Instagram app, which Chatwoot records from Meta's echo as an outgoing message with no sender and `content_attributes.external_echo` ([messenger.md](messenger.md#what-inbox-core-does-on-messenger)).
+  The exception is an echo with no text on Messenger or Instagram, which is counted as ignored and does not pause the bot; a WhatsApp Business app echo with no caption still does.
 - A resolved conversation (`conversation_resolved`: an agent, an automation, or the visitor pressing "End conversation" in the widget) is finished: the bot takes the visitor's next message there again, as Chatwoot itself expects when it puts that message in the bot's queue (`pending`).
   Chatwoot sends the resolution and the next message as separate webhooks, and either may be handled first, so the service resumes the conversation from whichever comes first: the resolution, while Chatwoot still says `resolved` or `pending`, or a visitor message in a paused conversation that Chatwoot has put back in `pending`.
   A person marking a paused conversation pending gives it back to the bot the same way.

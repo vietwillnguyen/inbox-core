@@ -594,19 +594,22 @@ class ChatwootService:
             attachments = 0
         elif latest is not None and latest.id == message_id:
             self._check_facts(event, latest)
-            if (
-                event.kind == "agent_reply"
-                and latest.sender_type == ""
-                and latest.external_echo
-                and not latest.content
-            ):
-                # Meta's echo of something sent from outside Chatwoot that carries
-                # no words (a story reply, a shared reel, a photo): nothing shows
-                # that a person is answering the visitor, so the bot keeps going.
-                raise _Ignored("an echo with no sender and no text")
             text = latest.content
             attachments = latest.attachments
             subject, details = latest.subject, latest.email
+        if (
+            event.kind == "agent_reply"
+            and event.echo
+            and not text
+            and (latest.id != message_id or latest.sender_type == "")
+            and channel_kind(conversation.channel) in ("instagram", "messenger")
+        ):
+            # Meta's echo of something sent from outside Chatwoot that carries no
+            # words (a story reply, a shared reel, a photo): nothing shows that a
+            # person is answering the visitor, so the bot keeps going. The text is
+            # Chatwoot's own when this is its latest message, else the signed
+            # body's. WhatsApp keeps its rule: a Business app echo pauses the bot.
+            raise _Ignored("an echo with no sender and no text")
         if SEEN_LABEL not in conversation.labels:
             # Marks the conversation as one this service has seen, which is
             # what keeps Chatwoot's service-down rule (opened with no labels)

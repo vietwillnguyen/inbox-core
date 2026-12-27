@@ -158,6 +158,14 @@ class TestAReplyFromTheWhatsAppBusinessApp:
         assert last_decision(stack) == "left_for_person"
         assert stack.chatwoot.writes[before:] == [], "the bot says nothing"
 
+    def test_an_app_echo_with_no_caption_still_silences_the_bot(self, stack: Stack) -> None:
+        on_whatsapp(stack, 57, 870, QUESTION)
+        stack.chatwoot.message(871, 57, "", message_type=1, echo=True, attachments=1)
+        payload = echo_payload(57, 871, "")
+        payload["conversation"]["channel"] = WHATSAPP
+        stack.webhook(payload)
+        assert last_decision(stack) == "person_replied"
+
 
 @pytest.fixture
 def held(tmp_path: Path) -> Iterator[Stack]:

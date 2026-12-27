@@ -348,8 +348,8 @@ Everything the website chat does, plus three things that only come up on Meta ch
 
 - **Staff replies from outside Chatwoot.**
   A reply typed in Meta Business Suite or the Facebook app reaches Chatwoot as an outgoing message with no sender, marked as an echo; Chatwoot skips echoes of what it sent itself.
-  An echo with no sender and no text is recorded and ignored, not treated as a person replying; so a photo-only reply from outside Chatwoot does not silence the bot.
   inbox-core treats it like a reply typed in Chatwoot: the bot stays silent in that conversation until someone resumes it.
+  An echo with no sender and no text is counted under `webhooks_ignored` on `/metrics`, not treated as a person replying (no audit record is written), so a photo-only reply from outside Chatwoot does not silence the bot.
 - **Photos, voice notes and stickers with no text** go to a person with the holding message, instead of being dropped as empty.
   A photo that comes with text is answered from the text.
 - **The 24-hour window** for approved drafts, above.

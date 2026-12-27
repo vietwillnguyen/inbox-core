@@ -29,7 +29,8 @@ service posted, so what a tap says is read from the menu the service stored
   Chatwoot, in Meta Business Suite or the Facebook or Instagram app, which Chatwoot
   records from Meta's echo (it skips echoes of what it sent itself,
   ``lib/integrations/facebook/message_creator.rb``). The core treats it as
-  "a person replied" and the bot stays silent there.
+  "a person replied" and the bot stays silent there, except that on Messenger and Instagram
+  an echo with no text is ignored (the service decides after the re-fetch).
 - ``quick_reply_tap``: ``message_updated`` for an ``input_select`` message that now carries
   ``submitted_values``, which is how Chatwoot reports a visitor tapping a button on website chat.
   Chatwoot sends the same event when a visitor only reads a message, with no submitted value
@@ -172,6 +173,7 @@ class WebhookEvent:
     inbox_id: int | None = None
     channel_type: str = ""
     values: tuple[str, ...] = ()
+    echo: bool = False
 
 
 def _int(value: object) -> int | None:
@@ -234,7 +236,9 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
         files,
     )
 
-    def made(kind: EventKind, why: str = "", taps: tuple[str, ...] = ()) -> WebhookEvent:
+    def made(
+        kind: EventKind, why: str = "", taps: tuple[str, ...] = (), echoed: bool = False
+    ) -> WebhookEvent:
         return WebhookEvent(
             kind,
             event,
@@ -246,6 +250,7 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
             inbox_id=inbox_id,
             channel_type=channel_type,
             values=taps,
+            echo=echoed,
         )
 
     if (
@@ -274,7 +279,7 @@ def classify_event(payload: Mapping[str, object]) -> WebhookEvent:
     if message_type == "outgoing" and sender_type == "user":
         return made("agent_reply")
     if message_type == "outgoing" and sender is None and echo:
-        return made("agent_reply")
+        return made("agent_reply", echoed=True)
     if message_type == "outgoing" and sender_type == "agent_bot":
         return made("ignored", "the bot's own message")
     if message_type == "outgoing":
