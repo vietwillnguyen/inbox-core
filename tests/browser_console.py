@@ -758,8 +758,8 @@ def check_pages(shots: str | None = None) -> list[str]:
                     "knowledge": [
                         "About your organisation",
                         "Sources",
-                        "Advanced",
                         "Ask for a source",
+                        "Advanced",
                     ],
                     "assistant": [
                         "Profile",
