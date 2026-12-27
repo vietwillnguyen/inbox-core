@@ -634,7 +634,9 @@ The reminder job adds one table, `inbox_reminders` (`key` string 160, primary ke
 `Pipeline.person_replied(channel, thread_key, sender_key, message_id=...)` is the entry point for "a person replied in this conversation".
 It sets the conversation to `paused_manual`, the stronger of the two paused states, and returns an audit record with decision `person_replied`.
 Every later message there is `left_for_person`, without a classifier call, until `Pipeline.resume(channel, thread_key)` gives it back; a hand-off never overrides it.
-A message from outside Chatwoot that carries no words (Meta's echo with no sender and no text, such as a story reply sent from the Instagram app) never reaches this entry point: after the re-fetch the service counts it as ignored, so the bot keeps going. This accepts that a photo-only reply from the Instagram app does not pause the bot.
+On Instagram and Messenger, Meta's echo with no sender and no text (such as a story reply sent from the Instagram app) never reaches this entry point: the service counts it as ignored, so the bot keeps going.
+This accepts that a photo-only reply from the Instagram app does not pause the bot.
+A WhatsApp Business app echo with no caption still reaches it.
 A message already being processed when the person replies checks the conversation again right before it delivers anything (an answer or a holding message) and before it hands off, and then stays silent: it is marked handled as `left_for_person`, with nothing sent and nobody notified.
 
 It fails closed in three specific ways:
