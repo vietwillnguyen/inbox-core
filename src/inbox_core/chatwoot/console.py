@@ -963,7 +963,7 @@ def trial_view(
         )
     ]
     if guard:
-        return _trial_dict(trial, steps, mode_origin_text)
+        return _trial_dict(trial, steps, mode_origin_text, titles)
     if trial.quick_reply:
         steps.extend(_quick_steps(trial, titles))
     elif trial.identity_answer:
@@ -1050,7 +1050,7 @@ def trial_view(
             items=delivery_items,
         )
     )
-    return _trial_dict(trial, steps, mode_origin_text)
+    return _trial_dict(trial, steps, mode_origin_text, titles)
 
 
 def _quick_steps(trial: Trial, titles: Mapping[str, str]) -> list[dict[str, Any]]:
@@ -1098,7 +1098,9 @@ def _trial_triage(trial: Trial) -> str:
     return said + "."
 
 
-def _trial_dict(trial: Trial, steps: list[dict[str, Any]], origin: str) -> dict[str, Any]:
+def _trial_dict(
+    trial: Trial, steps: list[dict[str, Any]], origin: str, titles: Mapping[str, str]
+) -> dict[str, Any]:
     return {
         "outcome": trial.outcome,
         "outcome_text": _OUTCOMES[trial.outcome],
@@ -1107,6 +1109,14 @@ def _trial_dict(trial: Trial, steps: list[dict[str, Any]], origin: str) -> dict[
         "steps": steps,
         "reply": trial.reply,
         "disclosure": trial.disclosure,
+        "topic": trial.category if trial.model_asked else "",
+        "language": trial.language if trial.model_asked else "",
+        "tier": trial.tier if trial.model_asked else "",
+        "signals": list(trial.signals),
+        "knowledge": [
+            {"id": entry.id, "title": titles.get(entry.id, ""), "used": entry.used}
+            for entry in trial.knowledge
+        ],
     }
 
 

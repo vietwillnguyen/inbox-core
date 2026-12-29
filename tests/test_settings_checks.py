@@ -334,6 +334,55 @@ class TestGoldenSetByRisk:
         assert result.status == "failed"
         assert "no golden set" in result.detail
 
+    def test_each_case_keeps_what_it_got_and_never_what_was_said(self, runtime: Runtime) -> None:
+        """Intent: the Test page shows what the last run got beside each test, in words."""
+        executive = next(c for c in runtime.cases if c.is_executive)
+        runtime.miss = frozenset({executive.id})
+        result = self.golden(with_question(widened()), runtime)
+        got = {row["id"]: row for row in result.cases}
+        assert len(got) == len(runtime.cases) == 43
+        missed = got[executive.id]
+        assert (missed["topic"], missed["matched"], missed["ok"]) == ("other", False, False)
+        assert [row["id"] for row in result.cases if not row["ok"]] == [executive.id]
+        answerable = next(c for c in runtime.cases if c.is_answerable)
+        assert got[answerable.id]["answer"] == "passed"
+        assert got[executive.id].get("answer") is None
+        assert result.answer_checks == ({"number": 1, "status": "passed"},)
+        said = " ".join(case.text for case in runtime.cases) + runtime.reply
+        assert not any(
+            isinstance(value, str) and value in said and len(value) > 20
+            for row in result.cases
+            for value in row.values()
+        )
+
+    def test_an_answer_the_judge_rejects_fails_its_row_not_the_others(
+        self, runtime: Runtime
+    ) -> None:
+        runtime.judge_passes = False
+        result = self.golden(widened(), runtime)
+        rows = {row["id"]: row for row in result.cases}
+        answerable = [c for c in runtime.cases if c.is_answerable]
+        assert answerable
+        assert all(rows[c.id]["answer"] == "failed" and not rows[c.id]["ok"] for c in answerable)
+        sorting_only = [c for c in runtime.cases if not c.is_answerable]
+        assert all(rows[c.id]["ok"] for c in sorting_only)
+
+    def test_a_question_that_goes_to_a_person_is_a_failed_answer_check(
+        self, runtime: Runtime
+    ) -> None:
+        runtime.outcome = "would_hand_off"
+        runtime.reason = "low confidence"
+        result = self.golden(with_question(widened()), runtime)
+        assert result.answer_checks == ({"number": 1, "status": "failed"},)
+
+    def test_the_answer_checks_are_kept_even_when_there_are_no_sorting_tests(
+        self, runtime: Runtime
+    ) -> None:
+        result = self.golden(with_question(widened()), runtime, [])
+        assert result.status == "failed"
+        assert result.cases == ()
+        assert result.answer_checks == ({"number": 1, "status": "passed"},)
+
     def test_a_category_moved_without_its_cases_does_not_fit_the_test(
         self, runtime: Runtime
     ) -> None:

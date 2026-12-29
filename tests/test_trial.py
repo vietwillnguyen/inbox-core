@@ -178,3 +178,12 @@ def test_the_disclosure_line_uses_the_agent_name(language: str) -> None:
     )
     trial = harness(client=client).pipeline.try_message(QUESTION)
     assert trial.disclosure == "Hi, I'm Mai, the workshop assistant, an AI."
+
+
+def test_a_tried_message_reports_the_signals_the_model_raised_for_keeping_as_a_test() -> None:
+    """Intent: Keep as a test saves what a sorting test must expect, not only the topic."""
+    h = harness(classifier=FakeClassifier(default=signals("faq", asks_for_human=True, money=True)))
+    trial = h.pipeline.try_message(QUESTION)
+    assert trial.signals == ("expected_asks_for_human", "expected_mentions_money")
+    plain = harness().pipeline.try_message(QUESTION)
+    assert plain.signals == ()

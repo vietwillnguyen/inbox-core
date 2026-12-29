@@ -1568,6 +1568,34 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/tests:
+    get:
+      operationId: settings_tests
+      tags: [console]
+      summary: The newest finished test run
+      description: >-
+        For Chatwoot administrators only. The newest run that has ended, kept
+        in the service's database so it survives a reload, with what each test
+        got, and the digest of the running version's tests to compare with the
+        run's.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The newest run, or none
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TestsState"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/assistant/settings/try:
     post:
       operationId: try_settings
@@ -2196,7 +2224,7 @@ components:
           description: One of the administrator's inboxes, whose delivery mode the trial runs under
     TrialView:
       type: object
-      required: [outcome, outcome_text, mode, origin, steps, reply, disclosure]
+      required: [outcome, outcome_text, mode, origin, steps, reply, disclosure, topic, language, tier, signals, knowledge]
       properties:
         outcome:
           type: string
@@ -2211,6 +2239,26 @@ components:
           items: {$ref: "#/components/schemas/WhyStep"}
         reply: {type: string}
         disclosure: {type: string}
+        topic:
+          type: string
+          description: The topic the model sorted the message into; empty when no model was asked
+        language: {type: string, description: "The language code the model read; empty when no model was asked"}
+        tier:
+          type: string
+          description: Who answers, decided in code; empty when no model was asked
+        signals:
+          type: array
+          items: {type: string}
+          description: The yes-or-no signals the model raised, named as a sorting test expects them
+        knowledge:
+          type: array
+          items:
+            type: object
+            required: [id, title, used]
+            properties:
+              id: {type: string}
+              title: {type: string}
+              used: {type: boolean}
     IdentityRequest:
       type: object
       properties:
@@ -2724,6 +2772,32 @@ components:
         problems:
           type: array
           items: {type: string}
+        cases:
+          type: array
+          description: >-
+            For a finished test run only: what each sorting test got, by test
+            id. Topics, tiers and outcomes, never a message or a reply.
+          items:
+            type: object
+            required: [id, ok]
+            properties:
+              id: {type: string}
+              topic: {type: string}
+              tier: {type: string}
+              matched: {type: boolean}
+              answer:
+                type: string
+                enum: [passed, failed, refused, error]
+              ok: {type: boolean}
+        answer_checks:
+          type: array
+          description: "For a finished test run only, how each known question was answered, by its number"
+          items:
+            type: object
+            required: [number, status]
+            properties:
+              number: {type: integer}
+              status: {type: string, enum: [passed, failed, skipped]}
     GoldenCaseFit:
       type: object
       required: [id, category, problems]
@@ -2805,6 +2879,17 @@ components:
           description: The golden set's result, once done
           allOf:
             - $ref: "#/components/schemas/SettingsCheck"
+    TestsState:
+      type: object
+      required: [digest]
+      properties:
+        last_run:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/GoldenRun"
+        digest:
+          type: string
+          description: The digest of the running version's settings and tests
     SettingsHeld:
       type: object
       description: >-

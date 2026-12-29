@@ -946,6 +946,20 @@ class Pipeline:
                 )
                 if on
             ),
+            signals=tuple(
+                name
+                for name, on in (
+                    ("expected_asks_for_human", decision.asks_for_human),
+                    ("expected_mentions_money", decision.mentions_money_or_commitment),
+                    ("expected_asks_listed_price", decision.asks_listed_price),
+                    ("expected_asks_published_money", decision.asks_published_money),
+                    ("expected_says_unhelpful", decision.says_unhelpful),
+                    ("expected_repeats_question", decision.repeats_question),
+                )
+                if on
+            )
+            if model_asked
+            else (),
         )
         if decision.tier == "skip":
             return replace(triaged, outcome="would_skip")

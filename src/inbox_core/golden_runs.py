@@ -134,6 +134,18 @@ class GoldenRuns:
             row = connection.execute(select(golden_runs).where(golden_runs.c.id == run_id)).first()
         return self._data(row) if row else None
 
+    def latest(self) -> dict[str, Any] | None:
+        """The newest run that has ended, or None when no run has."""
+        self._expire_lost()
+        with self._engine.connect() as connection:
+            row = connection.execute(
+                select(golden_runs)
+                .where(golden_runs.c.running.is_(None))
+                .order_by(golden_runs.c.created_at.desc())
+                .limit(1)
+            ).first()
+        return self._data(row) if row else None
+
     def passed(self, digest: str) -> bool:
         """Whether a run of this draft passed, started within :data:`PASS_COUNTS_FOR`."""
         self._expire_lost()

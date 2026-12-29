@@ -25,6 +25,18 @@ def test_an_administrator_edits_two_pages_as_one_draft_and_publishes_it_in_a_bro
     assert check_pages()
 
 
+def test_an_administrator_tries_keeps_runs_and_publishes_tests_in_a_browser() -> None:
+    from tests.browser_console import check_test_page
+
+    assert check_test_page()
+
+
+def test_an_administrator_runs_every_test_and_sees_the_last_run_after_a_reload() -> None:
+    from tests.browser_console import check_test_run
+
+    assert check_test_run()
+
+
 def test_an_administrator_reads_and_edits_the_sources_on_the_knowledge_page_in_a_browser() -> None:
     from tests.browser_console import check_knowledge_page
 

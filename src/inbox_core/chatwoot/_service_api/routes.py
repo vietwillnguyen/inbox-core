@@ -69,6 +69,7 @@ from .models import (
     SuggestionList,
     SuggestionRejection,
     SuggestionTrial,
+    TestsState,
     TrialView,
     TryRequest,
     WebhookAck,
@@ -305,6 +306,13 @@ class ServiceApi(Protocol):
         body: SettingsRestore,
     ) -> Response | Any:
         """Publish an earlier version again as a new version"""
+        ...
+
+    async def settings_tests(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """The newest finished test run"""
         ...
 
     async def try_settings(
@@ -1000,6 +1008,24 @@ def build_router(api: ServiceApi) -> APIRouter:
         return await api.restore_settings(
             request,
             body=body,
+        )
+
+    @router.get(
+        "/tab/assistant/settings/tests",
+        operation_id="settings_tests",
+        summary="The newest finished test run",
+        response_model=TestsState,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def settings_tests(
+        request: Request,
+    ) -> Any:
+        return await api.settings_tests(
+            request,
         )
 
     @router.post(

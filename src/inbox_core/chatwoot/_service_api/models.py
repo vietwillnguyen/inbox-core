@@ -321,6 +321,12 @@ class TryRequest(BaseModel):
     )
 
 
+class KnowledgeItem(BaseModel):
+    id: str
+    title: str
+    used: bool
+
+
 class TrialView(BaseModel):
     outcome: Literal["would_send", "would_hold", "would_hand_off", "would_skip", "would_drop"]
     outcome_text: str
@@ -329,6 +335,22 @@ class TrialView(BaseModel):
     steps: List[WhyStep]
     reply: str
     disclosure: str
+    topic: str = Field(
+        ...,
+        description="The topic the model sorted the message into; empty when no model was asked",
+    )
+    language: str = Field(
+        ...,
+        description="The language code the model read; empty when no model was asked",
+    )
+    tier: str = Field(
+        ..., description="Who answers, decided in code; empty when no model was asked"
+    )
+    signals: List[str] = Field(
+        ...,
+        description="The yes-or-no signals the model raised, named as a sorting test expects them",
+    )
+    knowledge: List[KnowledgeItem]
 
 
 class IdentityRequest(BaseModel):
@@ -663,11 +685,33 @@ class SettingsRestore(BaseModel):
     note: Optional[constr(max_length=400)] = None
 
 
+class Case(BaseModel):
+    id: str
+    topic: Optional[str] = None
+    tier: Optional[str] = None
+    matched: Optional[bool] = None
+    answer: Optional[Literal["passed", "failed", "refused", "error"]] = None
+    ok: bool
+
+
+class AnswerCheck(BaseModel):
+    number: int
+    status: Literal["passed", "failed", "skipped"]
+
+
 class SettingsCheck(BaseModel):
     name: str
     status: Literal["passed", "failed", "skipped"]
     detail: str
     problems: List[str]
+    cases: Optional[List[Case]] = Field(
+        None,
+        description="For a finished test run only: what each sorting test got, by test id. Topics, tiers and outcomes, never a message or a reply.",
+    )
+    answer_checks: Optional[List[AnswerCheck]] = Field(
+        None,
+        description="For a finished test run only, how each known question was answered, by its number",
+    )
 
 
 class GoldenCaseFit(BaseModel):
@@ -697,6 +741,11 @@ class GoldenRun(BaseModel):
     )
     started_at: str = Field(..., description="When the test started, in UTC")
     check: Optional[SettingsCheck] = Field(None, description="The golden set's result, once done")
+
+
+class TestsState(BaseModel):
+    last_run: Optional[GoldenRun] = None
+    digest: str = Field(..., description="The digest of the running version's settings and tests")
 
 
 class SettingsRefusal(BaseModel):

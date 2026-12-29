@@ -69,6 +69,8 @@ class Trial:
     handler: str = ""
     reason: str = ""
     follow_up: tuple[str, ...] = ()
+    signals: tuple[str, ...] = ()
+    """The yes-or-no signals the classifier raised, by the name a golden case expects them under."""
     knowledge: tuple[TrialEntry, ...] = ()
     checks: tuple[str, ...] = ()
     reply: str = field(default="", repr=False)

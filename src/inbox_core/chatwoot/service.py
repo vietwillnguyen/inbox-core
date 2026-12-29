@@ -1291,6 +1291,14 @@ class ChatwootService:
         except _Refused as refused:
             return self._refuse(refused)
 
+    async def settings_tests(self, request: Request) -> Any:
+        """The newest finished test run, kept by the service, and the running tests' digest."""
+        try:
+            await self._administrator(request)
+            return await run_in_threadpool(self._live_settings().last_tests)
+        except _Refused as refused:
+            return self._refuse(refused)
+
     async def try_settings(self, request: Request, body: Any) -> Any:
         """Run a typed message through a draft as a dry run, sending and keeping nothing."""
         try:

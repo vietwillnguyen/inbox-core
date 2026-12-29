@@ -524,12 +524,27 @@ class LiveSettings:
                 "status": result.status,
                 "detail": result.detail,
                 "problems": list(result.problems),
+                "cases": [dict(row) for row in result.cases],
+                "answer_checks": [dict(row) for row in result.answer_checks],
             },
         )
 
     def golden_run(self, run_id: str) -> dict[str, Any] | None:
         """A background golden-set run's state and result, or None for an unknown id."""
         return self._golden_runs.get(run_id) if self._golden_runs else None
+
+    def last_tests(self) -> dict[str, Any]:
+        """The newest finished test run, and the digest of the running version's tests.
+
+        The console compares the run's digest with the draft's to say whether what a row got
+        is for the tests on screen.
+        """
+        runs = self._golden_runs
+        running = self.view()
+        return {
+            "last_run": runs.latest() if runs else None,
+            "digest": self.digest(running["settings"], golden_cases=running["golden_cases"]),
+        }
 
     def try_message(
         self, mapping: Mapping[str, Any], text: str, *, channel_kind: str = "", inbox: str = ""

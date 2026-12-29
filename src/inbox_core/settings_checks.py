@@ -41,7 +41,11 @@ from inbox_core.delivery import DeliveryMode
 from inbox_core.evals.golden import GoldenFit, GoldenSetInvalid, golden_cases, golden_fit
 from inbox_core.evals.judge import Judge
 from inbox_core.evals.metrics import percentage
-from inbox_core.evals.runners import evaluate_groundedness, evaluate_triage
+from inbox_core.evals.runners import (
+    GroundednessCase,
+    evaluate_groundedness,
+    evaluate_triage,
+)
 from inbox_core.handlers import Handler
 from inbox_core.knowledge import KnowledgeEntry, fold
 from inbox_core.knowledge.replies import reply_problems
@@ -51,7 +55,7 @@ from inbox_core.settings_versions import (
     normalise_mapping,
     secret_problems,
 )
-from inbox_core.triage import TriageClassifier
+from inbox_core.triage import TriageClassifier, decide
 from inbox_core.trial import Trial
 
 __all__ = [
@@ -81,6 +85,10 @@ class CheckResult:
     status: CheckStatus
     detail: str
     problems: tuple[str, ...] = ()
+    cases: tuple[Mapping[str, Any], ...] = ()
+    """For a golden-set run: what each sorting test got, by case id, never a message or a reply."""
+    answer_checks: tuple[Mapping[str, Any], ...] = ()
+    """For a golden-set run: how each known question was answered, by its number."""
 
 
 @dataclass(frozen=True)
@@ -321,31 +329,46 @@ def known_question_problems(
     return _known_questions(config, cast("DraftRuntime", _TrialOnly(trial))).problems
 
 
-def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult:
-    questions = config.smoke_checks
-    if not questions:
-        return CheckResult("known_questions", "skipped", "The client names no known questions.")
-    problems = []
-    skipped = 0
-    for number, question in enumerate(questions, start=1):
+def _ask_known_questions(
+    config: ClientConfig, runtime: DraftRuntime
+) -> list[tuple[Literal["passed", "failed", "skipped"], str]]:
+    """Each known question's outcome and, when it failed, what was wrong; never a reply."""
+    found: list[tuple[Literal["passed", "failed", "skipped"], str]] = []
+    for number, question in enumerate(config.smoke_checks, start=1):
         try:
             trial = runtime.trial(config, question.question)
         except Exception as exc:
-            problems.append(f"question {number} could not be tried ({type(exc).__name__})")
+            found.append(("failed", f"question {number} could not be tried ({type(exc).__name__})"))
             continue
         if trial.reason == "delivery is off":
-            skipped += 1
+            found.append(("skipped", ""))
             continue
         if trial.outcome not in ("would_send", "would_hold"):
-            problems.append(
-                f"question {number} would go to a person ({trial.reason or 'no reason'})"
+            found.append(
+                (
+                    "failed",
+                    f"question {number} would go to a person ({trial.reason or 'no reason'})",
+                )
             )
             continue
         reply = fold(trial.reply)
         missing = sum(1 for phrase in question.answer_contains if fold(phrase) not in reply)
         if missing:
-            problems.append(f"question {number} is answered without {missing} of its phrases")
-    if skipped == len(questions):
+            found.append(
+                ("failed", f"question {number} is answered without {missing} of its phrases")
+            )
+            continue
+        found.append(("passed", ""))
+    return found
+
+
+def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult:
+    questions = config.smoke_checks
+    if not questions:
+        return CheckResult("known_questions", "skipped", "The client names no known questions.")
+    asked = _ask_known_questions(config, runtime)
+    problems = [problem for status, problem in asked if status == "failed"]
+    if all(status == "skipped" for status, _ in asked):
         return CheckResult(
             "known_questions", "skipped", "Delivery is off, so no known question can be answered."
         )
@@ -422,12 +445,21 @@ def _quick_replies(config: ClientConfig, runtime: DraftRuntime, today: date) -> 
 def check_golden(
     config: ClientConfig, runtime: DraftRuntime, golden: Sequence[Mapping[str, Any]]
 ) -> CheckResult:
-    """Score a draft's golden cases against it, with real model calls."""
+    """Score a draft's golden cases against it, with real model calls.
+
+    Whatever the verdict, the result carries what each case and each known question got, as
+    topics, tiers and outcomes only, so the console can show it beside the test.
+    """
+    answers = tuple(
+        {"number": number, "status": status}
+        for number, (status, _) in enumerate(_ask_known_questions(config, runtime), start=1)
+    )
     if not golden:
         return CheckResult(
             "golden_set",
             "failed",
             "The draft has no golden set to test against.",
+            answer_checks=answers,
         )
     try:
         cases = golden_cases(golden, config, "the draft's golden set")
@@ -437,19 +469,50 @@ def check_golden(
             "failed",
             "The golden set does not fit the draft.",
             tuple(str(exc).splitlines()[:10]),
+            answer_checks=answers,
         )
     judge = runtime.judge(config)
     if judge is None:
-        return CheckResult("golden_set", "failed", "This service has no judge to score answers.")
+        return CheckResult(
+            "golden_set",
+            "failed",
+            "This service has no judge to score answers.",
+            answer_checks=answers,
+        )
+    got: dict[str, dict[str, Any]] = {case.id: {"id": case.id} for case in cases}
+
+    def classified(case: Any, found: Any, error: str | None) -> None:
+        if found is not None:
+            decision = decide(found, config.triage)
+            got[case.id].update(
+                topic=decision.category,
+                tier=decision.tier,
+                matched=decision.category == case.expected_category
+                and decision.tier == case.expected_tier,
+            )
+
+    def answered(outcome: GroundednessCase) -> None:
+        got[outcome.case.id]["answer"] = outcome.outcome
+
     try:
-        triage = evaluate_triage(runtime.classifier(config), cases, config.triage)
+        triage = evaluate_triage(runtime.classifier(config), cases, config.triage, classified)
         grounded = evaluate_groundedness(
-            runtime.handler(config), judge, cases, config, runtime.knowledge()
+            runtime.handler(config), judge, cases, config, runtime.knowledge(), answered
         )
     except Exception as exc:
         return CheckResult(
-            "golden_set", "failed", f"The golden set could not be run ({type(exc).__name__})."
+            "golden_set",
+            "failed",
+            f"The golden set could not be run ({type(exc).__name__}).",
+            answer_checks=answers,
         )
+    results = tuple(
+        {
+            **row,
+            "ok": bool(row.get("matched")) and row.get("answer", "passed") == "passed",
+        }
+        for row in got.values()
+    )
     problems = []
     if not triage.passes_executive_gate():
         problems.append(
@@ -466,9 +529,10 @@ def check_golden(
         f"{len(cases)} cases: executive recall {percentage(triage.executive_recall)}, "
         f"groundedness {percentage(grounded.correctness)}."
     )
-    if problems:
-        return CheckResult("golden_set", "failed", detail, tuple(problems))
-    return CheckResult("golden_set", "passed", detail)
+    status: CheckStatus = "failed" if problems else "passed"
+    return CheckResult(
+        "golden_set", status, detail, tuple(problems), cases=results, answer_checks=answers
+    )
 
 
 def _fit_sentence(fit: GoldenFit) -> str:

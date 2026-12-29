@@ -433,8 +433,12 @@ vi = "Gặp nhân viên"
 
 
 @contextmanager
-def running_quick(tmp_path: Path) -> Iterator[tuple[Stack, str]]:
-    """The service with the example library, English and Vietnamese, and two quick replies."""
+def running_quick(tmp_path: Path, golden: bool = True) -> Iterator[tuple[Stack, str]]:
+    """The service with the example library, English and Vietnamese, and two quick replies.
+
+    With ``golden`` (the default) it also holds the example's own 43 sorting tests, as a client
+    whose repository supplies a test file would; without it the client has no sorting tests.
+    """
     from inbox_core.examples.demo import EXAMPLE_DIR
 
     port = free_port()
@@ -452,7 +456,7 @@ def running_quick(tmp_path: Path) -> Iterator[tuple[Stack, str]]:
         tmp_path,
         env={
             "INBOX_CORE_CONFIG": str(config),
-            "INBOX_CORE_GOLDEN": str(EXAMPLE_DIR / "golden.toml"),
+            **({"INBOX_CORE_GOLDEN": str(EXAMPLE_DIR / "golden.toml")} if golden else {}),
         },
         chatwoot_origin=CHATWOOT_ORIGIN,
         public_origin=origin,
@@ -646,6 +650,7 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 inside.locator("#try-text").fill("hello")
                 inside.locator("#try-button").click()
                 inside.locator("#try-result").wait_for(state="visible", timeout=30000)
+                inside.locator("#try-result details").evaluate("node => { node.open = true; }")
                 steps = inside.locator("#try-steps").inner_text()
                 for expected in ("Quick reply", "Menu sent with it", "Opening hours"):
                     assert expected in steps, steps
@@ -786,7 +791,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                         "Delivery mode",
                         "Tell the team",
                     ],
-                    "test": ["Try a message", "Test cases", "Known questions"],
+                    "test": ["Try a message", "Your tests"],
                     "models": ["Routes, first tried first", "Spend", "Replace a key"],
                 }
                 for view, headings in homes.items():
@@ -1022,9 +1027,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                 seen.append("Who answers is one table; each choice writes its old setting")
                 inside.locator('[data-view="who"]').click()
                 inside.locator('[data-view="test"]').click()
-                inside.locator(
-                    "#view-test [data-slot=tests] button", has_text="Show tests for"
-                ).first.wait_for(timeout=15000)
+                inside.locator("#view-test #tests-add").wait_for(timeout=15000)
                 shot(page, "p6-test")
                 inside.locator('[data-view="models"]').click()
                 inside.locator("#models-note").wait_for(state="attached", timeout=15000)
@@ -1317,6 +1320,361 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
     return seen
 
 
+def check_test_page(shots: str | None = None) -> list[str]:
+    """Walk the Test page as an administrator: try, keep, add, edit, remove, run, reload, publish.
+
+    Intent (INC-195, part test-page): the page is written for the person who runs the assistant,
+    with no file, git or eval and golden words. Try a message names the inbox, says what would
+    happen and then the topic, who answers, the knowledge used and the mode; a result judged right
+    is kept as a test with the topic and answerer it got. Every test is one row of one table,
+    with Add, Edit and Remove, filters, and a run-all button; the last run's count and time come
+    back after a reload; the publish review counts what the draft adds, changes and removes.
+    A fake judge stands in for the model that grades answers; the classifier and the answers are
+    the example's own.
+    """
+    from unittest import mock
+
+    from playwright.sync_api import sync_playwright
+
+    from inbox_core.evals.judge import Verdict
+
+    seen: list[str] = []
+
+    def shot(page: Any, name: str) -> None:
+        if shots:
+            page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+
+    hours = "What are your opening hours?"
+    ladder = "Can I reserve the ladder for Saturday?"
+
+    def accepts(**_kwargs: Any) -> Verdict:
+        return Verdict(True, {}, (), "")
+
+    judge = mock.patch("inbox_core.chatwoot.app.judge_for", return_value=accepts)
+    with judge, sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "admin").mkdir()
+        with running_quick(root / "admin", golden=False) as (_stack, origin):
+            browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+
+            def rename(route: Any) -> None:
+                response = route.fetch()
+                text = response.text().replace('"Inbox 1"', '"Brambleford front desk"')
+                route.fulfill(response=response, body=text)
+
+            page.route("**/tab/assistant/overview", rename)
+            try:
+                inside.locator("#view-home").wait_for(state="visible", timeout=15000)
+                inside.locator('[data-view="test"]').click()
+                inside.locator("#tests-empty").wait_for(state="visible", timeout=15000)
+                empty = inside.locator("#tests-empty").inner_text()
+                assert "no tests yet" in empty, empty
+                assert "cannot be published until some exist" in empty, empty
+                assert "try a message" in empty, empty
+                assert inside.locator("#tests-run").count() == 0
+                shot(page, "t1-no-tests")
+                seen.append(
+                    "with no tests the page says so, what cannot publish, and where to start"
+                )
+
+                inside.locator("#try-inbox option", has_text="Brambleford front desk").wait_for(
+                    state="attached", timeout=15000
+                )
+                options = inside.locator("#try-inbox option").all_inner_texts()
+                assert options[:2] == [
+                    "Any inbox (the assistant's default mode)",
+                    "Brambleford front desk",
+                ], options
+                inside.locator("#try-inbox").select_option(label="Brambleford front desk")
+                inside.locator("#try-text").fill(hours)
+                inside.locator("#try-button").click()
+                inside.locator("#try-result").wait_for(state="visible", timeout=30000)
+                outcome = inside.locator("#try-outcome").inner_text()
+                facts = inside.locator("#try-facts").inner_text().lower()
+                assert outcome, outcome
+                for expected in (
+                    "topic",
+                    "faq",
+                    "who answers",
+                    "the assistant",
+                    "knowledge used",
+                    "mode",
+                ):
+                    assert expected in facts, (expected, facts)
+                assert "opening hours" in facts or "hours" in facts, facts
+                shot(page, "t2-try-result")
+                seen.append(f"Try a message by inbox name: {outcome} / {' | '.join(facts.split())}")
+
+                inside.locator("#try-keep").click()
+                inside.locator("#try-kept", has_text="Kept as a test").wait_for(timeout=5000)
+                table = inside.locator("#tests-table")
+                table.wait_for(state="visible", timeout=5000)
+                kept = table.locator("tbody tr").all_inner_texts()
+                assert len(kept) == 1, kept
+                assert hours in kept[0], kept
+                assert "Faq" in kept[0], kept
+                assert "The assistant" in kept[0], kept
+                assert "Not run yet" in kept[0], kept
+                assert (
+                    "Unpublished changes on Test" in inside.locator("#settings-count").inner_text()
+                )
+                assert inside.locator("#tests-empty").count() == 0
+                seen.append(
+                    "Keep as a test adds a row with the topic and answerer it got, in the draft"
+                )
+
+                # A second sorting test that the example's classifier will not send where it says.
+                inside.locator("#tests-add").click()
+                form = inside.locator("#test-form")
+                form.get_by_label("A message a visitor might send").fill(ladder)
+                form.get_by_label("It should go to the topic").select_option(label="Faq")
+                form.get_by_label("Who should answer").select_option(label="The assistant")
+                form.get_by_role("button", name="Add the test").click()
+                refused = inside.locator("#test-form [role=alert]").inner_text()
+                assert "must mention" in refused, refused
+                form.get_by_label("The answer must mention").fill("Wednesdays")
+                form.get_by_role("button", name="Add the test").click()
+                assert inside.locator("#tests-table tbody tr").count() == 2
+                gaps = inside.locator("#tests-gaps").inner_text()
+                assert "No test for: Membership" in gaps, gaps
+                assert "must mention" in gaps, gaps
+                seen.append("the page says in words what stops the tests being scored together")
+
+                # An empty answer check is refused with a sentence and keeps what was typed.
+                inside.locator("#tests-add").click()
+                form = inside.locator("#test-form")
+                form.get_by_label("Ask it at every publish").check()
+                form.get_by_label("The question").fill(hours)
+                form.get_by_role("button", name="Add the test").click()
+                problem = inside.locator("#test-form [role=alert]").inner_text()
+                assert "phrase" in problem, problem
+                assert (
+                    inside.locator("#test-form").get_by_label("The question").input_value() == hours
+                )
+                form.get_by_label("The answer must contain").fill("Wednesdays")
+                form.get_by_role("button", name="Add the test").click()
+                assert inside.locator("#tests-table tbody tr").count() == 3
+                seen.append(
+                    "an empty answer check is refused in words; the form keeps the question"
+                )
+
+                # At most three answer checks.
+                for number in (2, 3):
+                    inside.locator("#tests-add").click()
+                    form = inside.locator("#test-form")
+                    form.get_by_label("Ask it at every publish").check()
+                    form.get_by_label("The question").fill(f"{hours} ({number})")
+                    form.get_by_label("The answer must contain").fill("Saturdays")
+                    form.get_by_role("button", name="Add the test").click()
+                inside.locator("#tests-add").click()
+                assert (
+                    inside.locator("#test-form")
+                    .get_by_label("Ask it at every publish")
+                    .is_disabled()
+                )
+                assert "Already 3" in inside.locator("#test-form").inner_text()
+                inside.get_by_role("button", name="Cancel").click()
+                seen.append("a fourth answer check is not offered: the box is off and says why")
+
+                filters = {
+                    "All": 5,
+                    "Failed": 0,
+                    "Asked at every publish": 3,
+                }
+                for name, count in filters.items():
+                    inside.get_by_role("button", name=re.compile(f"^{name} \\(")).click()
+                    assert inside.locator("#tests-table tbody tr").count() in (count, 0), name
+                    text = inside.get_by_role(
+                        "button", name=re.compile(f"^{name} \\(")
+                    ).inner_text()
+                    assert text == f"{name} ({count})", text
+                inside.get_by_role("button", name=re.compile("^All \\(")).click()
+                seen.append("the filters count: All 5, Failed 0, Asked at every publish 3")
+
+                # Edit then remove.
+                row = inside.locator("#tests-table tbody tr", has_text=ladder)
+                row.get_by_role("button", name=re.compile("^Edit")).click()
+                edit = inside.locator("#test-form")
+                edit.get_by_label("It should go to the topic").select_option(label="Reservation")
+                edit.get_by_role("button", name="Save the change").click()
+                row = inside.locator("#tests-table tbody tr", has_text=ladder)
+                assert "Reservation" in row.inner_text(), row.inner_text()
+                inside.locator("#tests-table tbody tr", has_text="(3)").get_by_role(
+                    "button", name=re.compile("^Remove")
+                ).click()
+                assert inside.locator("#tests-table tbody tr").count() == 4
+                seen.append("Edit changes a row in place and Remove drops one")
+                review = inside.locator("#settings-tests-changed").inner_text()
+                assert review == "Tests in this draft: 4 added, 0 changed, 0 removed.", review
+                seen.append(f"the publish review counts them: {review}")
+
+                shot(page, "t3-tests")
+                inside.locator("#settings-bar button.primary").click()
+                inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+                assert inside.locator("#settings-tests-changed").count() == 0
+                token = session_for(origin, ADMIN_TOKEN)
+                head = {"Authorization": f"Bearer {token}", "Origin": origin}
+                live = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
+                assert len(live["golden_cases"]) == 2
+                assert len(live["settings"]["smoke"]["questions"]) == 2
+                seen.append(
+                    "Publish saved the tests with the version: 2 sorting tests, 2 answer checks"
+                )
+
+                assert errors == [], errors
+            except Exception:
+                if shots:
+                    page.screenshot(path=f"{shots}/failure.png", full_page=True)
+                raise
+            finally:
+                browser.close()
+    return seen
+
+
+def check_test_run(shots: str | None = None) -> list[str]:
+    """Run every test, keep the result, and count a mixed change, with the example's own tests.
+
+    Intent (INC-195, part test-page): the run-all button says how many tests and that it calls the
+    model; each row then says what it got, in words; the service keeps the last run's count and
+    time, so a reload shows them again; the publish review counts what a draft adds, changes and
+    removes; the page uses none of the words eval, golden, git or file; an agent is refused.
+    """
+    from unittest import mock
+
+    from playwright.sync_api import sync_playwright
+
+    from inbox_core.evals.judge import Verdict
+
+    seen: list[str] = []
+
+    def shot(page: Any, name: str) -> None:
+        if shots:
+            page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+
+    hours = "What are your opening hours?"
+    ladder = "Can I reserve the ladder for Saturday?"
+
+    def accepts(**_kwargs: Any) -> Verdict:
+        return Verdict(True, {}, (), "")
+
+    judge = mock.patch("inbox_core.chatwoot.app.judge_for", return_value=accepts)
+    with judge, sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "golden").mkdir()
+        with running_quick(root / "golden") as (_stack, origin):
+            browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                inside.locator("#view-home").wait_for(state="visible", timeout=15000)
+                inside.locator('[data-view="test"]').click()
+                inside.locator("#tests-table").wait_for(state="visible", timeout=15000)
+                assert inside.locator("#tests-table tbody tr").count() == 43
+                assert inside.locator("#tests-empty").count() == 0
+                assert inside.locator("#tests-gaps").count() == 0
+                seen.append("a client with a test set shows its 43 sorting tests as rows")
+
+                inside.locator("#tests-add").click()
+                form = inside.locator("#test-form")
+                form.get_by_label("A message a visitor might send").fill(ladder)
+                form.get_by_label("It should go to the topic").select_option(label="Faq")
+                form.get_by_label("Who should answer").select_option(label="The assistant")
+                form.get_by_label("The answer must mention").fill("Wednesdays")
+                form.get_by_role("button", name="Add the test").click()
+                inside.locator("#tests-add").click()
+                form = inside.locator("#test-form")
+                form.get_by_label("Ask it at every publish").check()
+                form.get_by_label("The question", exact=True).fill(hours)
+                form.get_by_label("The answer must contain").fill("Wednesdays")
+                form.get_by_role("button", name="Add the test").click()
+
+                run = inside.locator("#tests-run")
+                assert run.inner_text() == "Run all 45 tests", run.inner_text()
+                assert "Calls the model for 45 tests" in inside.locator("#view-test").inner_text()
+                assert inside.locator("#tests-last").inner_text().startswith("No run yet")
+                run.click()
+                inside.locator("#tests-last", has_text="Last run").wait_for(timeout=90000)
+                last = inside.locator("#tests-last").inner_text()
+                assert "45 tests" in last, last
+                assert "failed" in last, last
+                rows = inside.locator("#tests-table tbody tr").all_inner_texts()
+                wrong = next(r for r in rows if ladder in r)
+                assert "Got the topic Reservation" in wrong, wrong
+                assert sum("Right:" in r for r in rows) >= 30, len(rows)
+                assert sum("Answered with every phrase" in r for r in rows) == 1
+                shot(page, "t4-after-run")
+                seen.append(f"Run all: {last} The row that differs says what it got.")
+
+                failed = inside.get_by_role("button", name=re.compile("^Failed \\(")).inner_text()
+                inside.get_by_role("button", name=re.compile("^Failed \\(")).click()
+                shown = inside.locator("#tests-table tbody tr").count()
+                assert failed == f"Failed ({shown})", (failed, shown)
+                assert ladder in inside.locator("#tests-table").inner_text()
+                inside.get_by_role("button", name=re.compile("^All \\(")).click()
+                seen.append(f"the Failed filter holds only the tests that failed: {failed}")
+
+                inside.locator("#settings-bar button.primary").click()
+                inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+
+                # The service keeps the last run: a reload shows it again, row by row.
+                page.reload()
+                inside.locator('[data-view="test"]').click()
+                inside.locator("#tests-last", has_text="Last run").wait_for(timeout=15000)
+                stale = " Your tests have changed since, so run them again."
+                assert last.endswith(stale), last
+                kept = inside.locator("#tests-last").inner_text()
+                assert kept == last.removesuffix(stale), (kept, last)
+                row = inside.locator("#tests-table tbody tr", has_text=ladder)
+                assert "Got the topic Reservation" in row.inner_text(), row.inner_text()
+                shot(page, "t5-after-reload")
+                seen.append(
+                    "after a reload the last run's count, time and per-test results are back"
+                )
+
+                # Add one, change one, remove one: the review counts each.
+                inside.locator("#tests-add").click()
+                form = inside.locator("#test-form")
+                form.get_by_label("A message a visitor might send").fill("Do you run a workshop?")
+                form.get_by_label("The answer must mention").fill("workshop")
+                form.get_by_role("button", name="Add the test").click()
+                row.get_by_role("button", name=re.compile("^Edit")).click()
+                inside.locator("#test-form").get_by_label("A message a visitor might send").fill(
+                    "Can I reserve the ladder for Sunday?"
+                )
+                inside.get_by_role("button", name="Save the change").click()
+                inside.locator("#tests-table tbody tr").first.get_by_role(
+                    "button", name=re.compile("^Remove")
+                ).click()
+                review = inside.locator("#settings-tests-changed").inner_text()
+                assert review == "Tests in this draft: 1 added, 1 changed, 1 removed.", review
+                assert "from before your changes" in inside.locator("#view-test").inner_text()
+                shot(page, "t6-mixed-change")
+                seen.append(f"the review counts a mixed change: {review}")
+
+                text = inside.locator("#view-test").inner_text()
+                for banned in ("eval", "golden", "git", "file", "toml", "pipeline"):
+                    assert not re.search(rf"\b{banned}", text, re.IGNORECASE), (banned, text)
+                seen.append("the page uses none of the words eval, golden, git or file")
+
+                agent = session_for(origin, AGENT_TOKEN)
+                refused = httpx.get(
+                    f"{origin}/tab/assistant/settings/tests",
+                    headers={"Authorization": f"Bearer {agent}", "Origin": origin},
+                )
+                assert refused.status_code == 403, refused.status_code
+                seen.append("an agent is refused the last-run read with 403")
+                assert errors == [], errors
+            except Exception:
+                if shots:
+                    page.screenshot(path=f"{shots}/failure.png", full_page=True)
+                raise
+            finally:
+                browser.close()
+    return seen
+
+
 def check_suggestions_switch(shots: str | None = None) -> list[str]:
     """An administrator turns suggested answers on in Knowledge, then off.
 
@@ -1455,8 +1813,8 @@ def main() -> int:
         *check_quick_reply_editor(shots),
         *check_pages(shots),
         *check_knowledge_page(shots),
-        *check_suggestions_switch(shots),
-        *check_suggestions_key_field(),
+        *check_test_page(shots),
+        *check_test_run(shots),
     ]:
         print(line)
     return 0

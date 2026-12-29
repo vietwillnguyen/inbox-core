@@ -96,7 +96,7 @@
         <li class="rows__item"><span class="rows__main"><b>Assistant</b><span class="muted">Name, greeting and messages, languages, tone, limits, quick replies.</span></span><button type="button" class="link" data-go="assistant">Open</button></li>
         <li class="rows__item"><span class="rows__main"><b>Who answers</b><span class="muted">One table: who answers each topic, and the rules checked first.</span></span><button type="button" class="link" data-go="who">Open</button></li>
         <li class="rows__item"><span class="rows__main"><b>Channels</b><span class="muted">Each inbox, its mode, and who is told.</span></span><button type="button" class="link" data-go="channels">Open</button></li>
-        <li class="rows__item"><span class="rows__main"><b>Test</b><span class="muted">Try a message, test cases and known questions.</span></span><button type="button" class="link" data-go="test">Open</button></li>
+        <li class="rows__item"><span class="rows__main"><b>Test</b><span class="muted">Try a message and keep the messages you want checked.</span></span><button type="button" class="link" data-go="test">Open</button></li>
         <li class="rows__item"><span class="rows__main"><b>Models</b><span class="muted">Which model answers first, keys and spend.</span></span><button type="button" class="link" data-go="models">Open</button></li>
       </ul>
     </section>
@@ -215,30 +215,34 @@
   <div id="view-test" class="stack" hidden>
     <section class="card" id="try">
       <h2>Try a message</h2>
-      <p class="muted">Runs the whole pipeline on a message you type, as a dry run: nothing is sent, nothing is stored and no audit record is written. It calls the model, so it costs what one message costs, except a quick reply, which is matched in code.</p>
+      <p class="muted">Type what a visitor might write and see what the assistant would do. Nothing is sent or saved. It asks the model, so it costs what one message costs.</p>
       <form id="try-form" class="form" autocomplete="off">
         <div class="field">
-          <label for="try-text">Message</label>
+          <label for="try-text">A message a visitor might send</label>
           <textarea id="try-text" name="text" rows="3" maxlength="2000" required></textarea>
         </div>
         <div class="field">
-          <label for="try-inbox">Delivery mode of</label>
-          <select id="try-inbox" name="inbox"><option value="">The client's global setting</option></select>
+          <label for="try-inbox">Try it in</label>
+          <select id="try-inbox" name="inbox"><option value="">Any inbox (the assistant's default mode)</option></select>
         </div>
         <div class="row"><button type="submit" class="primary" id="try-button">Try it</button></div>
       </form>
       <div id="try-result" class="stack" hidden>
         <p class="try__outcome" id="try-outcome"></p>
-        <ol class="steps" id="try-steps"></ol>
+        <dl class="facts" id="try-facts"></dl>
         <div id="try-reply-wrap" hidden>
           <h3>Reply it would give</h3>
           <p class="muted" id="try-disclosure" hidden></p>
           <pre class="try__reply" id="try-reply"></pre>
         </div>
+        <div class="row" id="try-keep-row" hidden>
+          <button type="button" id="try-keep">Keep as a test</button>
+          <span class="muted" id="try-kept" role="status"></span>
+        </div>
+        <details class="fold"><summary>How it decided, step by step</summary><ol class="steps" id="try-steps"></ol></details>
       </div>
     </section>
     <div class="stack" data-slot="tests"></div>
-    <div class="stack" data-slot="known"></div>
   </div>
 
   <div id="view-models" class="stack" hidden>
