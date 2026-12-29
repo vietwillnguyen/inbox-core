@@ -161,16 +161,14 @@ def check_entry(
             assert not inside.locator("body").evaluate("() => window.__pasteFormShown"), (
                 "the paste form was drawn while signing in"
             )
-            assert inside.locator("#view-overview").is_visible(), (
-                "the administrator has no Overview"
-            )
+            assert inside.locator("#view-home").is_visible(), "the administrator has no Home page"
             assert "token" not in page.url.lower(), "a token is in the page's address"
             assert "token" not in src, "a token is in the frame's address"
             shot("1-signed-in-with-no-paste")
             seen.append(
                 "the console signs in "
                 + inside.locator("#who-name").inner_text().removeprefix("Signed in as ")
-                + " with no pasted token and opens on Overview"
+                + " with no pasted token and opens on Home"
             )
 
             probes = _probe_other_origins(page)
@@ -431,12 +429,12 @@ def _paste(
             inside.locator("#view-conversation").wait_for(state="visible", timeout=30000)
             seen.append(f"a pasted {kind} token signs in to the conversation tab")
         elif kind == "administrator":
-            inside.locator("#view-overview").wait_for(state="visible", timeout=30000)
-            shot("3-administrator-overview", owner)
-            seen.append("a pasted administrator token signs in and lands on Overview")
+            inside.locator("#view-home").wait_for(state="visible", timeout=30000)
+            shot("3-administrator-home", owner)
+            seen.append("a pasted administrator token signs in and lands on Home")
         else:
             inside.locator("#not-admin").wait_for(state="visible", timeout=30000)
-            assert inside.locator("#view-overview").is_hidden()
+            assert inside.locator("#view-home").is_hidden()
             shot("4-agent-not-administrator", owner)
             seen.append("a pasted agent token shows only the administrators-only message")
         inside.locator("#sign-out").click()

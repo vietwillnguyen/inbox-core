@@ -1,4 +1,4 @@
-"""The console's Model and cost view and its two run-time changes.
+"""The console's Models page and its two run-time changes.
 
 Intent (the captain's goal for the console, INC-18): show the route order, which
 route answered, today's spend against the daily cap, the last seven days by
@@ -575,13 +575,15 @@ class TestPage:
         assert parser.open == []  # every element is closed
         for ident in (
             "view-conversation",
-            "view-overview",
+            "view-home",
             "view-models",
-            "view-identity",
-            "view-settings",
+            "view-assistant",
+            "view-who",
+            "view-channels",
+            "view-test",
             "status",
         ):
             if ident in ancestors:
                 assert ancestors[ident] == [], f"{ident} sits inside {ancestors[ident]}"
         assert "view-models" in ancestors
-        assert "view-settings" in ancestors
+        assert "view-test" in ancestors

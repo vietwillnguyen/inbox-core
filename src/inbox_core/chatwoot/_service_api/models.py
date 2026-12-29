@@ -695,7 +695,14 @@ class SettingsRefusal(BaseModel):
 
 class Asset(StrEnum):
     tab_js = "tab.js"
-    settings_js = "settings.js"
+    draft_js = "draft.js"
+    page_home_js = "page-home.js"
+    page_knowledge_js = "page-knowledge.js"
+    page_assistant_js = "page-assistant.js"
+    page_who_js = "page-who.js"
+    page_channels_js = "page-channels.js"
+    page_test_js = "page-test.js"
+    page_models_js = "page-models.js"
     tab_css = "tab.css"
 
 

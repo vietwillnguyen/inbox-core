@@ -130,12 +130,7 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .try__outcome { font-weight: 600; margin: 12px 0 4px; }
 .try__reply { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--soft); border-radius: 8px; padding: 8px 10px; margin: 4px 0 0; font: inherit; }
 
-.tab:has(#view-settings:not([hidden])) { max-width: 980px; }
-.settings { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 12px; align-items: start; }
-.settings__nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 8px; }
-.settings__nav button { display: flex; justify-content: space-between; align-items: center; text-align: left; border-color: transparent; background: none; }
-.settings__nav button[aria-current="page"] { background: var(--soft); border-color: var(--line); }
-.settings__body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tab:has(#dock:not([hidden])) { max-width: 980px; }
 .settings__bar { display: flex; flex-direction: column; gap: 10px; position: sticky; bottom: 8px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -158,11 +153,9 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .rows__item--stack { flex-direction: column; align-items: stretch; }
 .row--between { justify-content: space-between; }
 @media (max-width: 640px) {
-  .settings { grid-template-columns: minmax(0, 1fr); }
-  .settings__nav { flex-direction: row; flex-wrap: wrap; position: static; }
   .grid2 { grid-template-columns: minmax(0, 1fr); }
 }
-.settings textarea { min-height: 56px; }
+.card--draft textarea { min-height: 56px; }
 .suggestion { display: flex; flex-direction: column; gap: 10px; }
 .checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .checks li::before { content: "\2713  "; color: var(--ok); font-weight: 600; }
@@ -214,3 +207,18 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .qr .choice input[type="checkbox"] { width: auto; flex: none; }
 .qr-missing { font-size: 13px; }
 .qr-row--child { margin-left: 18px; }
+
+/* One draft and one bar under every administrator page. The dock's children join the page's own
+   column, so the bar can stay at the foot of the window while a long page scrolls. */
+.dock { display: contents; }
+.dock > :empty { display: none; }
+.tab-button .dot { display: inline-block; margin-left: 6px; vertical-align: middle; }
+/* A card that acts when pressed says so, and is drawn apart from the draft's cards. */
+.card--now { border-left: 3px solid var(--accent); }
+.now-note { font-size: 12px; font-weight: 600; color: var(--accent); }
+.pill--draft { color: var(--muted); font-weight: 400; }
+.code-name { display: block; font-size: 11px; }
+.rows__main .code-name { display: block; }
+.fold { margin-top: 8px; }
+.fold > summary { cursor: pointer; font-weight: 500; }
+.fold[open] > summary { margin-bottom: 8px; }

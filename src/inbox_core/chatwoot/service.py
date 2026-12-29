@@ -240,7 +240,14 @@ SECURITY_HEADERS = {
 }
 ASSET_TYPES = {
     "tab.js": "text/javascript; charset=utf-8",
-    "settings.js": "text/javascript; charset=utf-8",
+    "draft.js": "text/javascript; charset=utf-8",
+    "page-home.js": "text/javascript; charset=utf-8",
+    "page-knowledge.js": "text/javascript; charset=utf-8",
+    "page-assistant.js": "text/javascript; charset=utf-8",
+    "page-who.js": "text/javascript; charset=utf-8",
+    "page-channels.js": "text/javascript; charset=utf-8",
+    "page-test.js": "text/javascript; charset=utf-8",
+    "page-models.js": "text/javascript; charset=utf-8",
     "tab.css": "text/css; charset=utf-8",
 }
 WINDOWED_CHANNELS = {

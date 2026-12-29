@@ -600,7 +600,7 @@ So any `set-mode` for every channel replaces the client file's channel and inbox
 The smoke test that gates each change expects every inbox it checks to be handled in that inbox's own mode.
 
 `set-mode` and the user data's `DEMO_MODE`, `DEMO_MODE_CHANNELS` and `DEMO_MODE_INBOXES` are the host's override: they apply over the settings an administrator changes in the console, so a delivery mode changed there takes effect for the channels and inboxes the host does not name.
-The service returns the override as `overrides` in `GET /tab/assistant/settings`; the console's Settings view shows it read only in Delivery and Channels ([the Settings view](chatwoot.md)).
+The service returns the override as `overrides` in `GET /tab/assistant/settings`; the console's Channels page shows it read only beside the delivery mode ([the console](chatwoot.md#the-console)).
 `set-mode default` drops only what `set-mode` set: a mode the user data names (`DEMO_MODE`, `DEMO_MODE_CHANNELS`, `DEMO_MODE_INBOXES`) still applies over the live version until it is removed from the user data.
 
 ### Settings an administrator changed in the console
@@ -678,7 +678,7 @@ LiteLLM's own dashboard, where a route can also be reordered live, is reached on
 
 ### Change the model from the console
 
-An administrator can reorder the model routes and replace a model key from the inbox-core tab's **Model and cost** view ([chatwoot.md](chatwoot.md)), at run time: nothing rebuilds an image or replaces the server.
+An administrator can reorder the model routes and replace a model key from the inbox-core tab's **Models** page ([chatwoot.md](chatwoot.md)), at run time: nothing rebuilds an image or replaces the server.
 The trade-off, which you chose: the service that serves the tab does not hold the permission to write Parameter Store.
 A small broker on the host (`deploy/aws/files/ssm-settings.py`, a systemd service) holds it, through the instance role, which may put exactly three parameters (`models`, `gemini-api-key`, `openrouter-api-key`, under `parameter_prefix`) and no other.
 The service reaches the broker over a Unix socket and never receives a key: the broker answers a read with whether each key is set, its last four characters and what OpenRouter says about its credit.
@@ -693,7 +693,7 @@ To turn it on, on a running instance (no replacement; the user data stays the sa
 2. Deploy a release tag that has `deploy/gitops/enable-settings.sh`.
 3. In a shell on the instance ([Shell access](#shell-access)), `sudo -i`, then run what `terraform output -raw settings_setup` prints.
    It installs the broker and its configuration (the parameter names come from Terraform's variables), the broker's service, the apply timer and `SETTINGS_COMMAND`, then redeploys so the service gets its socket.
-4. Open **Model and cost**: it shows the order, each key's last four characters and a form for each change.
+4. Open **Models**: it shows the order, each key's last four characters and a form for each change.
 
 The install copies the broker and the deploy agent from the deployed release once, and later releases do not replace them.
 After a release that changes `deploy/aws/files/ssm-settings.py` or `deploy/gitops/inbox-core-deploy`, run what `terraform output -raw settings_setup` prints again: it replaces what it wrote and restarts the broker.

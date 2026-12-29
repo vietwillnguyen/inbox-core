@@ -13,8 +13,9 @@ construction, and each reader below copies only the fields it knows, so a
 record with an extra field is read without echoing it. An unreadable or
 missing file is a view that says so, never an error.
 
-**Responses and Identity.** The Responses view reads the client's configuration
-and changes nothing. *Try a message* runs :meth:`inbox_core.pipeline.Pipeline.try_message`,
+**Who answers and Assistant (with its identity card).** Those pages read the client's
+configuration and change nothing. *Try a message* runs
+:meth:`inbox_core.pipeline.Pipeline.try_message`,
 a dry run that sends, stores and audits nothing. A new name or icon is, like a
 source link, only *recorded* (:class:`IdentityRequests`) for the operator to
 apply as a reviewed configuration change.

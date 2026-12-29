@@ -451,7 +451,7 @@ def model_console_from_env(
     env: Mapping[str, str],
     store: ParameterStore | None = None,
 ) -> ModelConsole:
-    """The Model and cost view's sources; changes need a secret store.
+    """The Models page's sources; changes need a secret store.
 
     ``INBOX_CORE_MODEL_STORE_SOCKET`` is the Unix socket of the host's settings
     broker (``deploy/aws/files/ssm-settings.py``), which holds the permission to

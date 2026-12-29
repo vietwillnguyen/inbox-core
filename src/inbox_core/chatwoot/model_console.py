@@ -1,4 +1,4 @@
-"""The console's Model and cost view, and the two changes it can make at run time.
+"""The console's Models page, and the two changes it can make at run time.
 
 The view is built from three things, none of which holds message text:
 
@@ -193,7 +193,7 @@ def _table(raw: object) -> list[dict[str, Any]]:
 
 
 class ModelConsole:
-    """Reads the Model and cost view and applies its two changes."""
+    """Reads the Models page and applies its two changes."""
 
     def __init__(
         self,
