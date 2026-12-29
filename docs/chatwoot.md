@@ -519,6 +519,33 @@ Administrators only; the changing ones also check the page's origin.
 | `GET /tab/assistant/answers/versions/{version}/export` | Downloads it as Markdown. |
 | `POST /tab/assistant/answers/versions/{version}/restore` | Saves it again as the newest version. |
 
+## Draft a reply on request
+
+A draft exists without this only when the service wrote and held one by itself.
+**Draft a reply** in the *This conversation* view lets a person ask for one.
+The button shows only for an open conversation, which means a person is handling it, in an inbox whose delivery mode is not Off.
+A conversation in the bot's queue (pending), resolved or snoozed has no button, and the route answers 409 for it.
+
+One press runs the answering steps once on the visitor's latest message.
+It uses the same knowledge, the same rule that an answer cites a passage, and the same language, price, date and payment checks.
+Because it makes no second triage call, it reuses the topic and language stored when the message was first handled, and it holds every reply to the strict price rule: a number the cited passages do not state is refused.
+The result is a held draft with its sources, and it is listed with the controls any held draft has: edit, send, discard.
+Send goes through the same path as a held draft a person approves, at most once.
+Nothing reaches the visitor until a person sends it, and nothing is written unless a person presses the button.
+
+When the knowledge holds no answer, or a check refuses what the model wrote, the view says why in plain words and stores no draft.
+It works on every topic, money included, because the person decides what is sent.
+
+- Each press is one model call on the billed route, tagged with the spend purpose `draft` and inside the day's spend cap; when the cap is used up the view says so.
+- A second press replaces the first draft: the earlier one is closed as `expired` by `replaced`, which the acceptance rate does not count as a discard.
+- The draft is held because "a person asked for this draft", and it does not count toward `max_bot_replies_per_conversation`.
+- It counts for [suggested answers](#suggested-answers-from-peoples-replies) like any held draft: discarded for the person's own reply, or sent edited.
+- Only a signed-in agent who may see the conversation's inbox can press it.
+  The route is `POST /tab/conversations/{conversation_id}/draft-reply`, with the tab's own `Origin`, and is limited to twenty presses a minute for the whole service (429).
+  The list of drafts says whether the button applies in its `can_draft` field.
+- A private note says that a draft was written on request and by whom, with no message text.
+  The message text stays out of logs and audit records.
+
 ## The draft tab
 
 The seed registers a Dashboard App called `inbox-core settings` (an app seeded as `inbox-core drafts` is renamed), which Chatwoot shows as a tab beside Messages in every conversation.
@@ -557,7 +584,7 @@ It is inbox-core's own page, shown by Chatwoot's Dashboard Apps feature and by a
 Chatwoot shows a Dashboard App only inside a conversation, so every view opens from any conversation's inbox-core settings tab, and the administrator views also open from the [Settings entry](#the-settings-entry).
 Everything below is read when the page asks, from files the service keeps: nothing rebuilds an image or replaces a server, and no view shows message text a person did not open.
 
-- **This conversation** (every agent who may see it): the held draft, then *Why this reply* for the conversation's newest messages, from the audit record: the guard, the model's triage, the tier decided in code, the history read, the knowledge entries looked at and which were used, the checks run in code, the delivery mode and result, and the cost.
+- **This conversation** (every agent who may see it): the held draft, a **Draft a reply** button for an open conversation ([below](#draft-a-reply-on-request)), then *Why this reply* for the conversation's newest messages, from the audit record: the guard, the model's triage, the tier decided in code, the history read, the knowledge entries looked at and which were used, the checks run in code, the delivery mode and result, and the cost.
   History says how many earlier messages were read, or that the conversation could not be read; cost is not in the audit record yet and says so.
   Without `INBOX_CORE_AUDIT_PATH` the view says no audit record is kept.
 - **Home** (administrators only), with its inbox rows on **Channels**: one row per inbox the administrator can see, as Chatwoot listed them at sign-in, each with its own delivery mode and where it was set (an inbox's own setting from `INBOX_CORE_MODE_INBOXES` shows here); for the last seven days, the messages handled, answered, held, handed off, how many hand-offs reached a person (no hand-off step failed), how many were answered by a quick reply, the buttons most tapped, and drafts sent as written or edited (from the review queue).

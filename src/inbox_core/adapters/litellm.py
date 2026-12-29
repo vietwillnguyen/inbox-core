@@ -75,9 +75,9 @@ Completion = Callable[..., Any]
 GATEWAY_PREFIX = "litellm_proxy/"
 """The prefix of a model reached through a LiteLLM gateway, which keeps spend records."""
 
-PURPOSES = ("triage", "answer", "judge", "suggestion")
-"""What a call is for: classifying a message, answering it, judging an answer (evals), or
-writing a suggested entry from a person's reply."""
+PURPOSES = ("triage", "answer", "judge", "suggestion", "draft")
+"""What a call is for: classifying a message, answering it, judging an answer (evals), writing a
+suggested entry from a person's reply, or drafting a reply a person asked for."""
 
 _INBOX_ID = re.compile(r"[1-9][0-9]{0,17}")
 
@@ -499,7 +499,7 @@ class LiteLLMGenerator:
                 self._model,
                 gateway_tags(
                     client=self._client,
-                    purpose="answer",
+                    purpose=request.purpose,
                     channel_kind=request.channel_kind,
                     inbox=request.inbox,
                 ),

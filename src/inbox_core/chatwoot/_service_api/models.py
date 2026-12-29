@@ -97,7 +97,23 @@ class DraftList(BaseModel):
         None,
         description='Where that mode was set, as a phrase such as "the client\'s setting for email"',
     )
+    can_draft: Optional[bool] = Field(
+        None,
+        description="Whether Draft a reply is offered here, an open conversation in an inbox that is not off",
+    )
     drafts: List[Draft]
+
+
+class DraftReplyResult(BaseModel):
+    outcome: Literal["drafted", "no_answer"]
+    reason: str = Field(
+        ..., description="Why no draft was stored, in a sentence; empty when one was"
+    )
+    code: Optional[str] = Field(None, description="The same reason as a fixed code")
+    draft_id: Optional[int] = None
+    replaced: Optional[int] = Field(
+        None, description="How many earlier drafts of this message the new one replaced"
+    )
 
 
 class WhyItem(BaseModel):

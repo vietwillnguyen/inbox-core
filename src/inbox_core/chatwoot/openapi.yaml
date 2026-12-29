@@ -436,6 +436,46 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/conversations/{conversation_id}/draft-reply:
+    post:
+      operationId: draft_reply
+      tags: [draft-tab]
+      summary: Write a held draft for the visitor's latest message, because a person asked
+      description: >-
+        Runs the answering steps once, with one model call under its own spend purpose, and
+        stores the result as a held draft that the draft routes send or discard. Sends nothing.
+        With no answer in the knowledge, or a price the cited knowledge does not state, it
+        stores nothing and says why. A second press replaces the first draft of that message.
+      security:
+        - tabSession: []
+      parameters:
+        - $ref: "#/components/parameters/ConversationId"
+      responses:
+        "200":
+          description: A draft was stored, or the reason none was
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DraftReplyResult"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: The agent may not see this conversation, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: The conversation is not open with a person, delivery is off for its inbox, or there is nothing to answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "429":
+          description: Too many presses in a minute
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/conversations/{conversation_id}/why:
     get:
       operationId: why_this_reply
@@ -1826,9 +1866,29 @@ components:
         mode_from:
           type: string
           description: Where that mode was set, as a phrase such as "the client's setting for email"
+        can_draft:
+          type: boolean
+          description: Whether Draft a reply is offered here, an open conversation in an inbox that is not off
         drafts:
           type: array
           items: {$ref: "#/components/schemas/Draft"}
+    DraftReplyResult:
+      type: object
+      required: [outcome, reason]
+      properties:
+        outcome:
+          type: string
+          enum: [drafted, no_answer]
+        reason:
+          type: string
+          description: Why no draft was stored, in a sentence; empty when one was
+        code:
+          type: string
+          description: The same reason as a fixed code
+        draft_id: {type: integer}
+        replaced:
+          type: integer
+          description: How many earlier drafts of this message the new one replaced
     WhyItem:
       type: object
       description: One entry or one check under a step. Ids, titles, scores and outcomes only.

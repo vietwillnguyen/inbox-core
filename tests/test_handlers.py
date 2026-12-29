@@ -616,6 +616,16 @@ class TestLiteLLMGenerator:
         generator.generate(self.generation())
         assert "temperature" not in fake.calls[0]
 
+    def test_the_spend_purpose_follows_the_request(self) -> None:
+        # Intent: a draft a person asks for is billed under its own purpose.
+        fake = FakeCompletion()
+        generator = LiteLLMGenerator(model="litellm_proxy/x", completion=fake)
+        generator.generate(self.generation())
+        generator.generate(dataclasses.replace(self.generation(), purpose="draft"))
+        tags = [str({k: v for k, v in call.items() if k != "messages"}) for call in fake.calls]
+        assert "purpose:answer" in tags[0]
+        assert "purpose:draft" in tags[1]
+
     def test_no_content_reads_as_a_refusal(self) -> None:
         generator = LiteLLMGenerator(completion=FakeCompletion(content=None))
         assert generator.generate(self.generation()) == REFUSAL_SENTINEL

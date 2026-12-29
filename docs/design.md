@@ -779,6 +779,19 @@ Both are ids and fixed words only, and both are empty when no handler ran; they 
 `python -m inbox_core.evals view` turns audit records into a trace page (see the README's "Evaluating").
 It holds no text, subject or address, and the reasons are built from fixed phrases, category names and numbers.
 
+### Draft on request: a held draft a person asks for
+
+`inbox_core.on_demand.draft_reply` runs the answering steps once on the latest handled inbound message when a person presses **Draft a reply**; `Pipeline.draft_on_demand` wraps it under the conversation's lease and refuses delivery mode Off.
+It makes one billed call, spend purpose `draft` (a `purpose` field on the handler and generation requests, default `answer`), and no triage call: the stored row's category and language stand in for a classification.
+The handler is the category's `GroundedAnswer`, so the rule that an answer cites a passage holds, and a hand-off becomes "no answer" with its reason and stores nothing.
+`check_reply(strict=True)` then treats every reply as a price answer, because there is no model reading of whether a price was asked; an amount the cited passages do not state is refused, as is an unstated payment detail.
+The result is stored as an ordinary held row, so `DraftReview` sends it through `release_approved` at most once, and the suggestion triggers (discarded for the person's own reply, sent edited) read it unchanged.
+`finish_outbound(counts_as_reply=False)` keeps it out of `bot_reply_count`.
+A second press claims the earlier on-request drafts and closes them as `expired` by `replaced`, so the acceptance rate sees no false discard.
+Only ids and codes are logged.
+There is no date check in code beyond entry expiry; the answer instructions and the person's review cover it.
+See [chatwoot.md](chatwoot.md#draft-a-reply-on-request).
+
 ### Suggested answers: a person's reply is the source, the code is the judge
 
 `inbox_core.suggestions` turns a person's reply to something the assistant could not answer into one suggested question-and-answer entry for an administrator.

@@ -168,6 +168,7 @@ from inbox_core.messages import (
     OutboundReply,
     make_sender_key,
 )
+from inbox_core.on_demand import DraftRefusedError
 from inbox_core.pipeline import AuditRecord, Pipeline
 from inbox_core.quick_replies import NUMBER_HINT, WELCOME, Tap
 from inbox_core.review import (
@@ -206,6 +207,8 @@ logger = logging.getLogger("inbox_core.chatwoot")
 
 CHANNEL = "chatwoot"
 MAX_TRIALS_PER_MINUTE = 10
+MAX_DRAFT_REQUESTS_PER_MINUTE = 20
+"""Presses of Draft a reply a minute, for the whole service: each one is a billed model call."""
 """How many times a minute Try a message may run: each one calls the model and costs."""
 SEEN_LABEL = "inbox-core"
 """Put on every conversation the service processes; see ``deploy/chatwoot/seed_account.rb``."""
@@ -366,6 +369,7 @@ class ChatwootService:
         self._source_requests = source_requests
         self._identity_requests = identity_requests
         self._trials: deque[float] = deque()
+        self._draft_requests: deque[float] = deque()
         self._models = model_console or ModelConsole(None, None)
         self._suggestions = suggestions
         self._suggestion_writer = suggestion_writer
@@ -1927,6 +1931,7 @@ class ChatwootService:
             "conversation_id": conversation_id,
             "mode": mode.mode.value,
             "mode_from": mode.origin(),
+            "can_draft": conversation.status == "open" and mode.mode is not DeliveryMode.OFF,
             "drafts": [
                 {
                     "id": d.id,
@@ -1946,6 +1951,69 @@ class ChatwootService:
                 }
                 for d in drafts
             ],
+        }
+
+    def _draft_request_allowed(self) -> bool:
+        """At most :data:`MAX_DRAFT_REQUESTS_PER_MINUTE` presses a minute: each calls the model."""
+        now = self._clock()
+        with self._lock:
+            while self._draft_requests and self._draft_requests[0] <= now - 60:
+                self._draft_requests.popleft()
+            if len(self._draft_requests) >= MAX_DRAFT_REQUESTS_PER_MINUTE:
+                return False
+            self._draft_requests.append(now)
+            return True
+
+    async def draft_reply(self, request: Request, conversation_id: int) -> Any:
+        """Write a held draft for the visitor's latest message, because a signed-in agent asked."""
+        try:
+            self._origin(request)
+            session = self._session(request)
+            return await run_in_threadpool(self._draft_reply, session, int(conversation_id))
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    def _draft_reply(self, session: SessionClaims, conversation_id: int) -> Any:
+        conversation = self._may_see(session, conversation_id)
+        if conversation.status != "open":
+            raise _Refused(
+                409,
+                "Draft a reply is for an open conversation a person is handling",
+                "draft request not open",
+            )
+        kind = channel_kind(conversation.channel)
+        inbox = str(conversation.inbox_id)
+        if self._pipeline.mode_for(kind, inbox).mode is DeliveryMode.OFF:
+            raise _Refused(409, "Delivery is off for this inbox", "draft request delivery off")
+        found = self._store.find_conversation(CHANNEL, str(conversation_id))
+        if found is None:
+            raise _Refused(
+                409, "inbox-core has not seen this conversation yet", "draft request unknown"
+            )
+        if not self._draft_request_allowed():
+            raise _Refused(429, "Too many drafts this minute; wait a little", "draft rate")
+        try:
+            result = self._pipeline.draft_on_demand(found.id, channel_kind=kind, inbox=inbox)
+        except DraftRefusedError as refused:
+            raise _Refused(409, str(refused), "draft request refused") from None
+        logger.info(
+            "draft requested: agent %s, conversation %s: %s",
+            session.agent_id,
+            conversation_id,
+            result.outcome,
+        )
+        if result.outcome == "drafted":
+            self._note(
+                conversation_id,
+                f"inbox-core draft {result.draft_id} written on request of agent "
+                f"{session.agent_id}.",
+            )
+        return {
+            "outcome": result.outcome,
+            "reason": result.reason,
+            "code": result.code,
+            "draft_id": result.draft_id,
+            "replaced": result.replaced,
         }
 
     def _authorise_action(

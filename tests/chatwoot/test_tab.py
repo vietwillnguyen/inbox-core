@@ -302,6 +302,7 @@ class TestHappyPath:
             "mode": "draft",
             "mode_from": "the runtime setting for every channel",
             "drafts": [],
+            "can_draft": False,
         }
 
 

@@ -153,6 +153,7 @@ from inbox_core.handoff import (
 from inbox_core.history import HistoryReader, bound_turns
 from inbox_core.messages import IncomingMessage, OutboundReply
 from inbox_core.notify import Notifications
+from inbox_core.on_demand import DraftRefusedError, OnDemandResult, draft_reply
 from inbox_core.quick_replies import QUICK_REPLY, Match, MenuOffer, Plan, QuickReplies
 from inbox_core.review import DraftReview
 from inbox_core.store import (
@@ -816,6 +817,43 @@ class Pipeline:
         """
         with self._pin():
             return self._try_message(text, channel_kind=channel_kind, inbox=inbox)
+
+    def draft_on_demand(
+        self, conversation_id: int, *, channel_kind: str = "", inbox: str = ""
+    ) -> OnDemandResult:
+        """Write a held draft for the visitor's latest message because a person asked.
+
+        See :mod:`inbox_core.on_demand`. The caller says who may ask; this refuses, with
+        :class:`inbox_core.on_demand.DraftRefusedError`, under an ``off`` mode for the
+        conversation's inbox and while the conversation's lease is taken by a message.
+        Nothing is sent, and no person is told: the one who asked is looking at the draft.
+        """
+        with self._pin():
+            choice = self.mode_for(channel_kind, inbox)
+            if choice.mode is DeliveryMode.OFF:
+                raise DraftRefusedError("delivery is off for this inbox")
+            owner = secrets.token_hex(8)
+            if not self._acquire(conversation_id, owner):
+                raise DraftRefusedError(
+                    "the assistant is working on this conversation; try again in a moment"
+                )
+            try:
+                return draft_reply(
+                    store=self._store,
+                    config=self._config,
+                    handlers=self._handlers,
+                    conversation_id=conversation_id,
+                    with_history=lambda message: self._history_for_draft(message, choice),
+                    public_links=with_public_links,
+                )
+            finally:
+                self._store.release_lease(conversation_id, owner)
+
+    def _history_for_draft(self, message: IncomingMessage, choice: ModeChoice) -> IncomingMessage:
+        try:
+            return self._with_history(message, _Draft(message, choice))
+        except _HistoryUnavailable:
+            raise DraftRefusedError("the conversation so far could not be read") from None
 
     def _pin(self) -> _Pin:
         return _Pin(self)
