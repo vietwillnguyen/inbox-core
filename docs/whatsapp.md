@@ -177,6 +177,8 @@ Check: the toggle reads **Live**, and the number is still **Connected**.
 ## What inbox-core does on WhatsApp
 
 - **Text questions** are answered or held under the number's mode, like any channel.
+- **Quick replies** go out as up to three reply buttons, else a list, and a tap comes back as the button's words ([quick-replies.md](quick-replies.md#what-each-channel-draws)).
+  A quick reply's menu and its fixed answer go out in `draft` mode too.
 - **A message Meta could not render** reaches Chatwoot with its own words ("This message is unavailable.") and is marked unsupported.
   A **Flow reply** reaches it as "Submitted a flow response".
   Neither is the customer's question: both go to a person with the holding message.

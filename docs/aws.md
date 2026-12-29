@@ -21,7 +21,7 @@ It is written for the owner: the steps only you can do come first, then the orde
 The region (`ap-southeast-2`, Sydney), the instance type and the architecture are variables.
 Keep the region: the account allows regional resources only there ([The AWS account](#1-the-aws-account)).
 The budget is not regional: AWS Budgets is a global service whose API endpoint is in `us-east-1`, which the provider reaches by itself.
-Nothing in `deploy/gitops/` knows about AWS: the AWS-specific steps on the host are `deploy/aws/files/fetch-ssm-secrets.sh`, which reads the secrets from Parameter Store, and, only if you turn on [changing the model from the console](#change-the-model-from-the-console), `deploy/aws/files/ssm-settings.py`, which writes the route order and the two model keys.
+Nothing in `deploy/gitops/` knows about AWS: the AWS-specific steps on the host are `deploy/aws/files/fetch-ssm-secrets.sh`, which reads the secrets from Parameter Store; `deploy/aws/files/backup-s3.sh`, which keeps the backups in the backup bucket (the first boot installs it with `backups_from_first_boot`, [Set it up on the running instance](#set-it-up-on-the-running-instance) otherwise); and, only if you turn on [changing the model from the console](#change-the-model-from-the-console), `deploy/aws/files/ssm-settings.py`, which writes the route order and the two model keys.
 The same agent runs a staging machine at home ([Staging on another machine](#staging-on-another-machine)).
 
 How a request reaches the demo, how a release reaches the server, and what Terraform manages:
@@ -175,7 +175,7 @@ read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN    # paste, then En
 
 Terraform then creates the tunnel, the three hostnames and the records, reads the tunnel's token and writes it to Parameter Store itself.
 The trade-off: the tunnel token is then in Terraform's state, which is in the encrypted, private, versioned state bucket.
-In return, the only secrets you put into Parameter Store by hand are the model keys.
+In return, the only secrets you put into Parameter Store by hand are the model keys and the optional ones in [step 6](#6-the-model-keys-in-parameter-store).
 `unset CLOUDFLARE_API_TOKEN` when you are done.
 
 **In the dashboard** (`manage_cloudflare = false`; nothing Cloudflare-side in Terraform, and no Cloudflare secret in the state):
@@ -347,7 +347,7 @@ terraform apply
 unset CLOUDFLARE_API_TOKEN
 ```
 
-`plan` should show nineteen resources, all new: thirteen in AWS, plus the tunnel, its configuration, three DNS records and the tunnel-token parameter (thirteen with `manage_cloudflare = false`).
+`plan` should show twenty-nine resources, all new: twenty-three in AWS (the backup bucket and its settings among them), plus the tunnel, its configuration, three DNS records and the tunnel-token parameter (twenty-three with `manage_cloudflare = false`).
 Terraform writes the tunnel token to Parameter Store before it creates the instance, so the first deploy finds both secrets.
 The outputs include the instance ID, the tunnel ID, the exact `shell` command, the Parameter Store names of the secrets (`secret_parameters`, never their values) and `addresses`, everything to open once the first deploy is done.
 `terraform output addresses` prints them again at any time.
@@ -411,7 +411,7 @@ A password changed there is in Chatwoot's database: it survives every redeploy, 
 | Your AWS sign-in | The `vnlabs` profile in `~/.aws/config`, signed in with `aws login --profile vnlabs`; the instance keeps no AWS key, it uses its instance role |
 | The Cloudflare API token, for `terraform apply` only | `~/.config/inbox-core/infra.env` on your machine ([step 4](#4-the-cloudflare-tunnel)) |
 
-`terraform output addresses` lists the first four with the host names you chose.
+`terraform output addresses` lists the visitor page, the dashboard, its two report links and the draft tab with the host names you chose, and the commands for the sign-in, every address and the deploy log; it does not list the changelog.
 The account number in the report links is 1, the first and only account the seed makes on a new instance.
 
 On the instance, each deploy's log (`sudo journalctl -u inbox-core-deploy`) ends with the list `demo.sh up` prints, and the bundle prints it again on demand, with the commands for the counters and the audit records:
@@ -1124,7 +1124,8 @@ The agent's carry the outcome, the tag, the client's commit and the mode.
 The spend watch's carry fixed phrases and numbers, route names and the tags' fixed words.
 An alert that cannot be sent is logged and changes nothing else; the webhook URL is never logged.
 A URL that cannot be used at all turns alerts off with a warning, never the service or a deploy ([step 8](#8-alerts-to-discord-optional-any-time)).
-Chatwoot's own notifications (the bell, browser push) still work beside them, and Chatwoot itself sends no notification email: the bundle sets up no mail server.
+Chatwoot's own notifications (the bell, browser push) still work beside them.
+Chatwoot also emails its notifications once `/inbox-core/demo/resend-api-key` is set, through Resend's SMTP server ([Settings and secrets](#settings-and-secrets)); without it Chatwoot sends no email, since the bundle sets up no mail server of its own.
 
 The uptime check (`.github/workflows/uptime.yml`, `deploy/uptime/check.sh`) asks the three addresses in `UPTIME_URLS` every ten minutes from GitHub's runners, so it sees what a visitor sees, Cloudflare and the tunnel included; an address is up when it answers 2xx or 3xx within 20 seconds, after two retries.
 A run fails while anything is down, so the Actions page shows it too.
@@ -1301,7 +1302,7 @@ aws ssm delete-parameters --region ap-southeast-2 --names /inbox-core/demo/gemin
 ```
 
 With the dashboard tunnel, also delete `/inbox-core/demo/cloudflare-tunnel-token` the same way and the tunnel in the Cloudflare dashboard.
-Delete `/inbox-core/demo/alert-url` the same way if you made it, and the webhook in Discord.
+Delete `/inbox-core/demo/alert-url`, `/inbox-core/demo/google-oauth-client-id`, `/inbox-core/demo/google-oauth-client-secret` and `/inbox-core/demo/resend-api-key` the same way if you made them; then delete the webhook in Discord, the OAuth client in Google Cloud and the API key in Resend.
 Turn the uptime check off by deleting the `UPTIME_URLS` repository variable.
 Revoke the model keys if they were made for the demo, and the Cloudflare API token once nothing else needs it.
 `terraform destroy` stops at the backup bucket while it holds backups, with `BucketNotEmpty`, after removing everything else: backups are never deleted with the rest.
@@ -1321,7 +1322,6 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
 - `checkov` over `deploy/aws`; each skipped check carries its reason next to the resource.
 - `shellcheck` on every script.
 - `deploy/tests/agent_test.sh`: the agent against a local git remote, in an Ubuntu container: a new tag is deployed, a failing one rolled back, nothing happens without a new tag, and the secrets step fails closed, `apply-settings` applies a console change once and puts the old values back when a check fails, and `enable-settings.sh` sets a host up for it.
-- `tests/demo/test_ssm_settings.py`: the settings broker against a stand-in AWS command: only the three parameters are ever written, a read returns each key's last four characters and never a key, a value never reaches a command line, and a failed change puts the old order, key and tiers back.
   A pinned client is taken from exactly its commit, also once its branch has moved on and with its remote gone, and a client that cannot be fetched, lacks a file or has a symlink for one stops the deploy with nothing changed.
   `set-mode` and `set-client` redeploy in place and hold for later tags and redeploys, a change that cannot be fetched changes nothing, one that fails the smoke test is reverted without blaming the tag, and alerts reach a stand-in Discord webhook once per outcome without its token reaching any log.
   A followed branch's new commit is applied on the next run, after any new tag; one that fails the smoke test is reverted and tried again on the next runs, and given up on with an alert after three reverts (a newer commit starts the count again), a revert that fails records nothing against the commit, one without its files changes nothing, a branch that cannot be read keeps the last good client, `pause`, `set-client` and `follow-client off` hold the client where it is, `CLIENT_BRANCH` in `deploy.conf` follows from the first run, and `set-client default` goes to its newest commit in one redeploy, or to the commit when the branch cannot be read or its newest commit fails the smoke test.
@@ -1330,6 +1330,7 @@ None of this is tested against a real AWS or Cloudflare account; CI checks it wi
   A console change whose routes no model answers on fails that gate and is reverted, with the secret store's values put back.
   `check` runs the smoke test alone on the tag running, waits for a deploy, alerts once while it fails and once when it passes again, and never changes the deploy's status, tag or failed tags.
   A gate's smoke test that warns about an inbox to reconnect deploys and alerts once while the warning lasts, and `check` fails on it.
+- `tests/demo/test_ssm_settings.py`: the settings broker against a stand-in AWS command: only the three parameters are ever written, a read returns each key's last four characters and never a key, a value never reaches a command line, and a failed change puts the old order, key and tiers back.
 - `deploy/tests/backup_agent_test.sh`: the agent's `backup`, `backups` and `restore` against stand-ins: a backup's archive reaches the backup command under a dated name and nothing is left on the host; a failed or hung backup, or a failed upload, is reported and alerted once, and the recovery once; a backup waits for a deploy and never runs beside one; a restore needs `--yes` without a terminal, fetches the backup, backs the demo up as it is before changing anything (and refuses if that fails), is gated on the smoke test, and deletes `before-restore.tar` whatever the outcome.
   Also the S3 command's calls with a stand-in AWS CLI, and `enable-backups.sh` and the bootstrap's `--backup-command` on a scratch root.
 - `deploy/tests/backup_e2e.sh`: the agent backs the real bundle up with the real AWS CLI to a local S3 (moto), the host is deleted, and a fresh host restores it: Chatwoot's conversations, messages, users, stored file and the bot secret its encryption keys protect, the service's data and audit records, and the dashboard sign-in all come back, past the smoke test.

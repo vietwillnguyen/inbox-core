@@ -217,10 +217,11 @@ If the dashboard refuses the sign-in, see [When the dashboard refuses your sign-
 ```
 
 It checks that the page, Chatwoot and the draft tab are served, and that inbox-core's internals and Chatwoot's super-admin pages are not.
-Then it asks each of the client's known questions, from the `[smoke]` table of its `client.toml`, on every channel: as a new visitor on the website chat, and on each Messenger, Instagram and WhatsApp Cloud inbox connected in Chatwoot as a webhook signed with the Meta app secret from the settings, the way Meta sends one: `FB_APP_SECRET` for Messenger; for Instagram the one the seed gives Chatwoot, `INSTAGRAM_UNIFIED_APP_SECRET` or else `FB_APP_SECRET` with `INSTAGRAM_CONFIGURATION_ID` set, `INSTAGRAM_APP_SECRET` without it; for WhatsApp the app secret stored in the inbox, which Chatwoot gives the administrator, so there is no setting ([whatsapp.md](whatsapp.md#4-attach-the-assistant-and-check-it)).
-On each channel it waits for the grounded answer and checks that it contains every phrase the table expects (ignoring case, accents and spacing), that it names no knowledge source to the visitor, and that the service's audit record, read from its file on the service's data volume, keeps the answer's sources.
+Then it asks each of the client's known questions, as the running service gives them (`python -m inbox_core.chatwoot questions` in its container, so a question changed in the console is the one asked), on every channel: as a new visitor on the website chat, and on each Messenger, Instagram and WhatsApp Cloud inbox connected in Chatwoot as a webhook signed with the Meta app secret from the settings, the way Meta sends one: `FB_APP_SECRET` for Messenger; for Instagram the one the seed gives Chatwoot, `INSTAGRAM_UNIFIED_APP_SECRET` or else `FB_APP_SECRET` with `INSTAGRAM_CONFIGURATION_ID` set, `INSTAGRAM_APP_SECRET` without it; for WhatsApp the app secret stored in the inbox, which Chatwoot gives the administrator, so there is no setting ([whatsapp.md](whatsapp.md#4-attach-the-assistant-and-check-it)).
+If the service cannot say, that check fails and the questions come from the `[smoke]` table of the client's `client.toml` instead.
+On each channel it waits for the grounded answer and checks that it contains every phrase the question expects (ignoring case, accents and spacing), that it names no knowledge source to the visitor, and that the service's audit record, read from its file on the service's data volume, keeps the answer's sources.
 It checks through Chatwoot's API that the conversation is in the right inbox with the question and the reply, and then deletes the conversation and its contact, so the checks leave nothing in the dashboard.
-The shop's table asks its opening hours and expects both days it names:
+The shop's `client.toml` has this table, which asks its opening hours and expects both days it names:
 
 ```toml
 [smoke]
@@ -442,11 +443,14 @@ The inboxcore-demo demo:
   Reports            http://chat.demo.localhost:3930/app/accounts/1/reports/overview (signed in)
   Bot reports        http://chat.demo.localhost:3930/app/accounts/1/reports/bot (signed in)
   Draft tab          http://bot.demo.localhost:3930/tab (opens inside a conversation in the dashboard)
-  Model              stand-in, at most 1.00 US dollars a day
+  Model              stand-in, at most 1.00 US dollars a day (./deploy/demo/demo.sh models)
 From /path/to/inbox-core:
   Model spend        ./deploy/demo/demo.sh spend
   Counters           ./deploy/demo/demo.sh metrics
   Audit records      ./deploy/demo/demo.sh audit
+  Live trace page    ./deploy/demo/demo.sh audit > audit.jsonl
+                     uv run python -m inbox_core.evals view audit.jsonl --knowledge /path/to/inbox-core/deploy/demo/client/knowledge.md --out live.html
+  Eval trace page    uv run python -m inbox_core.evals view triage.jsonl grounded.jsonl --out traces.html (files from evals --records)
   Smoke test         ./deploy/demo/demo.sh smoke
   Memory             ./deploy/demo/demo.sh memory
   Containers         ./deploy/demo/demo.sh status
@@ -724,8 +728,8 @@ The visitor's page shows the organisation's name and summary.
 The configuration's own delivery mode applies: in `draft` mode every answer is held in the draft tab, inside the conversation in the dashboard, for you to send, and the visitor sees nothing of it until you do.
 The holding message of a hand-off is the configuration's own fixed text, so it is sent to the visitor at once in `draft` mode too.
 
-`smoke` follows the client the bundle was brought up with, and asks the questions in that client's own `[smoke]` table, with the same checks as for the shop.
-For a client without the table it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode an answer is not sent until you send it, while the holding message is.
+`smoke` follows the client the bundle was brought up with, and asks that client's known questions as its running service gives them (the `[smoke]` table of its `client.toml` until a console change moves them), with the same checks as for the shop.
+For a client with no known question it asks "What does your organisation do?", prints what the service's audit record says it did (the decision, the category, the delivery and how many sources), and checks that the visitor got a reply exactly when the record says one was sent; in `draft` mode an answer is not sent until you send it, while the holding message is.
 So a hand-off passes, even one made because no model route answered, as when a key is wrong.
 `demo.sh smoke --models`, the gate of a model change on AWS ([aws.md](aws.md#switch-or-reorder-the-model)), also fails on each channel whose audit record names no model as the classifier ("a model route classified the message"): `unavailable` when every route failed, or none when a guard or the identity answer took the message first.
 
@@ -913,7 +917,7 @@ uv run pytest -m demo_e2e tests/demo_e2e
 ```
 
 A bundle brought up under another `DEMO_PROJECT` is found by the suite from `.local/bundle.env`; export the same `DEMO_PROJECT` and binds when running it, because the reset and smoke tests call `demo.sh` again.
-It is marked `demo_e2e`, which the default run deselects, and skips itself if the bundle is not up; CI runs it on every push.
+It is marked `demo_e2e`, which the default run deselects, and skips itself if the bundle is not up; CI runs it on every push to `main` or a `tmp/` branch, and on any other push or fork pull request whose change reaches the bundle (`scripts/ci_plan.sh`).
 Run it on the stand-in: its spend-cap test restarts the gateway with `docker compose` alone, which does not carry the model's key, and its reload test applies the settings' `DEMO_MODELS` again.
 It posts more than one visitor would from one address, so it runs with raised rate limits and checks that the raised limit holds.
 Everything a visitor or the owner does goes through the proxy.

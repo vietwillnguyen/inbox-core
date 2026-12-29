@@ -294,6 +294,9 @@ The end-to-end tests send Chatwoot's own `/webhooks/instagram` endpoint signed w
 They cover the seed's settings, defaults and refusals, the webhook's verify token and signature check, the "Continue" sign-in address, Unified Login's return to Chatwoot, account choice and webhook subscription, answers through `graph.facebook.com` with the echo of each recognised, a question answered in parts after approval, a reply typed in the Instagram app, a photo, a story mention, and a draft refused after 24 hours.
 What it cannot cover is in [the live test](#6-the-one-hour-live-test).
 
+Quick replies differ from Messenger's: Instagram draws no buttons, so a menu goes out as numbered lines, and a message that is only one of those numbers is a tap on that button ([quick-replies.md](quick-replies.md#what-each-channel-draws)).
+A quick reply's menu and its fixed answer go out in `draft` mode too.
+
 ## Limits to know
 
 - **Meta keeps its own copy.**

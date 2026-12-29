@@ -14,7 +14,7 @@ It is the same idea as the buttons a Facebook Page shows when a visitor opens Me
    - a tap on a website menu;
    - a message that is only a visible button's words (any visible button, not only the ones just offered), or only one of its listed phrases, such as a tap on Messenger or WhatsApp, which send the button's words back;
    - on Instagram and Zalo, which draw no buttons, a bare number answering the numbered menu;
-   - a message that is only a greeting, which gets the welcome menu.
+   - a message that is only a greeting, which gets the welcome menu when no menu was offered in that conversation in the last 24 hours.
    A reply whose numbers, links or email addresses the entry does not state, or that the knowledge checks for prices, payment details or contacts would stop, is not sent as fixed text: the model answers from that one entry, and a hand-off follows if it cannot.
    Anything else takes the normal path, so a question that merely mentions "hours" is still answered by the model.
 4. The answer goes out as fixed text, with the next buttons.

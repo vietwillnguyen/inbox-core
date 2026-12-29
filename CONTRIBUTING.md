@@ -10,7 +10,7 @@ This repository is public, so the rules below are about keeping it safe to be pu
   Examples use made-up organisations and `example.com` or `.example` addresses.
 - **Never commit `.env` files or credentials.**
   Stage files by name and read the staged list (`git status`, `git diff --cached --stat`) before every commit; do not use `git add -A` blindly.
-  CI runs a secret scan over the full history on every push and pull request.
+  CI runs a secret scan over the full history on every push to a branch and on every pull request from a fork; a pull request from this repository runs no job of its own, because its branch's push run already scanned the same commit.
 - **Message content never reaches a log, an exception or an audit record.**
   Log identifiers, categories, tiers, decisions and counts only.
   The privacy sweep in `inbox_core.testing` exists to catch a slip; run it against any corpus you add.

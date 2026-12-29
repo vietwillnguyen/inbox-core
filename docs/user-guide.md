@@ -114,7 +114,7 @@ The common ones:
 | `no knowledge entry scored at least ...` | Nothing in the knowledge base matched the question | Reply yourself, and consider adding an entry to the knowledge |
 | `the generator found the context insufficient` or `the answer cited no knowledge entry` | The knowledge base had something close, but not enough to answer | Same as above |
 | `the reply states a price that no knowledge entry it cites states`, `the reply gives payment details ...` | The drafted answer contained a price or payment detail the knowledge does not state, so it was never sent | Reply yourself; nothing wrong was sent |
-| `classifier unavailable`, `generator ... failed (...)` | No model could be reached: every route failed, or the daily cap is spent; `generator ... failed (APIConnectionError)` is what a provider refusing the call looks like today, such as OpenRouter out of credit | See [Credits ran out](#credits-ran-out-or-the-model-stopped-answering) below |
+| `classifier unavailable`, `generator ... failed (...)` | No model could be reached: every route failed, or the daily cap is spent; `generator ... failed: the model provider is out of credit (...)` means a provider refused the call for money, such as OpenRouter out of credit | See [Credits ran out](#credits-ran-out-or-the-model-stopped-answering) below |
 | `attachment with no text` | The visitor sent a photo, voice note or sticker | Look at it and reply yourself |
 | starts with `nobody replied within N hours of the hand-off` | A handed-off conversation sat unanswered and the visitor wrote again; the assistant stepped back in for that message | Reply, so the visitor is not left waiting |
 
@@ -370,7 +370,8 @@ The records are kept across deploys and restarts, and are in every backup.
 Signs: every visitor gets the holding message, conversations are handed off with `classifier unavailable` or a `generator ... failed` reason, and Discord says `the daily model budget is used up` or `the model cannot be reached`.
 
 With two routes this means both failed, or the daily cap is spent.
-A provider that refuses for money (OpenRouter out of credit answers HTTP 402) still shows in the hand-off note's Reason line as `generator ... failed (APIConnectionError)`, as if the network had failed, so read that line as "check both accounts".
+A provider that refuses for money (OpenRouter out of credit answers HTTP 402) shows in the hand-off note's Reason line as `generator <name> failed: the model provider is out of credit (APIConnectionError)`.
+`classifier unavailable` does not say why, so read it as "check both accounts".
 
 1. Run `sudo inbox-core-deploy models` to see which routes are in use.
 2. For Gemini: check the Google Cloud billing account is active and the project has not reached a quota (https://console.cloud.google.com/billing, and the key's project in https://aistudio.google.com/apikey).
