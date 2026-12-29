@@ -107,27 +107,8 @@
 
   <div id="view-knowledge" class="stack" hidden>
     <div class="stack" data-slot="about"></div>
-    <p class="muted" id="knowledge-note"></p>
-    <section class="stack" id="suggestions" aria-labelledby="suggestions-title" hidden>
-      <div class="draft__head">
-        <h2 id="suggestions-title" class="section-title">Suggested answers</h2>
-        <span class="pill" id="suggestions-count"></span>
-      </div>
-      <p class="now-note">Approving, editing or rejecting a suggestion takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
-      <p class="muted" id="suggestions-note"></p>
-      <div id="suggestions-list" class="stack"></div>
-    </section>
-    <section class="card card--now" id="answers" aria-labelledby="answers-title" hidden>
-      <div class="draft__head">
-        <h2 id="answers-title">Answers your team approved</h2>
-        <span class="pill pill--live" id="answers-count"></span>
-      </div>
-      <p class="now-note">Removing an answer takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
-      <p class="muted" id="answers-note"></p>
-      <ul class="rows" id="answers-list"></ul>
-    </section>
-    <div id="knowledge-sources" class="stack"></div>
     <div class="stack" data-slot="sources"></div>
+    <p class="muted" id="knowledge-note"></p>
     <section class="card card--now" id="knowledge-add">
       <h2>Ask for a source</h2>
       <p class="now-note">Takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
@@ -141,6 +122,25 @@
       </form>
       <h3 class="after-form">Requested, not added yet</h3>
       <ul class="rows" id="knowledge-requests"></ul>
+    </section>
+    <section class="stack" id="suggestions" aria-labelledby="suggestions-title">
+      <div class="draft__head">
+        <h2 id="suggestions-title" class="section-title">Suggested answers</h2>
+        <span class="pill" id="suggestions-state">Off</span>
+        <span class="pill" id="suggestions-count" hidden></span>
+      </div>
+      <p class="now-note" id="suggestions-now">Approving, editing or rejecting a suggestion takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
+      <p class="muted" id="suggestions-note"></p>
+      <div id="suggestions-list" class="stack"></div>
+    </section>
+    <section class="card card--now" id="answers" aria-labelledby="answers-title" hidden>
+      <div class="draft__head">
+        <h2 id="answers-title">Answers your team approved</h2>
+        <span class="pill pill--live" id="answers-count"></span>
+      </div>
+      <p class="now-note">Removing an answer takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
+      <p class="muted" id="answers-note"></p>
+      <ul class="rows" id="answers-list"></ul>
     </section>
     <div class="stack" data-slot="advanced"></div>
   </div>

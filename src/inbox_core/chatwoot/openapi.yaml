@@ -1927,7 +1927,7 @@ components:
         taps: {type: integer}
     KnowledgeSourceRow:
       type: object
-      required: [id, type, provides, last_sync, result, token_expires, token_state]
+      required: [id, type, provides, last_sync, result, token_expires, token_state, says]
       properties:
         id: {type: string}
         type: {type: string}
@@ -1939,6 +1939,9 @@ components:
         refused: {type: integer, nullable: true}
         token_expires: {type: string}
         token_state: {type: string}
+        says:
+          type: string
+          description: One sentence about the source, built only from what the service knows
     SourceRequestRecord:
       type: object
       required: [id, link, type, at]

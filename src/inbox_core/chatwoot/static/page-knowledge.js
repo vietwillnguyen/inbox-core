@@ -1,11 +1,12 @@
 // The Knowledge page: what the assistant answers from. The suggested and approved answers, and the
-// request for a new source, act at once and say so; the organisation's words, the sources and the
-// advanced reading settings are part of the one draft that the bar under every page counts.
+// request for a new source, act at once and say so; the organisation's words, the one list of
+// sources (each row a sentence, each editable) and how answers are found are part of the one draft
+// that the bar under every page counts. Reading earlier messages is on the Assistant page.
 "use strict";
 
 (() => {
   const D = window.InboxDraft;
-  const { S, h, get, put, label, textField, numberField, selectField, checkField, listField, secretField, uid, touched } = D;
+  const { S, h, get, put, label, textField, numberField, selectField, checkField, listField, uid, touched } = D;
   const C = () => window.InboxConsole;
   const $ = (id) => document.getElementById(id);
   const call = (...args) => C().call(...args);
@@ -25,55 +26,34 @@
       "keep_words", "include", "exclude", "link_to_source",
     ],
   };
-  const KIND_NAMES = { website: "Website", google_drive: "Google Drive folder", markdown: "Written answers file", instagram: "Instagram account" };
+  const KIND_NAMES = { website: "Website", google_drive: "Google Drive folder", markdown: "Your organisation's answers file", instagram: "Instagram account" };
+  const FIELD_NAMES = {
+    url: "Address", folder: "Folder link", path: "File path", account_id: "Account id", max_posts: "Posts to read",
+    model: "Model", general_posts: "Posts that are not events", past_events: "Past events", date_order: "Order of numeric dates",
+    keep_words: "Capitalised words to keep", exclude_sections: "Leave out sections whose heading matches",
+  };
+  const fieldName = (name) => FIELD_NAMES[name] || label(name);
+  // The first group of a kind's settings is what its row asks for; the rest sits under Advanced.
+  const BASIC_FIELDS = { website: ["url"], google_drive: ["folder"], markdown: ["path"], instagram: ["account_id", "max_posts", "model"] };
+  const SOURCE_WARNING = "Saved with your version. The nightly sync does not read it until your organisation's file has it too.";
   const LIST_SOURCE_FIELDS = ["include", "exclude", "exclude_sections", "keep_words"];
   const NUMBER_SOURCE_FIELDS = ["max_posts"];
   const sourceAddress = (source) => source.url || source.folder || source.path || source.account_id || "";
   const sourceTitle = (source) => `${KIND_NAMES[source.type] || label(source.type)}${sourceAddress(source) ? ` · ${sourceAddress(source)}` : ""}`;
 
-  const RESULT_TEXT = {
-    ok: "Synced",
-    gate_refused: "Secret gate refused the sync",
-    failed: "Last sync failed",
-    held_back: "Read, but not written: another source was refused",
-    never_synced: "Not synced yet",
-    live: "Live",
-  };
+  // What the service knows about each source it runs with, kept to draw the one list from.
+  let view = null;
 
   function renderKnowledge(data) {
-    $("knowledge-note").textContent = data.status_kept
-      ? (data.detail ? "The last sync failed: " + data.detail : "")
-      : (data.changed_at ? "Knowledge last changed " + when(data.changed_at) + ". " : "") +
-        "No sync result is kept here yet, so last sync times are not available.";
-    const list = $("knowledge-sources");
-    list.replaceChildren();
-    for (const source of data.sources) {
-      const card = el("article", "card source");
-      const head = el("div", "draft__head");
-      const name = el("div", "rows__main");
-      name.appendChild(el("b", "", source.provides));
-      name.appendChild(el("span", "muted mono code-name", `${KIND_NAMES[source.type] || label(source.type)}, ${source.id}`));
-      head.appendChild(name);
-      head.appendChild(el("span", "pill pill--result-" + source.result, RESULT_TEXT[source.result] || source.result));
-      card.appendChild(head);
-      const facts = el("dl", "facts");
-      const add = (name, value) => {
-        const cell = el("div");
-        cell.appendChild(el("dt", "", name));
-        cell.appendChild(el("dd", "", value));
-        facts.appendChild(cell);
-      };
-      add("Last sync", when(source.last_sync) || "-");
-      add("Entries", source.entries === null ? "-" : String(source.entries));
-      add("Refused by the gate", source.refused === null ? "-" : String(source.refused));
-      add("Token expires", source.token_expires ? source.token_expires + (source.token_state === "expired" ? " (expired)" : source.token_state === "soon" ? " (soon)" : "") : "-");
-      card.appendChild(facts);
-      list.appendChild(card);
-    }
-    if (!data.sources.length) list.appendChild(el("p", "muted", "No knowledge sources are set up."));
+    view = data;
+    $("knowledge-note").textContent = [
+      data.status_kept && data.detail ? "The last sync failed: " + data.detail : "",
+      data.changed_at ? "Knowledge last changed " + when(data.changed_at) + "." : "",
+    ].filter(Boolean).join(" ");
     $("knowledge-add").hidden = !data.can_request;
     $("knowledge-alerted").hidden = !data.operator_alerted;
     renderRequests(data.requests);
+    D.redraw();
   }
 
   function renderRequests(requests) {
@@ -215,14 +195,41 @@
     return node;
   }
 
+  // The card always says On or Off. Off is a deploy-time setting of the organisation, so the card
+  // says why and who can turn it on instead of leaving the administrator to look for a switch.
+  const OFF_WHY = "Off, because your organisation's deployment does not switch it on. " +
+    "The team that runs inbox-core turns it on; an administrator cannot from this page. " +
+    "Before they do, the privacy wording must say that your team's replies reach the AI model provider, which writes each suggestion.";
+
+  function showState(on, count) {
+    const state = $("suggestions-state");
+    state.textContent = on ? "On" : "Off";
+    state.className = on ? "pill pill--live" : "pill";
+    $("suggestions-count").hidden = !on;
+    if (on) $("suggestions-count").textContent = `${count} waiting`;
+    $("suggestions-now").hidden = !on;
+  }
+
+  function renderSuggestionsOff(note) {
+    showState(false, 0);
+    $("suggestions-note").textContent = note;
+    $("suggestions-list").replaceChildren();
+  }
+
   function renderSuggestions(data, fresh) {
-    $("suggestions").hidden = false;
+    if (!data.written && !data.suggestions.length) {
+      renderSuggestionsOff(OFF_WHY);
+      return;
+    }
+    showState(data.written, data.suggestions.length);
+    $("suggestions-count").hidden = false;
     $("suggestions-count").textContent = `${data.suggestions.length} waiting`;
+    $("suggestions-now").hidden = false;
     $("suggestions-note").textContent = !data.written
-      ? "This client has suggested answers off, so none are written. The team that runs inbox-core can turn them on."
+      ? `${OFF_WHY} Suggestions written earlier still wait below.`
       : data.suggestions.length
-        ? "Written from your team's own replies, most asked first. Nothing reaches visitors until you approve it."
-        : "Nothing is waiting. When a person answers a question the assistant could not, a suggestion appears here.";
+      ? "Written from your team's own replies, most asked first. Nothing reaches visitors until you approve it."
+      : "Nothing is waiting. When a person answers a question the assistant could not, a suggestion appears here.";
     const list = $("suggestions-list");
     // A reload replaces the cards, except those holding unsaved edits or a Try result that
     // the administrator has not finished with; ``fresh`` is the one card just acted on.
@@ -241,8 +248,9 @@
   async function loadSuggestions(fresh) {
     const result = await call("GET", "/tab/assistant/suggestions?status=waiting");
     if (result.status === 401) { expired(); return; }
+    if (result.status === 503) { renderSuggestionsOff(OFF_WHY); return; }
     if (!result.ok) {
-      $("suggestions").hidden = true;
+      renderSuggestionsOff("Could not be read just now, so whether it is on is not known. Reload the page to try again.");
       return;
     }
     renderSuggestions(result.data, fresh);
@@ -344,31 +352,142 @@
     "Changing the kind keeps only the settings that kind has.");
   }
 
-  function sourcesCard() {
-    const sources = get(["knowledge", "sources"]) || [];
-    const card = (source, index) => {
-      const fields = SOURCE_FIELDS[source.type] || [];
-      const path = ["knowledge", "sources", index];
-      return h("li", { class: "category" },
-        h("div", { class: "category__head" },
-          h("span", { class: "rows__main" },
-            h("b", null, sourceTitle(source)),
-            h("span", { class: "muted mono code-name" }, source.id || `source ${index + 1}`)),
-          h("button", { type: "button", class: "link", "aria-label": `Remove source ${sourceTitle(source)}`, on: { click: () => { sources.splice(index, 1); if (!sources.length) put(["knowledge", "sources"], ""); touched(true); } } }, "Remove")),
+  // A plain address start such as /careers/ is saved as the pattern /careers/*, which the sync
+  // matches the same way. A pattern that is not of that shape stays under Advanced, untouched.
+  const SIMPLE_PATTERN = /^[^*?[\]]+\*$/;
+  const isStart = (pattern) => SIMPLE_PATTERN.test(pattern);
+  const startOf = (pattern) => pattern.slice(0, -1);
+
+  function startsField(path, text, hint) {
+    const id = uid();
+    const control = h("textarea", {
+      id, rows: 3, spellcheck: "false", placeholder: "/careers/",
+      on: {
+        input: (event) => {
+          const starts = event.target.value.split("\n")
+            .map((line) => line.trim().replace(/[*?[\]]/g, ""))
+            .filter(Boolean)
+            .map((line) => (line.startsWith("/") ? line : `/${line}`));
+          const others = (get(path) || []).filter((pattern) => !isStart(pattern));
+          put(path, [...starts.map((start) => `${start}*`), ...others]);
+          touched();
+        },
+      },
+    }, (get(path) || []).filter(isStart).map(startOf).join("\n"));
+    return D.field(id, text, control, hint);
+  }
+
+  function otherPatternsField(path, text, hint) {
+    const id = uid();
+    const control = h("textarea", {
+      id, rows: 3, spellcheck: "false",
+      on: {
+        input: (event) => {
+          const others = event.target.value.split("\n").map((line) => line.trim()).filter(Boolean);
+          put(path, [...(get(path) || []).filter(isStart), ...others]);
+          touched();
+        },
+      },
+    }, (get(path) || []).filter((pattern) => !isStart(pattern)).join("\n"));
+    return D.field(id, text, control, hint);
+  }
+
+  // Which sources are open for editing, and which websites ask for only some parts, by the
+  // source's own object so a rename or a kind change keeps them.
+  const editing = new WeakSet();
+  const someParts = new WeakSet();
+  const keys = new WeakMap();
+  const keyOf = (source) => {
+    if (!keys.has(source)) keys.set(source, uid());
+    return keys.get(source);
+  };
+
+  function websiteParts(source, path) {
+    const only = someParts.has(source) || (source.include || []).length > 0 || (source.exclude || []).length > 0;
+    const name = uid();
+    const choose = (some) => () => {
+      if (some) someParts.add(source);
+      else {
+        someParts.delete(source);
+        put([...path, "include"], "");
+        put([...path, "exclude"], "");
+      }
+      if (some) D.redraw(); else touched(true);
+    };
+    const option = (some, text) => h("label", { class: "choice" },
+      h("input", { type: "radio", name, checked: only === some, on: { change: choose(some) } }), text);
+    return [
+      h("fieldset", { class: "field" },
+        h("legend", null, "Pages to read"),
+        option(false, "Every page on this site"),
+        option(true, "Only some parts")),
+      only ? h("div", { class: "grid2" },
+        startsField([...path, "include"], "Read only pages whose address starts with",
+          "One per line, such as /about/. Leave empty to read every page."),
+        startsField([...path, "exclude"], "Skip pages whose address starts with",
+          "One per line, such as /careers/.")) : null,
+    ];
+  }
+
+  function sourceFields(source, path) {
+    const basic = BASIC_FIELDS[source.type] || [];
+    const more = (SOURCE_FIELDS[source.type] || []).filter((name) => !basic.includes(name));
+    const plain = (name) => {
+      if (name === "link_to_source") return checkField([...path, name], "End answers from it with a link to its page");
+      if (LIST_SOURCE_FIELDS.includes(name)) return listField([...path, name], fieldName(name), "One per line.");
+      if (NUMBER_SOURCE_FIELDS.includes(name)) return numberField([...path, name], fieldName(name), { min: 1 });
+      return textField([...path, name], fieldName(name), { max: 300 });
+    };
+    const patterns = source.type === "website"
+      ? [otherPatternsField([...path, "include"], "Other patterns to read", "Shell-style patterns such as /docs/*/intro, one per line. Address starts above are saved as patterns ending in *."),
+        otherPatternsField([...path, "exclude"], "Other patterns to skip", "One per line.")]
+      : [];
+    return [
+      basic.map(plain),
+      source.type === "website" ? websiteParts(source, path) : null,
+      D.fold(`source-advanced:${keyOf(source)}`, "Advanced",
+        patterns,
+        more.filter((name) => !(source.type === "website" && (name === "include" || name === "exclude"))).map(plain)),
+    ];
+  }
+
+  function sourceRow(source, index, sources) {
+    const path = ["knowledge", "sources", index];
+    const known = view && view.sources.find((row) => row.id === source.id);
+    const saved = ((get(["knowledge", "sources"], S.live && S.live.settings)) || []).find((entry) => entry.id === source.id);
+    const unread = !known || !saved || !D.same(saved, source);
+    const open = editing.has(source);
+    const facts = [h("p", { class: "source-says" }, known ? known.says : "Not read yet.")];
+    if (source.type === "markdown") {
+      facts.push(h("p", { class: "hint" },
+        source.path
+          ? `The file is ${source.path}, beside your organisation's settings file in its repository. It changes by a commit there.`
+          : "The file is named in your organisation's settings file, in its repository. It changes by a commit there."));
+    }
+    if (unread) facts.push(h("p", { class: "hint source-warning" }, SOURCE_WARNING));
+    return h("li", { class: "category" },
+      h("div", { class: "category__head" },
+        h("span", { class: "rows__main" },
+          h("b", null, sourceTitle(source)),
+          h("span", { class: "muted mono code-name" }, source.id || `source ${index + 1}`)),
+        h("button", { type: "button", class: "link", "aria-expanded": String(open), "aria-label": `${open ? "Close" : "Edit"} source ${sourceTitle(source)}`,
+          on: { click: () => { if (open) editing.delete(source); else editing.add(source); D.redraw(); } } }, open ? "Done" : "Edit"),
+        h("button", { type: "button", class: "link", "aria-label": `Remove source ${sourceTitle(source)}`, on: { click: () => { sources.splice(index, 1); if (!sources.length) put(["knowledge", "sources"], ""); touched(true); } } }, "Remove")),
+      facts,
+      open ? h("div", { class: "stack" },
         textField([...path, "id"], "Name", { max: 60 }),
         kindField(source),
-        fields.map((name) => {
-          if (name === "link_to_source") return checkField([...path, name], "End answers from it with a link to its page");
-          if (LIST_SOURCE_FIELDS.includes(name)) return listField([...path, name], label(name), "One per line.");
-          if (NUMBER_SOURCE_FIELDS.includes(name)) return numberField([...path, name], label(name), { min: 1 });
-          return textField([...path, name], label(name), { max: 300 });
-        }));
-    };
-    return D.draftCard("Sources", "Where answers are written from. These settings are saved and checked with each version. The knowledge sync still reads the client file mounted on the host, so a source added here is not fetched until the host's file has it too.",
-      h("ul", { class: "rows rows--cards" }, sources.map(card)),
+        sourceFields(source, path)) : null);
+  }
+
+  function sourcesCard() {
+    const sources = get(["knowledge", "sources"]) || [];
+    return D.draftCard("Sources", "Where answers are written from, and what the service knows of each. A source added or changed here is saved and checked with each version, but the nightly sync reads only your organisation's file: until the file has it too, the sync does not read it.",
+      sources.length ? h("ul", { class: "rows rows--cards" }, sources.map((source, index) => sourceRow(source, index, sources)))
+        : h("p", { class: "muted" }, "No knowledge sources are set up."),
       h("div", { class: "row" }, h("button", {
         type: "button",
-        on: { click: () => { const list = get(["knowledge", "sources"]) || []; let n = list.length + 1; while (list.some((entry) => entry.id === `source-${n}`)) n += 1; list.push({ id: `source-${n}`, type: "website", url: "" }); put(["knowledge", "sources"], list); touched(true); } },
+        on: { click: () => { const list = get(["knowledge", "sources"]) || []; let n = list.length + 1; while (list.some((entry) => entry.id === `source-${n}`)) n += 1; const added = { id: `source-${n}`, type: "website", url: "" }; list.push(added); editing.add(added); put(["knowledge", "sources"], list); touched(true); } },
       }, "Add a source")));
   }
 
@@ -381,13 +500,7 @@
           numberField(["knowledge", "whole_max_tokens"], "Largest whole knowledge base, in tokens", { min: 1 })),
         listField(["knowledge", "phone_regions"], "Phone number regions", "Two-letter region codes, one per line.", true),
         listField(["knowledge", "allow"], "Allow", "Patterns an entry's answer may contain, one per line."),
-        listField(["knowledge", "deny"], "Deny", "Patterns an answer may never contain, one per line.")),
-      D.fold("history-reading", "Reading earlier messages in a conversation",
-        h("p", { class: "hint" }, "Earlier messages in a conversation go to the model provider too, so the privacy wording must say so first. Reading them needs an agent's token, because a bot's may not list messages; a publish that turns it on without one is refused."),
-        h("div", { class: "grid2" },
-          numberField(["history", "turns"], "Earlier messages read", { min: 0, max: 20, hint: "0 or empty is off." }),
-          numberField(["history", "max_chars"], "Characters of each", { min: 50, max: 2000 })),
-        secretField("CHATWOOT_HISTORY_TOKEN", "History reader's token", D.chatwootReady() ? "" : "Typing it needs the host's step broker.")));
+        listField(["knowledge", "deny"], "Deny", "Patterns an answer may never contain, one per line.")));
   }
 
   $("source-form").addEventListener("submit", async (event) => {
@@ -408,8 +521,7 @@
   });
 
   D.define("knowledge", {
-    slices: [["organisation"], ["knowledge"], ["history"]],
-    changed: () => Object.prototype.hasOwnProperty.call(S.secrets, "CHATWOOT_HISTORY_TOKEN"),
+    slices: [["organisation"], ["knowledge"]],
     async open(root) {
       D.fill(root, { about: aboutCard, sources: sourcesCard, advanced: advancedCard });
       await loadView("/tab/assistant/knowledge", renderKnowledge);

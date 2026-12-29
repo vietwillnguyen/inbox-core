@@ -166,6 +166,10 @@ class KnowledgeSourceRow(BaseModel):
     refused: Optional[int] = None
     token_expires: str
     token_state: str
+    says: str = Field(
+        ...,
+        description="One sentence about the source, built only from what the service knows",
+    )
 
 
 class SourceRequestRecord(BaseModel):

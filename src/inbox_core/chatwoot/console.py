@@ -531,6 +531,70 @@ def _count(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
+def _plural(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def _day(iso: str) -> str:
+    """``iso`` as a day such as ``19 Dec 2026``, or empty when it is not a time."""
+    try:
+        moment = datetime.fromisoformat(iso)
+    except ValueError:
+        return ""
+    return f"{moment.day} {moment:%b %Y}"
+
+
+def _says(
+    result: str,
+    *,
+    at: str,
+    entries: int | None,
+    refused: int | None,
+    expires: str,
+    expiry_state: str,
+) -> str:
+    """One sentence about a source, from what the service knows and nothing else.
+
+    A figure the service does not have is left out, never drawn as a dash: a source with no
+    sync result and no loaded entries is "Not read yet", and one the service holds entries
+    for with no sync result is "Live". The secret check's count and the access token's expiry
+    appear only when they apply.
+    """
+    day = _day(at)
+    expiry = _date(expires)
+    counted = _plural(entries, "entry", "entries") if entries is not None else ""
+    left = (
+        _plural(refused, "section", "sections") + " left out by the secret check" if refused else ""
+    )
+    if result == "live":
+        parts = ["Live", counted, left]
+    elif result == "ok":
+        parts = [f"Synced {day}".strip(), counted, left]
+    elif result in ("gate_refused", "failed"):
+        parts = [f"Could not be read {day}".strip(), left]
+    elif result == "held_back":
+        parts = [
+            f"Read {day}".strip(),
+            counted,
+            "not saved because the secret check stopped another source",
+        ]
+    else:
+        parts = ["Not read yet"]
+    if expiry:
+        verb = "expired" if expiry_state == "expired" else "expires"
+        parts.append(f"access token {verb} {expiry}")
+    return ", ".join(part for part in parts if part) + "."
+
+
+def _date(value: str) -> str:
+    """A date such as ``2027-03-15`` as ``15 Mar 2027``, or empty when it is not one."""
+    try:
+        moment = date.fromisoformat(value)
+    except ValueError:
+        return ""
+    return f"{moment.day} {moment:%b %Y}"
+
+
 def knowledge_view(
     sources: Sequence[KnowledgeSource],
     status_path: Path | None,
@@ -577,6 +641,13 @@ def knowledge_view(
         if item is not None and overall == "gate_refused" and not _count(item.get("refused")):
             # The gate refuses the whole sync, but only some sources tripped it.
             result = "held_back"
+        entries = (
+            _count(item.get("entries"))
+            if item is not None
+            else (loaded if result == "live" else None)
+        )
+        refused = _count(item.get("refused")) if item is not None else None
+        token_state = _token_state(expires, today)
         rows.append(
             {
                 "id": source.id,
@@ -584,15 +655,19 @@ def knowledge_view(
                 "provides": _provides(source),
                 "last_sync": at if item is not None else "",
                 "result": result,
-                "entries": (
-                    _count(item.get("entries"))
-                    if item is not None
-                    else (loaded if result == "live" else None)
-                ),
+                "entries": entries,
                 "left_out": _count(item.get("left_out")) if item is not None else None,
-                "refused": _count(item.get("refused")) if item is not None else None,
+                "refused": refused,
                 "token_expires": expires,
-                "token_state": _token_state(expires, today),
+                "token_state": token_state,
+                "says": _says(
+                    result,
+                    at=at if item is not None else "",
+                    entries=entries,
+                    refused=refused,
+                    expires=expires,
+                    expiry_state=token_state,
+                ),
             }
         )
     return {

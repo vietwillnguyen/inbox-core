@@ -6,7 +6,7 @@
 
 (() => {
   const D = window.InboxDraft;
-  const { S, h, get, put, clone, label, isTable, languages, langName, textField, numberField, selectField, checkField, perLanguage, field, uid, touched } = D;
+  const { S, h, get, put, clone, label, isTable, languages, langName, textField, numberField, selectField, checkField, perLanguage, field, secretField, uid, touched } = D;
   const renderSection = D.redraw;
   const C = () => window.InboxConsole;
   const $ = (id) => document.getElementById(id);
@@ -641,7 +641,13 @@
         numberField(["delivery", "daily_send_cap"], "Replies a day, at most", { min: 0 }),
         numberField(["delivery", "per_sender_daily_cap"], "Replies a day to one person", { min: 0 }),
         numberField(["delivery", "max_bot_replies_per_conversation"], "Assistant replies in one conversation", { min: 1 }),
-        textField(["delivery", "timezone"], "Time zone", { max: 60, hint: "Such as Europe/London." })));
+        textField(["delivery", "timezone"], "Time zone", { max: 60, hint: "Such as Europe/London." })),
+      D.fold("history-reading", "Reading earlier messages in a conversation",
+        h("p", { class: "hint" }, "Earlier messages in a conversation go to the model provider too, so the privacy wording must say so first. Reading them needs an agent's token, because a bot's may not list messages; a publish that turns it on without one is refused."),
+        h("div", { class: "grid2" },
+          numberField(["history", "turns"], "Earlier messages read", { min: 0, max: 20, hint: "0 or empty is off." }),
+          numberField(["history", "max_chars"], "Characters of each", { min: 50, max: 2000 })),
+        secretField("CHATWOOT_HISTORY_TOKEN", "History reader's token", D.chatwootReady() ? "" : "Typing it needs the host's step broker.")));
   }
 
   function quickCard() {
@@ -671,7 +677,8 @@
   });
 
   D.define("assistant", {
-    slices: [
+    changed: () => Object.prototype.hasOwnProperty.call(S.secrets, "CHATWOOT_HISTORY_TOKEN"),
+    slices: [["history"],
       ["agent"], ["voice"], ["templates"], ["quick_replies"], ["triage", "languages"], ["delivery", "auto_languages"],
       ["delivery", "holding"], ["delivery", "still_waiting"], ["delivery", "identity"], ["delivery", "disclosure"],
       ["delivery", "disclosure_after_hours"], ["delivery", "links_label"], ["delivery", "show_sources"],
