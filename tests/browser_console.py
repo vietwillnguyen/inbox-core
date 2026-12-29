@@ -770,7 +770,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                         "Limits",
                         "Quick replies",
                     ],
-                    "who": ["Topics", "When the assistant answers", "Questions about prices"],
+                    "who": ["Who answers"],
                     "channels": [
                         "Inboxes right now",
                         "Where the assistant answers",
@@ -831,13 +831,78 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert row.locator(".code-name").inner_text() == "Inbox 1"
                 shot(page, "p4-channels")
                 inside.locator('[data-view="who"]').click()
-                inside.locator("#view-who [data-slot=topics] li.category").first.wait_for(
-                    timeout=15000
-                )
-                topic = inside.locator("#view-who [data-slot=topics] li.category").first
+                inside.locator("#view-who tr.topic-row").first.wait_for(timeout=15000)
+                topic = inside.locator("#view-who tr.topic-row").first
                 assert topic.locator("b").inner_text() == "Faq", topic.inner_text()
                 assert topic.locator(".code-name").inner_text() == "faq"
                 shot(page, "p5-who-answers")
+                # One table: no card, field or select outside it.
+                outside = inside.locator(
+                    "#view-who [data-slot=topics] :is(input, select, textarea, button):not(table *)"
+                ).count()
+                assert outside == 0, outside
+                titles = inside.locator("#view-who tr.rule-row b").all_inner_texts()
+                assert titles == [
+                    "Refunds, discounts, disputes and any other money matter",
+                    "What something costs",
+                    "The visitor asks for a person, or says the answer did not help",
+                    "The assistant is unsure",
+                ], titles
+                assert inside.locator("#view-who .heading-row").inner_text() == "Whatever the topic"
+                note = inside.locator("#view-who .note-row").inner_text()
+                assert "Draft already holds every reply" in note
+                # Each choice writes the settings it always wrote.
+                who = inside.locator('#view-who select[aria-label="Who answers Faq"]')
+                loaded = who.input_value()
+                assert loaded in {"assistant", "drafts", "person", "sensitive", "nobody"}, loaded
+                for pick, auto, tier, approved in (
+                    ("drafts", True, "needs_admin", True),
+                    ("sensitive", None, "needs_executive", False),
+                    ("nobody", None, "skip", False),
+                    ("assistant", True, "needs_admin", False),
+                ):
+                    who.select_option(pick)
+                    state = inside.locator("body").evaluate(
+                        """(_) => { const d = window.InboxDraft;
+                          const rule = d.categories().find((c) => c.name === "faq");
+                          return [rule.auto_answer || null, rule.escalates_to || null,
+                                  (d.get(["delivery", "approval_categories"]) || [])
+                                    .includes("faq")]; }"""
+                    )
+                    assert state == [auto, tier, approved], (pick, state)
+                    assert (
+                        inside.locator(
+                            '#view-who select[aria-label="Who answers Faq"]'
+                        ).input_value()
+                        == pick
+                    )
+                who.select_option(loaded)
+                percent = inside.locator(
+                    '#view-who input[aria-label="Confidence needed, as a percentage"]'
+                )
+                kept = percent.input_value()
+                percent.fill("65")
+                saved = inside.locator("body").evaluate(
+                    "(_) => window.InboxDraft.get(['triage', 'confidence_threshold'])"
+                )
+                assert saved == 0.65, saved
+                percent.fill(kept)
+                counts = inside.locator("body").evaluate(
+                    """(_) => window.InboxDraft.S.cases
+                      .filter((c) => c.expected_category === "faq").length"""
+                )
+                shown = (
+                    inside.locator("#view-who tr.topic-row")
+                    .first.locator("button[data-go=test]")
+                    .inner_text()
+                )
+                assert shown == str(counts), (shown, counts)
+                inside.locator("#view-who tr.topic-row").first.locator(
+                    "button[data-go=test]"
+                ).click()
+                inside.locator("#view-test").wait_for(state="visible", timeout=15000)
+                seen.append("Who answers is one table; each choice writes its old setting")
+                inside.locator('[data-view="who"]').click()
                 inside.locator('[data-view="test"]').click()
                 inside.locator(
                     "#view-test [data-slot=tests] button", has_text="Show tests for"
