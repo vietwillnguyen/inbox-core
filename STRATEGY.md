@@ -16,7 +16,8 @@ What it is not: a channel, an inbox or ticketing screen, a model provider, or an
 It does not promise that an answer is correct; it promises that an unsure, sensitive or failed message reaches a person.
 
 The library and the hosted service are separate.
-The library stays MIT-licensed and channel-neutral: it has no channel code and never imports a channel module.
+The library stays MIT-licensed and channel-neutral: channel code (the email guards, the Chatwoot connection, the Zalo relay) lives in its own modules beside the core.
+The core imports one of them: the pipeline reads the email details a channel attaches (`EmailDetails`), so an email that replies to earlier mail gets no holding message when it is handed off.
 A hosted service is built on the library by its operator, with one Chatwoot installation and one inbox-core service per client.
 
 ## Against free Chatwoot and Captain
@@ -30,7 +31,7 @@ inbox-core does not copy Captain's code; this comparison describes Captain from 
 | Need | Free Chatwoot | Captain | inbox-core |
 |---|---|---|---|
 | One inbox for web, Messenger, Instagram, email and WhatsApp | Built | Built | Uses Chatwoot's inbox |
-| Quick replies with no model | Canned responses, macros, automation rules | Not applicable | Templates after a model classifies; planned, see the roadmap |
+| Quick replies with no model | Canned responses, macros, automation rules | Not applicable | Buttons answered from one knowledge entry in code, before any model (built) |
 | Bot name and avatar | Built (agent bot) | Built | Name and icon |
 | Help center | Built | Built | Not needed |
 | Editor AI for staff | Built, on the account's own OpenAI key | Copilot | Not planned |
@@ -84,10 +85,10 @@ An unproven claim is labelled as unproven.
   The assistant reads the conversation so far.
   It hands off after one answer that did not land: the customer says it did not help, rephrases the same question, or asks for a person.
   A backstop cap of about 5 to 10 replies only stops loops, alongside the daily caps.
-  Until the conversation history is built, the cap stays at one.
+  The conversation history is built: a client that reads it (`[history]`) may raise the cap to at most 10, and without it the cap stays at one.
 - **H-5, the demo as a production profile (no).**
   The public demo bundle stays a documented reference that people can copy, not a supported production profile.
-  The hosted service has its own stack, kept in a private repository, because client configuration is real data.
+  The hosted service has its own stack, the multi-client host in this repository (`deploy/hosted`); each client's configuration is kept in a private repository, because it is real data.
 
 ## Hosting
 
@@ -120,15 +121,16 @@ Chatwoot runs unmodified, from its stock community image, so nothing patches Cha
 A small script in Chatwoot's own dashboard-scripts setting adds an **inbox-core** entry to its Settings list, so after each Chatwoot upgrade a browser check of that entry runs (docs/chatwoot.md).
 Chatwoot shows a Dashboard App only inside a conversation, so the admin views open from that entry or from any conversation's inbox-core settings tab.
 
-Inside a conversation, the tab shows the held draft (built) and *why this reply*: the guard, triage, tier, knowledge used, checks and delivery, step by step, from the audit record (built as the draft tab; the step view is planned).
+Inside a conversation, the tab shows the held draft (built) and *why this reply*: the guard, triage, tier, knowledge used, checks and delivery, step by step, from the audit record (built).
 
 Administrators see these views:
 
 | View | Shows | Changes |
 |---|---|---|
 | Overview | Channels and their mode; the last 7 days' messages, answered, held and handed off; hand-offs that reached a person | None in phase 1 |
-| Knowledge | Each source, its last sync time and result, entries, sections refused by the secret gate, token expiry; conflicts waiting for a choice | A source added by link or in the configuration; every change still lands as a reviewed pull request |
-| Responses | The triage map: every category grouped by who answers (the assistant, coordinators, a senior person, nobody); tone; fixed replies and the disclosure line; *try a message* | Read-only in phase 1; edits go through the configuration's pull request |
+| Knowledge | Each source, its last sync time and result, entries, sections refused by the secret gate, token expiry; conflicts waiting for a choice | A source asked for by link, which the operator adds to the configuration; approved answers, live at once from the service's database; synced knowledge still changes only through a reviewed pull request |
+| Responses | The triage map: every category grouped by who answers (the assistant, coordinators, a senior person, nobody); tone; fixed replies and the disclosure line; *try a message* | Read-only; its settings are edited in Settings |
+| Settings | Every setting of the running version, with each category's golden test cases | Every setting, edited as a draft, checked and published as a new version; a draft that lets the assistant answer more is published only once the golden-set test passes |
 | Model and cost | Route order, which model answers, spend against the daily cap, the last 7 days by route, channel and purpose, each key's tier and remaining credit | Route order and keys change at run time |
 | Identity | The agent's name and icon, as staff and visitors see them | Name and icon, written to the configuration and set on Chatwoot's agent bot |
 
@@ -183,12 +185,13 @@ Each goes live when its own steps are done: for WhatsApp, a number with its Meta
 
 Each client's agent has a name and a small icon.
 Chatwoot's agent bot already takes a name and an avatar.
-The configuration gains the agent's name and icon, the seed sets them on the bot, and the disclosure line can use the name.
-The Identity view in the console shows both and takes a change as a request; applying one as a reviewed configuration change is planned.
+The configuration holds the agent's name and icon, the seed sets them on the bot, and the disclosure line can use the name.
+The Identity view in the console shows both and takes a change as a request.
+Publishing a new name or icon in the Settings view applies it, and changes Chatwoot's agent bot in place where the host runs the step broker (the local Chatwoot stack and the multi-client host); elsewhere it changes only the name in the disclosure line.
 
 ## Validation
 
-The first proof is the live organisation's eval results, which are to be published.
+The first proof is the live organisation's eval results: its 114-case golden set, scored on 2026-12-06 and published on 2026-12-19, passed both gates after configuration changes ([docs/evidence](docs/evidence/README.md)).
 Measured on that organisation first, and then per client:
 
 - Executive recall of 100 percent on the golden set before a category sends automatically.
@@ -228,15 +231,15 @@ Decision rules:
 
 **Phase 1, proved on the first organisation and ready for a first client of any kind:**
 
-1. The conversation so far, and the hand-off after a miss (H-3).
-2. The console in the inbox-core tab: Overview and Knowledge.
+1. The conversation so far, and the hand-off after a miss (H-3) (built).
+2. The console in the inbox-core tab: Overview and Knowledge (built).
 3. Published sheets as a knowledge source, and conflicting knowledge flagged.
-4. The console's Responses view (triage map, tone, fixed replies, *try a message*) and Identity view.
-5. The console's Model and cost view, with route and key changes at run time.
-6. A plan for the multi-client hosting stack, which asks before it builds.
+4. The console's Responses view (triage map, tone, fixed replies, *try a message*) and Identity view (built).
+5. The console's Model and cost view, with route and key changes at run time (built).
+6. A plan for the multi-client hosting stack, which asks before it builds (built: the multi-client host, `deploy/hosted`).
 7. Privacy wording, a processing agreement and the filings, drafted for a lawyer.
 
-**Phase 2, after the interviews:** fixed replies before the model; gap suggestions from people's answers; hybrid search, PDF and Office files; the knowledge map; staff notes on contacts; an operator view across clients.
+**Phase 2, after the interviews:** fixed replies before the model (built as quick replies); gap suggestions from people's answers; hybrid search, PDF and Office files; the knowledge map; staff notes on contacts; an operator view across clients.
 
 **Phase 3, self-serve setup:** a simple console for setting up a client without help; the funnel from a conversation to a booking or a purchase link; comment-to-message; and actions through MCP, under the undo-or-wait rule.
 
@@ -246,6 +249,6 @@ Decision rules:
 - **H-6, a Gmail connection beside Chatwoot:** met another way. Gmail arrives through Chatwoot's email inbox, which is built, so no separate Gmail connection is planned.
 - **H-8, translating unsupported languages:** later. A reviewer usually cannot read the language, so a translated draft is hard to check.
 - **H-9, an encrypted debug transcript of model calls:** later. *Try a message* covers most diagnosis without stored content.
-- **H-10, release 1.0:** after the eval results are published. Until then the model path is unproven, and the README says so.
+- **H-10, release 1.0:** after the eval results are published. The first organisation's results were published on 2026-12-19, and the README says they cover that one client; no 1.0 release has been made.
 - **H-11, team routing:** later. Chatwoot's teams and assignment cover small clients.
 - **H-12, storage of plain text:** later. Until it is decided, stored text stays encrypted or not stored, as in the principles above.

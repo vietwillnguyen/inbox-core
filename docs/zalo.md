@@ -106,6 +106,7 @@ The relay marks each conversation it opens with the attribute `inbox_core_channe
 Any other API inbox in the account has no kind and takes its own inbox's mode, else the mode for every channel.
 The draft tab's "try a message" box reads an inbox's kind from the inbox alone, so it does not apply the Zalo mode; real conversations do.
 The assistant replies only as its mode allows; the relay carries whatever reaches the inbox.
+A quick reply's menu and its fixed answer go out in `draft` mode too; Zalo draws no buttons, so the menu is numbered lines and a bare number is a tap ([quick-replies.md](quick-replies.md#what-each-channel-draws)).
 
 ## Tests
 

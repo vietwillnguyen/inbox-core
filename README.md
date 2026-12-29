@@ -57,7 +57,7 @@ It guarantees, and its tests check:
 - **Payment details come from the knowledge base too.** An account number, payment handle, payment link or payment code (such as a QR payload) in any reply must be written in a knowledge entry the reply cites, or the message goes to a person (`needs_executive`); this also holds for every client, and is new in this version. A client that publishes how to give money can name those topics in `triage.published_money_topics`, so a general question such as "how can I donate from abroad?" is answered from its knowledge, with every amount checked like a price; receipts, confirmations, refunds, pledges and account details asked for one person still go to a person. See [docs/design.md](docs/design.md#published-money-topics-answering-how-to-give-decided-in-code).
 - **The tier is decided in code.** A model's output can choose a category from the client's table; it cannot choose a tier, a recipient or a delivery mode. A category marked as never auto-answered is never auto-answered, whatever the confidence.
 - **It fails closed.** An unavailable or malformed classifier, a handler that fails, a failed delivery, a reached reply cap and a conversation that cannot be read when history is on all hand the message to a person. If no person could be told, the message is left unhandled so it is retried.
-- **`off` delivers nothing and `draft` never sends what a model wrote.** In `draft` mode only fixed text goes out (the holding message, the answer to "are you a bot?" and the still-waiting note), so a visitor handed to a person is told so. There is exactly one code path that can send to the public, and a test walks the package source to keep it that way.
+- **`off` delivers nothing and `draft` never sends what a model wrote.** In `draft` mode only fixed text goes out (the holding message, the answer to "are you a bot?", the still-waiting note, and a quick reply's menu and the reply its knowledge entry writes for it, see [docs/quick-replies.md](docs/quick-replies.md)), so a visitor handed to a person is told so. There is exactly one code path that can send to the public, and a test walks the package source to keep it that way.
 - **No message content in the core's logs, exceptions, notifications or audit records.** A reusable privacy sweep checks this, and you can run it against your own corpus and wiring.
 - **Stored text is encrypted** (AES-256-GCM with key rotation), and content can be deleted while the record of what happened is kept.
 - **Replies never name their sources, and the sources are always kept for staff.** A grounded answer's knowledge entries are recorded in the audit record and the held draft, and a channel with a shared inbox posts them as a staff-only note after an answer is sent; the text the public sees never has a source id or title. A client that opts in with `delivery.show_sources = true` gets one line linking to the public pages of the entries that name one (`More: https://...`), and nothing else.
@@ -81,8 +81,11 @@ uv add "inbox-core @ git+https://github.com/vietwillnguyen/inbox-core@v0.1.0"
 uv add "inbox-core[litellm,sqlalchemy,yaml] @ git+https://github.com/vietwillnguyen/inbox-core@v0.1.0"
 ```
 
+`v0.1.0` is the only library release so far, and it has only the `litellm`, `jev`, `sqlalchemy` and `yaml` extras.
+The `chatwoot`, `notify` and `knowledge-sync` extras came later: until a release includes them, install from a full commit id on `main`, such as `uv add "inbox-core[chatwoot,notify] @ git+https://github.com/vietwillnguyen/inbox-core@<commit>"`.
+
 The core needs only `cryptography` and `phonenumbers` (which finds phone numbers in an answer that the client has not listed as public).
-Extras: `litellm` (the LiteLLM classifier and generator), `jev` (the Jev classifier), `sqlalchemy` (the SQL store), `yaml` (YAML configuration files), `chatwoot` (the Chatwoot connection, the only extra with a web framework), `notify` (Apprise, for notifications), `knowledge-sync` (building the knowledge file from a website, a Drive folder or an Instagram account's posts).
+Extras: `litellm` (the LiteLLM classifier and generator), `jev` (the Jev classifier), `sqlalchemy` (the SQL store), `yaml` (YAML configuration files), `chatwoot` (the Chatwoot connection and the Zalo relay, the only extra with a web framework), `notify` (Apprise, for notifications), `knowledge-sync` (building the knowledge file from a website, a Drive folder or an Instagram account's posts).
 
 ## A configuration
 
@@ -245,6 +248,7 @@ Webhooks are checked against Chatwoot's signature, held drafts are reviewed in a
 [`docs/messenger.md`](docs/messenger.md) puts it on a Facebook Page's Messenger through Chatwoot.
 [`docs/instagram.md`](docs/instagram.md) puts it on an Instagram professional account's direct messages the same way.
 [`docs/whatsapp.md`](docs/whatsapp.md) puts it on a WhatsApp Business number through Chatwoot's WhatsApp Cloud inbox.
+[`docs/zalo.md`](docs/zalo.md) puts it on Zalo through a relay into a Chatwoot API inbox, since Chatwoot has no Zalo inbox.
 
 ## The public demo
 

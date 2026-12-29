@@ -8,8 +8,10 @@ Approved answers are the exception: an administrator approves each one in the co
 It needs the `knowledge-sync` extra (`httpx`, MarkItDown, `beautifulsoup4`, Protego), which the service itself never loads; `phonenumbers`, which the gate uses, is a core dependency, because every grounded answer is checked with it too:
 
 ```sh
-uv add "inbox-core[knowledge-sync] @ git+https://github.com/vietwillnguyen/inbox-core@v0.1.0"
+uv add "inbox-core[knowledge-sync] @ git+https://github.com/vietwillnguyen/inbox-core@<commit>"
 ```
+
+The only library release, `v0.1.0`, came before this extra, so until a release includes it, name a full commit id on `main` for `<commit>` ([README](../README.md#install)).
 
 An Instagram source that reads its captions with a `model` also needs the `litellm` extra (`inbox-core[knowledge-sync,litellm]`).
 
@@ -407,7 +409,9 @@ To turn it on for a repository that holds a client's configuration:
 Each run updates one pull request on the `knowledge-sync` branch, and opens none when nothing changed.
 A failed run opens nothing.
 Its job log names the source that failed; when the gate refused, its job summary also lists each source and entry that tripped it.
-Merging the pull request deploys the new knowledge the same way as any other change: for the demo, a release tag that the server's GitOps agent pulls and smoke-tests ([`docs/aws.md`](aws.md)).
+Merging the pull request deploys the new knowledge the same way as any other change to that repository.
+For the demo's own shop, in this repository, that is a release tag that the server's GitOps agent pulls and smoke-tests ([`docs/aws.md`](aws.md#cut-a-release-that-deploys)).
+For a client kept in its own repository, the server takes the merged commit on its next run when it follows the client's branch, or when someone names that commit with `set-client` ([aws.md](aws.md#follow-the-clients-branch), [hosted.md](hosted.md)).
 
 A pull request puts the knowledge diff in git.
 That is right for public website content; for a client whose configuration repository is public, keep the client's files in a private repository.
