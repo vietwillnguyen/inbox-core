@@ -471,6 +471,7 @@ def overview_view(
                 "inbox_id": inbox_id,
                 "name": name or f"Inbox {inbox_id}",
                 "channel": _channel_label(kind, channel_type),
+                "kind": kind,
                 "mode": choice.mode.value,
                 "origin": choice.origin(),
             }

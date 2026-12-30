@@ -21,7 +21,6 @@
     ["test", "Test"],
     ["models", "Models"],
   ];
-  const MODES = ["off", "draft", "auto"];
 
   const S = {
     api: null,
@@ -146,14 +145,6 @@
 
   const chatwootReady = () => Boolean(S.chatwoot && S.chatwoot.available);
   const secretState = (name) => ((S.chatwoot && S.chatwoot.secrets) || []).find((row) => row.name === name);
-
-  // An inbox is read by the name Chatwoot gives it, with its number small beside it.
-  const inboxRow = (id) => ((S.chatwoot && S.chatwoot.inboxes) || []).find((row) => String(row.id) === String(id));
-  const inboxName = (id) => {
-    const row = inboxRow(id);
-    return row && row.name ? row.name : "An inbox Chatwoot did not list";
-  };
-  const inboxLabel = (id) => h("span", { class: "rows__main" }, h("span", null, inboxName(id)), h("span", { class: "muted mono code-name" }, `Inbox ${id}`));
 
   let counter = 0;
   const uid = () => `set-${(counter += 1)}`;
@@ -342,20 +333,6 @@
   function hostOverrides() {
     const o = S.live.overrides || {};
     return { mode: o.mode || null, channels: o.channels || {}, inboxes: o.inboxes || {} };
-  }
-
-  function overrideNote() {
-    const o = hostOverrides();
-    const any = o.mode || Object.keys(o.channels).length || Object.keys(o.inboxes).length;
-    const parts = [];
-    if (o.mode) parts.push(`every channel: ${o.mode}`);
-    for (const [kind, mode] of Object.entries(o.channels)) parts.push(`${kind}: ${mode}`);
-    for (const [inbox, mode] of Object.entries(o.inboxes)) parts.push(`${inboxName(inbox)} (inbox ${inbox}): ${mode}`);
-    return h("div", { class: "note", id: "settings-override" },
-      h("strong", null, "Set by the host, read only"),
-      h("p", null, any
-        ? `The host overrides ${parts.join("; ")}. It wins over every mode here, and only the team that runs inbox-core can change it.`
-        : "The host sets no override, so the modes in this version apply."));
   }
 
   // ---- the golden cases a draft carries -------------------------------------------------------
@@ -819,11 +796,11 @@
   }
 
   window.InboxDraft = {
-    PAGES, MODES, S, define, enter, pageChanged, changedPages, redraw, fill, drawAll, draftCard, fold,
+    PAGES, S, define, enter, pageChanged, changedPages, redraw, fill, drawAll, draftCard, fold,
     h, clone, same, label, isTable, topicLabel, codeName, get, put, blank, languages, langName, categories, categoryNames,
-    chatwootReady, secretState, inboxRow, inboxName, inboxLabel, changedInboxes, notificationVariables,
+    chatwootReady, secretState, changedInboxes, notificationVariables,
     uid, field, textField, numberField, selectField, checkField, listField, perLanguage, secretField,
-    hostOverrides, overrideNote, fitOf, uncovered, problemsList, touched,
+    hostOverrides, fitOf, uncovered, problemsList, touched,
     smokeQuestions, writeQuestions, check, dirty,
     onGoldenDone: (read) => { S.goldenDone.add(read); },
   };

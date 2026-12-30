@@ -253,3 +253,8 @@ summary.milo-head::-webkit-details-marker { display: none; }
 .setup__step .rows__main { flex: 1; }
 .setup__mark { flex: none; min-width: 46px; height: 22px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; line-height: 20px; text-align: center; color: var(--muted); }
 .setup__mark--done { border-color: var(--ok); color: var(--ok); }
+.table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.table th, .table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.table thead th { font-size: 12px; font-weight: 500; color: var(--muted); }
+.table .table__name { font-weight: 500; }
+.table .hint { margin: 4px 0 0; }
