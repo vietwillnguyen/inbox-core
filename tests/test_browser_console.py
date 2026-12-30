@@ -66,6 +66,7 @@ def test_an_administrator_sees_setup_steps_and_what_needs_them_on_home_in_a_brow
 
     assert check_home()
 
+
 def test_an_administrator_sets_each_inbox_and_who_is_told_in_a_browser() -> None:
     from tests.browser_console import check_channels
 
