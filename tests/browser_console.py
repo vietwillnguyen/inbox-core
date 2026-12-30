@@ -859,6 +859,19 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert "The host keeps every inbox on" in row.inner_text(), row.inner_text()
                 assert row.locator("select, input").count() == 0
                 shot(page, "p4-channels")
+                told = inside.locator("#view-channels h2", has_text="Who is told")
+                card = told.locator(
+                    "xpath=ancestor::*[self::section or contains(@class,'card')][1]"
+                )
+                said = card.inner_text()
+                # INC-216: Chatwoot tells an agent on assignment, and a team only through an
+                # online member, so the card must not promise the team is told.
+                assert "A team on a row is told only when" in said, said
+                assert "with nobody online, nobody is told" in said, said
+                assert "Also tell a place outside Chatwoot" in said, said
+                if shots:
+                    card.screenshot(path=f"{shots}/who-is-told.png")
+                seen.append("the Who is told card says an offline team is not told")
                 inside.locator('[data-view="who"]').click()
                 inside.locator("#view-who tr.topic-row").first.wait_for(timeout=15000)
                 topic = inside.locator("#view-who tr.topic-row").first
