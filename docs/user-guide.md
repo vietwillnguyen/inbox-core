@@ -130,7 +130,7 @@ A note in the conversation records who did what.
 A draft nobody approves is never sent.
 
 In a conversation you have opened, **Draft a reply** in the same tab asks the assistant to write a draft for the visitor's latest message from the knowledge, with its sources.
-It is held like any other draft: nothing is sent until you send it, and a second press replaces the first draft.
+It is held like any other draft: nothing is sent until you send it, and a press replaces any draft already waiting for that message.
 When the knowledge holds no answer, or the draft gave a price or number the knowledge does not state, the tab says why and keeps nothing.
 Each press is one model call and counts against the day's spend cap.
 The assistant does not check dates, so read any date in a draft before you send it.

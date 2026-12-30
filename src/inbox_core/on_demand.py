@@ -21,7 +21,8 @@ What differs from an answer the pipeline gives on its own, and why:
 - It stores no draft when the knowledge holds no answer, and says why instead.
 - It sends nothing, notifies nobody and does not count as one of the conversation's bot
   replies: a person asked for it and a person decides what is sent.
-- A second draft for the same message replaces the first, closed as ``expired`` by
+- A draft for the same message replaces whichever draft is waiting for it, one the service
+  held by itself included, closed as ``expired`` by
   ``replaced`` so that it is not a person's discard in the acceptance figures.
 
 Nothing here logs or audits a message's text: only identifiers, outcomes and codes.
@@ -240,7 +241,6 @@ def draft_reply(
         if (
             earlier.id != outbound.id
             and earlier.reply_to_id == row.id
-            and earlier.held_because == REQUESTED_DRAFT
             and store.claim_held(earlier.id)
         ):
             store.resolve_review(earlier.id, outcome="expired", reviewer=REPLACED_BY)

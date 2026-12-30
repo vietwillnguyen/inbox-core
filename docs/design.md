@@ -787,7 +787,7 @@ The handler is the category's `GroundedAnswer`, so the rule that an answer cites
 `check_reply(strict=True)` then treats every reply as a price answer, because there is no model reading of whether a price was asked; an amount the cited passages do not state is refused, as is an unstated payment detail.
 The result is stored as an ordinary held row, so `DraftReview` sends it through `release_approved` at most once, and the suggestion triggers (discarded for the person's own reply, sent edited) read it unchanged.
 `finish_outbound(counts_as_reply=False)` keeps it out of `bot_reply_count`.
-A second press claims the earlier on-request drafts and closes them as `expired` by `replaced`, so the acceptance rate sees no false discard.
+A press claims every draft still waiting for that message, the service's own included, and closes them as `expired` by `replaced`, so the acceptance rate sees no false discard.
 Only ids and codes are logged.
 There is no date check in code beyond entry expiry; the answer instructions and the person's review cover it.
 See [chatwoot.md](chatwoot.md#draft-a-reply-on-request).

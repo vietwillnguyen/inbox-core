@@ -541,7 +541,7 @@ When the knowledge holds no answer, or a check refuses what the model wrote, the
 It works on every topic, money included, because the person decides what is sent.
 
 - Each press is one model call on the billed route, tagged with the spend purpose `draft` and inside the day's spend cap; when the cap is used up the view says so.
-- A second press replaces the first draft: the earlier one is closed as `expired` by `replaced`, which the acceptance rate does not count as a discard.
+- A press replaces whichever draft waits for that message, one the service held by itself included: the earlier one is closed as `expired` by `replaced`, which the acceptance rate does not count as a discard.
 - The draft is held because "a person asked for this draft", and it does not count toward `max_bot_replies_per_conversation`.
 - It counts for [suggested answers](#suggested-answers-from-peoples-replies) like any held draft: discarded for the person's own reply, or sent edited.
 - Only a signed-in agent who may see the conversation's inbox can press it.

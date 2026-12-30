@@ -155,6 +155,27 @@ def test_a_second_press_replaces_the_first_draft(tmp_path: Path) -> None:
         stack.parts.store.close()
 
 
+def test_a_press_replaces_the_draft_the_service_held_by_itself(tmp_path: Path) -> None:
+    # Intent: the captain chose that a press replaces whichever draft waits for that message.
+    generator = Scripted([DRAFTED, DRAFTED + " Come early."])
+    stack = build_stack(tmp_path, mode="draft", generator=generator)
+    try:
+        stack.chatwoot.conversation(CONVERSATION)
+        stack.visitor_says(CONVERSATION, 400, QUESTION)
+        session = session_of(stack)
+        [own] = drafts(stack, session, CONVERSATION).json()["drafts"]
+        assert own["held_because"] != "a person asked for this draft"
+        pressed = press(stack, session).json()
+        assert (pressed["outcome"], pressed["replaced"]) == ("drafted", 1)
+        [only] = drafts(stack, session, CONVERSATION).json()["drafts"]
+        assert only["id"] == pressed["draft_id"] != own["id"]
+        old = stack.parts.store.get_message(own["id"])
+        assert old is not None
+        assert (old.review_outcome, old.reviewed_by) == ("expired", "replaced")
+    finally:
+        stack.parts.store.close()
+
+
 def test_a_draft_on_request_does_not_use_up_the_conversations_reply_cap(person: Any) -> None:
     stack, _, session = person
     found = stack.parts.store.find_conversation("chatwoot", str(CONVERSATION))
