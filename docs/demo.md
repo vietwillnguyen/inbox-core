@@ -443,6 +443,7 @@ The inboxcore-demo demo:
   Reports            http://chat.demo.localhost:3930/app/accounts/1/reports/overview (signed in)
   Bot reports        http://chat.demo.localhost:3930/app/accounts/1/reports/bot (signed in)
   Draft tab          http://bot.demo.localhost:3930/tab (opens inside a conversation in the dashboard)
+  Knowledge sync     reads the client file's sources: the console's list is offered to a sync only at an https address
   Model              stand-in, at most 1.00 US dollars a day (./deploy/demo/demo.sh models)
 From /path/to/inbox-core:
   Model spend        ./deploy/demo/demo.sh spend
@@ -464,6 +465,7 @@ From /path/to/inbox-core:
 | Sign-in refused | `demo.sh signin` for this project ([When the dashboard refuses your sign-in](#when-the-dashboard-refuses-your-sign-in)) |
 | Reports, Bot reports | Chatwoot's own statistics: conversations, response and resolution times, and how many conversations the bot resolved or handed to a person |
 | Draft tab | inbox-core's draft tab; it is meant to be opened from a conversation in the dashboard, where it shows the held draft |
+| Knowledge sync | On a server (an `https` bot host), the two settings the client's repository needs for its nightly sync to read the sources saved in the console: the variable `KNOWLEDGE_SYNC_SOURCES_URL`, printed whole, and the secret `KNOWLEDGE_SYNC_READ_KEY`, whose value is `INBOX_CORE_SYNC_READ_KEY` in `deploy/demo/.local/secrets.env` and is never printed ([knowledge-sync.md](knowledge-sync.md#how-the-sync-gets-the-list)). A local run serves the list too, but the sync sends its key only to an `https` address, so a sync run by hand reads the client file |
 | LiteLLM dashboard | Only with `DEMO_LITELLM_UI=on` in a local run, or `private` on this host's loopback: every model call's spend, latency and errors ([The LiteLLM dashboard](#the-litellm-dashboard)) |
 | Model spend | `demo.sh spend`: the window's spend against the budget, and calls and cost by route, channel and purpose, today and over 7 days ([Spend and usage](#spend-and-usage)) |
 | Counters | inbox-core's own counters, numbers only: webhooks accepted, ignored and rejected by reason, and messages processed by outcome |
@@ -515,6 +517,7 @@ With `off`, delete a conversation someone asks about in the dashboard, or delete
 
 `demo.sh backup FILE` writes one archive, mode 600, of everything a restore onto a new server needs: Chatwoot's database and stored files, the service's data volume with its audit records, and the generated `.local/secrets.env` and `.local/people.env`.
 The secrets matter as much as the database: Chatwoot encrypts the Messenger and Instagram tokens and the agent bot's secret with the Active Record keys in `secrets.env`, and a database restored without them cannot read those columns.
+The knowledge sync's read key is in `secrets.env` too, so a restore keeps the key the client's repository holds; an archive made before the key existed gets a new one at the next `up`, and the repository's secret `KNOWLEDGE_SYNC_READ_KEY` then needs the new value.
 A Gmail inbox's Google tokens are the exception: Chatwoot v4.20.3 keeps them unencrypted ([chatwoot.md, "Email"](chatwoot.md#email)), so an archive from a demo with one can read and send that mailbox's mail.
 The demo keeps running while it is backed up.
 With no generated secrets or no running database there is nothing to back up, and it exits with status 3.

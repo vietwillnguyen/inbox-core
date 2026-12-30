@@ -43,6 +43,36 @@ for name in e2ealpha e2ebravo; do
 done
 ok "each client's tab is its own host name; health and webhook are not public"
 
+# Each client's knowledge sync reads its console's sources with the client's own read key, at the
+# address status prints; no key, or another client's, is refused. The key goes in a header file,
+# never on a command line.
+read_key() { sed -n 's/^INBOX_CORE_SYNC_READ_KEY=//p' "$state/clients/$1/secrets.env"; }
+sync_read() {
+  printf 'Authorization: Bearer %s\n' "$2" > "$work/sync-header"
+  curl -s -o "$work/sync-body" -m 10 -w '%{http_code}' -H "Host: $1.$domain" -H @"$work/sync-header" \
+    "http://127.0.0.1:$port/tab/sync/knowledge-sources"
+}
+for name in e2ealpha e2ebravo; do
+  key=$(read_key "$name")
+  [ "${#key}" -ge 32 ] || fail "$name has no read key of at least 32 characters"
+  [ "$(grep -c '^INBOX_CORE_SYNC_READ_KEY=' "$state/clients/$name/secrets.env")" = 1 ] || fail "$name has more than one read key"
+  grep -qxF "INBOX_CORE_SYNC_READ_KEY=$key" "$state/clients/$name/service.env" || fail "$name's service is not given its read key"
+  [ "$(sync_read "$name" "$key")" = 200 ] || fail "$name's sync cannot read its sources with its key: $(cat "$work/sync-body")"
+  python3 -I -c 'import json, sys; body = json.load(open(sys.argv[1])); assert isinstance(body["version"], int) and isinstance(body["sources"], list), body' \
+    "$work/sync-body" || fail "$name's sources are not the running version's list"
+  [ "$(sync_read "$name" not-the-read-key-of-this-client-at-all)" = 401 ] || fail "$name answers a wrong read key"
+  [ "$(sync_read "$name" "")" = 401 ] || fail "$name answers no read key"
+  listed=$(hostcmd status "$name")
+  grep -qxF "  sync url: http://$name.$domain/tab/sync/knowledge-sources (the variable KNOWLEDGE_SYNC_SOURCES_URL of the repository that syncs its knowledge)" <<<"$listed" \
+    || fail "status $name does not print the address to set: $listed"
+  grep -qxF "  sync key: INBOX_CORE_SYNC_READ_KEY in $state/clients/$name/secrets.env (that repository's secret KNOWLEDGE_SYNC_READ_KEY)" <<<"$listed" \
+    || fail "status $name does not say where the read key is: $listed"
+  grep -qF "$key" <<<"$listed" && fail "status $name prints the read key"
+done
+[ "$(read_key e2ealpha)" != "$(read_key e2ebravo)" ] || fail "two clients share a read key"
+[ "$(sync_read e2ebravo "$(read_key e2ealpha)")" = 401 ] || fail "alpha's read key reads bravo's sources"
+ok "each client's sync reads its own console's sources with its own read key, which status names but never prints"
+
 # The client whose commit has golden.toml has it mounted and named, and its service imported it at
 # start; a client without one has neither and starts with no tests.
 grep -qx 'INBOX_CORE_GOLDEN=/config/golden.toml' "$state/clients/e2ealpha/service.env" \
@@ -206,12 +236,18 @@ put inbox-core/hosted/clients/e2ebravo/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-k
 hostcmd pause e2ebravo || fail "pause failed"
 [ "$(status "e2ebravo.$domain" /tab)" != 200 ] || fail "a paused client still answers"
 [ "$(status "e2echarlie.$domain" /tab)" = 200 ] || fail "pausing one client stopped another"
+# A secrets file made before the read key existed gets one when the service is next given its settings.
+sed -i '/^INBOX_CORE_SYNC_READ_KEY=/d' "$state/clients/e2ebravo/secrets.env"
 hostcmd resume e2ebravo || fail "resume failed"
+[ "$(grep -c '^INBOX_CORE_SYNC_READ_KEY=' "$state/clients/e2ebravo/secrets.env")" = 1 ] || fail "resume did not add one read key"
+[ "$(stat -c %a "$state/clients/e2ebravo/secrets.env")" = 600 ] || fail "bravo's secrets file is readable by others"
 grep -q '^INBOX_CORE_MODEL_API_KEY=sk-e2e-gateway-key-b-11111111111111$' "$state/clients/e2ebravo/service.env" \
   || fail "a resume put a key the gateway does not hold on the service"
 put inbox-core/hosted/clients/e2ebravo/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-b-11111111111111
 [ "$(status "e2ebravo.$domain" /tab)" = 200 ] || fail "a resumed client does not answer"
 ok "a client paused stops answering, the others do not notice, and resume brings it back through the gate"
+[ "$(sync_read e2ebravo "$(read_key e2ebravo)")" = 200 ] || fail "bravo's added read key does not read its sources"
+ok "a client whose secrets predate the read key gets one at its next start, and its sync reads with it"
 
 # --- a change that fails its gate puts the client back, alone ----------------------
 hostcmd set-mode e2ebravo auto --channel email || fail "set-mode failed"

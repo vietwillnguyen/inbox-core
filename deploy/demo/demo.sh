@@ -465,6 +465,13 @@ ENV
     ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT; do
     grep -q "^${name}=" .local/secrets.env || printf '%s=%s\n' "$name" "$(hex 32)" >> .local/secrets.env
   done
+  # The key the nightly knowledge sync reads the console's sources with
+  # (docs/knowledge-sync.md#how-the-sync-gets-the-list). Added once, also to a
+  # secrets file made before it existed, and never replaced: the client's
+  # repository keeps a copy as its secret KNOWLEDGE_SYNC_READ_KEY, which a new
+  # key would lock out.
+  grep -q '^INBOX_CORE_SYNC_READ_KEY=' .local/secrets.env \
+    || printf 'INBOX_CORE_SYNC_READ_KEY=%s\n' "$(rand 48)" >> .local/secrets.env
   if [ ! -f .local/people.env ]; then
     cat > .local/people.env <<ENV
 CHATWOOT_ADMIN_EMAIL=${DEMO_ADMIN_EMAIL}
@@ -620,6 +627,7 @@ CHATWOOT_BOT_TOKEN=${CHATWOOT_BOT_TOKEN}
 CHATWOOT_BOT_SECRET=${CHATWOOT_BOT_SECRET}
 INBOX_CORE_WEBHOOK_PATH_TOKEN=${INBOX_CORE_WEBHOOK_PATH_TOKEN}
 INBOX_CORE_TAB_SECRET=${INBOX_CORE_TAB_SECRET}
+INBOX_CORE_SYNC_READ_KEY=${INBOX_CORE_SYNC_READ_KEY}
 INBOX_CORE_ENCRYPTION_KEYS=${INBOX_CORE_ENCRYPTION_KEYS}
 INBOX_CORE_DATABASE_URL=sqlite:////data/inbox-core.db
 INBOX_CORE_CLASSIFIER=litellm
@@ -1012,6 +1020,13 @@ print_urls() {
     echo "  Reports            in the owner dashboard, once up has seeded it"
   fi
   echo "  Draft tab          ${BOT_ORIGIN}/tab (opens inside a conversation in the dashboard)"
+  # The sync sends its read key to an https address only (inbox_core.knowledge.remote).
+  case "$BOT_ORIGIN" in
+    https://*)
+      echo "  Knowledge sync     in the client's repository, the variable KNOWLEDGE_SYNC_SOURCES_URL=${BOT_ORIGIN}/tab/sync/knowledge-sources"
+      echo "                     and the secret KNOWLEDGE_SYNC_READ_KEY, the value of INBOX_CORE_SYNC_READ_KEY in ${here}/.local/secrets.env" ;;
+    *) echo "  Knowledge sync     reads the client file's sources: the console's list is offered to a sync only at an https address" ;;
+  esac
   if [ "$DEMO_LITELLM_UI" = private ]; then
     echo "  LiteLLM dashboard  ${LLM_ORIGIN}/ui on this host only, through a private tunnel (user admin, password LITELLM_MASTER_KEY in ${here}/.local/secrets.env)"
   elif [ -n "$LLM_ORIGIN" ]; then
