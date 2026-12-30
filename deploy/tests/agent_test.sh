@@ -1345,6 +1345,30 @@ expect_eq "$(field outcome)" reconfigured "status without a page.toml"
 [ -e "$STATE/client/page.toml" ] && fail "a page.toml from an earlier commit was kept"
 ok "a logo outside the repository is not taken, and a commit without page.toml takes none"
 
+# The client's test file, golden.toml in the client's directory, is taken from
+# the pinned commit and named to demo.sh, which passes it to the service.
+printf '[[cases]]\nid = "faq-hours"\n' > "$work/client-dev/inbox/golden.toml"
+l4g=$(client_commit "test(inbox): a test file")
+run_agent set-client "$l4g"
+expect_eq "$(field outcome)" reconfigured "status with a test file"
+cmp -s "$STATE/client/golden.toml" "$work/client-dev/inbox/golden.toml" || fail "golden.toml was not taken from the client"
+grep -qx "DEMO_GOLDEN=$STATE/client/golden.toml" "$work/etc/demo.env" || fail "demo.env does not name the test file"
+rm "$work/client-dev/inbox/golden.toml"
+l4h=$(client_commit "test(inbox): drop the test file")
+run_agent set-client "$l4h"
+expect_eq "$(field outcome)" reconfigured "status without a test file"
+[ -e "$STATE/client/golden.toml" ] && fail "a test file from an earlier commit was kept"
+ln -s ../../etc/demo.settings "$work/client-dev/inbox/golden.toml"
+l4i=$(client_commit "test(inbox): a test file that is a link")
+run_agent set-client "$l4i"
+expect_eq "$(field outcome)" reconfigured "status with a test file that is a link"
+[ -e "$STATE/client/golden.toml" ] && fail "a test file that is a link was taken"
+[[ "$out" == *"no test file: golden.toml is not a regular file"* ]] || fail "the agent does not say why it took no test file: $out"
+rm "$work/client-dev/inbox/golden.toml"
+l4j=$(client_commit "test(inbox): drop the link")
+run_agent set-client "$l4j"
+ok "a deploy takes golden.toml from the client's commit, takes none when it has none or it is a link, and goes on"
+
 rm "$STATE/changelog.jsonl"
 mkdir "$STATE/changelog.jsonl"
 l5=$(log_client "feat(inbox): one more answer")

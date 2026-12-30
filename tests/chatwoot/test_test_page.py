@@ -111,3 +111,21 @@ def test_a_message_dealt_with_before_the_model_is_asked_has_no_topic_to_keep(
 def test_a_message_the_model_sorted_has_no_reason_for_being_unsorted(live: Stack) -> None:
     body = post(live, "/tab/assistant/try", {"text": "What are your opening hours?"}).json()
     assert body["unsorted"] == ""
+
+
+def test_the_view_says_which_tests_came_from_the_file_and_when(
+    live: Stack,
+) -> None:
+    """Intent (INC-195, tests-from-file): the Test page names the file import and its time."""
+    view = get(live, SETTINGS).json()
+    assert view["golden_file"]["version"] == 1
+    assert view["golden_file"]["unchanged"] is True
+    assert view["golden_file"]["at"] == view["at"]
+
+
+def test_a_client_without_a_test_file_has_no_file_note(tmp_path: Path) -> None:
+    stack = build_stack(tmp_path)
+    try:
+        assert get(stack, SETTINGS).json()["golden_file"] is None
+    finally:
+        stack.parts.store.close()

@@ -1616,6 +1616,7 @@ def check_test_page(shots: str | None = None) -> list[str]:
                 assert "cannot be published until some exist" in empty, empty
                 assert "try a message" in empty, empty
                 assert inside.locator("#tests-run").count() == 0
+                assert inside.locator("#tests-file").count() == 0
                 shot(page, "t1-no-tests")
                 seen.append(
                     "with no tests the page says so, what cannot publish, and where to start"
@@ -1999,6 +2000,10 @@ def check_test_run(shots: str | None = None) -> list[str]:
                 assert inside.locator("#tests-table tbody tr").count() == 43
                 assert inside.locator("#tests-empty").count() == 0
                 assert inside.locator("#tests-gaps").count() == 0
+                origin_note = inside.locator("#tests-file").inner_text()
+                assert "came from your organisation's test file, imported " in origin_note
+                assert "replace the ones kept here" in origin_note
+                assert "stay in History" in origin_note
                 seen.append("a client with a test set shows its 43 sorting tests as rows")
 
                 inside.locator("#tests-add").click()
@@ -2079,6 +2084,9 @@ def check_test_run(shots: str | None = None) -> list[str]:
                 seen.append(f"the review counts a mixed change: {review}")
 
                 text = inside.locator("#view-test").inner_text()
+                # The note about the organisation's test file names it on purpose
+                # (INC-195, part tests-from-file); nothing else on the page may.
+                text = text.replace(inside.locator("#tests-file").inner_text(), "")
                 for banned in ("eval", "golden", "git", "file", "toml", "pipeline"):
                     assert not re.search(rf"\b{banned}", text, re.IGNORECASE), (banned, text)
                 seen.append("the page uses none of the words eval, golden, git or file")

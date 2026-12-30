@@ -82,6 +82,7 @@ A client whose model key is not set yet waits; nothing is made for it.
 ```text
 clients/<name>/client.toml      the organisation's configuration
 clients/<name>/knowledge.md     its knowledge
+clients/<name>/golden.toml      its tests, when it has them (optional)
 clients/<name>/hosting.toml     how it is hosted
 ```
 
@@ -125,6 +126,11 @@ The service returns the override as `overrides` in its settings view; the consol
 A client's files (`client.toml` and its knowledge) are read at a full commit id, fetched by that id so git checks every object, and checked with the same check as the demo's `client_info.py check` before the service is touched.
 A branch is followed only when `source.branch` or `follow-client` says so.
 
+A client's tests are a file, `golden.toml`, beside its `client.toml` in the same directory (the folder in the list, or `source.directory` of the client's own repository).
+When the commit has one, the host takes it with the other files and names it to the service as `INBOX_CORE_GOLDEN`; a commit without one leaves the Test page empty, as before.
+It is read when the service starts on the commit, so a changed file needs no rebuild: the next start imports it as a new settings version from file.
+A file over 1 MiB, a link or a file that cannot be read is left out with the reason in the host's log, and the deploy goes on; a file that cannot be read by the service or does not fit the settings is reported to the operator by its kind of problem, never its text, and changes nothing.
+
 ### Settings changed in the console
 
 Each client's administrators change its settings in the console while its service runs ([chatwoot.md](chatwoot.md#settings-you-can-change-while-it-runs)).
@@ -132,6 +138,7 @@ The versions live in that client's own database, on its own data volume, so they
 
 - **A release or restart never replaces the live version.** The host recreates a client's container and keeps its volume, and the service starts on the newest version it can build.
 - **A new commit of the client's settings is a new version.** A changed `client.toml` at the new commit is imported at the next start as the next version, shown in History as from file; a comment-only change adds nothing, and a console change made since is kept as the version before it; the golden cases saved in the console carry into the new version.
+- **A changed test file replaces the console's tests.** A changed `golden.toml` at the new commit is imported at the next start as the next version, from file; its tests replace the ones kept in the console, and the earlier ones stay in History to restore. The Test page says which tests came from the file and when, and says this rule.
 - **The channel check asks the service.** The known questions come from the running service's live settings, not from the file at the commit.
 - **Backups carry the versions.** A client's archive holds its service data, whose database has every version and its history, so `restore client` brings them back with the conversations, and imports the mounted file afterwards only if it differs from the last file the restored history imported.
 

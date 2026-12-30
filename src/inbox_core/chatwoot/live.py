@@ -320,6 +320,7 @@ class LiveSettings:
         self.catch_up()
         current = self._versions.get(self._running) if self._running else None
         golden = [dict(case) for case in current.golden] if current else []
+        imported = self._versions.golden_file_import()
         return {
             "version": self._running,
             "newest": self._versions.latest_number(),
@@ -330,6 +331,18 @@ class LiveSettings:
             "note": current.note if current else "",
             "source": current.source if current else "",
             "golden_set": bool(golden),
+            # Where the tests came from, so the Test page can say so: the import's
+            # version and time, and whether the running tests are still the file's.
+            "golden_file": (
+                {
+                    "version": imported.number,
+                    "at": imported.created_at.isoformat(),
+                    "unchanged": current is not None
+                    and [dict(c) for c in imported.golden] == golden,
+                }
+                if imported
+                else None
+            ),
             "overrides": self.overrides(),
         }
 

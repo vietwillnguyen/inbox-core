@@ -275,6 +275,18 @@
     return `${at}: ${plural(total, "test")}, ${bad ? `${bad} failed` : "all as expected"}.${unscored}${stale}`;
   }
 
+  // Where the tests came from, and the import rule, only for an organisation that has a test file.
+  function fileNote() {
+    const file = S.live.golden_file;
+    if (!file) return null;
+    const head = file.unchanged
+      ? `These tests came from your organisation's test file, imported ${when(file.at)}.`
+      : `These tests started from your organisation's test file, imported ${when(file.at)}, and have been changed here since.`;
+    return h("div", { class: "note", id: "tests-file" },
+      h("p", null, head),
+      h("p", null, "When that file changes, its tests replace the ones kept here. The earlier ones stay in History, where you can restore them."));
+  }
+
   function testsCard() {
     const all = rows();
     const failed = all.filter((row) => gotOf(row).state === "failed");
@@ -286,6 +298,7 @@
     const gap = gaps();
     return D.draftCard("Your tests",
       "A test is a message and what should happen to it. Add, change or remove tests here; they are saved when you publish. Sorting tests check where a message goes and who answers. Answer checks ask a known question at every publish.",
+      fileNote(),
       empty
         ? h("div", { class: "note note--warn", id: "tests-empty" },
           h("p", null, "You have no tests yet."),

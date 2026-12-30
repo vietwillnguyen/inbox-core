@@ -756,6 +756,18 @@ To turn it off, delete the line from `/etc/inbox-core/demo.settings` and redeplo
 Like other host settings, the line lives on this instance only ([Before a replacement](#before-a-replacement)); `demo_extra_settings` accepts `DEMO_LITELLM_UI = "private"` (and refuses `on`) for a new instance.
 A model added on the dashboard stays in the gateway's database on this instance, and a replacement does not keep it; the routes in the `models` parameter are what every instance serves.
 
+### The client's test file
+
+A client keeps its full set of tests in its own repository, as a golden set such as `golden.toml` ([docs/chatwoot.md](chatwoot.md#settings-you-can-change-while-it-runs)).
+When the pinned commit has a file by that fixed name in the client's directory, beside `client.toml` and `page.toml`, the agent takes it into `/var/lib/inbox-core-deploy/client/golden.toml` and `demo.sh` passes it to the service as `INBOX_CORE_GOLDEN`, mounted read-only at `/config/golden.toml`.
+This is a read when the service starts on the commit, not a server rebuild: pointing the host at a new client commit (`set-client`, or a followed branch) restarts the service on it, and a file that differs from the last one imported becomes a new settings version from file, as the service's own import already does.
+The console's Test page says which tests came from the file and when, and that when the file changes its tests replace the console's, with the earlier ones kept in History to restore.
+
+A file that is over 1 MiB, is a link or cannot be read is left out, with the reason in the journal, and the deploy goes on.
+A file that cannot be read or does not fit the settings is reported to the operator by the kind of problem, never its text, and changes nothing; the service still starts.
+A commit without the file leaves the Test page at its empty state, as before.
+Nothing here changes a client's repository.
+
 ### Follow the client's branch
 
 Following a branch, the instance takes each new commit on the client's branch (Vietnam Hearts' `main`) by itself, so a merged knowledge change reaches the demo without anyone naming its commit: the merge is the review.
@@ -1010,7 +1022,7 @@ For a client whose knowledge is synced ([knowledge-sync.md](knowledge-sync.md)),
 Naming the hand-written file instead (such as `answers.md`) runs the demo, but nothing synced from the website, Drive or Instagram ever reaches visitors, however many sync pull requests are merged.
 
 Before every deploy, the agent fetches exactly that commit by its id, never a branch, so a push to the client's repository changes nothing until you name a newer commit, unless the instance follows the branch ([Follow the client's branch](#follow-the-clients-branch)); git checks every object it receives against its id.
-It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, with the client's `page.toml` when the commit has one, and the logo it names for the widget and the changelog ([The changelog](#the-changelog)), and keeps the fetched commit, so a redeploy needs no network.
+It takes `client.toml` and the knowledge file (regular files only, never a symlink) into `/var/lib/inbox-core-deploy/client/`, with the client's `page.toml` when the commit has one, the client's test file `golden.toml` ([The client's test file](#the-clients-test-file)) when the commit has one, and the logo it names for the widget and the changelog ([The changelog](#the-changelog)), and keeps the fetched commit, so a redeploy needs no network.
 If the commit cannot be fetched or lacks either file, the deploy stops before anything changes: the running release keeps running with its settings, the status says `failed` (the journal has the reason), and the tag is tried again on the next run.
 `sudo inbox-core-deploy status` names the client the host deploys.
 
@@ -1163,7 +1175,7 @@ To read them as a trace page, copy the file to your machine and run the viewer i
 | `/etc/inbox-core/demo.env` | Settings plus secrets, mode 600, rewritten before every deploy |
 | `/etc/inbox-core/deploy.conf` | The agent's configuration (`deploy/gitops/deploy.conf.example`) |
 | `/opt/inbox-core` | The clone the agent checks tags out in; `deploy/demo/.local/` holds the generated secrets, and `deploy/demo/.local/page/changelog/` the changelog page |
-| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `mode-channels`, `mode-inboxes`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `client-attempts`, the commit being tried again and its count; `alerted`, the last alert sent; `changelog.jsonl`, the changelog's entries; with `demo_client`, `client/` (the files the bundle reads, with `page.toml` and `logo` when the client has them) and `client.git` (the fetched commits) |
+| `/var/lib/inbox-core-deploy/` | `current`, `failed`, `status`, `history.log`; `mode`, `mode-channels`, `mode-inboxes`, `client-commit` and `client-branch` when `set-mode`, `set-client`, `follow-client` or a followed branch set them; `client-failed`, the commits of a followed branch that were refused; `client-attempts`, the commit being tried again and its count; `alerted`, the last alert sent; `changelog.jsonl`, the changelog's entries; with `demo_client`, `client/` (the files the bundle reads, with `page.toml`, `golden.toml` and `logo` when the client has them) and `client.git` (the fetched commits) |
 | `inboxcore-demo_service_data` (Docker volume) | The service's database and `audit/audit.jsonl`, the audit records |
 | `inboxcore-demo_postgres_data` (Docker volume) | Chatwoot's database, and the gateway's own `litellm` database with its spend records (90 days, not backed up) |
 | `/etc/inbox-core/backup-s3.conf`, `/usr/local/libexec/inbox-core/backup-s3` | The backup bucket, prefix and region, and the command that uploads to it ([Backups](#backups)) |

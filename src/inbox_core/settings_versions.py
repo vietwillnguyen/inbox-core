@@ -446,6 +446,23 @@ class SqlAlchemySettingsVersions:
             ).all()
         return tuple(self._row(row) for row in rows)
 
+    def golden_file_import(self) -> SettingsVersion | None:
+        """The newest version that brought in a golden set file's tests, or None.
+
+        A file import carries the last golden digest forward when the file did
+        not change, so only a version whose digest differs from the one before
+        it among file imports counts.
+        """
+        seen = ""
+        found: SettingsVersion | None = None
+        for item in reversed(self.history(limit=10_000)):
+            if item.source != "file" or not item.golden_digest:
+                continue
+            if item.golden_digest != seen:
+                found = item
+            seen = item.golden_digest
+        return found
+
     def last_file_digests(self) -> tuple[str, str] | None:
         """The client file's and the golden set file's digests at the newest file import.
 

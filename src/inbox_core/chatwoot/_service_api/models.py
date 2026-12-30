@@ -483,6 +483,12 @@ class ReviewOutcome(BaseModel):
     reviewer: str
 
 
+class GoldenFile(BaseModel):
+    version: int
+    at: str
+    unchanged: bool
+
+
 class QuickReplyEntry(BaseModel):
     id: str
     title: str
@@ -828,6 +834,10 @@ class SettingsLive(BaseModel):
     note: Optional[str] = None
     source: Optional[str] = None
     golden_set: bool = Field(..., description="Whether the running version has golden cases")
+    golden_file: Optional[GoldenFile] = Field(
+        None,
+        description="The newest import of the organisation's test file: the version that brought it in, when, and whether the running tests are still exactly that file's. Absent when no test file was ever imported.",
+    )
     overrides: Optional[Dict[str, Any]] = Field(
         None,
         description="The host's delivery-mode override (mode, channels, inboxes), which wins over every version and cannot be changed here. Empty when the host overrides nothing.",
