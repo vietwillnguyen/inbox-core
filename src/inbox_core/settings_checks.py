@@ -249,8 +249,13 @@ def widened_by(old: ClientConfig | None, new: ClientConfig) -> tuple[str, ...]:
     if set(new.triage.published_money_topics) - set(old.triage.published_money_topics):
         reasons.append("triage.published_money_topics")
     reasons.extend(_knowledge_widened(old, new))
-    for language in sorted(set(old.triage.person_languages) - set(new.triage.person_languages)):
-        reasons.append(f"triage.person_languages[{language}]")
+    answered_before = {code for code in old.triage.languages if old.triage.answers_language(code)}
+    for language in sorted(c for c in new.triage.languages if new.triage.answers_language(c)):
+        if language not in answered_before:
+            # A language that was already supported was handed back from a person; any other
+            # was added, and a new language answers from the start.
+            field = "person_languages" if language in old.triage.languages else "languages"
+            reasons.append(f"triage.{field}[{language}]")
     reasons.extend(_mode_raised(old.delivery, new.delivery))
     if new.delivery.daily_send_cap > old.delivery.daily_send_cap:
         reasons.append("delivery.daily_send_cap")

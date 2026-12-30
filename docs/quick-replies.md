@@ -67,6 +67,7 @@ and the sync's secret gate scans reply lines like the rest of the entry and refu
 The check also runs every time the reply is sent.
 A reply that fails is not sent as fixed text: the model answers from that one entry instead.
 A visitor whose language has no reply gets the same: an answer from that one entry alone, with the classifier skipped.
+Because the classifier is skipped, that model-written answer is handed to a person when the visitor's language is one `triage.person_languages` names, and a trial says so; an entry's own reply is fixed text and is still sent.
 
 ## What each channel draws
 

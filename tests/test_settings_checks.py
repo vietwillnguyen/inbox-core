@@ -212,6 +212,18 @@ class TestWhatWidens:
         )
         assert widened_by(config_of(example()), config_of(before)) == ()
 
+    def test_a_language_added_to_the_supported_ones_widens(self) -> None:
+        after = example()
+        after["triage"]["languages"]["fr"] = "French"
+        assert widened_by(config_of(example()), config_of(after)) == ("triage.languages[fr]",)
+        after["triage"]["person_languages"] = ["fr"]
+        assert widened_by(config_of(example()), config_of(after)) == ()
+
+    def test_a_language_removed_from_the_supported_ones_does_not_widen(self) -> None:
+        before = example()
+        before["triage"]["languages"]["fr"] = "French"
+        assert widened_by(config_of(before), config_of(example())) == ()
+
     def test_the_catch_all_topic_going_from_a_person_to_the_assistant(self) -> None:
         # The plan: an existing client's catch-all stays with a person until an administrator
         # changes it, and that change is a widening one the golden test gates.

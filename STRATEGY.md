@@ -62,7 +62,7 @@ Defaults are the safe settings: delivery is `off` or `draft`, prices are handed 
 **Answer by default, with a short list that goes to a person.**
 A new client sets up no topic: the starter settings hold the built-in rules and one catch-all topic the assistant answers.
 The assistant still sends only an answer that cites a passage of the knowledge and clears the confidence check; anything else is handed off.
-The Who answers page is that short list, checked first: no answer or unsure, asks for a person, refunds and disputes, prices, and any topic the administrator adds, ending in "Anything else".
+The Who answers page is that short list, whose rows come first: no answer or unsure, asks for a person, refunds and disputes, prices, and any topic the administrator adds, ending in "Anything else".
 No setting holds a draft by rule any more: a person presses Draft a reply, and Draft stays a mode of each inbox as the trial before Auto.
 A client set up before this keeps sending no more than it did: what was held for approval is now a person.
 

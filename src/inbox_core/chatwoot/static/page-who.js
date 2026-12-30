@@ -1,5 +1,5 @@
-// The Who answers page: one short list of what goes to a person, checked first. A row is a rule the
-// service checks in code, in order, or a topic an administrator added; the last row, Anything else,
+// The Who answers page: one short list of what goes to a person. The rows come first. A row is a rule the
+// service checks in code, or a topic an administrator added; the last row, Anything else,
 // is the catch-all topic the assistant answers by default. Everything is part of the one draft the
 // bar under every page counts. A topic is read by its words, with its code name small beneath.
 // "Goes to" is not part of the draft: it is read from Chatwoot's own automation rules, which assign
@@ -239,7 +239,7 @@
       cell(tests === null ? h("span", { class: "muted" }, "No test flag") : testCount(tests)));
   }
 
-  // The rules the service checks in code before any topic counts, in the order it checks them.
+  // The rules the service checks in code before a topic's own choice counts.
   function rulesRows() {
     const threshold = get(["triage", "confidence_threshold"]);
     const percent = typeof threshold === "number" ? Number((threshold * 100).toFixed(2)) : "";
@@ -312,7 +312,7 @@
     const rules = D.categories();
     const last = rules.find((rule) => rule.name === catchAll());
     return D.draftCard("What goes to a person",
-      "The assistant answers whatever your knowledge covers, and a person takes the rest. These rows are checked first, in this order. In any conversation, a person can press Draft a reply, then edit and send it.",
+      "The assistant answers whatever your knowledge covers, and a person takes the rest. These rows come first. In any conversation, a person can press Draft a reply, then edit and send it.",
       h("table", { class: "who-table" },
         h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Who answers"), h("th", null, "Goes to"), h("th", null, "Test cases"))),
         h("tbody", null,

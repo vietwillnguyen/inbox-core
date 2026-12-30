@@ -53,7 +53,7 @@ One connection ships with it as an optional extra: [the Chatwoot connection](doc
 
 It guarantees, and its tests check:
 
-- **Prices come from the knowledge base, checked in code.** Every price in every reply must appear, written the same way, in a knowledge entry the reply cites, or the message goes to a person (`needs_executive`). This holds for every client and every setting; it is new in this version and changes behaviour for existing clients: an answer, or a template, that states a price the cited knowledge does not was sent before and is now handed off. By default any message that mentions money still goes to a person; a client that sets `triage.prices = "published_prices_only"` gets plain price questions answered, and `draft_for_approval` holds those replies for a person instead. Refunds, discounts, disputes, negotiation and custom quotes always go to a person.
+- **Prices come from the knowledge base, checked in code.** Every price in every reply must appear, written the same way, in a knowledge entry the reply cites, or the message goes to a person (`needs_executive`). This holds for every client and every setting; it is new in this version and changes behaviour for existing clients: an answer, or a template, that states a price the cited knowledge does not was sent before and is now handed off. By default any message that mentions money still goes to a person; a client that sets `triage.prices = "published_prices_only"` gets plain price questions answered, and the retired `draft_for_approval` now reads as `always_hand_off`. A person presses Draft a reply to get a draft of any reply. Refunds, discounts, disputes, negotiation and custom quotes always go to a person.
 - **Payment details come from the knowledge base too.** An account number, payment handle, payment link or payment code (such as a QR payload) in any reply must be written in a knowledge entry the reply cites, or the message goes to a person (`needs_executive`); this also holds for every client, and is new in this version. A client that publishes how to give money can name those topics in `triage.published_money_topics`, so a general question such as "how can I donate from abroad?" is answered from its knowledge, with every amount checked like a price; receipts, confirmations, refunds, pledges and account details asked for one person still go to a person. See [docs/design.md](docs/design.md#published-money-topics-answering-how-to-give-decided-in-code).
 - **The tier is decided in code.** A model's output can choose a category from the client's table; it cannot choose a tier, a recipient or a delivery mode. A category marked as never auto-answered is never auto-answered, whatever the confidence.
 - **It fails closed.** An unavailable or malformed classifier, a handler that fails, a failed delivery, a reached reply cap and a conversation that cannot be read when history is on all hand the message to a person. If no person could be told, the message is left unhandled so it is retried.
@@ -123,6 +123,11 @@ mode = "draft"
 en = "Thanks for writing. A person from the library will reply here."
 es = "Gracias por escribir. Una persona de la biblioteca responderá aquí."
 ```
+
+**Upgrading.**
+`delivery.approval_categories`, `delivery.auto_languages` and the price level `draft_for_approval` are retired; a file that still has them loads as what it meant, so nothing sends more than before.
+Golden cases written for them change: a case that expected `auto_answer` for a topic that was held, or in a language that was not signed off, now expects `needs_admin`, and one for a price question under `draft_for_approval` expects `needs_executive`.
+See "Upgrading a client" in [docs/design.md](docs/design.md).
 
 Optional settings, all off by default so nothing changes for a client that does not set them:
 

@@ -414,7 +414,12 @@ There is no setting that holds a reply by rule.
 A topic, a language or a price that a person should answer is handed off, and the person presses Draft a reply to get a draft.
 The three settings that used to hold a draft (`delivery.approval_categories`, `triage.prices = "draft_for_approval"` and `delivery.auto_languages`) are retired.
 `migrate_retired_settings` reads a file or a saved version that still has them so that it never sends more than before: a topic held for approval, or a price held for approval, becomes a person; each language not signed off joins `triage.person_languages`; the catch-all stays with a person until an administrator changes it.
-Letting the assistant answer a topic, a language or a price again is a widening change that needs a passing golden-set test.
+Letting the assistant answer a topic, a language (taken off the person list, or newly added) or a price it did not before is a widening change that needs a passing golden-set test.
+
+**Upgrading a client.**
+A client's saved golden cases are re-checked against the migrated settings, because the loader recomputes each case's tier and refuses a mismatch.
+A case that expected `auto_answer` for a topic that was held for approval, or for a message in a language that was not signed off, now expects `needs_admin`; one for a price question under `draft_for_approval` now expects `needs_executive`, and a case with `must_mention` loses it.
+Change those cases when upgrading: the demo's repair advice cases are the worked example.
 
 `Delivery.deliver` then applies the caps to a `send` route; a reached cap holds the reply rather than dropping it.
 The caps are a `SendCaps` protocol: a daily cap and a per-sender cap counted in conversations, over the organisation's local day.

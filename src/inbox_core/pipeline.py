@@ -992,6 +992,8 @@ class Pipeline:
         )
         if plan.hand_off:
             return replace(base, reason="the visitor chose to talk to a person")
+        if plan.text is None and not config.triage.answers_language(plan.language):
+            return replace(base, reason=f"language {plan.language} is handled by a person")
         # The entry's own reply is fixed text; the model's answer from the entry is held in
         # draft mode, like any other model answer.
         route, why = choose_route(choice.mode, fixed_text=plan.text is not None)
@@ -1451,7 +1453,11 @@ class Pipeline:
             draft.row = "rule:person"
             self._hand_off(message, conversation, row, decision, draft)
             return
-        if plan.text is None:
+        reason: str | None
+        if plan.text is None and not self._config.triage.answers_language(plan.language):
+            # The model would write this answer, and a person answers this language.
+            reason = f"language {plan.language} is handled by a person"
+        elif plan.text is None:
             reason = self._answer_from_entry(message, conversation, row, plan, decision, draft)
         else:
             reason = self._send_quick(message, conversation, row, plan, decision, draft)

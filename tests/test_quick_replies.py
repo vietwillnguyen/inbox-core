@@ -105,6 +105,7 @@ class Kit:
         generator: Any = False,
         history: Any = None,
         handoff_actions: Any = None,
+        person_languages: tuple[str, ...] = (),
     ) -> None:
         self.asked: list[GenerationRequest] = []
         self.classifier = FakeClassifier(default=signals("faq"))
@@ -118,6 +119,10 @@ class Kit:
             clock=lambda: NOW,
         )
         policy = client(mode)
+        if person_languages:
+            policy = dataclasses.replace(
+                policy, triage=dataclasses.replace(policy.triage, person_languages=person_languages)
+            )
         if history is not None:
             policy = dataclasses.replace(policy, history=HistoryPolicy(turns=10, max_chars=2000))
         self.h: Harness = harness(
@@ -501,6 +506,32 @@ def test_a_language_with_no_reply_is_answered_by_the_model_from_that_entry_alone
     assert record.handler == "quick_reply"
     assert record.sources == ("KB-PLACE",)
     assert kit.classifier.calls == 0
+
+
+def test_a_model_answer_in_a_language_a_person_answers_is_handed_off() -> None:
+    # No reply in the visitor's language means the model would write the answer, and the
+    # classifier (and so triage's language rule) is skipped, so the quick reply checks it itself.
+    kit = Kit(generator=True, person_languages=("en",))
+    record = kit.tap("place")
+    assert [r.kind for r in kit.sent] == ["holding"]
+    assert record.tier == "needs_admin"
+    assert record.reason == "language en is handled by a person"
+    assert kit.h.notifier.escalations
+
+
+def test_the_trial_hands_off_a_model_answer_in_a_language_a_person_answers() -> None:
+    kit = Kit(generator=True, person_languages=("en",))
+    tried = kit.h.pipeline.try_message("Where are you")
+    assert tried.outcome == "would_hand_off"
+    assert tried.reason == "language en is handled by a person"
+    open_language = Kit(generator=True).h.pipeline.try_message("Where are you")
+    assert open_language.outcome == "would_send"
+
+
+def test_a_fixed_reply_is_still_sent_in_a_language_a_person_answers() -> None:
+    kit = Kit(person_languages=("en",))
+    kit.tap("hours")
+    assert [r.kind for r in kit.sent] != ["holding"]
 
 
 def test_without_a_model_an_entry_with_no_reply_hands_off() -> None:
