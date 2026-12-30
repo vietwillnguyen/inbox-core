@@ -509,12 +509,16 @@ def audit_records(project: str, env_file: str, conversation_id: int | None) -> l
 
 
 class Visitor:
-    """A new visitor on the widget, through its own API."""
+    """A new visitor on the widget, through its own API.
 
-    def __init__(self, chat: str, website_token: str, name: str) -> None:
+    ``name`` names the visitor's contact; without one, a plain check name the
+    service caps like anyone's, as ``deploy/tests/backup_e2e.sh`` builds one.
+    """
+
+    def __init__(self, chat: str, website_token: str, name: str = "") -> None:
         self.chat = chat
         self.query = f"?website_token={website_token}"
-        self.name = name
+        self.name = name or plain_check_name()
         self.auth: dict[str, str] = {}
         self.refused = ""
         """Why the question was not taken, once ``ask`` has returned None."""
