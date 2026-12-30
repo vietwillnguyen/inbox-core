@@ -34,6 +34,7 @@ from inbox_core.config import read_config_mapping
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.settings_checks import CheckResult
 from tests.chatwoot.conftest import Stack, build_stack
+from tests.chatwoot.fake import OTHER_AGENT_TOKEN
 from tests.chatwoot.test_live_settings import (
     SETTINGS,
     get,
@@ -76,6 +77,36 @@ class Account:
             {"id": 2, "name": "Messenger", "channel_type": "Channel::FacebookPage"},
         ]
         self.attached: dict[int, int] = {1: 7, 2: 7}
+        self.teams: list[dict[str, Any]] = [
+            {"id": 3, "name": "Front desk"},
+            {"id": 4, "name": "Repairs"},
+        ]
+        self.agents: list[dict[str, Any]] = [
+            {"id": 21, "name": "Ada Okafor", "role": "agent"},
+            {"id": 22, "name": "Repairs", "role": "agent"},
+            {"id": 23, "name": "Sam Outside", "role": "agent"},
+            {"id": 24, "name": "Boss Admin", "role": "administrator"},
+        ]
+        # Chatwoot's assign_agent assigns only an administrator or a member of the inbox.
+        self.members: dict[int, list[int]] = {1: [21, 22], 2: [21, 22]}
+        self.labels: list[dict[str, Any]] = []
+        self.rules: list[dict[str, Any]] = [
+            {
+                "id": 1,
+                "name": "inbox-core hand-off",
+                "event_name": "conversation_opened",
+                "active": True,
+                "conditions": [
+                    {
+                        "attribute_key": "labels",
+                        "filter_operator": "equal_to",
+                        "values": ["handoff", "draft-pending"],
+                        "query_operator": "AND",
+                    }
+                ],
+                "actions": [{"action_name": "assign_agent", "action_params": [21]}],
+            }
+        ]
         self.avatars: list[tuple[int, str]] = []
         self.avatars_deleted: list[int] = []
         self.calls: list[tuple[str, str]] = []
@@ -111,6 +142,24 @@ class Account:
             # Chatwoot's own shape (v4.20.3 agent_bot.json.jbuilder), null when none.
             shown: dict[str, Any] | None = next((b for b in self.bots if b["id"] == attached), None)
             return {"agent_bot": copy.deepcopy(shown)}
+        if tail == "teams" and method == "GET":
+            return copy.deepcopy(self.teams)
+        if tail == "agents" and method == "GET":
+            return copy.deepcopy(self.agents)
+        if tail.startswith("inbox_members/") and method == "GET":
+            wanted = self.members.get(int(tail.split("/")[1]), [])
+            return {"payload": [a for a in copy.deepcopy(self.agents) if a["id"] in wanted]}
+        if tail == "labels" and method == "GET":
+            return {"payload": copy.deepcopy(self.labels)}
+        if tail == "labels" and method == "POST":
+            self.labels.append({"id": len(self.labels) + 1, **dict(body or {})})
+            return None
+        if tail.startswith("automation_rules") and method == "GET":
+            # Chatwoot v4.20.3 answers every rule in one payload, whatever the query.
+            return {"payload": copy.deepcopy(self.rules)}
+        if tail == "automation_rules" and method == "POST":
+            self.rules.append({"id": len(self.rules) + 1, **copy.deepcopy(dict(body or {}))})
+            return None
         if tail.startswith("agent_bots/") and tail.endswith("/avatar") and method == "DELETE":
             self.avatars_deleted.append(int(tail.split("/")[1]))
             return None
@@ -716,3 +765,256 @@ class TestAPublishHeldForTheGoldenSet:
             assert runs_recorded(stack) == 0
         finally:
             stack.parts.store.close()
+
+
+ROW = "route-topic-reservation"
+
+
+def route_rule(label: str, kind: str, target: int, *, active: bool = True) -> dict[str, Any]:
+    return {
+        "id": 50,
+        "name": f"made by hand for {label}",
+        "event_name": "conversation_opened",
+        "active": active,
+        "conditions": [
+            {"attribute_key": "labels", "filter_operator": "equal_to", "values": [label]}
+        ],
+        "actions": [{"action_name": f"assign_{kind}", "action_params": [target]}],
+    }
+
+
+class TestWhoEachRowGoesTo:
+    """Goes to is Chatwoot's own: the rules that assign a hand-off by its row's label."""
+
+    def test_a_rule_that_assigns_a_row_label_is_read_with_the_name_of_who_it_assigns(
+        self, console: Stack, account: Account
+    ) -> None:
+        account.rules.append(route_rule(ROW, "team", 4))
+        account.rules.append({**route_rule("route-rule-money", "agent", 21), "id": 52})
+        data = get(console, f"{SETTINGS}/routes").json()
+        assert data["available"] is True
+        assert data["routes"] == {
+            ROW: {"kind": "team", "id": 4, "name": "Repairs", "rules": 1},
+            "route-rule-money": {"kind": "agent", "id": 21, "name": "Ada Okafor", "rules": 1},
+        }
+        assert data["automation_path"] == "/app/accounts/1/settings/automation/list"
+        assert [t["name"] for t in data["teams"]] == ["Front desk", "Repairs"]
+
+    def test_the_seeded_rule_and_an_inactive_rule_are_not_a_rows_route(
+        self, console: Stack, account: Account
+    ) -> None:
+        account.rules.append(route_rule(ROW, "team", 4, active=False))
+        assert get(console, f"{SETTINGS}/routes").json()["routes"] == {}
+
+    def test_two_rules_for_one_label_are_counted_so_the_page_can_say_so(
+        self, console: Stack, account: Account
+    ) -> None:
+        account.rules.append(route_rule(ROW, "team", 4))
+        account.rules.append({**route_rule(ROW, "agent", 21), "id": 51})
+        assert get(console, f"{SETTINGS}/routes").json()["routes"][ROW]["rules"] == 2
+
+    def test_the_rules_are_read_in_one_call(self, console: Stack, account: Account) -> None:
+        get(console, f"{SETTINGS}/routes")
+        reads = [c for c in account.calls if "automation_rules" in c[1]]
+        assert reads == [("GET", "/api/v1/accounts/1/automation_rules")]
+
+    def test_a_row_with_no_rule_is_absent(self, console: Stack) -> None:
+        assert ROW not in get(console, f"{SETTINGS}/routes").json()["routes"]
+
+
+class TestAddARule:
+    def add(self, console: Stack, name: str, **more: Any) -> Any:
+        return post(console, f"{SETTINGS}/routes", {"label": ROW, "name": name, **more})
+
+    def test_it_makes_one_rule_in_the_shape_of_the_seeded_one(
+        self, console: Stack, account: Account
+    ) -> None:
+        response = self.add(console, "front DESK")
+        assert response.status_code == 200, response.text
+        made = account.rules[-1]
+        assert made["event_name"] == "conversation_opened"
+        assert made["active"] is True
+        assert made["conditions"] == [
+            {
+                "attribute_key": "labels",
+                "filter_operator": "equal_to",
+                "values": [ROW],
+                "query_operator": "AND",
+            },
+            {
+                "attribute_key": "labels",
+                "filter_operator": "not_equal_to",
+                "values": ["inbox-core-assigns"],
+                "query_operator": "AND",
+            },
+            {
+                "attribute_key": "assignee_id",
+                "filter_operator": "is_not_present",
+                "values": [],
+                "query_operator": None,
+            },
+        ]
+        assert made["actions"] == [{"action_name": "assign_team", "action_params": [3]}]
+        assert response.json()["routes"][ROW] == {
+            "kind": "team",
+            "id": 3,
+            "name": "Front desk",
+            "rules": 1,
+        }
+
+    def test_an_agent_is_assigned_by_agent(self, console: Stack, account: Account) -> None:
+        assert self.add(console, "Ada Okafor").status_code == 200
+        assert account.rules[-1]["actions"] == [
+            {"action_name": "assign_agent", "action_params": [21]}
+        ]
+
+    def test_a_name_both_a_team_and_an_agent_have_is_refused_until_it_says_which(
+        self, console: Stack, account: Account
+    ) -> None:
+        refused = self.add(console, "Repairs")
+        assert refused.status_code == 409
+        assert "say which" in refused.json()["error"]
+        assert len(account.rules) == 1
+        assert self.add(console, "Repairs", assignee_kind="agent").status_code == 200
+        assert account.rules[-1]["actions"] == [
+            {"action_name": "assign_agent", "action_params": [22]}
+        ]
+
+    def test_an_agent_outside_the_inbox_is_refused_by_name_and_no_rule_is_made(
+        self, console: Stack, account: Account
+    ) -> None:
+        refused = self.add(console, "Sam Outside")
+        assert refused.status_code == 409
+        assert "Sam Outside" in refused.json()["error"]
+        assert "Website" in refused.json()["error"]
+        assert len(account.rules) == 1
+
+    def test_an_administrator_needs_no_membership(self, console: Stack, account: Account) -> None:
+        assert self.add(console, "Boss Admin").status_code == 200
+        assert account.rules[-1]["actions"] == [
+            {"action_name": "assign_agent", "action_params": [24]}
+        ]
+
+    def test_the_row_label_becomes_an_account_label_the_automation_editor_offers(
+        self, console: Stack, account: Account
+    ) -> None:
+        assert self.add(console, "Front desk").status_code == 200
+        assert [label["title"] for label in account.labels] == [ROW]
+        account.rules.clear()
+        assert self.add(console, "Front desk").status_code == 200
+        assert [label["title"] for label in account.labels] == [ROW]
+
+    def test_a_label_as_long_as_a_topic_name_can_be_is_accepted(
+        self, console: Stack, account: Account
+    ) -> None:
+        longest = "route-topic-" + "a" * 52
+        assert len(longest) == 64
+        response = post(console, f"{SETTINGS}/routes", {"label": longest, "name": "Front desk"})
+        assert response.status_code == 200, response.text
+        assert longest in response.json()["routes"]
+
+    def test_a_name_nobody_has_is_refused_with_the_name_in_the_reason(
+        self, console: Stack, account: Account
+    ) -> None:
+        refused = self.add(console, "Nobody here")
+        assert refused.status_code == 409
+        assert "Nobody here" in refused.json()["error"]
+        assert len(account.rules) == 1
+
+    def test_a_row_that_already_has_a_rule_is_not_given_a_second(
+        self, console: Stack, account: Account
+    ) -> None:
+        account.rules.append(route_rule(ROW, "team", 4))
+        refused = self.add(console, "Front desk")
+        assert refused.status_code == 409
+        assert "Automation page" in refused.json()["error"]
+        assert len(account.rules) == 2
+
+    @pytest.mark.parametrize(
+        "label", ["handoff", "route-topic-", "route-topic-Has Space", "inbox-core-assigns"]
+    )
+    def test_only_a_route_label_may_be_routed(self, console: Stack, label: str) -> None:
+        assert (
+            post(console, f"{SETTINGS}/routes", {"label": label, "name": "Front desk"}).status_code
+            == 422
+        )
+
+    def test_it_asks_the_tab_origin_and_an_administrator(self, console: Stack) -> None:
+        wrong = post(
+            console,
+            f"{SETTINGS}/routes",
+            {"label": ROW, "name": "Front desk"},
+            origin="https://elsewhere.example",
+        )
+        assert wrong.status_code == 403
+
+    def test_a_non_administrator_may_neither_read_nor_make_a_rule(
+        self, console: Stack, account: Account
+    ) -> None:
+        assert get(console, f"{SETTINGS}/routes", OTHER_AGENT_TOKEN).status_code == 403
+        made = post(
+            console,
+            f"{SETTINGS}/routes",
+            {"label": ROW, "name": "Front desk"},
+            token=OTHER_AGENT_TOKEN,
+        )
+        assert made.status_code == 403
+        assert len(account.rules) == 1
+
+
+class TestTheServiceKnowsWhichLabelsAreRouted:
+    def test_labels_are_read_once_in_the_time_it_keeps_them(
+        self, broker_socket: str, account: Account
+    ) -> None:
+        from inbox_core.chatwoot.host_steps import RouteLabels
+
+        account.rules.append(route_rule(ROW, "team", 4))
+        now = [100.0]
+        labels = RouteLabels(steps_for(broker_socket), ttl=15, clock=lambda: now[0])
+        assert labels() == {ROW}
+        reads = len(account.calls)
+        now[0] += 14
+        assert labels() == {ROW}
+        assert len(account.calls) == reads
+        account.rules.clear()
+        now[0] += 2
+        assert labels() == frozenset()
+
+    def test_a_failed_read_is_kept_for_the_ttl_and_answers_the_last_labels(self) -> None:
+        from inbox_core.chatwoot.host_steps import RouteLabels, StepFailed
+
+        class Steps:
+            def __init__(self, now: list[float]) -> None:
+                self.asked = 0
+                self.broken = False
+                self.now = now
+
+            def routes(self) -> dict[str, Any]:
+                self.asked += 1
+                if self.broken:
+                    self.now[0] += 60  # the socket timeout: the read ends long after it began
+                    raise StepFailed("the broker is slow")
+                return {"routes": {ROW: {}}}
+
+        now = [0.0]
+        steps = Steps(now)
+        labels = RouteLabels(steps, ttl=15, clock=lambda: now[0])  # type: ignore[arg-type]
+        assert labels() == {ROW}
+        steps.broken = True
+        now[0] = 16.0
+        assert labels() == {ROW}
+        assert steps.asked == 2
+        # The failing read ended 60 s later, so a hand-off queued behind it must not read again.
+        assert labels() == {ROW}
+        assert steps.asked == 2, "a failure is not asked again inside the ttl"
+        now[0] += 16
+        labels()
+        assert steps.asked == 3
+
+    def test_an_unreachable_broker_answers_nothing_before_any_read(self, tmp_path: Path) -> None:
+        from inbox_core.chatwoot.host_steps import RouteLabels
+
+        labels = RouteLabels(
+            BrokerHostSteps(str(tmp_path / "none.sock")), ttl=15, clock=lambda: 0.0
+        )
+        assert labels() == frozenset()

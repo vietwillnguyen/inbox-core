@@ -51,6 +51,7 @@ from inbox_core.chatwoot.host_steps import (
     BrokerUnreachableError,
     HostSteps,
     SecretLayer,
+    Step,
     StepFailed,
     plan_steps,
     secret_problems_for,
@@ -769,6 +770,71 @@ class LiveSettings:
         except (KeyError, TypeError, ValueError):
             empty["problem"] = "The host's step broker answered with something else."
             return empty
+
+    def routes_view(self) -> dict[str, Any]:
+        """Who Chatwoot's automation rules give each row's hand-offs to, read through the broker."""
+        empty: dict[str, Any] = {
+            "available": False,
+            "problem": "",
+            "routes": {},
+            "teams": [],
+            "agents": [],
+            "automation_path": "",
+        }
+        if self._host_steps is None:
+            empty["problem"] = (
+                "This host runs no step broker, so who a hand-off goes to is set on "
+                "Chatwoot's Automation page."
+            )
+            return empty
+        try:
+            seen = self._host_steps.routes()
+            return {
+                "available": True,
+                "problem": "",
+                "routes": {
+                    str(label): {
+                        "kind": str(row["kind"]),
+                        "id": int(row["id"]),
+                        "name": str(row.get("name", "")),
+                        "rules": int(row.get("rules", 1)),
+                    }
+                    for label, row in dict(seen.get("routes", {})).items()
+                },
+                "teams": [
+                    {"id": int(row["id"]), "name": str(row.get("name", ""))}
+                    for row in seen.get("teams", [])
+                ],
+                "agents": [
+                    {"id": int(row["id"]), "name": str(row.get("name", ""))}
+                    for row in seen.get("agents", [])
+                ],
+                "automation_path": str(seen.get("automation_path", "")),
+            }
+        except StepFailed as failed:
+            empty["problem"] = failed.reason
+            return empty
+        except (AttributeError, KeyError, TypeError, ValueError):
+            empty["problem"] = "The host's step broker answered with something else."
+            return empty
+
+    def add_route(self, label: str, name: str, kind: str | None) -> dict[str, Any]:
+        """Make the Chatwoot rule that assigns ``label``'s hand-offs; raises :class:`StepFailed`.
+
+        Nothing is kept here: the rule is Chatwoot's, and the next read shows it.
+        """
+        if self._host_steps is None:
+            raise StepFailed(
+                "This host runs no step broker, so the rule is made on Chatwoot's Automation page."
+            )
+        step = Step(
+            "route_rule",
+            name=name,
+            label=label,
+            assignee_kind="team" if kind == "team" else "agent" if kind == "agent" else None,
+        )
+        self._host_steps.run([step])
+        return self.routes_view()
 
     def restore(
         self, number: int, *, base: int, author: str, note: str

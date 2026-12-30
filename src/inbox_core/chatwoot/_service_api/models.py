@@ -696,6 +696,38 @@ class ChatwootBot(BaseModel):
     name: str
 
 
+class RouteTarget(BaseModel):
+    kind: Literal["team", "agent"]
+    id: int
+    name: str
+    rules: int = Field(
+        ...,
+        description="How many active rules assign this label; more than one can notify twice",
+    )
+
+
+class RoutePerson(BaseModel):
+    id: int
+    name: str
+
+
+class RouteView(BaseModel):
+    available: bool
+    problem: str
+    routes: Dict[str, RouteTarget]
+    teams: List[RoutePerson]
+    agents: List[RoutePerson]
+    automation_path: str = Field(
+        ..., description="Chatwoot's Automation page, relative to the dashboard"
+    )
+
+
+class RouteAdd(BaseModel):
+    label: constr(pattern=r"^route-(topic|rule)-[a-z0-9][a-z0-9_-]*$", max_length=64)
+    name: constr(min_length=1, max_length=120)
+    assignee_kind: Optional[Literal["team", "agent"]] = None
+
+
 class ChatwootSide(BaseModel):
     available: bool
     problem: str

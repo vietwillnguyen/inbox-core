@@ -36,7 +36,13 @@ from inbox_core.knowledge import InMemoryRetriever, load_markdown_knowledge
 from inbox_core.pipeline import UNSTATED_PAYMENT, UNSTATED_PRICE, InMemoryAuditSink, Pipeline
 from inbox_core.prompts import render_answer_instructions, render_triage_prompts
 from inbox_core.store.memory import InMemoryConversationStore
-from inbox_core.testing.fakes import FakeClassifier, RecordingNotifier, RecordingSink, signals
+from inbox_core.testing.fakes import (
+    FakeClassifier,
+    RecordingHandOff,
+    RecordingNotifier,
+    RecordingSink,
+    signals,
+)
 from inbox_core.testing.standin_model import StandInModel
 from inbox_core.triage import (
     TriageSignals,
@@ -90,6 +96,7 @@ def run(
     triage: TriageSignals | None = None,
     text: str = "How can I give money to the pantry?",
     config: ClientConfig | None = None,
+    handoff_actions: Any = None,
 ) -> tuple[Any, RecordingSink, Any]:
     generator: Any = ExtractiveGenerator() if reply is None else Says(reply)
     retriever = InMemoryRetriever(load_markdown_knowledge(FIXTURE / "knowledge.md"))
@@ -104,6 +111,7 @@ def run(
         notifier=RecordingNotifier(),
         audit=InMemoryAuditSink(),
         sleep=lambda _: None,
+        handoff_actions=handoff_actions,
     )
     return pipeline.process(message(text)), sink, generator
 
@@ -309,6 +317,12 @@ class TestAnswers:
         assert "payment:unstated" in record.tags
         assert [reply.kind for reply in sink.sent] == ["holding"]
         assert all("9988" not in reply.text for reply in sink.sent)
+
+    def test_an_invented_account_number_is_filed_under_the_money_row(self) -> None:
+        actions = RecordingHandOff()
+        run(f"Please transfer to account {FAKE_ACCOUNT}.", handoff_actions=actions)
+        (request,) = [r for step, r in actions.calls if step == "add_labels"]
+        assert request.labels[-1] == "route-rule-money"
 
     def test_an_invented_payment_link_is_handed_off(self) -> None:
         record, sink, _ = run("You can give at paypal.me/larkspur-relief.")

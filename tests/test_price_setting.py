@@ -30,7 +30,13 @@ from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry
 from inbox_core.pipeline import UNSTATED_PRICE, InMemoryAuditSink, Pipeline
 from inbox_core.prompts import render_answer_instructions, render_triage_prompts
 from inbox_core.store.memory import InMemoryConversationStore
-from inbox_core.testing.fakes import FakeClassifier, RecordingNotifier, RecordingSink, signals
+from inbox_core.testing.fakes import (
+    FakeClassifier,
+    RecordingHandOff,
+    RecordingNotifier,
+    RecordingSink,
+    signals,
+)
 from inbox_core.triage import (
     TriageSignals,
     TriageUnavailable,
@@ -87,6 +93,7 @@ def run(
     text: str,
     *,
     triage: TriageSignals | None = None,
+    handoff_actions: RecordingHandOff | None = None,
     **delivery: Any,
 ) -> tuple[Any, RecordingSink, SaysThis]:
     generator = SaysThis(text)
@@ -103,6 +110,7 @@ def run(
         notifier=RecordingNotifier(),
         audit=InMemoryAuditSink(),
         sleep=lambda _: None,
+        handoff_actions=handoff_actions,
     )
     return pipeline.process(message(PRICE_QUESTION)), sink, generator
 
@@ -361,6 +369,18 @@ class TestDraftForApproval:
         assert record.reason == UNSTATED_PRICE
         assert sink.held == []
         assert [reply.kind for reply in sink.sent] == ["holding"]
+
+    def test_a_held_price_draft_is_labelled_with_the_price_row(self) -> None:
+        actions = RecordingHandOff()
+        run("draft_for_approval", "A basic service costs £45.", handoff_actions=actions)
+        (request,) = [r for step, r in actions.calls if step == "add_labels"]
+        assert request.labels == ("draft-pending", "faq", "route-rule-price")
+
+    def test_an_invented_price_is_labelled_with_the_money_row(self) -> None:
+        actions = RecordingHandOff()
+        run("draft_for_approval", "A basic service costs £40.", handoff_actions=actions)
+        (request,) = [r for step, r in actions.calls if step == "add_labels"]
+        assert request.labels == ("handoff", "faq", "route-rule-money")
 
     def test_a_price_question_answered_without_a_price_is_still_held(self) -> None:
         record, _, _ = run("draft_for_approval", "Please ask at the counter.")

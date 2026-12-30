@@ -41,7 +41,7 @@ from inbox_core.quick_replies import (
     language_of,
 )
 from inbox_core.store.memory import InMemoryConversationStore
-from inbox_core.testing.fakes import FakeClassifier, signals
+from inbox_core.testing.fakes import FakeClassifier, RecordingHandOff, signals
 from tests.helpers import bike_config, message
 from tests.test_pipeline import Harness, config, harness
 
@@ -98,7 +98,14 @@ def client(mode: str = "auto") -> ClientConfig:
 class Kit:
     """A harness whose classifier must never be asked, plus the quick replies it runs."""
 
-    def __init__(self, mode: str = "auto", *, generator: Any = False, history: Any = None) -> None:
+    def __init__(
+        self,
+        mode: str = "auto",
+        *,
+        generator: Any = False,
+        history: Any = None,
+        handoff_actions: Any = None,
+    ) -> None:
         self.asked: list[GenerationRequest] = []
         self.classifier = FakeClassifier(default=signals("faq"))
         self.quick = QuickReplies(
@@ -114,7 +121,11 @@ class Kit:
         if history is not None:
             policy = dataclasses.replace(policy, history=HistoryPolicy(turns=10, max_chars=2000))
         self.h: Harness = harness(
-            client=policy, classifier=self.classifier, quick_replies=self.quick, history=history
+            client=policy,
+            classifier=self.classifier,
+            quick_replies=self.quick,
+            history=history,
+            handoff_actions=handoff_actions,
         )
         self.n = 0
 
@@ -399,6 +410,14 @@ def test_the_answer_offers_its_next_buttons_with_person_last() -> None:
         (item_value(7, "place"), "Where are you"),
         (item_value(7, PERSON_BUTTON), "Talk to a person"),
     )
+
+
+def test_talk_to_a_person_is_handed_off_under_the_row_for_asking_for_a_person() -> None:
+    actions = RecordingHandOff()
+    kit = Kit(handoff_actions=actions)
+    kit.tap(PERSON_BUTTON)
+    request = next(r for step, r in actions.calls if step == "add_internal_note")
+    assert request.labels == ("handoff", "quick_reply", "route-rule-person")
 
 
 def test_a_sent_menu_is_kept_so_its_tap_can_be_answered() -> None:

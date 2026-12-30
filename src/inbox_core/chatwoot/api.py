@@ -12,7 +12,7 @@ message text.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -403,10 +403,21 @@ class ChatwootApi:
             ),
         )
 
-    def add_labels(self, conversation_id: int, labels: tuple[str, ...]) -> None:
-        """Add labels, keeping the ones already there (Chatwoot's call replaces the set)."""
+    def add_labels(
+        self,
+        conversation_id: int,
+        labels: tuple[str, ...],
+        *,
+        replacing: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Add labels, keeping the ones already there (Chatwoot's call replaces the set).
+
+        A label for which ``replacing`` answers true is dropped first, so the new
+        labels stand in its place.
+        """
         current = self.get_conversation(conversation_id).labels
-        merged = list(dict.fromkeys((*current, *labels)))
+        kept = [label for label in current if not (replacing and replacing(label))]
+        merged = list(dict.fromkeys((*kept, *labels)))
         self._check(
             "labels",
             lambda: conversation_add_labels.sync_detailed(

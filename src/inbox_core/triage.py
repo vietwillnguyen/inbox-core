@@ -61,6 +61,7 @@ __all__ = [
     "TriageSignals",
     "TriageUnavailable",
     "decide",
+    "deciding_row",
     "derive_tier",
     "escalation_reason",
     "is_confident",
@@ -272,6 +273,28 @@ def decide(signals: TriageSignals, policy: TriagePolicy) -> TriageDecision:
         repeats_question=signals.repeats_question,
         tier=derive_tier(signals, policy),
     )
+
+
+def deciding_row(signals: TriageSignals, policy: TriagePolicy) -> str:
+    """The row of the console's Who answers table that sent this message to a person.
+
+    ``topic:<name>`` for a topic's own row, or ``rule:money``, ``rule:person``
+    or ``rule:unsure`` for one of the "whatever the topic" rows. It follows the
+    order :func:`escalation_reason` checks, so the row named is the reason
+    given. A reason with no row of its own (an unsupported language, or the
+    sender asking again) is filed under the topic, the nearest row there is.
+    """
+    if signals.category in policy.executive_categories:
+        return f"topic:{signals.category}"
+    if _escalating_money(signals, policy):
+        return "rule:money"
+    if signals.asks_for_human or signals.says_unhelpful:
+        return "rule:person"
+    if signals.repeats_question or signals.language not in policy.languages:
+        return f"topic:{signals.category}"
+    if not is_confident(signals.confidence, policy):
+        return "rule:unsure"
+    return f"topic:{signals.category}"
 
 
 def escalation_reason(signals: TriageSignals, policy: TriagePolicy) -> str:

@@ -179,6 +179,7 @@ from inbox_core.triage import (
     TriageSignals,
     TriageUnavailable,
     decide,
+    deciding_row,
     derive_tier,
     escalation_reason,
 )
@@ -457,6 +458,8 @@ class _Draft:
     bot_replies: int | None = None
     reply_cap: int | None = None
     reason_code: str = ""
+    row: str = ""
+    """The Who answers row that decided the hand-off, as :func:`deciding_row` names it."""
 
     @property
     def mode(self) -> DeliveryMode:
@@ -1334,6 +1337,7 @@ class Pipeline:
             draft.reason = "classifier unavailable"
         else:
             draft.reason = escalation_reason(decision.signals(), self._config.triage)
+            draft.row = deciding_row(decision.signals(), self._config.triage)
         self._hand_off(message, conversation, row, decision, draft)
 
     def _with_history(self, message: IncomingMessage, draft: _Draft) -> IncomingMessage:
@@ -1473,6 +1477,7 @@ class Pipeline:
         draft.tags = (f"{QUICK_REPLY}:{found.button.id if found.button else 'welcome'}",)
         if plan.hand_off:
             draft.reason = "the visitor chose to talk to a person"
+            draft.row = "rule:person"
             self._hand_off(message, conversation, row, decision, draft)
             return
         if plan.text is None:
@@ -1688,10 +1693,12 @@ class Pipeline:
         if checks.payments.unstated:
             draft.tags = (*kept_tags, *result.tags, "payment:unstated")
             draft.escalate_to = "needs_executive"
+            draft.row = "rule:money"  # an invented figure is a money matter, whatever the topic
             return UNSTATED_PAYMENT
         if checks.prices.unstated:
             draft.tags = (*kept_tags, *result.tags, "price:unstated")
             draft.escalate_to = "needs_executive"
+            draft.row = "rule:money"  # an invented figure is a money matter, whatever the topic
             return UNSTATED_PRICE
         tags = [*kept_tags, *result.tags]
         if checks.prices.states_prices:
@@ -1706,6 +1713,7 @@ class Pipeline:
         ):
             requires_approval = True
             approval_reason = PRICE_APPROVAL
+            draft.row = "rule:price"
 
         if self._config.delivery.show_sources:
             text = with_public_links(
@@ -2170,7 +2178,10 @@ class Pipeline:
             tier=tier or "needs_admin",
             reason=reason,
             labels=handoff_labels(
-                purpose, category, classifier_unavailable=draft.classifier == UNAVAILABLE
+                purpose,
+                category,
+                classifier_unavailable=draft.classifier == UNAVAILABLE,
+                row=draft.row or f"topic:{category}",
             ),
             note=handoff_note(
                 purpose,
