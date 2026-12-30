@@ -69,6 +69,7 @@ from .models import (
     SuggestionList,
     SuggestionRejection,
     SuggestionTrial,
+    SyncSources,
     TestsState,
     TrialView,
     TryRequest,
@@ -446,6 +447,13 @@ class ServiceApi(Protocol):
         body: SessionRequest,
     ) -> Response | Any:
         """Sign an agent in to the tab with their own Chatwoot access token"""
+        ...
+
+    async def sync_knowledge_sources(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """The running version's knowledge sources, for the nightly sync"""
         ...
 
 
@@ -1352,6 +1360,25 @@ def build_router(api: ServiceApi) -> APIRouter:
         return await api.create_tab_session(
             request,
             body=body,
+        )
+
+    @router.get(
+        "/tab/sync/knowledge-sources",
+        operation_id="sync_knowledge_sources",
+        summary="The running version's knowledge sources, for the nightly sync",
+        response_model=SyncSources,
+        responses={
+            401: {"model": Problem},
+            404: {"model": Problem},
+            503: {"model": Problem},
+        },
+        tags=["operations"],
+    )
+    async def sync_knowledge_sources(
+        request: Request,
+    ) -> Any:
+        return await api.sync_knowledge_sources(
+            request,
         )
 
     return router

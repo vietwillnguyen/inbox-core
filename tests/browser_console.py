@@ -1516,9 +1516,10 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
 
             # Instagram keeps its model field.
             rows.nth(2).get_by_role("button", name="Edit source").click()
-            model = rows.nth(2).get_by_label("Model")
-            assert model.input_value() == "openrouter/example-model"
-            seen.append("the Instagram source keeps its model field")
+            shown = rows.nth(2).inner_text()
+            assert "Model: openrouter/example-model" in shown, shown
+            assert rows.nth(2).get_by_label("Model").count() == 0
+            seen.append("the Instagram source shows its model and links to Models")
 
             # Reading earlier messages is on the Assistant page, not on Knowledge.
             assert (
@@ -1558,6 +1559,64 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
             assert re.fullmatch(r"Synced .*2027.*, 9 entries\.", text), text
             assert "{" not in text, text
             seen.append(f"a kept sync result reads as a sentence with a local date: {text}")
+        finally:
+            browser.close()
+    # A service that gives the nightly sync its list says the sync reads a source added here,
+    # and Models lists the model that reads Instagram posts.
+    with (
+        sync_playwright() as playwright,
+        tempfile.TemporaryDirectory() as folder,
+        running_knowledge(Path(folder), sync_read_key="s" * 40) as (_stack, origin),
+    ):
+        browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+        try:
+            inside.locator('[data-view="knowledge"]').click()
+            rows = inside.locator("#view-knowledge [data-slot=sources] li.category")
+            rows.first.wait_for(timeout=15000)
+            inside.get_by_role("button", name="Add a source").click()
+            added = rows.nth(3)
+            added.get_by_label("Address").fill("https://example.org/library")
+            text = added.inner_text()
+            assert "Read at the next nightly sync." in text, text
+            assert "does not read it" not in text, text
+            card = inside.locator("#view-knowledge [data-slot=sources]").inner_text()
+            assert "read at the next nightly sync once the version is published" in card, card
+            shot(page, "k3-read-at-next-sync")
+            seen.append("a source added here says it is read at the next nightly sync")
+            rows.nth(2).get_by_role("button", name="Edit source").click()
+            rows.nth(2).get_by_role("button", name="Change it on Models").click()
+            jobs = inside.locator('#view-models [data-slot="jobs"]')
+            model = jobs.get_by_label("Model")
+            model.wait_for(timeout=15000)
+            assert model.input_value() == "openrouter/example-model"
+            listed = jobs.inner_text()
+            assert "Instagram account 17841400000000000" in listed, listed
+            assert "posts" in listed, listed
+            assert "nightly sync with the sync's own key" in listed, listed
+            model.fill("openrouter/other-model")
+            held = inside.locator("body").evaluate(
+                "() => window.InboxDraft.S.draft.knowledge.sources[2].model"
+            )
+            assert held == "openrouter/other-model", held
+            bar = inside.locator("#settings-bar").inner_text()
+            assert "Unpublished changes on" in bar, bar
+            assert "Models" in bar, bar
+            shot(page, "k4-models-jobs")
+            seen.append("the Instagram model is a draft field on Models and marks the page changed")
+            inside.locator("#settings-bar button", has_text="Check").first.click()
+            inside.locator("#settings-report", has_text="The code checks pass").wait_for(
+                timeout=15000
+            )
+            inside.locator("#settings-bar button.primary").click()
+            inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+            listed_by_key = httpx.get(
+                f"{origin}/tab/sync/knowledge-sources",
+                headers={"Authorization": "Bearer " + "s" * 40},
+            ).json()
+            assert listed_by_key["version"] == 2, listed_by_key
+            posts = next(s for s in listed_by_key["sources"] if s["type"] == "instagram")
+            assert posts["model"] == "openrouter/other-model", posts
+            seen.append("the model published from Models is the one the sync's list carries")
         finally:
             browser.close()
     return seen

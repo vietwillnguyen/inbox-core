@@ -1,8 +1,9 @@
 name: knowledge sync
 
-# Rebuilds a client's knowledge file from the sources in its configuration's
-# [knowledge] section, and opens (or updates) one pull request with the change
-# for a person to review. Nothing goes live until that pull request is merged;
+# Rebuilds a client's knowledge file from the client's knowledge sources (the
+# running console version's list when the address below is set, otherwise the
+# configuration's [knowledge] section), and opens (or updates) one pull request
+# with the change for a person to review. Nothing goes live until that pull request is merged;
 # the merge is then released and deployed like any other change.
 #
 # Off until configured. Set the repository variables:
@@ -15,6 +16,14 @@ name: knowledge sync
 # Pull requests opened with the default token do not start other workflows;
 # set the secret KNOWLEDGE_SYNC_TOKEN (a fine-grained token with contents and
 # pull-request write access) for CI to run on them. See docs/knowledge-sync.md.
+#
+# Which sources to read: with the variable KNOWLEDGE_SYNC_SOURCES_URL (the
+# service's /tab/sync/knowledge-sources address) and the secret KNOWLEDGE_SYNC_READ_KEY
+# (the same value as the service's INBOX_CORE_SYNC_READ_KEY) the sync reads the
+# list the service runs: the client file is its starting value, and a changed
+# client file replaces the console's sources once the service imports it. Without
+# them it reads the client file's own list. The read key only reads that list;
+# the Instagram token and the model key stay in this job.
 
 on:
   schedule:
@@ -59,6 +68,8 @@ jobs:
           GOOGLE_DRIVE_API_KEY: ${{ secrets.GOOGLE_DRIVE_API_KEY }}
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          KNOWLEDGE_SYNC_SOURCES_URL: ${{ vars.KNOWLEDGE_SYNC_SOURCES_URL }}
+          KNOWLEDGE_SYNC_READ_KEY: ${{ secrets.KNOWLEDGE_SYNC_READ_KEY }}
           CONFIG: ${{ vars.KNOWLEDGE_SYNC_CONFIG }}
           OUT: ${{ vars.KNOWLEDGE_SYNC_OUT }}
         run: |

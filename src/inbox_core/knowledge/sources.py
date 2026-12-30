@@ -109,6 +109,8 @@ class Fetcher:
     sleep: Callable[[float], None] = time.sleep
     explain: Callable[[httpx.Response], str | None] | None = None
     """Why a refused request was refused, from its response, safe to report."""
+    follow_redirects: bool | None = None
+    """False to hand back a redirect as it is; None keeps the client's own setting."""
 
     def get(self, url: str, what: str, *, headers: dict[str, str] | None = None) -> httpx.Response:
         """The response for ``url``. ``what`` names it in an error instead of the URL."""
@@ -127,7 +129,15 @@ class Fetcher:
         for attempt in range(1, self.attempts + 1):
             last = attempt == self.attempts
             try:
-                response = self.client.get(url, headers=headers)
+                response = self.client.get(
+                    url,
+                    headers=headers,
+                    follow_redirects=(
+                        httpx.USE_CLIENT_DEFAULT
+                        if self.follow_redirects is None
+                        else self.follow_redirects
+                    ),
+                )
             except httpx.TransportError as exc:
                 if last:
                     raise SourceError(

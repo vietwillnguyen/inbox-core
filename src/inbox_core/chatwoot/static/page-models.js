@@ -97,6 +97,30 @@
     return wrap;
   }
 
+  // The model that reads Instagram posts is a setting of its source, so it is a draft field here,
+  // saved with the version through the one publish bar. It runs in the nightly sync, not here.
+  function jobsCard() {
+    const { h, get, textField } = D;
+    const sources = get(["knowledge", "sources"]) || [];
+    const rows = sources.flatMap((source, index) => source.type !== "instagram" ? [] : [
+      h("li", { class: "category" },
+        h("span", { class: "rows__main" },
+          h("b", null, `Reading posts from Instagram account ${source.account_id || ""}`.trim()),
+          h("span", { class: "muted mono code-name" }, source.id || `source ${index + 1}`)),
+        textField(["knowledge", "sources", index, "model"], "Model", {
+          max: 300,
+          hint: "Reads which posts are events; empty means every post that names a date is an event. It runs in the nightly sync with the sync's own key, never in this service.",
+        })),
+    ]);
+    return D.draftCard("What each job uses",
+      "The routes above answer visitors. Other jobs name their own model where they are set up.",
+      rows.length ? h("ul", { class: "rows rows--cards" }, rows) : h("p", { class: "muted" }, "No other job names a model yet."));
+  }
+
+  // The draft's models against the running version's, for the page's changed mark.
+  const jobModels = (settings) => ((D.get(["knowledge", "sources"], settings) || [])
+    .filter((source) => source.type === "instagram").map((source) => `${source.id}=${source.model || ""}`)).join("|");
+
   function renderModels(data) {
     modelData = data;
     const notes = [];
@@ -175,7 +199,9 @@
 
   D.define("models", {
     slices: [],
-    async open() {
+    changed: () => Boolean(D.S.live) && jobModels(D.S.draft) !== jobModels(D.S.live.settings),
+    async open(root) {
+      D.fill(root, { jobs: jobsCard });
       await loadView("/tab/assistant/models", renderModels);
     },
   });
