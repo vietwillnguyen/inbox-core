@@ -1,8 +1,9 @@
 name: knowledge sync
 
-# Rebuilds a client's knowledge file from the sources in its configuration's
-# [knowledge] section, and opens (or updates) one pull request with the change
-# for a person to review. Nothing goes live until that pull request is merged;
+# Rebuilds a client's knowledge file from the client's knowledge sources (the
+# running console version's list when the address below is set, otherwise the
+# configuration's [knowledge] section), and opens (or updates) one pull request
+# with the change for a person to review. Nothing goes live until that pull request is merged;
 # the merge is then released and deployed like any other change.
 #
 # Off until configured. Set the repository variables:

@@ -1603,6 +1603,20 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
             assert "Models" in bar, bar
             shot(page, "k4-models-jobs")
             seen.append("the Instagram model is a draft field on Models and marks the page changed")
+            inside.locator("#settings-bar button", has_text="Check").first.click()
+            inside.locator("#settings-report", has_text="The code checks pass").wait_for(
+                timeout=15000
+            )
+            inside.locator("#settings-bar button.primary").click()
+            inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+            listed_by_key = httpx.get(
+                f"{origin}/tab/sync/knowledge-sources",
+                headers={"Authorization": "Bearer " + "s" * 40},
+            ).json()
+            assert listed_by_key["version"] == 2, listed_by_key
+            posts = next(s for s in listed_by_key["sources"] if s["type"] == "instagram")
+            assert posts["model"] == "openrouter/other-model", posts
+            seen.append("the model published from Models is the one the sync's list carries")
         finally:
             browser.close()
     return seen
