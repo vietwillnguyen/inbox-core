@@ -557,7 +557,7 @@
       field(`${id}-greeting`, "Greeting", h("textarea", {
         id: `${id}-greeting`, rows: 2, maxlength: 1000, "data-welcome-text": code,
         on: { input: (event) => qrEdit((q) => { q.welcome[code] = event.target.value; }, true) },
-      }, (qrOf().welcome[code]) || ""), "Sent when a visitor says hello, with the quick-reply buttons below."),
+      }, (qrOf().welcome[code]) || ""), qrOf().buttons.length ? "Sent when a visitor says hello, with the quick-reply buttons below." : "Add a quick-reply button below first: a greeting with no buttons cannot be published."),
       textField(path, "Sign-off", { max: 60, hint: inherited ? `Left empty, this language ends with: ${inherited}` : editsShared ? "Every language without a sign-off of its own ends with this one." : "One line at the end of an answer. No digits, links or contact details." }),
       shared && !editsShared ? textField(["voice", "sign_off"], "Sign-off for languages without their own", { max: 60, hint: "Saved before languages had their own." }) : null,
       textField(["delivery", "holding", code], "Hand-off line", { multiline: true, hint: "Sent when a person will reply." }));
