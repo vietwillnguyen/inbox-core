@@ -19,7 +19,6 @@ import stat
 import sys
 import tempfile
 import threading
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
@@ -383,26 +382,27 @@ class TestSocket:
         host.seed(models="gemini", **{"gemini-api-key": OLD_KEY})
         path = host.directory / "b.sock"
         conf = {"SOCKET": str(path), "SOCKET_UID": str(os.getuid())}
-        threading.Thread(target=ssm.serve, args=(conf, host.store), daemon=True).start()
-        for _ in range(100):
-            if path.exists():
-                break
-            time.sleep(0.02)
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
-        client = BrokerParameterStore(str(path))
-        view = client.read()
-        assert view["models"] == "gemini"
-        assert view["keys"]["gemini"] == {"present": True, "last_four": "abcd"}
-        client.put("models", "openrouter,gemini")
-        assert host.value("models") == "openrouter,gemini"
-        client.put("gemini-api-key", NEW_KEY)
-        assert host.type_of("gemini-api-key") == "SecureString"
-        with pytest.raises(SettingsBrokerError):
-            client.put("model-change-result", "{}")
-        with pytest.raises(SettingsBrokerError):
-            client.put("cloudflare-tunnel-token", "x")
-        client.abandon()
-        assert host.value("gemini-api-key") == OLD_KEY
+        server = ssm.make_server(conf, host.store)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+            client = BrokerParameterStore(str(path))
+            view = client.read()
+            assert view["models"] == "gemini"
+            assert view["keys"]["gemini"] == {"present": True, "last_four": "abcd"}
+            client.put("models", "openrouter,gemini")
+            assert host.value("models") == "openrouter,gemini"
+            client.put("gemini-api-key", NEW_KEY)
+            assert host.type_of("gemini-api-key") == "SecureString"
+            with pytest.raises(SettingsBrokerError):
+                client.put("model-change-result", "{}")
+            with pytest.raises(SettingsBrokerError):
+                client.put("cloudflare-tunnel-token", "x")
+            client.abandon()
+            assert host.value("gemini-api-key") == OLD_KEY
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 class TestCredit:

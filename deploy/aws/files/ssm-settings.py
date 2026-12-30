@@ -296,8 +296,8 @@ def answer(store: Store, request: object) -> dict[str, Any]:
     return {"ok": False, "error": "not allowed"}
 
 
-def serve(conf: dict[str, str], store: Store) -> None:
-    """Listen on the socket until stopped."""
+def make_server(conf: dict[str, str], store: Store) -> socketserver.ThreadingUnixStreamServer:
+    """The broker's server, already listening, so a connection made once it returns is taken."""
     path = conf.get("SOCKET", "/run/inbox-core/settings.sock")
     uid = int(conf.get("SOCKET_UID", "10001"))
 
@@ -322,8 +322,17 @@ def serve(conf: dict[str, str], store: Store) -> None:
         server = socketserver.ThreadingUnixStreamServer(path, Handler)
     finally:
         os.umask(previous_umask)
-    with server:
+    try:
         os.chown(path, uid, -1)  # only the service's user, and root, can connect
+    except OSError:
+        server.server_close()
+        raise
+    return server
+
+
+def serve(conf: dict[str, str], store: Store) -> None:
+    """Listen on the socket until stopped."""
+    with make_server(conf, store) as server:
         server.serve_forever()
 
 
