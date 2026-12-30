@@ -859,9 +859,11 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert "sensitive matters" in note, note
 
                 def who_of(name: str) -> str:
-                    return inside.locator(
-                        f'#view-who select[aria-label="Who answers {name}"]'
-                    ).input_value()
+                    return str(
+                        inside.locator(
+                            f'#view-who select[aria-label="Who answers {name}"]'
+                        ).input_value()
+                    )
 
                 # The tool library example as saved: what each topic loads as.
                 loaded = {
@@ -891,24 +893,30 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert rules.nth(3).locator("td").nth(2).inner_text() == "No test flag"
 
                 def draft_rule(name: str) -> str:
-                    return inside.locator("body").evaluate(
-                        """(_, name) => JSON.stringify(
+                    return str(
+                        inside.locator("body").evaluate(
+                            """(_, name) => JSON.stringify(
                           window.InboxDraft.categories().find((c) => c.name === name))""",
-                        name,
+                            name,
+                        )
                     )
 
                 def live_rule(name: str) -> str:
-                    return inside.locator("body").evaluate(
-                        """(_, name) => JSON.stringify(
+                    return str(
+                        inside.locator("body").evaluate(
+                            """(_, name) => JSON.stringify(
                           window.InboxDraft.get(["triage", "categories"],
                             window.InboxDraft.S.live.settings).find((c) => c.name === name))""",
-                        name,
+                            name,
+                        )
                     )
 
                 def approval() -> list[str]:
-                    return inside.locator("body").evaluate(
-                        """(_) => window.InboxDraft.get(["delivery", "approval_categories"])
+                    return list(
+                        inside.locator("body").evaluate(
+                            """(_) => window.InboxDraft.get(["delivery", "approval_categories"])
                           || []"""
+                        )
                     )
 
                 # Each choice writes the settings it always wrote, and putting it back restores
