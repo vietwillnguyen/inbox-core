@@ -311,7 +311,9 @@ On the Who answers page each row that a person answers or sends has a **Goes to*
 It shows the team or agent that an active Chatwoot automation rule assigns a conversation to when the conversation opens with that row's label, read through the host's step broker (the service holds no administrator credential), and links to Chatwoot's Automation page.
 A row with no rule shows **Add a rule**: type a team or an agent by name (a name both have takes "(team)" or "(agent)") and the broker creates one rule, in the shape of the seeded one: when a conversation opens with the row's label, does not have `inbox-core-assigns` and nobody is assigned, assign it.
 The rule is Chatwoot's from then on: change or remove it on the Automation page.
-inbox-core stores no team, "Add a rule" is refused when a rule already assigns the label, and a row with two rules says so, because each could notify someone.
+inbox-core stores no team, "Add a rule" is refused when a rule already assigns the label or names an agent who is neither an administrator nor in the inbox (Chatwoot's assign action would assign nobody, and the seeded rule would still stand down), and a row with two rules says so, because each could notify someone.
+The seed creates the row labels as account labels, and Add a rule creates the label when it is missing, so Chatwoot's Automation editor offers them.
+A later hand-off in the same conversation replaces the earlier one's row label and `inbox-core-routed` or `inbox-core-assigns`, so only the last row's rule matches.
 A row with no rule behaves as before: the seeded rule or `INBOX_CORE_ASSIGNEE_ID` assigns it.
 A host with no step broker shows no teams and says rules are made on the Automation page, which still works with the labels.
 
@@ -324,10 +326,10 @@ Chatwoot gives a conversation to an online agent as it opens (inbox auto-assignm
 3. **The seeded rule.** With neither, the seeded `inbox-core hand-off` rule assigns the person on call.
 4. **Inbox auto-assignment** comes before all three. Every rule assigns only a conversation nobody has, so an agent Chatwoot picked as the conversation opened keeps it and is the only one told. Turn the inbox's auto-assignment off (Settings, Inboxes, the inbox, Collaborators) when the rules should decide. The exception stays the one above: with `INBOX_CORE_ASSIGNEE_ID` and no rule, the service reassigns and both people are told.
 
-In the console this is the first line under Channels, Tell the team: Chatwoot tells whoever a hand-off is assigned to.
+In the console this is the first line under Channels, Who is told: Chatwoot tells whoever a hand-off is assigned to.
 inbox-core's own notices there go to places outside Chatwoot and are a second, separate announcement.
-When the broker cannot be reached the service adds no `inbox-core-routed` and falls back to rule 2 or 3, and a rule deleted a moment ago leaves a hand-off unassigned for at most those 15 seconds.
-After upgrading, run the seed once more: it adds `inbox-core-routed` to the seeded rule's exclusions and to the account's labels.
+When the broker cannot be reached the service keeps the labels it last read for another 15 seconds (none before any read), so one slow read never holds up every hand-off, and it falls back to rule 2 or 3 without them, and a rule deleted a moment ago leaves a hand-off unassigned for at most those 15 seconds.
+After upgrading, run the seed once more: it adds `inbox-core-routed` to the seeded rule's exclusions and the route labels to the account's labels. Until then the seeded rule, which has the lower id, still assigns first and every row's rule is shadowed.
 A rule that assigns a team puts the conversation in the team's queue; add `send_email_to_team` to the rule on the Automation page when the team's members must be emailed.
 
 **Out of hours: per-inbox business hours and the out-of-office message.**

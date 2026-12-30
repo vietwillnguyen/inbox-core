@@ -58,10 +58,9 @@ from typing import Any
 ICONS = ("heart", "star", "leaf", "sun")
 SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
 SECRET_VALUE = re.compile(r"[\x21-\x7e]{1,2048}")
-ROUTE_LABEL = re.compile(r"route-(?:topic|rule)-[a-z0-9][a-z0-9_-]{0,40}")
+ROUTE_LABEL = re.compile(r"(?=.{1,64}\Z)route-(?:topic|rule)-[a-z0-9][a-z0-9_-]*")
 ASSIGNS_LABEL = "inbox-core-assigns"
 RULE_PREFIX = "inbox-core route "
-MAX_RULE_PAGES = 10
 RESERVED = re.compile(r"(INBOX_CORE|CHATWOOT)_(?!HISTORY_TOKEN$)")
 MAX_REQUEST = 65536
 TIMEOUT = 20
@@ -179,18 +178,8 @@ class Broker:
         return [row for row in answer or [] if isinstance(row, dict) and "id" in row]
 
     def _rules(self) -> list[dict[str, Any]]:
-        """Every automation rule, whether or not Chatwoot pages the list."""
-        seen: dict[int, dict[str, Any]] = {}
-        for page in range(1, MAX_RULE_PAGES + 1):
-            fresh = [
-                row
-                for row in self._listing(f"automation_rules?page={page}")
-                if int(row["id"]) not in seen
-            ]
-            if not fresh:
-                break
-            seen.update({int(row["id"]): row for row in fresh})
-        return [seen[key] for key in sorted(seen)]
+        """Every automation rule; Chatwoot answers the whole list in one payload."""
+        return sorted(self._listing("automation_rules"), key=lambda row: int(row["id"]))
 
     @staticmethod
     def _route_labels(rule: Mapping[str, Any]) -> list[str]:
@@ -257,6 +246,33 @@ class Broker:
             "automation_path": f"/app/accounts/{self._account}/settings/automation/list",
         }
 
+    def _require_assignable(self, agent: Mapping[str, Any]) -> None:
+        """Refuse an agent Chatwoot's assign_agent action would assign nobody to.
+
+        Chatwoot assigns only an administrator or a member of the conversation's
+        inbox, and a rule that assigns nobody still silences the seeded rule.
+        """
+        row = next((r for r in self._listing("agents") if int(r["id"]) == int(agent["id"])), None)
+        if row is None or row.get("role") == "administrator":
+            return
+        bot_id = int(self._bot()["id"])
+        for inbox in self._inboxes():
+            if not self._attached(int(inbox["id"]), bot_id):
+                continue
+            members = self._listing(f"inbox_members/{int(inbox['id'])}")
+            if int(agent["id"]) not in {int(m["id"]) for m in members}:
+                raise StepError(
+                    f"{str(agent['name'])[:60]} is not in the inbox "
+                    f"{str(inbox.get('name', ''))[:60]}, so a rule could not assign them; "
+                    "add them to the inbox in Chatwoot first"
+                )
+
+    def _ensure_label(self, label: str) -> None:
+        """Make the label an account label, so Chatwoot's Automation editor offers it."""
+        if any(r.get("title") == label for r in self._listing("labels")):
+            return
+        self._http("POST", self._path("labels"), {"title": label, "show_on_sidebar": False}, None)
+
     def _route_rule(self, step: Mapping[str, Any]) -> None:
         label, name, kind = step.get("label"), step.get("name"), step.get("assignee_kind")
         if not isinstance(label, str) or not ROUTE_LABEL.fullmatch(label):
@@ -284,6 +300,9 @@ class Broker:
                 f"more than one team or agent is called {name.strip()[:60]}; say which one it is"
             )
         chosen_kind, chosen = matches[0]
+        if chosen_kind == "agent":
+            self._require_assignable(chosen)
+        self._ensure_label(label)
         self._http(
             "POST",
             self._path("automation_rules"),

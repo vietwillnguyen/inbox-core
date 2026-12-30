@@ -269,7 +269,7 @@ class TestARowsRuleAssignsItsHandOffs:
         fake.conversation(4)
 
         class Refusing(ChatwootApi):
-            def add_labels(self, conversation_id: int, labels: tuple[str, ...]) -> None:
+            def add_labels(self, *_: Any, **__: Any) -> None:
                 raise ChatwootError("add labels", 500)
 
         api = Refusing("http://c.test", 1, BOT_TOKEN, transport=fake.transport())
@@ -278,6 +278,47 @@ class TestARowsRuleAssignsItsHandOffs:
             actions.add_labels(self.request())
         actions.assign(self.request())
         assert len(self.assigns(fake)) == 1
+
+    def test_a_later_hand_off_replaces_the_earlier_rows_labels_and_markers(self) -> None:
+        fake = FakeChatwoot()
+        fake.conversation(4)
+        fake.conversations[4]["labels"] = [
+            "vip",
+            "handoff",
+            "faq",
+            "route-topic-faq",
+            "inbox-core-routed",
+            "inbox-core-assigns",
+        ]
+        actions = self.actions(fake, 5, lambda: set())
+        actions.add_labels(self.request())
+        assert fake.conversations[4]["labels"] == [
+            "vip",
+            "handoff",
+            "faq",
+            "reservation",
+            self.ROW,
+            "inbox-core-assigns",
+        ]
+
+    def test_a_retried_hand_off_whose_row_lost_its_rule_is_assigned_again(self) -> None:
+        fake = FakeChatwoot()
+        fake.conversation(4)
+        ruled = {self.ROW}
+        actions = self.actions(fake, 5, lambda: ruled)
+        actions.add_labels(self.request())  # a check's message: assign never follows
+        ruled.clear()
+        actions.add_labels(self.request())
+        actions.assign(self.request())
+        assert len(self.assigns(fake)) == 1
+
+    def test_only_one_remembered_hand_off_is_kept_per_conversation(self) -> None:
+        fake = FakeChatwoot()
+        fake.conversation(4)
+        actions = self.actions(fake, 5, lambda: {self.ROW})
+        for n in range(3):
+            actions.add_labels(dataclasses.replace(self.request(), message_id=f"m{n}"))
+        assert len(actions._routed_now) == 1
 
 
 class TestWiring:

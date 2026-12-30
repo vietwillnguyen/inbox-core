@@ -197,8 +197,9 @@ class RouteLabels:
 
     A hand-off asks this once for its labels, so the broker is read at most once
     in ``ttl`` seconds however many hand-offs there are. A broker that cannot be
-    reached answers an empty set: the hand-off then goes where it went before
-    routes existed, and the failure is not kept, so the next one asks again.
+    reached answers the last labels it gave, or none before any read: the hand-off
+    then goes where it went before routes existed. The failure is kept for ``ttl``
+    too, so a slow broker holds up one hand-off, not every one.
     """
 
     def __init__(
@@ -224,8 +225,10 @@ class RouteLabels:
             try:
                 seen = self._steps.routes().get("routes", {})
             except (StepFailed, AttributeError):
-                self._read_at = None
-                return frozenset()
+                # A failed read is kept for the ttl too: with the broker slow, one hand-off
+                # waits for it and the rest answer from the last labels read, or none.
+                self._read_at = now
+                return self._labels
             self._labels = frozenset(label for label in seen if isinstance(label, str))
             self._read_at = now
             return self._labels

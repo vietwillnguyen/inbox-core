@@ -2931,7 +2931,7 @@ components:
         label:
           type: string
           maxLength: 64
-          pattern: "^route-(topic|rule)-[a-z0-9][a-z0-9_-]{0,40}$"
+          pattern: "^route-(topic|rule)-[a-z0-9][a-z0-9_-]*$"
         name: {type: string, minLength: 1, maxLength: 120}
         assignee_kind: {type: string, enum: [team, agent]}
     ChatwootSide:

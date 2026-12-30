@@ -44,15 +44,29 @@ class TestTheDecidingRow:
     def test_asking_for_a_person_wins_over_unsure(self) -> None:
         assert row_of(category="faq", asks_for_human=True, confidence=0.1) == "rule:person"
 
-    def test_it_follows_the_order_of_the_reason_given(self) -> None:
+    @pytest.mark.parametrize(
+        ("flags", "reason", "row"),
+        [
+            ({"category": "faq", "money": True}, "mentions money or a commitment", "rule:money"),
+            (
+                {"category": "faq", "asks_for_human": True},
+                "the sender asked for a person",
+                "rule:person",
+            ),
+            (
+                {"category": "faq", "confidence": 0.3},
+                "confidence 0.30 below threshold 0.60",
+                "rule:unsure",
+            ),
+        ],
+    )
+    def test_the_row_is_the_one_whose_reason_is_given(
+        self, flags: dict[str, object], reason: str, row: str
+    ) -> None:
         policy = bike_config().triage
-        for flags, reason in (
-            ({"category": "faq", "money": True}, "mentions money or a commitment"),
-            ({"category": "faq", "asks_for_human": True}, "the sender asked for a person"),
-            ({"category": "faq", "confidence": 0.3}, "confidence 0.30 below threshold 0.60"),
-        ):
-            given = signals(**flags)  # type: ignore[arg-type]
-            assert escalation_reason(given, policy) == reason
+        given = signals(**flags)  # type: ignore[arg-type]
+        assert escalation_reason(given, policy) == reason
+        assert deciding_row(given, policy) == row
 
 
 class TestTheLabel:

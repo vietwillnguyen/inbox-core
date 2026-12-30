@@ -154,6 +154,14 @@ assignee wins and nobody is notified twice (see ``docs/chatwoot.md``).
 """
 
 
+def is_routing_label(label: str) -> bool:
+    """Whether a label only says where one hand-off goes: a row's label or a marker.
+
+    A conversation handed off twice must carry the last hand-off's alone.
+    """
+    return label.startswith("route-") or label in (ROUTED_LABEL, ASSIGNS_LABEL)
+
+
 class ChatwootHandOff:
     """Notes, labels, opening and assignment, through the bot's token.
 
@@ -175,7 +183,9 @@ class ChatwootHandOff:
         self._api = api
         self._assignee = assignee_id
         self._routed = routed
-        self._routed_now: set[tuple[str, str]] = set()
+        # One entry per conversation, the message whose rule assigns it: a hand-off that never
+        # reaches assign() (a check, a failed open) cannot leave entries behind.
+        self._routed_now: dict[str, str] = {}
 
     def _route_of(self, request: HandOffRequest) -> str | None:
         """The request's route label when a rule assigns it, or ``None``."""
@@ -194,23 +204,27 @@ class ChatwootHandOff:
     def add_labels(self, request: HandOffRequest) -> None:
         """Add the request's labels, and :data:`ASSIGNS_LABEL` when this service assigns."""
         labels = request.labels
-        key = (request.thread_key, request.message_id)
+        self._routed_now.pop(request.thread_key, None)
         ruled = self._route_of(request) is not None
         if labels and ruled:
             labels = (*labels, ROUTED_LABEL)
         elif labels and self._assignee is not None and request.purpose != "answered":
             labels = (*labels, ASSIGNS_LABEL)
         if labels:
-            self._api.add_labels(conversation_id_of(request.thread_key), labels)
+            # An earlier hand-off's row label and markers would match the wrong rule, or
+            # make the seeded rule stand down, so this one's labels replace them.
+            self._api.add_labels(
+                conversation_id_of(request.thread_key), labels, replacing=is_routing_label
+            )
         # Remembered only once the label is on, so a hand-off whose labels failed is still
         # assigned as before instead of being left to a rule that cannot match it.
         if ruled:
-            self._routed_now.add(key)
+            self._routed_now[request.thread_key] = request.message_id
 
     def assign(self, request: HandOffRequest) -> None:
         """Assign to the configured agent, unless a row's rule assigns this one."""
-        if (request.thread_key, request.message_id) in self._routed_now:
-            self._routed_now.discard((request.thread_key, request.message_id))
+        if self._routed_now.get(request.thread_key) == request.message_id:
+            del self._routed_now[request.thread_key]
             return
         if self._assignee is not None:
             self._api.assign(conversation_id_of(request.thread_key), self._assignee)

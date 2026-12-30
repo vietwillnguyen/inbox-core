@@ -3145,7 +3145,8 @@ class RouteSteps:
     def __init__(self) -> None:
         self.made: list[tuple[str, str, str | None]] = []
         self.rules: dict[str, dict[str, Any]] = {
-            "route-topic-reservation": {"kind": "team", "id": 4, "name": "Repairs", "rules": 1}
+            "route-topic-reservation": {"kind": "team", "id": 4, "name": "Repairs", "rules": 1},
+            "route-topic-faq": {"kind": "team", "id": 3, "name": "Front desk", "rules": 1},
         }
 
     def routes(self) -> dict[str, Any]:
@@ -3230,17 +3231,21 @@ def check_goes_to(shots: str | None = None) -> list[str]:
             damage = inside.locator("#view-who tr.topic-row", has_text="Damage report")
             assert damage.locator("td").nth(2).locator("input[type=text]").count() == 1
             faq = inside.locator("#view-who tr.topic-row", has_text="Faq").locator("td").nth(2)
-            assert faq.inner_text() == "The assistant answers", faq.inner_text()
+            # The assistant answers this topic, yet a rule on its label still assigns the hand-offs
+            # it sends (no answer, another language), so the rule is shown, not hidden.
+            assert faq.locator("a").inner_text() == "Front desk", faq.inner_text()
             automated = inside.locator("#view-who tr.topic-row", has_text="Automated")
             assert automated.locator("td").nth(2).inner_text() == "Nobody: skipped"
-            seen.append("a row with no rule asks for a team or agent; an assistant row says so")
+            seen.append(
+                "a row with no rule asks for a team or agent; a row the assistant answers"
+                " still shows the rule that exists on it; a skipped row says nobody"
+            )
 
             box = damage.locator("td").nth(2).locator("input[type=text]")
             box.fill("Front desk (team)")
             damage.locator("td").nth(2).get_by_role("button", name="Add a rule").click()
             damage.locator("td").nth(2).locator("a", has_text="Front desk").wait_for(timeout=15000)
             assert steps.made == [("route-topic-damage_report", "Front desk", "team")], steps.made
-            assert not [k for k in steps.made if "team" in k[0]], "no team is stored here"
             seen.append("Add a rule sent the label and name to the host and the row now shows it")
 
             money = inside.locator("#view-who tr.rule-row", has_text="Refunds").locator("td").nth(2)

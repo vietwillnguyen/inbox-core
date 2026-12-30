@@ -80,13 +80,23 @@ module InboxCoreCheckTraffic
     end
   end
 
-  # AutomationRules::ActionService runs the seed's "inbox-core hand-off" rule,
-  # whose assignment is what notifies the person on call.
+  # AutomationRules::ActionService runs the seed's "inbox-core hand-off" rule and
+  # a row's rule, whose assignment is what notifies the person on call. A rule
+  # that assigns a team hands the conversation to an online team member, so it
+  # is stopped like one that assigns an agent.
   module RuleAssignment
     def assign_agent(agent_ids = [])
       return super unless InboxCoreCheckTraffic.conversation?(@conversation)
 
       Rails.logger.info("inbox-core channel check: conversation #{@conversation.display_id} not assigned")
+    end
+  end
+
+  module RuleTeamAssignment
+    def assign_team(team_ids = [])
+      return super unless InboxCoreCheckTraffic.conversation?(@conversation)
+
+      Rails.logger.info("inbox-core channel check: conversation #{@conversation.display_id} not assigned to a team")
     end
   end
 
@@ -115,18 +125,19 @@ module InboxCoreCheckTraffic
     end
   end
 
-  PATCHES = {
-    'Messages::Facebook::MessageBuilder' => [MessengerProfile, :contact_params],
-    'Instagram::MessageText' => [InstagramProfile, :fetch_instagram_user],
-    'Instagram::Messenger::MessageText' => [InstagramProfile, :fetch_instagram_user],
-    'SendReplyJob' => [Reply, :perform],
-    'AutomationRules::ActionService' => [RuleAssignment, :assign_agent],
-    'Conversation' => [OpenAssignment, :should_run_auto_assignment?],
-    'AutoAssignment::AssignmentService' => [BulkAssignment, :assignable?]
-  }.freeze
+  PATCHES = [
+    ['Messages::Facebook::MessageBuilder', MessengerProfile, :contact_params],
+    ['Instagram::MessageText', InstagramProfile, :fetch_instagram_user],
+    ['Instagram::Messenger::MessageText', InstagramProfile, :fetch_instagram_user],
+    ['SendReplyJob', Reply, :perform],
+    ['AutomationRules::ActionService', RuleAssignment, :assign_agent],
+    ['AutomationRules::ActionService', RuleTeamAssignment, :assign_team],
+    ['Conversation', OpenAssignment, :should_run_auto_assignment?],
+    ['AutoAssignment::AssignmentService', BulkAssignment, :assignable?]
+  ].freeze
 
   def self.install
-    PATCHES.each do |name, (patch, method)|
+    PATCHES.each do |name, patch, method|
       target = name.constantize
       # NameError when this Chatwoot no longer has the method.
       target.instance_method(method)

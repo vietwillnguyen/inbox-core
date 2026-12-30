@@ -1331,8 +1331,6 @@ class Pipeline:
                 return
             draft.reason = reason
             if draft.escalate_to is not None:
-                # An invented price or payment detail is a money matter, whatever the topic.
-                draft.row = "rule:money"
                 decision = decision.with_tier(draft.escalate_to)
                 draft.tier = decision.tier
         elif decision.classifier == UNAVAILABLE:
@@ -1479,6 +1477,7 @@ class Pipeline:
         draft.tags = (f"{QUICK_REPLY}:{found.button.id if found.button else 'welcome'}",)
         if plan.hand_off:
             draft.reason = "the visitor chose to talk to a person"
+            draft.row = "rule:person"
             self._hand_off(message, conversation, row, decision, draft)
             return
         if plan.text is None:
@@ -1694,10 +1693,12 @@ class Pipeline:
         if checks.payments.unstated:
             draft.tags = (*kept_tags, *result.tags, "payment:unstated")
             draft.escalate_to = "needs_executive"
+            draft.row = "rule:money"  # an invented figure is a money matter, whatever the topic
             return UNSTATED_PAYMENT
         if checks.prices.unstated:
             draft.tags = (*kept_tags, *result.tags, "price:unstated")
             draft.escalate_to = "needs_executive"
+            draft.row = "rule:money"  # an invented figure is a money matter, whatever the topic
             return UNSTATED_PRICE
         tags = [*kept_tags, *result.tags]
         if checks.prices.states_prices:

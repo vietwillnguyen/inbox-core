@@ -164,8 +164,11 @@
 
   // The cell for a row a person answers or sends. ``applies`` is false when the row's current choice
   // never brings a person in, and ``whyNot`` then says so in words.
+  // A rule that exists is always shown: a row the assistant answers still sends some hand-offs (no
+  // answer, another language, a repeat), and an active rule assigns them.
   function goesTo(label, rowName, applies, whyNot) {
-    if (!applies) return h("span", { class: "muted" }, whyNot);
+    const known = routes !== null && routes.available ? routes.routes[label] : undefined;
+    if (!applies && !known) return h("span", { class: "muted" }, whyNot);
     if (routes === null) return h("span", { class: "muted" }, "Reading Chatwoot...");
     if (!routes.available) return h("span", { class: "muted" }, routes.problem);
     const found = routes.routes[label];
