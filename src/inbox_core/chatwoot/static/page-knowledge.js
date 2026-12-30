@@ -457,6 +457,9 @@
   }
 
   let answersVersion = null;
+  // Titles of the answers listed now: a version's note names an answer by id, which a person
+  // does not know, so the note is written with the title where the answer is still listed.
+  let answerTitles = new Map();
 
   // A row whose Edit form is open is kept across a reload, so nothing typed is lost; ``fresh`` is
   // the answer just saved, whose row is redrawn from the service.
@@ -468,6 +471,7 @@
       }
     }
     answersVersion = data.version;
+    answerTitles = new Map(data.answers.map((item) => [item.id, item.title]));
     $("answers").hidden = false;
     $("answers-count").textContent = `${data.answers.filter((item) => !item.expired).length} live`;
     $("answers-note").textContent = data.answers.length
@@ -500,7 +504,6 @@
 
   // Earlier versions of the list: each save is one. Restore saves an old one again as a new version,
   // so it asks first; the export is fetched with the session and saved as a file.
-  const SOURCE_TEXT = { approve: "Approved a suggestion", manual: "Changed by hand", restore: "Restored" };
 
   async function downloadExport(version) {
     status("Preparing the file...");
@@ -508,6 +511,16 @@
     if (result.status === 401) { expired(true); return; }
     if (!result.ok) { status(result.error || `The file could not be made (HTTP ${result.status}).`, "error"); return; }
     status(`Saved approved-answers-v${version}.md.`, "ok");
+  }
+
+  function versionNote(row) {
+    const named = /^(edited|removed) (\S+)$/.exec(row.note);
+    if (named) {
+      const title = answerTitles.get(named[2]);
+      return `${named[1] === "edited" ? "Edited" : "Removed"} ${title ? `"${title}"` : "an answer no longer listed"}`;
+    }
+    if (/^approved suggestion /.test(row.note)) return "Approved a suggestion";
+    return row.note ? row.note.charAt(0).toUpperCase() + row.note.slice(1) : "";
   }
 
   function renderVersion(row) {
@@ -518,12 +531,10 @@
     main.appendChild(el("b", "", `Version ${row.version}${current ? " (now)" : ""}`));
     const at = new Date(row.at);
     main.appendChild(el("span", "hint", [
-      SOURCE_TEXT[row.source] || row.source,
-      row.author,
+      versionNote(row),
       Number.isNaN(at.getTime()) ? "" : at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }),
       `${row.answers} ${row.answers === 1 ? "answer" : "answers"}`,
     ].filter(Boolean).join(" · ")));
-    if (row.note) main.appendChild(el("span", "hint", row.note));
     node.appendChild(main);
     const actions = el("div", "row");
     const exportButton = el("button", "link", "Download file");

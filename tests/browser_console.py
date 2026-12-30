@@ -3041,6 +3041,12 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
             assert len(numbers) >= 2, numbers
             assert "(now)" in versions.first.inner_text()
             assert versions.first.get_by_role("button", name="Restore").count() == 0
+            listed = inside.locator("#answers-versions-list").inner_text()
+            assert "chatwoot-user" not in listed, listed
+            assert not re.search(r"approved-\d", listed), listed
+            assert 'Edited "Can I pay by card?"' in listed, listed
+            assert "Added by hand" in listed, listed
+            seen.append("the versions list names answers by title and shows no saver or answer id")
             shot(page, "answers-3-versions")
             with page.expect_download() as download:
                 versions.nth(1).get_by_role("button", name="Download file").click()
