@@ -949,7 +949,10 @@ Come in.
 def running_knowledge(
     tmp_path: Path, status: dict[str, Any] | None = None
 ) -> Iterator[tuple[Stack, str]]:
-    """The service with a website, an answers file and an Instagram source, none synced yet."""
+    """The service with a website, an answers file and an Instagram source.
+
+    It has no sync result unless ``status`` is given.
+    """
     from inbox_core.examples.demo import EXAMPLE_DIR
 
     port = free_port()
