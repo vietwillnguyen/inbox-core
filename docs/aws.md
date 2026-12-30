@@ -1071,6 +1071,19 @@ To switch a running host, such as from `answers.md` to the synced `knowledge.md`
 
 Like `set-client`'s choice, the line lives on this instance only: leave `terraform.tfvars` as it is until the next replacement, since changing `knowledge` there alone would replace the instance, and carry it over then ([Before a replacement](#before-a-replacement)).
 
+### The knowledge sync reads the console's sources
+
+A client's nightly knowledge sync reads the sources saved in the console from the instance, with a read key ([knowledge-sync.md](knowledge-sync.md#how-the-sync-gets-the-list)).
+The first `up` of a tag that has it makes the key on the instance, beside the tab secret, keeps it in `/opt/inbox-core/deploy/demo/.local/secrets.env` as `INBOX_CORE_SYNC_READ_KEY`, and gives it to the service; it is never replaced, and every backup holds it.
+From then on the console's Knowledge page says a source is read at the next nightly sync, so give the client's repository its two settings the same day:
+
+1. The variable `KNOWLEDGE_SYNC_SOURCES_URL`: the address the deploy's log and `urls` print on the `Knowledge sync` line ([Everything you can open](#everything-you-can-open)), `https://<bot host>/tab/sync/knowledge-sources`.
+2. The secret `KNOWLEDGE_SYNC_READ_KEY`: the value a shell on the instance shows with `sudo sed -n 's/^INBOX_CORE_SYNC_READ_KEY=//p' /opt/inbox-core/deploy/demo/.local/secrets.env`.
+   It reads only the client's list of sources, but copy it into the repository's secret only, never into chats, tickets or screenshots.
+
+The sync of a repository with the workflow in this repository reads them as they are; a repository with a sync script of its own reads them only once its script does.
+A replacement makes a new key unless a backup is restored onto it ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)); then set the secret again, or the sync fails with "the service refused the read key" and changes nothing.
+
 ## Running it
 
 ### Shell access

@@ -142,6 +142,24 @@ The versions live in that client's own database, on its own data volume, so they
 - **The channel check asks the service.** The known questions come from the running service's live settings, not from the file at the commit.
 - **Backups carry the versions.** A client's archive holds its service data, whose database has every version and its history, so `restore client` brings them back with the conversations, and imports the mounted file afterwards only if it differs from the last file the restored history imported.
 
+### The knowledge sync of a client
+
+A client's nightly knowledge sync reads the sources saved in its console from the client's own service, with a read key of that client's ([knowledge-sync.md](knowledge-sync.md#how-the-sync-gets-the-list)).
+The host makes the key with the client's other secrets when it adds the client, keeps it in the client's `secrets.env` as `INBOX_CORE_SYNC_READ_KEY`, and gives it to the service; a client added before the key existed gets one the next time its service is given its settings (a release, a commit of its files, a resume), and it is never replaced.
+No other client's key reads its sources.
+`inbox-core-host status NAME` prints what the repository that syncs the client's knowledge sets:
+
+```text
+  sync url: https://alpine.example.com/tab/sync/knowledge-sources (the variable KNOWLEDGE_SYNC_SOURCES_URL of the repository that syncs its knowledge)
+  sync key: INBOX_CORE_SYNC_READ_KEY in /var/lib/inbox-core-host/clients/alpine/secrets.env (that repository's secret KNOWLEDGE_SYNC_READ_KEY)
+```
+
+`add` logs the same two lines.
+The key itself is never printed: copy it from that file into the repository's secret, and nowhere else.
+The client's console says a source is read at the next nightly sync once its service has the key, so set the two the same day.
+A client's archive holds its `secrets.env`, so `restore client` keeps the key; an archive made before the key existed gets a new one, and the repository's secret then needs the new value.
+The agent is the copy `bootstrap.sh` installed ([What `run` does not change](#what-run-does-not-change)), so a host made before this runs `bootstrap.sh` again from the checked-out release before its clients get keys.
+
 ## The model gateway
 
 One LiteLLM gateway runs beside the shared Chatwoot.
@@ -220,7 +238,7 @@ The relay's data is not backed up; if it is lost, each client joins again.
 | `release TAG [--client NAME]`, `rollback NAME` | releases client by client, or one client alone as a canary (the host's own release is left as it was); rolls one client back alone. A canary that fails holds its tag: `run` does not roll it out to the other clients, `status` shows the hold, and `release TAG` for every client or a newer tag lifts it |
 | `reload-models NAME` | applies the client's routes, cap and key at once through the gateway's stored models; the routes, then the client's channels (the smoke test with `--models`), are checked, and the settings that last passed are put back on failure; refused for a paused client |
 | `spend NAME`, `spend --monthly [YYYY-MM]` | the model spend of one client, or every client's cost in a month |
-| `status [NAME]`, `sign-in NAME` | what runs and at which commit, mode, release and model routes |
+| `status [NAME]`, `sign-in NAME` | what runs and at which commit, mode, release and model routes, and what the repository that syncs a client's knowledge sets ([The knowledge sync of a client](#the-knowledge-sync-of-a-client)) |
 | `zalo status`, `zalo add NAME bot\|oa`, `zalo approval NAME` | the Zalo relay's health and clients; a client joins it by its Zalo Bot or its Official Account, whose administrator's approval link is printed (`approval` prints a fresh one) |
 | `zalo pause NAME`, `zalo resume NAME`, `zalo retry`, `zalo reset [--yes]` | one client in the relay; every message that gave up tried again; the relay's data deleted and the relay started empty (asks first) |
 

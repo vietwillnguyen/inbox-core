@@ -39,7 +39,8 @@
 #                                         roll TAG out now, client by client (a tag that
 #                                         failed for a client is tried again)
 #   inbox-core-host rollback NAME         put the client back on the release before
-#   inbox-core-host status [NAME]         the clients, their releases, files, modes, state
+#   inbox-core-host status [NAME]         the clients, their releases, files, modes, state and
+#                                         what their knowledge sync's repository sets
 #   inbox-core-host sign-in NAME          the client's Chatwoot administrator and password
 #   inbox-core-host reload-models NAME    apply the client's model routes, daily cap and gateway
 #                                         key now, through the shared gateway's stored models:
@@ -758,6 +759,25 @@ golden_line() {
   [ ! -s "$1/files/golden.toml" ] || printf 'INBOX_CORE_GOLDEN=/config/golden.toml'
 }
 
+# keep_sync_key DIR: the key the client's nightly knowledge sync reads its console's sources with
+# (docs/knowledge-sync.md#how-the-sync-gets-the-list), added to a secrets file made before it
+# existed, or restored from a backup that predates it. Never replaced: the client's repository
+# keeps a copy as its secret KNOWLEDGE_SYNC_READ_KEY, which a new key would lock out.
+keep_sync_key() {
+  grep -q '^INBOX_CORE_SYNC_READ_KEY=' "$1/secrets.env" && return 0
+  (umask 077 && printf 'INBOX_CORE_SYNC_READ_KEY=%s\n' "$(rand 48)" >> "$1/secrets.env")
+}
+
+# sync_settings NAME: what the repository that syncs the client's knowledge sets so its sync reads
+# the console's sources; the key itself stays in the client's secrets file.
+sync_settings() {
+  local d
+  d=$(cdir "$1")
+  printf '  sync url: %s://%s/tab/sync/knowledge-sources (the variable KNOWLEDGE_SYNC_SOURCES_URL of the repository that syncs its knowledge)\n' \
+    "$PUBLIC_SCHEME" "$H_TAB_HOST"
+  printf "  sync key: INBOX_CORE_SYNC_READ_KEY in %s/secrets.env (that repository's secret KNOWLEDGE_SYNC_READ_KEY)\n" "$d"
+}
+
 write_client_env() {
   local name=$1 d params mode
   d=$(cdir "$name")
@@ -765,6 +785,7 @@ write_client_env() {
   params=$(param_env "${PARAM_PREFIX}/clients/${name}") || return 1
   grep -q '^INBOX_CORE_MODEL_API_KEY=' <<<"$params" \
     || { log "${name}: the model key ${PARAM_PREFIX}/clients/${name}/INBOX_CORE_MODEL_API_KEY is not set"; return 1; }
+  keep_sync_key "$d" || return 1
   mode=$(cat "$d/mode" 2>/dev/null || true)
   [ -n "$mode" ] || mode=$H_MODE
   local channels inboxes changed
@@ -783,6 +804,7 @@ CHATWOOT_BOT_SECRET=$(env_get "$d/tokens.env" CHATWOOT_BOT_SECRET)
 $(history_token_line "$d")
 INBOX_CORE_WEBHOOK_PATH_TOKEN=$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)
 INBOX_CORE_TAB_SECRET=$(env_get "$d/secrets.env" INBOX_CORE_TAB_SECRET)
+INBOX_CORE_SYNC_READ_KEY=$(env_get "$d/secrets.env" INBOX_CORE_SYNC_READ_KEY)
 INBOX_CORE_ENCRYPTION_KEYS=$(env_get "$d/secrets.env" INBOX_CORE_ENCRYPTION_KEYS)
 INBOX_CORE_DATABASE_URL=sqlite:////data/inbox-core.db
 INBOX_CORE_AUDIT_PATH=/data/audit/audit.jsonl
@@ -1388,6 +1410,7 @@ client_add() {
     cat > "$d/secrets.env" <<ENV
 INBOX_CORE_WEBHOOK_PATH_TOKEN=$(rand 32)
 INBOX_CORE_TAB_SECRET=$(rand 48)
+INBOX_CORE_SYNC_READ_KEY=$(rand 48)
 INBOX_CORE_ENCRYPTION_KEYS=k1:$(python3 -I -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())")
 ENV
     chmod 600 "$d/secrets.env"
@@ -1404,6 +1427,7 @@ ENV
   if client_models "$name" restart; then
     : > "$d/enrolled"
     note "$name" added "release ${release}, files at $(cat "$d/applied-commit")"
+    sync_settings "$name" | sed 's/^ *//' | while IFS= read -r line; do log "${name}: ${line}"; done
     refresh_spend_watch
     return 0
   fi
@@ -2192,6 +2216,7 @@ client_status() {
     printf '  modes:    default=%s channels=[%s] inboxes=[%s]\n' "$mode" "$channels" "$inboxes"
     printf '  retention: %s days\n' "$H_RETENTION_DAYS"
     printf '  models:   %s, daily cap %s US dollars\n' "$(model_group "$name")" "$(client_cap)"
+    sync_settings "$name"
     [ ! -s "$d/admin-swap-pending" ] || printf '  admin swap pending: %s\n' "$(cat "$d/admin-swap-pending")"
   fi
   [ ! -f "$d/outcome" ] || printf '  last:     %s\n' "$(cat "$d/outcome")"
@@ -2790,7 +2815,7 @@ do_watch() {
 # --- main -------------------------------------------------------------------
 cmd=${1:-help}
 case "$cmd" in
-  help|-h|--help) sed -n '2,90p' "$0"; exit 0 ;;
+  help|-h|--help) sed -n '2,91p' "$0"; exit 0 ;;
   status|sign-in) ;;
   # The EXIT work (pending checks, the watch) is set only once the lock is held.
   *) mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"

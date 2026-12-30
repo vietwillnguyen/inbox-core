@@ -51,6 +51,8 @@ says "the model spend" "$out" "  Model spend        DEMO_ENV_FILE=${none} ./depl
 says "the audit records" "$out" \
   "  Audit records      DEMO_ENV_FILE=${none} ./deploy/demo/demo.sh audit"
 says "run from the repository's root" "$out" "From ${work}/repo:"
+says "no console sources for a sync over plain HTTP" "$out" \
+  "  Knowledge sync     reads the client file's sources: the console's list is offered to a sync only at an https address"
 lacks "no LiteLLM dashboard unless asked for" "$out" "LiteLLM"
 lacks "no trace page without the viewer" "$out" "trace page"
 
@@ -79,13 +81,13 @@ mkdir -p "$local_dir"
 printf 'DEMO_PROJECT=second\n' > "$local_dir/bundle.env"
 printf 'CHATWOOT_ACCOUNT_ID=7\nCHATWOOT_ADMIN_TOKEN=secret-admin-token\n' > "$local_dir/tokens.env"
 printf 'CHATWOOT_ADMIN_PASSWORD=secret-password\n' > "$local_dir/people.env"
-printf 'LITELLM_MASTER_KEY=sk-secret-master\n' > "$local_dir/secrets.env"
+printf 'LITELLM_MASTER_KEY=sk-secret-master\nINBOX_CORE_SYNC_READ_KEY=secret-sync-read-key\n' > "$local_dir/secrets.env"
 out=$(urls "$none" DEMO_PROJECT=second DEMO_LITELLM_UI=on)
 says "the seeded account's reports" "$out" \
   "  Reports            http://chat.demo.localhost:3930/app/accounts/7/reports/overview (signed in)"
 says "the bot's reports" "$out" \
   "  Bot reports        http://chat.demo.localhost:3930/app/accounts/7/reports/bot (signed in)"
-for secret in secret-password secret-admin-token sk-secret-master; do
+for secret in secret-password secret-admin-token sk-secret-master secret-sync-read-key; do
   lacks "never the secret ${secret}" "$out" "$secret"
 done
 out=$(urls "$none" DEMO_PROJECT=other)
@@ -117,6 +119,11 @@ out=$(urls "$work/aws.env")
 says "the AWS visitor page" "$out" "  Visitor page       https://inbox-core.vnlabs.dev"
 says "the AWS dashboard" "$out" "  Owner dashboard    https://inbox-core-chat.vnlabs.dev"
 says "the AWS draft tab" "$out" "  Draft tab          https://inbox-core-bot.vnlabs.dev/tab (opens inside a conversation in the dashboard)"
+says "the repository's sources address for the knowledge sync" "$out" \
+  "  Knowledge sync     in the client's repository, the variable KNOWLEDGE_SYNC_SOURCES_URL=https://inbox-core-bot.vnlabs.dev/tab/sync/knowledge-sources"
+says "where the sync's read key is kept" "$out" \
+  "                     and the secret KNOWLEDGE_SYNC_READ_KEY, the value of INBOX_CORE_SYNC_READ_KEY in ${local_dir}/secrets.env"
+lacks "never the sync's read key" "$out" "secret-sync-read-key"
 lacks "never the tunnel token" "$out" "dummy-tunnel-token"
 
 echo "passed: ${passed}"

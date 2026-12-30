@@ -227,6 +227,8 @@ jobs:
         run: ./deploy/tests/demo_mail_test.sh
       - name: The knowledge time demo.sh gives the service
         run: ./deploy/tests/demo_service_env_test.sh
+      - name: The knowledge sync's read key demo.sh and the multi-client host make and keep
+        run: ./deploy/tests/sync_read_key_test.sh
       - name: What the gateway asks of OpenRouter
         run: ./deploy/tests/openrouter_privacy_test.sh
       - name: The gateway's model routes, fallback and shared daily cap
