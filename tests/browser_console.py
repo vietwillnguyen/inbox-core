@@ -3092,6 +3092,10 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
             inside.locator("#status.error").wait_for(timeout=15000)
             assert "no such answer" in inside.locator("#status").inner_text()
             seen.append("editing an answer that was removed meanwhile shows the refusal")
+            inside.locator(
+                "#answers-versions-list", has_text="Removed an answer no longer listed"
+            ).wait_for(timeout=15000)
+            seen.append("a removed answer reads as an answer no longer listed in the versions list")
             assert errors == [], errors
         except Exception:
             if shots:
