@@ -354,9 +354,9 @@ def test_a_run_of_an_unpublished_draft_ticks_the_step_and_says_so(tmp_path: Path
     views["tests"] = {"digest": "running", "last_run": {**run, "digest": "draft"}}
     result = home(views)
     assert result["steps"][4]["done"] is True
-    assert result["steps"][4]["fact"] == "2 tests, 1 failed (a run of your unpublished draft)"
+    assert result["steps"][4]["fact"] == "2 tests, 1 failed (not a run of the version running now)"
     assert [n["text"] for n in result["needs"]] == [
-        "1 test failed in the last run, of your unpublished draft"
+        "1 test failed in the last run, not of the version running now"
     ]
 
     views["tests"] = {"digest": "running", "last_run": {**run, "digest": "running"}}

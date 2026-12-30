@@ -2319,8 +2319,8 @@ def check_home(shots: str | None = None) -> list[str]:
     Intent (INC-195, part home-setup): a new client shows 0 of 6 done and Needs you is empty;
     each step ticks only from published state and opens the page that finishes it; Needs you lists
     suggested answers waiting, a source that could not be read (only where sync results are kept),
-    a failing test and a token close to expiry; a run of an unpublished draft ticks Try it and says
-    so; the list folds away at six of six; Milo is decoration with empty alt text.
+    a failing test and a token close to expiry; a run of anything but the running version ticks
+    Try it and says so; the list folds away at six of six; Milo is decoration with empty alt text.
     """
     from datetime import UTC, datetime, timedelta
     from unittest import mock
@@ -2503,11 +2503,13 @@ def check_home(shots: str | None = None) -> list[str]:
                 reopen_home(inside)
                 assert home_steps(inside)["try"] is True
                 needs = home_needs(inside)
-                assert "2 tests failed in the last run, of your unpublished draft" in needs, needs
+                assert "2 tests failed in the last run, not of the version running now" in needs, (
+                    needs
+                )
                 tried = (
                     inside.locator('#home-setup-list [data-step="try"] .muted').text_content() or ""
                 )
-                assert tried.endswith("(a run of your unpublished draft)"), tried
+                assert tried.endswith("(not a run of the version running now)"), tried
                 assert inside.locator("#home-setup-count").inner_text() == (
                     "All six steps are done."
                 )

@@ -134,6 +134,7 @@ class TestThePage:
         scripts = [
             "tab.js",
             "draft.js",
+            "home-state.js",
             "page-home.js",
             "page-knowledge.js",
             "page-assistant.js",

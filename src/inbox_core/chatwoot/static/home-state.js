@@ -1,4 +1,5 @@
-// What Home says about the client: the six setup steps and what needs an administrator.
+// What Home says about the client: the six setup steps and what needs an administrator. It also
+// holds how a source is named (sourceTitle), which the Knowledge page uses so both read alike.
 // A pure function of what the console's own views already return, so it can be tested without a
 // browser. A view that could not be read arrives as null: its step stays open with a fact saying
 // so, and nothing is listed as needing the administrator on the strength of a read that failed.
@@ -101,7 +102,7 @@
       page: "test",
       done: Boolean(result),
       fact: !tests ? unread : result
-        ? `${plural(result.total, "test", "tests")}, ${result.failed ? `${result.failed} failed` : "all as expected"}${draftRun ? " (a run of your unpublished draft)" : ""}`
+        ? `${plural(result.total, "test", "tests")}, ${result.failed ? `${result.failed} failed` : "all as expected"}${draftRun ? " (not a run of the version running now)" : ""}`
         : kept ? `${plural(kept, "test", "tests")} kept, not run yet` : "No tests yet",
     });
 
@@ -145,7 +146,7 @@
     }
 
     const run = scored(tests);
-    if (run && run.failed) out.push({ key: "tests", page: "test", text: `${plural(run.failed, "test", "tests")} failed in the last run${ranDraft(tests) ? ", of your unpublished draft" : ""}` });
+    if (run && run.failed) out.push({ key: "tests", page: "test", text: `${plural(run.failed, "test", "tests")} failed in the last run${ranDraft(tests) ? ", not of the version running now" : ""}` });
 
     for (const source of knowledge ? list(knowledge.sources) : []) {
       if (source.token_state === "expired") out.push({ key: `token-${source.id}`, page: "knowledge", text: `The access token for ${nameOf(source)} expired ${niceDate(source.token_expires)}` });
