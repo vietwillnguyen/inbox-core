@@ -18,10 +18,6 @@
     ["email", "Email"],
     ["zalo", "Zalo"],
   ];
-  const KIND_OF_TYPE = {
-    "Channel::WebWidget": "web_widget", "Channel::FacebookPage": "messenger", "Channel::Instagram": "instagram",
-    "Channel::Whatsapp": "whatsapp", "Channel::Email": "email",
-  };
   const MODE_NAMES = { off: "Off", draft: "Draft", auto: "Auto" };
   const EVENTS = [["hand_off", "Hand-offs"], ["draft_held", "Held drafts"], ["reminder", "Reminders"]];
   const HANDOFF_RULE = "inbox-core hand-off";
@@ -29,6 +25,9 @@
   // The inboxes the sign-in listed, with the mode they run in now; the table adds to them what the
   // step broker knows (whether the bot is attached) and what the draft holds for inboxes neither lists.
   let signedInList = [];
+  // "loading" until the sign-in list answers, then "loaded" or "failed": an inbox is called unlisted,
+  // or the account empty, only against a list that was read.
+  let listState = "loading";
 
   const kindName = (kind) => (CHANNEL_KINDS.find(([k]) => k === kind) || [, ""])[1];
   const modeName = (mode) => MODE_NAMES[mode] || mode;
@@ -36,20 +35,21 @@
   function rows() {
     const found = new Map();
     for (const inbox of (S.chatwoot && S.chatwoot.inboxes) || []) {
-      const kind = KIND_OF_TYPE[inbox.channel] || "";
       found.set(String(inbox.id), {
-        id: String(inbox.id), name: inbox.name || `Inbox ${inbox.id}`, kind,
-        label: kindName(kind) || String(inbox.channel).replace(/^Channel::/, "") || "Other channel", attached: inbox.on,
+        id: String(inbox.id), name: inbox.name || `Inbox ${inbox.id}`, kind: inbox.kind,
+        label: kindName(inbox.kind) || String(inbox.channel).replace(/^Channel::/, "") || "Other channel", attached: inbox.on,
       });
     }
     for (const inbox of signedInList) {
       const id = String(inbox.inbox_id);
       if (found.has(id)) continue;
-      const kind = (CHANNEL_KINDS.find(([, name]) => name === inbox.channel) || [""])[0];
-      found.set(id, { id, name: inbox.name, kind, label: inbox.channel, attached: null });
+      found.set(id, { id, name: inbox.name, kind: inbox.kind, label: inbox.channel, attached: null });
     }
     for (const id of Object.keys(get(["delivery", "inboxes"]) || {})) {
-      if (!found.has(id)) found.set(id, { id, name: "An inbox Chatwoot does not list", kind: "", label: "Unknown", attached: null, stale: true });
+      if (found.has(id)) continue;
+      found.set(id, listState === "loaded"
+        ? { id, name: "An inbox Chatwoot does not list", kind: "", label: "Unknown", attached: null, stale: true }
+        : { id, name: `Inbox ${id}`, kind: "", label: "Not read yet", attached: null });
     }
     return [...found.values()];
   }
@@ -84,8 +84,9 @@
 
   function setOn(row, on) {
     S.inboxes[row.id] = on;
-    // An inbox with no mode would be on and still send nothing, so it starts as the safe one.
-    if (on && versionMode(row)[0] === "off") put(["delivery", "inboxes", row.id], "draft");
+    // An inbox with no mode would be on and still send nothing, so it starts as the safe one; the
+    // mode of an inbox the host keeps on one is not this version's to set.
+    if (on && !heldByHost(row) && versionMode(row)[0] === "off") put(["delivery", "inboxes", row.id], "draft");
     touched(true);
   }
 
@@ -99,13 +100,12 @@
       h("span", null, row.name), h("span", { class: "muted mono code-name" }, `Inbox ${row.id}`));
   }
 
-  function assistantCell(row, held) {
+  function assistantCell(row) {
     const on = isOn(row);
     if (row.stale) return h("td", null, h("span", { class: "muted" }, "Not listed"));
     if (on === null || on === undefined) {
       return h("td", null, h("span", { class: "muted" }, "Not shown"));
     }
-    if (held) return h("td", null, on ? "On" : "Off");
     return h("td", null, h("label", { class: "choice" }, h("input", {
       type: "checkbox", checked: on, "aria-label": `Assistant answers ${row.name}`,
       on: { change: (event) => setOn(row, event.target.checked) },
@@ -116,12 +116,13 @@
     if (held) {
       const [mode, scope] = held;
       return h("td", null, h("span", { class: "pill pill--mode-" + mode }, modeName(mode)),
-        h("p", { class: "hint" }, `The host keeps ${scope} on ${modeName(mode)}. Only the team that runs inbox-core can change it.`));
+        h("p", { class: "hint" }, `The host keeps ${scope} on ${modeName(mode)}. Only the team that runs inbox-core can change that mode.`));
     }
     const [mode, from] = versionMode(row);
     const on = isOn(row);
     const choices = ["draft", "auto"];
-    if (mode === "off") choices.unshift("off");
+    // With no switch to detach the bot, Off is the way to stop an inbox.
+    if (mode === "off" || on === null || on === undefined) choices.unshift("off");
     const own = Boolean(((get(["delivery", "inboxes"]) || {})[row.id]));
     return h("td", null,
       h("select", {
@@ -140,14 +141,16 @@
       : "The host's step broker is out of reach, so whether the assistant is attached to each inbox is not shown and not changed here. Each inbox's mode still is.";
     return D.draftCard("Where the assistant answers", note,
       list.length
-        ? h("table", { class: "table" },
+        ? h("table", { class: "table", "data-list": listState },
           h("thead", null, h("tr", null, ["Inbox", "Channel", "Assistant", "Mode"].map((name) => h("th", { scope: "col" }, name)))),
           h("tbody", null, list.map((row) => {
             const held = row.stale ? null : heldByHost(row);
             return h("tr", { "data-inbox": row.id },
-              inboxCell(row), h("td", null, row.label), assistantCell(row, held), modeCell(row, held));
+              inboxCell(row), h("td", null, row.label), assistantCell(row), modeCell(row, held));
           })))
-        : h("p", { class: "hint" }, "This account has no inbox yet."));
+        : h("p", { class: "hint" }, {
+          loading: "Reading the inboxes.", failed: "The list of inboxes could not be read.", loaded: "This account has no inbox yet.",
+        }[listState]));
   }
 
   // Chatwoot's own page for the rules that decide who a hand-off or a held draft is assigned to.
@@ -195,7 +198,11 @@
       Object.keys(S.secrets).some((name) => D.notificationVariables().includes(name)),
     async open(root) {
       D.fill(root, { answers: answersCard, told: toldCard });
-      await loadView("/tab/assistant/overview", (data) => { signedInList = data.inboxes || []; D.redraw(); });
+      listState = "loading";
+      await loadView("/tab/assistant/overview", (data) => { signedInList = data.inboxes || []; listState = "loaded"; });
+      if (listState === "loading") listState = "failed";
+      // The person may have left for another page while the list was read.
+      if (S.page === "channels") D.redraw();
     },
   });
 })();

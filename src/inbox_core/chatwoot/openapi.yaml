@@ -1957,11 +1957,14 @@ components:
           items: {$ref: "#/components/schemas/WhyMessage"}
     OverviewInbox:
       type: object
-      required: [inbox_id, name, channel, mode, origin]
+      required: [inbox_id, name, channel, kind, mode, origin]
       properties:
         inbox_id: {type: integer}
         name: {type: string}
         channel: {type: string}
+        kind:
+          type: string
+          description: The kind of channel a delivery mode is set for (web_widget; messenger; instagram; whatsapp; email; zalo); or empty when the channel has none
         mode:
           type: string
           enum: ["off", draft, auto]
@@ -2726,11 +2729,14 @@ components:
         last_four: {type: string, description: The last four characters, or empty}
     ChatwootInbox:
       type: object
-      required: [id, name, channel, on]
+      required: [id, name, channel, kind, on]
       properties:
         id: {type: integer}
         name: {type: string}
         channel: {type: string}
+        kind:
+          type: string
+          description: The kind of channel a delivery mode is set for (web_widget; messenger; instagram; whatsapp; email; zalo); or empty when the channel has none
         on: {type: boolean, description: Whether the assistant's bot is attached}
     ChatwootBot:
       type: object

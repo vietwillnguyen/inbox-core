@@ -1175,7 +1175,8 @@ class ChatwootService:
         try:
             await self._administrator(request)
             side = await run_in_threadpool(self._live_settings().chatwoot_view)
-            return {**side, "account": self._settings.account_id}
+            inboxes = [{**row, "kind": channel_kind(row["channel"])} for row in side["inboxes"]]
+            return {**side, "account": self._settings.account_id, "inboxes": inboxes}
         except _Refused as refused:
             return self._refuse(refused)
 

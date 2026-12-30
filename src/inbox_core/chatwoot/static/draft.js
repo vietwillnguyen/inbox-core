@@ -21,7 +21,6 @@
     ["test", "Test"],
     ["models", "Models"],
   ];
-  const MODES = ["off", "draft", "auto"];
 
   const S = {
     api: null,
@@ -146,14 +145,6 @@
 
   const chatwootReady = () => Boolean(S.chatwoot && S.chatwoot.available);
   const secretState = (name) => ((S.chatwoot && S.chatwoot.secrets) || []).find((row) => row.name === name);
-
-  // An inbox is read by the name Chatwoot gives it, with its number small beside it.
-  const inboxRow = (id) => ((S.chatwoot && S.chatwoot.inboxes) || []).find((row) => String(row.id) === String(id));
-  const inboxName = (id) => {
-    const row = inboxRow(id);
-    return row && row.name ? row.name : "An inbox Chatwoot did not list";
-  };
-  const inboxLabel = (id) => h("span", { class: "rows__main" }, h("span", null, inboxName(id)), h("span", { class: "muted mono code-name" }, `Inbox ${id}`));
 
   let counter = 0;
   const uid = () => `set-${(counter += 1)}`;
@@ -805,9 +796,9 @@
   }
 
   window.InboxDraft = {
-    PAGES, MODES, S, define, enter, pageChanged, changedPages, redraw, fill, drawAll, draftCard, fold,
+    PAGES, S, define, enter, pageChanged, changedPages, redraw, fill, drawAll, draftCard, fold,
     h, clone, same, label, isTable, topicLabel, codeName, get, put, blank, languages, langName, categories, categoryNames,
-    chatwootReady, secretState, inboxRow, inboxName, inboxLabel, changedInboxes, notificationVariables,
+    chatwootReady, secretState, changedInboxes, notificationVariables,
     uid, field, textField, numberField, selectField, checkField, listField, perLanguage, secretField,
     hostOverrides, fitOf, uncovered, problemsList, touched,
     smokeQuestions, writeQuestions, check, dirty,

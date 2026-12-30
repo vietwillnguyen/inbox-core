@@ -846,6 +846,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                 )
                 shot(page, "p3-assistant")
                 inside.locator('[data-view="channels"]').click()
+                inside.locator("#view-channels table[data-list=loaded]").wait_for(timeout=15000)
                 row = inside.locator("#view-channels tr[data-inbox='1']")
                 row.wait_for(timeout=15000)
                 assert "Brambleford front desk" in row.inner_text(), row.inner_text()
@@ -2322,10 +2323,46 @@ def check_channels(shots: str | None = None) -> list[str]:
             browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
             errors: list[str] = []
             page.on("pageerror", lambda error: errors.append(str(error)))
+            # The sign-in list is held back to see the page before it arrives, and the step broker
+            # is made unreachable to see the page without it.
+            held_lists: list[Any] = []
+            page.route("**/tab/assistant/overview", lambda route: held_lists.append(route))
+
+            def broker_out(route: Any) -> None:
+                route.fulfill(
+                    content_type="application/json",
+                    body='{"available": false, "problem": "No step broker.", "account": 1,'
+                    ' "bot": null, "inboxes": [], "secrets": []}',
+                )
+
+            page.route("**/tab/assistant/settings/chatwoot", broker_out)
             try:
                 inside.locator('[data-view="channels"]').click()
                 table = inside.locator("#view-channels table")
                 table.wait_for(timeout=15000)
+                assert table.get_attribute("data-list") == "loading"
+                stale = inside.locator("#view-channels tr[data-inbox='9']")
+                stale.wait_for(timeout=15000)
+                assert "does not list" not in stale.inner_text(), stale.inner_text()
+                assert stale.get_by_role("button", name="Remove").count() == 0
+                seen.append("before the inbox list is read no saved mode is called unlisted")
+                for _ in range(100):
+                    if held_lists:
+                        break
+                    page.wait_for_timeout(100)
+                held_lists.pop().continue_()
+                inside.locator("#view-channels table[data-list=loaded]").wait_for(timeout=15000)
+                own = inside.locator("#view-channels tr[data-inbox='1']")
+                assert "Not shown" in own.inner_text(), own.inner_text()
+                modes = own.get_by_label("Mode for Inbox 1").locator("option").all_inner_texts()
+                assert modes == ["Off", "Draft", "Auto"], modes
+                seen.append("with no step broker the mode list offers Off, since no switch exists")
+                page.unroute("**/tab/assistant/settings/chatwoot")
+                page.unroute("**/tab/assistant/overview")
+                page.reload()
+                inside.locator('[data-view="channels"]').click()
+                inside.locator("#view-channels table[data-list=loaded]").wait_for(timeout=15000)
+                table = inside.locator("#view-channels table")
                 rows = {n: inside.locator(f"#view-channels tr[data-inbox='{n}']") for n in "129"}
                 for row in rows.values():
                     row.wait_for(timeout=15000)
@@ -2345,8 +2382,9 @@ def check_channels(shots: str | None = None) -> list[str]:
 
                 held = rows["2"].inner_text()
                 assert "The host keeps this inbox on Auto" in held, held
-                assert rows["2"].locator("input, select, button").count() == 0, held
-                seen.append(f"a host-kept inbox says so in words and has no control: {held!r}")
+                assert rows["2"].locator("select, button").count() == 0, held
+                assert rows["2"].get_by_label("Assistant answers Messenger").is_checked()
+                seen.append(f"a host-kept inbox says so, its mode fixed, its switch kept: {held!r}")
                 assert "An inbox Chatwoot does not list" in rows["9"].inner_text()
                 assert (
                     inside.locator("#view-channels [data-slot=answers] input[type=text]").count()
@@ -2377,6 +2415,8 @@ def check_channels(shots: str | None = None) -> list[str]:
                 rows["1"].get_by_label("Assistant answers Website").uncheck()
                 assert rows["1"].get_by_label("Mode for Website").is_disabled()
                 rows["9"].get_by_role("button", name="Remove the mode saved for inbox 9").click()
+                # The host keeps Messenger on a mode, yet its switch works as it always did.
+                rows["2"].get_by_label("Assistant answers Messenger").uncheck()
                 inside.locator("#settings-bar button", has_text="Check").first.click()
                 inside.locator("#settings-report", has_text="The code checks pass").wait_for(
                     timeout=15000
@@ -2385,10 +2425,10 @@ def check_channels(shots: str | None = None) -> list[str]:
                 inside.locator("#status.ok", has_text="Version 3").wait_for(timeout=30000)
                 live = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
                 assert live["settings"]["delivery"]["inboxes"] == {"1": "draft"}
-                assert 1 not in account.attached
-                assert account.attached.get(2) == 7
+                assert sorted(account.attached) == []
                 seen.append(
-                    "Off detached the bot from that inbox only; Remove dropped the stale row"
+                    "Off detached the bot from the website chat and from the host-kept Messenger "
+                    "inbox, with no mode saved for either; Remove dropped the stale row"
                 )
                 rows["1"].get_by_label("Assistant answers Website").check()
                 assert rows["1"].get_by_label("Mode for Website").input_value() == "draft"
