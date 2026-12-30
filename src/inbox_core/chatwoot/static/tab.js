@@ -177,10 +177,6 @@
       let result = null;
       try {
         result = token ? await createSession(token) : null;
-      } catch (_) {
-        showSignIn(false);
-        status("Could not reach inbox-core to sign you in. Paste your access token, or reload.", "error");
-        return false;
       } finally {
         token = null;
       }
@@ -189,7 +185,11 @@
         return true;
       }
       showSignIn(false);
-      if (result) status((result.data && result.data.error) || `Sign-in failed (HTTP ${result.status}).`, "error");
+      if (result && result.status === 0) {
+        status("Could not reach inbox-core to sign you in. Paste your access token, or reload.", "error");
+      } else if (result) {
+        status((result.data && result.data.error) || `Sign-in failed (HTTP ${result.status}).`, "error");
+      }
       return false;
     })().finally(() => { autoRunning = null; });
     return autoRunning;
@@ -248,7 +248,7 @@
         cache: "no-store",
       });
     } catch (_) {
-      return { ok: false, status: 0 };
+      return { ok: false, status: 0, error: UNREACHABLE };
     }
     if (!response.ok) return { ok: false, status: response.status };
     const url = URL.createObjectURL(await response.blob());

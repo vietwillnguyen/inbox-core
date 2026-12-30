@@ -506,7 +506,7 @@
     status("Preparing the file...");
     const result = await C().download(`/tab/assistant/answers/versions/${version}/export`, `approved-answers-v${version}.md`);
     if (result.status === 401) { expired(true); return; }
-    if (!result.ok) { status(result.status ? `The file could not be made (HTTP ${result.status}).` : "Could not reach inbox-core. Try again.", "error"); return; }
+    if (!result.ok) { status(result.error || `The file could not be made (HTTP ${result.status}).`, "error"); return; }
     status(`Saved approved-answers-v${version}.md.`, "ok");
   }
 
