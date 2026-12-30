@@ -179,8 +179,8 @@ from inbox_core.triage import (
     TriageSignals,
     TriageUnavailable,
     decide,
-    derive_tier,
     deciding_row,
+    derive_tier,
     escalation_reason,
 )
 from inbox_core.trial import Trial, TrialEntry, TrialOutcome
