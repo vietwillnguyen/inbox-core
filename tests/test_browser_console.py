@@ -59,3 +59,9 @@ def test_a_server_with_no_reader_key_shows_the_field_on_the_suggestions_card() -
     from tests.browser_console import check_suggestions_key_field
 
     assert check_suggestions_key_field()
+
+
+def test_an_administrator_sets_each_inbox_and_who_is_told_in_a_browser() -> None:
+    from tests.browser_console import check_channels
+
+    assert check_channels()

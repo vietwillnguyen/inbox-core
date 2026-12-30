@@ -680,6 +680,10 @@ class ChatwootSide(BaseModel):
         False,
         description="Whether the server already holds the reader key, in its environment or secret store",
     )
+    account: int = Field(
+        ...,
+        description="The Chatwoot account the console is for, which a link to Chatwoot's own pages needs",
+    )
     bot: Optional[ChatwootBot] = Field(
         None,
         description="The bot's name as Chatwoot has it; absent when the host cannot be read",

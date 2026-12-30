@@ -119,7 +119,7 @@ routes = ["gemini", "openrouter"]           # first route first; gemini and open
 ```
 
 `[modes]` and `set-mode` are the host's override: they apply over the live version of the client's settings, whoever last changed it.
-The service returns the override as `overrides` in its settings view; the console's Channels page shows it read only beside the delivery mode ([the console](chatwoot.md#the-console)).
+The service returns the override as `overrides` in its settings view; the console's Channels page shows it as a sentence on each inbox row it covers ([the console](chatwoot.md#the-console)).
 `set-mode NAME default` drops only what `set-mode` set, and a mode that `hosting.toml` `[modes]` names still applies until it is removed from the list.
 
 A client's files (`client.toml` and its knowledge) are read at a full commit id, fetched by that id so git checks every object, and checked with the same check as the demo's `client_info.py check` before the service is touched.

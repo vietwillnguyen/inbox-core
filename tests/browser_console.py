@@ -797,12 +797,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                         "Quick replies",
                     ],
                     "who": ["Who answers"],
-                    "channels": [
-                        "Inboxes right now",
-                        "Where the assistant answers",
-                        "Delivery mode",
-                        "Tell the team",
-                    ],
+                    "channels": ["Where the assistant answers", "Who is told"],
                     "test": ["Try a message", "Your tests"],
                     "models": ["Routes, first tried first", "Spend", "Replace a key"],
                 }
@@ -851,10 +846,15 @@ def check_pages(shots: str | None = None) -> list[str]:
                 )
                 shot(page, "p3-assistant")
                 inside.locator('[data-view="channels"]').click()
-                inside.locator("#overview-channels li").first.wait_for(timeout=15000)
-                row = inside.locator("#overview-channels li").first
+                row = inside.locator("#view-channels tr[data-inbox='1']")
+                row.wait_for(timeout=15000)
                 assert "Brambleford front desk" in row.inner_text(), row.inner_text()
                 assert row.locator(".code-name").inner_text() == "Inbox 1"
+                # No step broker here, so whether the bot is attached is not shown; this stack's
+                # host keeps every inbox on a mode, which the row says in words and cannot change.
+                assert "Not shown" in row.inner_text(), row.inner_text()
+                assert "The host keeps every inbox on" in row.inner_text(), row.inner_text()
+                assert row.locator("select, input").count() == 0
                 shot(page, "p4-channels")
                 inside.locator('[data-view="who"]').click()
                 inside.locator("#view-who tr.topic-row").first.wait_for(timeout=15000)
@@ -2231,6 +2231,229 @@ def check_suggestions_key_field() -> list[str]:
     return ["a server with no reader key shows the field before and after Turn on"]
 
 
+@contextmanager
+def running_channels(tmp_path: Path) -> Iterator[tuple[Stack, str, Any]]:
+    """The service with a step-broker stand-in listing a website chat and a Messenger inbox.
+
+    The host keeps Messenger (inbox 2) on Auto; the saved version has the website chat on Auto and
+    holds a mode for an inbox (9) that Chatwoot does not list.
+    """
+    import shutil
+
+    from inbox_core.examples.demo import EXAMPLE_DIR
+    from tests.chatwoot.test_chatwoot_side import (
+        BOT_URL,
+        ROOT,
+        Account,
+        step_broker,
+        steps_for,
+    )
+
+    account = Account()
+    socket_folder = Path(tempfile.mkdtemp(prefix="ic-"))
+    state = tmp_path / "state"
+    state.mkdir()
+    broker = step_broker.Broker(
+        account.http,
+        account=1,
+        bot_url=BOT_URL,
+        icons_dir=ROOT / "deploy" / "chatwoot" / "agent_icons",
+        secrets_file=state / "step-secrets.json",
+    )
+    path = str(socket_folder / "s.sock")
+    brokered = step_broker.make_server(broker, path, os.geteuid())
+    threading.Thread(target=brokered.serve_forever, daemon=True).start()
+    port = free_port()
+    origin = f"http://127.0.0.1:{port}"
+    config = tmp_path / "client.toml"
+    text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+    config.write_text(text + '\n[delivery.inboxes]\n1 = "auto"\n9 = "draft"\n', encoding="utf-8")
+    stack = build_stack(
+        tmp_path,
+        env={
+            "INBOX_CORE_CONFIG": str(config),
+            "INBOX_CORE_MODE": "",
+            "INBOX_CORE_MODE_INBOXES": "2=auto",
+        },
+        chatwoot_origin=CHATWOOT_ORIGIN,
+        public_origin=origin,
+        host_steps=steps_for(path),
+    )
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(stack.parts.service), port=port, log_level="error")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    with socket.socket() as probe:
+        for _ in range(100):
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                break
+            threading.Event().wait(0.1)
+    try:
+        yield stack, origin, account
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        stack.parts.store.close()
+        brokered.shutdown()
+        brokered.server_close()
+        shutil.rmtree(socket_folder, ignore_errors=True)
+
+
+def check_channels(shots: str | None = None) -> list[str]:
+    """The Channels page as an administrator uses it: one table, a mode per inbox, who is told.
+
+    Intent (INC-195, part channels-page): one table lists every Chatwoot inbox by name and channel
+    kind with the assistant on or off and its mode; an inbox the host keeps on a mode says so and
+    cannot be changed; no inbox is typed as a number; Who is told names Chatwoot's rule first and
+    folds inbox-core's own notices beneath it, with secrets typed as before.
+    """
+    from playwright.sync_api import sync_playwright
+
+    seen: list[str] = []
+
+    def shot(page: Any, name: str) -> None:
+        if shots:
+            page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+
+    with sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        with running_channels(root) as (_stack, origin, account):
+            browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                inside.locator('[data-view="channels"]').click()
+                table = inside.locator("#view-channels table")
+                table.wait_for(timeout=15000)
+                rows = {n: inside.locator(f"#view-channels tr[data-inbox='{n}']") for n in "129"}
+                for row in rows.values():
+                    row.wait_for(timeout=15000)
+                headings = [t.strip() for t in table.locator("th[scope=col]").all_inner_texts()]
+                assert headings == ["Inbox", "Channel", "Assistant", "Mode"], headings
+                assert "Website" in rows["1"].inner_text(), rows["1"].inner_text()
+                assert "Website chat" in rows["1"].inner_text()
+                assert "Messenger" in rows["2"].inner_text()
+                assert rows["1"].get_by_label("Assistant answers Website").is_checked()
+                assert rows["1"].get_by_label("Mode for Website").input_value() == "auto"
+                assert inside.locator("#view-channels h2", has_text="Delivery mode").count() == 0
+                assert (
+                    inside.locator("#view-channels h2", has_text="Inboxes right now").count() == 0
+                )
+                seen.append("one table lists each inbox by name and channel with on/off and mode")
+                shot(page, "c1-channels")
+
+                held = rows["2"].inner_text()
+                assert "The host keeps this inbox on Auto" in held, held
+                assert rows["2"].locator("input, select, button").count() == 0, held
+                seen.append(f"a host-kept inbox says so in words and has no control: {held!r}")
+                assert "An inbox Chatwoot does not list" in rows["9"].inner_text()
+                assert (
+                    inside.locator("#view-channels [data-slot=answers] input[type=text]").count()
+                    == 0
+                )
+                seen.append("no field takes an inbox number; a stale mode shows as its own row")
+
+                # Draft for the website chat, published as one version (a narrowing change).
+                rows["1"].get_by_label("Mode for Website").select_option("draft")
+                count = inside.locator("#settings-count").inner_text()
+                assert "Channels" in count, count
+                inside.locator("#settings-bar button", has_text="Check").first.click()
+                inside.locator("#settings-report", has_text="The code checks pass").wait_for(
+                    timeout=15000
+                )
+                inside.locator("#settings-bar button.primary").click()
+                inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+                token = session_for(origin, ADMIN_TOKEN)
+                head = {"Authorization": f"Bearer {token}", "Origin": origin}
+                live = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
+                assert live["settings"]["delivery"]["inboxes"] == {"1": "draft", "9": "draft"}
+                assert account.attached.get(1) == 7
+                seen.append(
+                    "Draft on the website chat published as version 2 with the bot still on"
+                )
+
+                # Off detaches the bot; the stale row goes; the saved mode stays.
+                rows["1"].get_by_label("Assistant answers Website").uncheck()
+                assert rows["1"].get_by_label("Mode for Website").is_disabled()
+                rows["9"].get_by_role("button", name="Remove the mode saved for inbox 9").click()
+                inside.locator("#settings-bar button", has_text="Check").first.click()
+                inside.locator("#settings-report", has_text="The code checks pass").wait_for(
+                    timeout=15000
+                )
+                inside.locator("#settings-bar button.primary").click()
+                inside.locator("#status.ok", has_text="Version 3").wait_for(timeout=30000)
+                live = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
+                assert live["settings"]["delivery"]["inboxes"] == {"1": "draft"}
+                assert 1 not in account.attached
+                assert account.attached.get(2) == 7
+                seen.append(
+                    "Off detached the bot from that inbox only; Remove dropped the stale row"
+                )
+                rows["1"].get_by_label("Assistant answers Website").check()
+                assert rows["1"].get_by_label("Mode for Website").input_value() == "draft"
+                # Letting the assistant send on its own still goes through the golden-set test.
+                rows["1"].get_by_label("Mode for Website").select_option("auto")
+                inside.locator("#settings-bar button", has_text="Check").first.click()
+                inside.locator("#settings-bar button.primary", has_text="golden-set test").wait_for(
+                    timeout=15000
+                )
+                shot(page, "c2-channels-edited")
+                inside.locator("#settings-bar button", has_text="Discard changes").click()
+                inside.locator("#settings-count", has_text="Nothing changed").wait_for(
+                    timeout=15000
+                )
+
+                # Who is told: Chatwoot's rule first, inbox-core's own notices folded and off.
+                told = inside.locator("#view-channels .card--draft", has_text="Who is told")
+                text = told.inner_text()
+                assert "inbox-core hand-off" in text, text
+                assert "Chatwoot tells whoever" in text, text
+                link = told.get_by_role("link", name="Open Chatwoot's Automation page")
+                assert link.get_attribute("href") == (
+                    f"{CHATWOOT_ORIGIN}/app/accounts/1/settings/automation/list"
+                ), link.get_attribute("href")
+                summary = told.locator("details > summary")
+                assert summary.inner_text().strip() == "Also tell a place outside Chatwoot Off"
+                summary.click()
+                assert "same hand-offs and held drafts" in told.locator("details").inner_text()
+                address = told.get_by_label("Where to send them")
+                address.fill("inboxcoretest://${TEAM_HOOK}/")
+                address.blur()
+                secret = told.get_by_label("Secret for ${TEAM_HOOK}")
+                secret.wait_for(timeout=15000)
+                assert told.locator("details > summary").inner_text().strip().endswith("On")
+                secret.fill("hooks.example.com")
+                for name in ("Hand-offs", "Held drafts", "Reminders"):
+                    assert told.get_by_label(name).count() == 1, name
+                shot(page, "c3-who-is-told")
+                inside.locator("#settings-bar button", has_text="Check").first.click()
+                inside.locator("#settings-report", has_text="The code checks pass").wait_for(
+                    timeout=15000
+                )
+                inside.locator("#settings-bar button.primary").click()
+                inside.locator("#status.ok", has_text="Version 4").wait_for(timeout=30000)
+                live = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
+                assert live["settings"]["notifications"]["urls"] == [
+                    "inboxcoretest://${TEAM_HOOK}/"
+                ]
+                assert "hooks.example.com" not in str(live["settings"])
+                side = httpx.get(f"{origin}/tab/assistant/settings/chatwoot", headers=head).json()
+                assert side["account"] == 1
+                assert [s["name"] for s in side["secrets"]] == ["TEAM_HOOK"]
+                seen.append(
+                    "a place outside Chatwoot and its secret published; the version keeps the name"
+                )
+                assert errors == [], errors
+            except Exception:
+                if shots:
+                    page.screenshot(path=f"{shots}/failure.png")
+                raise
+            finally:
+                browser.close()
+    return seen
+
+
 def main() -> int:
     shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
     for line in [
@@ -2241,6 +2464,7 @@ def main() -> int:
         *check_knowledge_page(shots),
         *check_test_page(shots),
         *check_test_run(shots),
+        *check_channels(shots),
     ]:
         print(line)
     return 0

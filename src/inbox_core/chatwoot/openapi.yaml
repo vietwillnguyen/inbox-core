@@ -2739,7 +2739,7 @@ components:
         name: {type: string}
     ChatwootSide:
       type: object
-      required: [available, problem, inboxes, secrets]
+      required: [available, problem, account, inboxes, secrets]
       properties:
         available: {type: boolean}
         problem: {type: string}
@@ -2747,6 +2747,9 @@ components:
           type: boolean
           default: false
           description: Whether the server already holds the reader key, in its environment or secret store
+        account:
+          type: integer
+          description: The Chatwoot account the console is for, which a link to Chatwoot's own pages needs
         bot:
           allOf: [{$ref: "#/components/schemas/ChatwootBot"}]
           nullable: true

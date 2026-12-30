@@ -1,15 +1,13 @@
-// The Channels page: each inbox by its Chatwoot name, whether the assistant answers there, and in
-// which mode, plus who is told. All of it is part of the one draft that the bar under every page
-// counts; the list of inboxes as they stand is read only. A host override is shown as a sentence
-// and cannot be edited here.
+// The Channels page: one table of every Chatwoot inbox by its name and kind of channel, whether the
+// assistant answers there and in which mode, then who is told. All of it is part of the one draft
+// that the bar under every page counts. An inbox the host keeps on a mode says so in words and
+// cannot be changed here.
 "use strict";
 
 (() => {
   const D = window.InboxDraft;
-  const { S, h, get, put, textField, numberField, selectField, listField, secretField, touched, MODES } = D;
+  const { S, h, get, put, textField, numberField, listField, secretField, touched } = D;
   const C = () => window.InboxConsole;
-  const $ = (id) => document.getElementById(id);
-  const el = (...args) => C().el(...args);
   const loadView = (...args) => C().loadView(...args);
 
   const CHANNEL_KINDS = [
@@ -20,125 +18,184 @@
     ["email", "Email"],
     ["zalo", "Zalo"],
   ];
+  const KIND_OF_TYPE = {
+    "Channel::WebWidget": "web_widget", "Channel::FacebookPage": "messenger", "Channel::Instagram": "instagram",
+    "Channel::Whatsapp": "whatsapp", "Channel::Email": "email",
+  };
+  const MODE_NAMES = { off: "Off", draft: "Draft", auto: "Auto" };
   const EVENTS = [["hand_off", "Hand-offs"], ["draft_held", "Held drafts"], ["reminder", "Reminders"]];
+  const HANDOFF_RULE = "inbox-core hand-off";
 
-  function effective(kind, inbox) {
-    const o = D.hostOverrides();
+  // The inboxes the sign-in listed, with the mode they run in now; the table adds to them what the
+  // step broker knows (whether the bot is attached) and what the draft holds for inboxes neither lists.
+  let signedInList = [];
+
+  const kindName = (kind) => (CHANNEL_KINDS.find(([k]) => k === kind) || [, ""])[1];
+  const modeName = (mode) => MODE_NAMES[mode] || mode;
+
+  function rows() {
+    const found = new Map();
+    for (const inbox of (S.chatwoot && S.chatwoot.inboxes) || []) {
+      const kind = KIND_OF_TYPE[inbox.channel] || "";
+      found.set(String(inbox.id), {
+        id: String(inbox.id), name: inbox.name || `Inbox ${inbox.id}`, kind,
+        label: kindName(kind) || String(inbox.channel).replace(/^Channel::/, "") || "Other channel", attached: inbox.on,
+      });
+    }
+    for (const inbox of signedInList) {
+      const id = String(inbox.inbox_id);
+      if (found.has(id)) continue;
+      const kind = (CHANNEL_KINDS.find(([, name]) => name === inbox.channel) || [""])[0];
+      found.set(id, { id, name: inbox.name, kind, label: inbox.channel, attached: null });
+    }
+    for (const id of Object.keys(get(["delivery", "inboxes"]) || {})) {
+      if (!found.has(id)) found.set(id, { id, name: "An inbox Chatwoot does not list", kind: "", label: "Unknown", attached: null, stale: true });
+    }
+    return [...found.values()];
+  }
+
+  // The mode this version gives an inbox, and in words where it comes from; the host is not counted.
+  function versionMode(row) {
     const d = get(["delivery"]) || {};
-    if (o.mode === "off") return ["off", "the host's mode"];
     const layers = [
-      [o.inboxes[inbox], "the host, for this inbox"], [o.channels[kind], "the host, for this channel"], [o.mode, "the host's mode"],
-      [(d.inboxes || {})[inbox], "this version, for this inbox"], [(d.channels || {})[kind], "this version, for this channel"],
-      [d.mode, "this version's mode"],
+      [(d.inboxes || {})[row.id], "set for this inbox"],
+      [(d.channels || {})[row.kind], `this version's setting for ${row.label}`],
+      [d.mode, "this version's setting for every channel"],
     ];
     for (const [mode, from] of layers) if (mode) return [mode, from];
-    return ["off", "the default"];
+    return ["off", "the default, off"];
+  }
+
+  // What the host keeps this inbox on, most specific first, or null. The host's off for every channel
+  // wins over the rest, as the service resolves it.
+  function heldByHost(row) {
+    const o = D.hostOverrides();
+    if (o.mode === "off") return ["off", "every inbox"];
+    if (o.inboxes[row.id]) return [o.inboxes[row.id], "this inbox"];
+    if (row.kind && o.channels[row.kind]) return [o.channels[row.kind], `every ${row.label} inbox`];
+    if (o.mode) return [o.mode, "every inbox"];
+    return null;
+  }
+
+  const isOn = (row) => {
+    if (Object.prototype.hasOwnProperty.call(S.inboxes, row.id)) return S.inboxes[row.id];
+    return row.attached;
+  };
+
+  function setOn(row, on) {
+    S.inboxes[row.id] = on;
+    // An inbox with no mode would be on and still send nothing, so it starts as the safe one.
+    if (on && versionMode(row)[0] === "off") put(["delivery", "inboxes", row.id], "draft");
+    touched(true);
+  }
+
+  function setMode(row, mode) {
+    put(["delivery", "inboxes", row.id], mode);
+    touched(true);
+  }
+
+  function inboxCell(row) {
+    return h("th", { scope: "row", class: "table__name" },
+      h("span", null, row.name), h("span", { class: "muted mono code-name" }, `Inbox ${row.id}`));
+  }
+
+  function assistantCell(row, held) {
+    const on = isOn(row);
+    if (row.stale) return h("td", null, h("span", { class: "muted" }, "Not listed"));
+    if (on === null || on === undefined) {
+      return h("td", null, h("span", { class: "muted" }, "Not shown"));
+    }
+    if (held) return h("td", null, on ? "On" : "Off");
+    return h("td", null, h("label", { class: "choice" }, h("input", {
+      type: "checkbox", checked: on, "aria-label": `Assistant answers ${row.name}`,
+      on: { change: (event) => setOn(row, event.target.checked) },
+    }), on ? "On" : "Off"));
+  }
+
+  function modeCell(row, held) {
+    if (held) {
+      const [mode, scope] = held;
+      return h("td", null, h("span", { class: "pill pill--mode-" + mode }, modeName(mode)),
+        h("p", { class: "hint" }, `The host keeps ${scope} on ${modeName(mode)}. Only the team that runs inbox-core can change it.`));
+    }
+    const [mode, from] = versionMode(row);
+    const on = isOn(row);
+    const choices = ["draft", "auto"];
+    if (mode === "off") choices.unshift("off");
+    const own = Boolean(((get(["delivery", "inboxes"]) || {})[row.id]));
+    return h("td", null,
+      h("select", {
+        "aria-label": `Mode for ${row.name}`, disabled: on === false ? true : undefined,
+        on: { change: (event) => setMode(row, event.target.value) },
+      }, choices.map((choice) => h("option", { value: choice, selected: choice === mode }, modeName(choice)))),
+      row.stale ? h("button", { type: "button", class: "link", "aria-label": `Remove the mode saved for inbox ${row.id}`, on: { click: () => { put(["delivery", "inboxes", row.id], ""); touched(true); } } }, "Remove") : null,
+      !own && !row.stale ? h("p", { class: "hint" }, `From ${from}.`) : null,
+      mode === "off" && on ? h("p", { class: "hint" }, "Answers nothing until you pick Draft or Auto.") : null);
   }
 
   function answersCard() {
-    const rows = (S.chatwoot && S.chatwoot.inboxes) || [];
-    return D.draftCard("Where the assistant answers",
-      "Turning an inbox off detaches the bot in Chatwoot, so nobody is answered there until a person is. It happens when you publish.",
-      rows.length
-        ? h("ul", { class: "rows" }, rows.map((row) => {
-          const on = Object.prototype.hasOwnProperty.call(S.inboxes, String(row.id)) ? S.inboxes[String(row.id)] : row.on;
-          return h("li", { class: "rows__item" },
-            D.inboxLabel(row.id),
-            h("label", { class: "choice" }, h("input", {
-              type: "checkbox", checked: on, "aria-label": `Assistant answers ${D.inboxName(row.id)}`,
-              on: { change: (event) => { S.inboxes[String(row.id)] = event.target.checked; touched(true); } },
-            }), on ? "Assistant answers" : "Assistant off"));
-        }))
-        : h("p", { class: "hint" }, D.chatwootReady() ? "This account has no inbox yet." : "The inboxes are not shown while the host's step broker is out of reach."));
+    const list = rows();
+    const note = D.chatwootReady()
+      ? "Turning an inbox off detaches the bot in Chatwoot, so nobody is answered there until a person is. It happens when you publish. Draft holds each answer for a person to send; Auto sends it."
+      : "The host's step broker is out of reach, so whether the assistant is attached to each inbox is not shown and not changed here. Each inbox's mode still is.";
+    return D.draftCard("Where the assistant answers", note,
+      list.length
+        ? h("table", { class: "table" },
+          h("thead", null, h("tr", null, ["Inbox", "Channel", "Assistant", "Mode"].map((name) => h("th", { scope: "col" }, name)))),
+          h("tbody", null, list.map((row) => {
+            const held = row.stale ? null : heldByHost(row);
+            return h("tr", { "data-inbox": row.id },
+              inboxCell(row), h("td", null, row.label), assistantCell(row, held), modeCell(row, held));
+          })))
+        : h("p", { class: "hint" }, "This account has no inbox yet."));
   }
 
-  function modesCard() {
-    const inboxes = get(["delivery", "inboxes"]) || {};
-    const free = ((S.chatwoot && S.chatwoot.inboxes) || []).filter((row) => inboxes[String(row.id)] === undefined);
-    return D.draftCard("Delivery mode",
-      "A mode for every channel, for one kind of channel or for one Chatwoot inbox. An inbox wins over its channel, and the host's override wins over both.",
-      D.overrideNote(),
-      selectField(["delivery", "mode"], "Mode for every channel", MODES.map((m) => [m, m]), { hint: "Off sends and drafts nothing. Draft holds each answer for a person. Auto sends it." }),
-      h("h3", null, "By kind of channel"),
-      h("ul", { class: "rows" }, CHANNEL_KINDS.map(([kind, name]) => {
-        const [mode, from] = effective(kind, "");
-        return h("li", { class: "rows__item" }, h("span", { class: "rows__main" }, h("span", null, name), h("span", { class: "muted" }, `Now ${mode}, from ${from}`)),
-          selectField(["delivery", "channels", kind], `Mode for ${name}`, MODES.map((m) => [m, m]), { blank: "Use the global mode", redraw: true }));
-      })),
-      h("h3", null, "By inbox"),
-      h("ul", { class: "rows" }, Object.keys(inboxes).map((id) => {
-        const host = D.hostOverrides().inboxes[id];
-        return h("li", { class: "rows__item" },
-          h("span", { class: "rows__main" }, h("span", null, D.inboxName(id)), h("span", { class: "muted mono code-name" }, `Inbox ${id}`),
-            host ? h("span", { class: "muted" }, `The host sets this inbox to ${host}, which wins`) : null),
-          selectField(["delivery", "inboxes", id], `Mode for ${D.inboxName(id)}`, MODES.map((m) => [m, m]), { redraw: true }),
-          h("button", { type: "button", class: "link", "aria-label": `Remove the mode for ${D.inboxName(id)}`, on: { click: () => { put(["delivery", "inboxes", id], ""); touched(true); } } }, "Remove"));
-      })),
-      h("form", {
-        class: "row", on: {
-          submit: (event) => {
-            event.preventDefault();
-            const id = event.target.elements.inbox.value.trim();
-            if (!/^[1-9][0-9]*$/.test(id)) { S.api.status("Pick an inbox, or give its number as Chatwoot shows it in the inbox's address.", "error"); return; }
-            if (get(["delivery", "inboxes", id]) === undefined) put(["delivery", "inboxes", id], "draft");
-            touched(true);
-          },
-        },
-      },
-      free.length
-        ? h("select", { name: "inbox", "aria-label": "Chatwoot inbox" }, free.map((row) => h("option", { value: String(row.id) }, `${row.name || "Unnamed inbox"} (inbox ${row.id})`)))
-        : h("input", { name: "inbox", type: "text", inputmode: "numeric", maxlength: 12, placeholder: "inbox number", "aria-label": "Chatwoot inbox number" }),
-      h("button", { type: "submit" }, "Set a mode for an inbox")));
+  // Chatwoot's own page for the rules that decide who a hand-off or a held draft is assigned to.
+  function automationLink() {
+    const origin = document.documentElement.dataset.chatwootOrigin;
+    const account = S.chatwoot && S.chatwoot.account;
+    if (!origin || !account) return null;
+    return h("a", { href: `${origin}/app/accounts/${account}/settings/automation/list`, target: "_blank", rel: "noopener" }, "Open Chatwoot's Automation page");
   }
 
-  function notificationsCard() {
+  function toldCard() {
     const events = get(["notifications", "events"]) || ["hand_off", "draft_held"];
-    return D.draftCard("Tell the team", null,
-      listField(["notifications", "urls"], "Where to send them", "One per line. Write a secret address as ${VARIABLE}, never the address itself; type what it stands for below.", false, true),
-      D.notificationVariables().map((name) => secretField(name, `Secret for \${${name}}`, "")),
-      h("fieldset", { class: "group" },
-        h("legend", null, "Tell the team about"),
-        EVENTS.map(([name, text]) => h("label", { class: "choice" }, h("input", {
-          type: "checkbox", checked: events.includes(name),
-          on: {
-            change: (event) => {
-              const set = new Set(get(["notifications", "events"]) || ["hand_off", "draft_held"]);
-              if (event.target.checked) set.add(name); else set.delete(name);
-              put(["notifications", "events"], EVENTS.map(([n]) => n).filter((n) => set.has(n)), true);
-              touched();
+    const places = get(["notifications", "urls"]) || [];
+    return D.draftCard("Who is told", null,
+      h("p", null, "Chatwoot tells whoever its automation rules assign a hand-off or a held draft to. The rule ",
+        h("b", null, HANDOFF_RULE), " assigns one that nobody has to the person on call, and Chatwoot then notifies them. Change who that is on Chatwoot's Automation page, not here."),
+      h("p", null, automationLink()),
+      D.fold("notify-outside", ["Also tell a place outside Chatwoot ", h("span", { class: "pill" }, places.length ? "On" : "Off")],
+        h("p", { class: "hint" }, "These announce the same hand-offs and held drafts as the rule above, so a team that lives in Chatwoot needs only the first. Add a place, such as a team chat, to be told there as well, to be reminded of what still waits, or to keep quiet at night."),
+        listField(["notifications", "urls"], "Where to send them", "One per line. Write a secret address as ${VARIABLE}, never the address itself; type what it stands for below.", false, true),
+        D.notificationVariables().map((name) => secretField(name, `Secret for \${${name}}`, "")),
+        h("fieldset", { class: "group" },
+          h("legend", null, "Tell them about"),
+          EVENTS.map(([name, text]) => h("label", { class: "choice" }, h("input", {
+            type: "checkbox", checked: events.includes(name),
+            on: {
+              change: (event) => {
+                const set = new Set(get(["notifications", "events"]) || ["hand_off", "draft_held"]);
+                if (event.target.checked) set.add(name); else set.delete(name);
+                put(["notifications", "events"], EVENTS.map(([n]) => n).filter((n) => set.has(n)), true);
+                touched();
+              },
             },
-          },
-        }), text))),
-      numberField(["notifications", "remind_after_minutes"], "Remind after this many minutes", { min: 1 }),
-      h("div", { class: "grid2" },
-        textField(["notifications", "quiet_hours", "start"], "Quiet hours start", { max: 5, hint: "Such as 22:00. Both or neither." }),
-        textField(["notifications", "quiet_hours", "end"], "Quiet hours end", { max: 5 })),
-      textField(["notifications", "link"], "Link to put in each", { max: 300 }));
-  }
-
-  function renderInboxes(data) {
-    const inboxes = $("overview-channels");
-    inboxes.replaceChildren();
-    for (const inbox of data.inboxes) {
-      const row = el("li", "rows__item");
-      const name = el("div", "rows__main");
-      name.appendChild(el("b", "", inbox.name));
-      name.appendChild(el("span", "muted", `${inbox.channel}, ${inbox.origin}`));
-      name.appendChild(el("span", "muted mono code-name", `Inbox ${inbox.inbox_id}`));
-      row.appendChild(name);
-      row.appendChild(el("span", "pill pill--mode-" + inbox.mode, inbox.mode));
-      inboxes.appendChild(row);
-    }
-    if (!data.inboxes.length) inboxes.appendChild(el("li", "muted", "No inboxes were listed when you signed in."));
+          }), text))),
+        numberField(["notifications", "remind_after_minutes"], "Remind after this many minutes", { min: 1, hint: "Reminders for what still waits." }),
+        h("div", { class: "grid2" },
+          textField(["notifications", "quiet_hours", "start"], "Quiet hours start", { max: 5, hint: "Such as 22:00. Both or neither." }),
+          textField(["notifications", "quiet_hours", "end"], "Quiet hours end", { max: 5 })),
+        textField(["notifications", "link"], "Link to put in each", { max: 300 })));
   }
 
   D.define("channels", {
-    slices: [["delivery", "mode"], ["delivery", "channels"], ["delivery", "inboxes"], ["notifications"]],
+    slices: [["delivery", "inboxes"], ["notifications"]],
     changed: () => Object.keys(D.changedInboxes()).length > 0 ||
       Object.keys(S.secrets).some((name) => D.notificationVariables().includes(name)),
     async open(root) {
-      D.fill(root, { answers: answersCard, modes: modesCard, notify: notificationsCard });
-      await loadView("/tab/assistant/overview", renderInboxes);
+      D.fill(root, { answers: answersCard, told: toldCard });
+      await loadView("/tab/assistant/overview", (data) => { signedInList = data.inboxes || []; D.redraw(); });
     },
   });
 })();
