@@ -928,6 +928,7 @@ def check_pages(shots: str | None = None) -> list[str]:
 
 LEGACY = """
 [voice]
+tone = "Plain and kind"
 sign_off = "Thanks, the library team"
 
 [history]
@@ -989,8 +990,12 @@ def check_assistant_page(shots: str | None = None) -> list[str]:
                     "Time zone"
                 )
                 assert zone.input_value() == "Etc/GMT+5"
+                shared_tone = inside.locator("#view-assistant [data-slot=tone] details.fold")
+                assert shared_tone.locator("summary").inner_text() == "All languages"
+                shared_tone.locator("summary").click()
+                assert shared_tone.locator("textarea").input_value() == "Plain and kind"
                 seen.append(
-                    "a top-level sign-off, the code pt-br and the zone Etc/GMT+5 load as saved"
+                    "a top-level sign-off and tone, code pt-br and zone Etc/GMT+5 load as saved"
                 )
 
                 # A live preview: typing changes the chat before anything is published, and the
@@ -1053,12 +1058,29 @@ def check_assistant_page(shots: str | None = None) -> list[str]:
                 inside.locator("[data-language=en] select").select_option(
                     label="Drafts for a person"
                 )
+                # A second mode change must not undo the first: the draft is read at each change.
+                row.locator("select").select_option(label="Answers on its own")
+                inside.locator("[data-language=en] select").select_option(
+                    label="Drafts for a person"
+                )
+                inside.locator('[data-view="home"]').click()
+                inside.locator('[data-view="assistant"]').click()
+                assert inside.locator("[data-language=fr] select").input_value() == "own"
+                assert inside.locator("[data-language=en] select").input_value() == "person"
+                row = inside.locator("[data-language=fr]")
+                row.locator("select").select_option(label="Drafts for a person")
                 assert inside.locator("[data-language=en] .pill").inner_text() == "Default"
                 assert inside.locator("[data-language] .pill").count() == 1
                 shot(page, "a3-languages")
                 seen.append(
                     "French is picked by name, saved as fr; each language answers alone or drafts"
                 )
+
+                # Removing a language removes every setting keyed by it, button words included.
+                inside.locator('button[aria-label="Remove language Vietnamese"]').click()
+                inside.locator("[data-language=vi]").wait_for(state="detached")
+                inside.locator('button[aria-label="Remove language Portuguese (Brazil)"]').click()
+                inside.locator("[data-language=pt-br]").wait_for(state="detached")
 
                 # Tone per language; the new language has its own block.
                 block = inside.locator("[data-tone-language=fr]")
@@ -1102,7 +1124,11 @@ def check_assistant_page(shots: str | None = None) -> list[str]:
                 assert settings["voice"]["sign_off"] == "Happy borrowing"
                 assert settings["delivery"]["holding"]["en"] == "A volunteer will answer soon."
                 assert settings["triage"]["languages"]["fr"] == "French"
-                assert settings["triage"]["languages"]["pt-br"] == "Portuguese (Brazil)"
+                assert "pt-br" not in settings["triage"]["languages"]
+                assert "vi" not in settings["triage"]["languages"]
+                for button in settings["quick_replies"]["buttons"]:
+                    assert "vi" not in button.get("words", {}), button
+                assert settings["voice"]["tone"] == "Plain and kind"
                 assert "auto_languages" not in settings["delivery"], settings["delivery"]
                 assert settings["voice"]["languages"]["fr"] == {
                     "tone": "Chaleureux et simple.",

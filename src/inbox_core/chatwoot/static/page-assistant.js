@@ -246,9 +246,8 @@
     } else if (!welcome.length || onlyPerson(welcome)) {
       rows.push(h("p", { class: "qr-note" }, "No menu yet. A greeting is answered the usual way until a button with a current entry is in the welcome menu."));
     } else {
-      const text = (q.welcome[language] || q.welcome[defaultLanguage()] || Object.values(q.welcome)[0] || qrTexts().welcome[language] || qrTexts().welcome.en || "");
       rows.push(bubble("visitor", language === "vi" ? "Xin chào" : "Hi"));
-      rows.push(bubble("bot", text));
+      rows.push(bubble("bot", welcomeText(q, language)));
       rows.push(menuView(welcome, language, channel));
     }
     return rows;
@@ -512,9 +511,9 @@
 
   const signOffOf = (code) => get(signOffPath(code)) || get(["voice", "sign_off"]) || "";
 
-  function greetingOf(code) {
-    const welcome = (get(["quick_replies", "welcome"]) || {});
-    return welcome[code] || welcome[defaultLanguage()] || qrTexts().welcome[code] || qrTexts().welcome.en || "";
+  // The service's own order: the language's text, else the default's, else any, else its built-in one.
+  function welcomeText(q, language) {
+    return q.welcome[language] || q.welcome[defaultLanguage()] || Object.values(q.welcome)[0] || qrTexts().welcome[language] || qrTexts().welcome.en || "";
   }
 
   function holdingOf(code) {
@@ -524,13 +523,17 @@
   function greetingPreview(code) {
     const holding = holdingOf(code);
     const signOff = signOffOf(code);
+    const q = qrOf();
+    const welcome = welcomeMenu(q);
+    // The greeting goes out only with a welcome menu that has a button besides "Talk to a person".
+    const greeted = welcome.length && !onlyPerson(welcome);
     return [
       bubble("visitor", code === "vi" ? "Xin chào" : "Hi"),
-      bubble("bot", greetingOf(code) || "(no greeting yet)"),
+      greeted ? bubble("bot", welcomeText(q, code)) : h("p", { class: "qr-note" }, "No menu yet. A greeting is answered the usual way until a button with a current entry is in the welcome menu."),
       bubble("visitor", "A question your knowledge answers"),
       bubble("bot", signOff ? `An answer written from your knowledge.\n\n${signOff}` : "An answer written from your knowledge."),
       bubble("visitor", "Can I talk to a person?"),
-      holding ? bubble("bot", holding) : h("p", { class: "qr-note" }, "No hand-off line is written, so the built-in one is sent."),
+      holding ? bubble("bot", holding) : h("p", { class: "qr-note" }, "No hand-off line is written, so the visitor gets no message saying a person will reply."),
     ];
   }
 
@@ -542,7 +545,10 @@
   function greetingCard() {
     const code = greetingLanguage();
     const id = uid();
-    const inherited = code !== defaultLanguage() && !get(["voice", "languages", code, "sign_off"]) && get(["voice", "sign_off"]);
+    const shared = get(["voice", "sign_off"]);
+    const path = signOffPath(code);
+    const editsShared = path.length === 2;
+    const inherited = code !== defaultLanguage() && !get(["voice", "languages", code, "sign_off"]) && shared;
     const left = h("div", { class: "qr__outline stack" },
       languages().length > 1 ? field(`${id}-language`, "Language", h("select", {
         id: `${id}-language`, "data-greeting-language": "",
@@ -552,7 +558,8 @@
         id: `${id}-greeting`, rows: 2, maxlength: 1000, "data-welcome-text": code,
         on: { input: (event) => qrEdit((q) => { q.welcome[code] = event.target.value; }, true) },
       }, (qrOf().welcome[code]) || ""), "Sent when a visitor says hello, with the quick-reply buttons below."),
-      textField(signOffPath(code), "Sign-off", { max: 60, hint: inherited ? `Left empty, this language ends with: ${inherited}` : "One line at the end of an answer. No digits, links or contact details." }),
+      textField(path, "Sign-off", { max: 60, hint: inherited ? `Left empty, this language ends with: ${inherited}` : editsShared ? "Every language without a sign-off of its own ends with this one." : "One line at the end of an answer. No digits, links or contact details." }),
+      shared && !editsShared ? textField(["voice", "sign_off"], "Sign-off for languages without their own", { max: 60, hint: "Saved before languages had their own." }) : null,
       textField(["delivery", "holding", code], "Hand-off line", { multiline: true, hint: "Sent when a person will reply." }));
     const aside = h("aside", { class: "qr-phone", "aria-label": "Preview" },
       h("div", { class: "qr-phone__screen", id: "greeting-preview-body", "aria-live": "polite" }, greetingPreview(code)),
@@ -611,7 +618,7 @@
 
   // ---- languages, picked by name ----
 
-  // Two-letter codes of ISO 639-1 with English names. A language saved before with another code or
+  // ISO 639 codes (two letters, and fil for Filipino) with English names. A language saved before with another code or
   // name still loads: it is shown by the name it was saved with and kept as it is.
   const LANGUAGE_LIST = [
     ["af", "Afrikaans"], ["sq", "Albanian"], ["ar", "Arabic"], ["hy", "Armenian"], ["az", "Azerbaijani"], ["eu", "Basque"],
@@ -636,7 +643,10 @@
     if (Array.isArray(auto)) put(["delivery", "auto_languages"], auto.filter((c) => c !== code));
     for (const name of ["holding", "still_waiting", "identity", "disclosure", "links_label"]) put(["delivery", name, code], "");
     put(["voice", "languages", code], "");
-    put(["quick_replies", "welcome", code], "");
+    const q = qrOf();
+    delete q.welcome[code];
+    for (const b of q.buttons) if (b.words) delete b.words[code];
+    writeQr(q);
     for (const category of Object.keys(get(["templates"]) || {})) put(["templates", category, code], "");
     touched(true);
   }
@@ -646,10 +656,11 @@
 
   function languagesCard() {
     const codes = languages();
-    const auto = get(["delivery", "auto_languages"]) || [];
+    const autoNow = get(["delivery", "auto_languages"]) || [];
     const offered = LANGUAGE_LIST.filter(([code]) => !codes.includes(code));
     const setMode = (code, mode) => {
-      const set = new Set(auto);
+      // Read at the change: the page is not redrawn, so a list taken at render would undo the last one.
+      const set = new Set(get(["delivery", "auto_languages"]) || []);
       if (mode === ON_ITS_OWN) set.add(code); else set.delete(code);
       put(["delivery", "auto_languages"], [...set]);
       touched();
@@ -663,8 +674,8 @@
           "aria-label": `What the assistant does in ${langName(code)}`, "data-language-mode": code,
           on: { change: (event) => setMode(code, event.target.value) },
         },
-        h("option", { value: ON_ITS_OWN, selected: auto.includes(code) }, "Answers on its own"),
-        h("option", { value: FOR_A_PERSON, selected: !auto.includes(code) }, "Drafts for a person")),
+        h("option", { value: ON_ITS_OWN, selected: autoNow.includes(code) }, "Answers on its own"),
+        h("option", { value: FOR_A_PERSON, selected: !autoNow.includes(code) }, "Drafts for a person")),
         h("button", { type: "button", class: "link", disabled: codes.length === 1, "aria-label": `Remove language ${langName(code)}`, on: { click: () => removeLanguage(code) } }, "Remove")))),
       h("form", {
         class: "row", on: {
