@@ -782,7 +782,7 @@ It holds no text, subject or address, and the reasons are built from fixed phras
 ### Draft on request: a held draft a person asks for
 
 `inbox_core.on_demand.draft_reply` runs the answering steps once on the latest handled inbound message when a person presses **Draft a reply**; `Pipeline.draft_on_demand` wraps it under the conversation's lease and refuses delivery mode Off.
-It makes one billed call, spend purpose `draft` (a `purpose` field on the handler and generation requests, default `answer`), and no triage call: the stored row's category and language stand in for a classification.
+It makes one billed call, spend purpose `draft` (a `purpose` field on the handler and generation requests, default `answer`), and no triage call: the stored row's category and language stand in for a classification, and a follow-up a person already has, which is never classified, takes the language of the conversation's latest classified message.
 The handler is the category's `GroundedAnswer`, so the rule that an answer cites a passage holds, and a hand-off becomes "no answer" with its reason and stores nothing.
 `check_reply(strict=True)` then treats every reply as a price answer, because there is no model reading of whether a price was asked; an amount the cited passages do not state is refused, as is an unstated payment detail.
 The result is stored as an ordinary held row, so `DraftReview` sends it through `release_approved` at most once, and the suggestion triggers (discarded for the person's own reply, sent edited) read it unchanged.

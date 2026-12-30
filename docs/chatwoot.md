@@ -527,8 +527,12 @@ The button shows only for an open conversation, which means a person is handling
 A conversation in the bot's queue (pending), resolved or snoozed has no button, and the route answers 409 for it.
 
 One press runs the answering steps once on the visitor's latest message.
-It uses the same knowledge, the same rule that an answer cites a passage, and the same language, price, date and payment checks.
-Because it makes no second triage call, it reuses the topic and language stored when the message was first handled, and it holds every reply to the strict price rule: a number the cited passages do not state is refused.
+It uses the same knowledge, the same rule that an answer cites a passage, and the same price and payment checks, with a stricter rule for numbers.
+It does not check dates in code: an entry past its expiry is not used, and the answer instructions and the person who reads the draft cover the rest.
+Because it makes no second triage call, it reuses the topic and language stored when the message was first handled.
+A follow-up in a conversation a person already has is never triaged, so it takes the language of the conversation's latest triaged message, and the default language when there is none.
+A message in an unsupported language gets no draft, and neither does one with no text, such as a photo.
+Every reply is held to the strict price rule: a number the cited passages do not state is refused.
 The result is a held draft with its sources, and it is listed with the controls any held draft has: edit, send, discard.
 Send goes through the same path as a held draft a person approves, at most once.
 Nothing reaches the visitor until a person sends it, and nothing is written unless a person presses the button.

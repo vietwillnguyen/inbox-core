@@ -207,9 +207,9 @@ logger = logging.getLogger("inbox_core.chatwoot")
 
 CHANNEL = "chatwoot"
 MAX_TRIALS_PER_MINUTE = 10
+"""How many times a minute Try a message may run: each one calls the model and costs."""
 MAX_DRAFT_REQUESTS_PER_MINUTE = 20
 """Presses of Draft a reply a minute, for the whole service: each one is a billed model call."""
-"""How many times a minute Try a message may run: each one calls the model and costs."""
 SEEN_LABEL = "inbox-core"
 """Put on every conversation the service processes; see ``deploy/chatwoot/seed_account.rb``."""
 AUTOMATED_LABEL = "automated"

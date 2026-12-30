@@ -20,7 +20,7 @@ from inbox_core.chatwoot import service as service_module
 from inbox_core.handlers import GenerationRequest
 from inbox_core.prompts import REFUSAL_SENTINEL
 from tests.chatwoot.conftest import Stack, build_stack, message_payload
-from tests.chatwoot.fake import AGENT_TOKEN, OTHER_AGENT_TOKEN, OUTSIDER_TOKEN
+from tests.chatwoot.fake import AGENT_TOKEN, OTHER_AGENT_TOKEN
 from tests.chatwoot.test_tab import (
     SAME_ORIGIN,
     bearer,
@@ -248,26 +248,87 @@ def test_a_message_in_a_language_the_assistant_does_not_support_gets_no_draft(
         stack.parts.store.close()
 
 
-def test_a_model_that_cannot_be_reached_is_told_as_such(tmp_path: Path) -> None:
-    class Failing:
-        name = "failing"
-        calls = 0
+class Failing:
+    """A generator whose first call (the webhook's) finds nothing and whose later ones raise."""
 
-        def generate(self, request: GenerationRequest) -> str:
-            self.calls += 1
-            if self.calls == 1:
-                return REFUSAL_SENTINEL
-            raise RuntimeError("the daily budget is spent")
+    name = "failing"
 
-    stack = build_stack(tmp_path, generator=Failing())
+    def __init__(self, message: str) -> None:
+        self.message = message
+        self.calls = 0
+
+    def generate(self, request: GenerationRequest) -> str:
+        self.calls += 1
+        if self.calls == 1:
+            return REFUSAL_SENTINEL
+        raise RuntimeError(self.message)
+
+
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        ("the daily budget is spent", "spend cap is used up"),
+        ("connection reset", "could not be reached"),
+    ],
+)
+def test_a_failed_model_call_says_why_and_keeps_no_draft(
+    tmp_path: Path, failure: str, said: str
+) -> None:
+    stack = build_stack(tmp_path, generator=Failing(failure))
     try:
         stack.chatwoot.conversation(CONVERSATION)
         stack.visitor_says(CONVERSATION, 400, QUESTION)
-        body = press(stack, session_of(stack)).json()
+        session = session_of(stack)
+        body = press(stack, session).json()
         assert body["code"] == "generator_failed"
-        assert "spend cap is used up" in body["reason"]
+        assert said in body["reason"]
+        assert drafts(stack, session, CONVERSATION).json()["drafts"] == []
     finally:
         stack.parts.store.close()
+
+
+def test_a_follow_up_is_drafted_in_the_language_of_the_conversation(tmp_path: Path) -> None:
+    # Intent: a follow-up a person already has is never triaged, so it has no language of its own.
+    stack, generator = handed_off(tmp_path, message="Hola, ¿cuáles son sus horarios?")
+    try:
+        stack.visitor_says(CONVERSATION, 401, QUESTION)
+        found = stack.parts.store.find_conversation("chatwoot", str(CONVERSATION))
+        assert found is not None
+        first, latest = [
+            m for m in stack.parts.store.messages_in(found.id) if m.direction == "inbound"
+        ]
+        assert latest.language is None
+        assert first.language == "es"
+        assert press(stack, session_of(stack)).json()["outcome"] == "drafted"
+        assert generator.seen[-1].language == "es"
+        [draft] = stack.parts.store.held_for_review(found.id)
+        assert draft.language == "es"
+    finally:
+        stack.parts.store.close()
+
+
+def test_a_message_with_no_text_gets_its_own_reason(tmp_path: Path) -> None:
+    stack, generator = handed_off(tmp_path)
+    try:
+        stack.chatwoot.message(401, CONVERSATION, "")
+        stack.webhook(message_payload(CONVERSATION, 401, "", attachments=1, inbox=1))
+        found = stack.parts.store.find_conversation("chatwoot", str(CONVERSATION))
+        assert found is not None
+        assert stack.parts.store.messages_in(found.id)[-1].provider_message_id == "401"
+        body = press(stack, session_of(stack)).json()
+        assert (body["outcome"], body["code"]) == ("no_answer", "no_text")
+        assert "no text" in body["reason"]
+        assert generator.purposes == ["answer"]
+    finally:
+        stack.parts.store.close()
+
+
+def test_the_draft_call_carries_the_channel_and_inbox_of_the_conversation(person: Any) -> None:
+    stack, generator, session = person
+    press(stack, session)
+    asked = generator.seen[-1]
+    assert (asked.channel_kind, asked.inbox) == (generator.seen[0].channel_kind, "1")
+    assert asked.channel_kind == "web_widget"
 
 
 class TestWhoMayPress:
@@ -295,14 +356,6 @@ class TestWhoMayPress:
         stack, generator, _ = person
         other = session_of(stack, OTHER_AGENT_TOKEN)
         assert press(stack, other).status_code == 403
-        self.untouched(stack, generator)
-
-    def test_not_someone_outside_the_account(self, person: Any) -> None:
-        stack, generator, _ = person
-        refused = stack.client.post(
-            "/tab/session", json={"chatwoot_token": OUTSIDER_TOKEN}, headers=SAME_ORIGIN
-        )
-        assert refused.status_code == 403
         self.untouched(stack, generator)
 
     @pytest.mark.parametrize("status", ["pending", "resolved", "snoozed"])

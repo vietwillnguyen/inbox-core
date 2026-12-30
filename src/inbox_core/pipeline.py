@@ -845,6 +845,8 @@ class Pipeline:
                     conversation_id=conversation_id,
                     with_history=lambda message: self._history_for_draft(message, choice),
                     public_links=with_public_links,
+                    channel_kind=channel_kind,
+                    inbox=inbox,
                 )
             finally:
                 self._store.release_lease(conversation_id, owner)

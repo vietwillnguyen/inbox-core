@@ -11,8 +11,9 @@ What differs from an answer the pipeline gives on its own, and why:
 
 - One model call, the answer, spent under its own purpose (``draft``). The topic and language
   are those the message was given when it arrived, not a second classification, so a person
-  who presses never doubles the cost; a message that was never classified is read in the
-  client's default language.
+  who presses never doubles the cost. A follow-up in a conversation a person already has is
+  never classified, so it takes the language of the conversation's latest classified message,
+  and the client's default when there is none.
 - It works on every topic. A topic a client sends to people, or any mention of money, only
   decides what the assistant does alone. The price and payment checks still refuse a figure
   the cited knowledge does not state (with the bare-number rule of a price question always
@@ -73,8 +74,9 @@ _NO_ANSWER = {
     "retrieval_failed": "Your knowledge could not be searched just now. Nothing was kept.",
 }
 UNSTATED_PRICE = (
-    "The draft gave a price that the entries it cites do not state, so it was not kept."
+    "The draft gave a price or number that the entries it cites do not state, so it was not kept."
 )
+NO_TEXT = "The visitor's latest message has no text to answer, such as a photo or a voice note."
 UNSTATED_PAYMENT = (
     "The draft gave payment details that the entries it cites do not state, so it was not kept."
 )
@@ -92,8 +94,8 @@ class OnDemandResult:
     """What a press did: a draft stored, or the reason none was.
 
     ``code`` is the handler's hand-off code, or one of ``unstated_price``,
-    ``unstated_payment`` and ``language``, so a caller can count outcomes without reading a
-    sentence. ``replaced`` is how many earlier drafts of this message the new one replaced.
+    ``unstated_payment``, ``language`` and ``no_text``, so a caller can count outcomes without
+    reading a sentence. ``replaced`` is how many earlier drafts of this message it replaced.
     """
 
     outcome: Literal["drafted", "no_answer"]
@@ -123,6 +125,8 @@ def draft_reply(
     conversation_id: int,
     with_history: Callable[[IncomingMessage], IncomingMessage],
     public_links: Callable[[str, Sequence[Source], str], str],
+    channel_kind: str = "",
+    inbox: str = "",
 ) -> OnDemandResult:
     """Write a held draft for the visitor's latest message in a conversation, or say why not.
 
@@ -143,11 +147,21 @@ def draft_reply(
     if row.handled_at is None:
         raise DraftRefusedError("the assistant is still working on the visitor's message")
     content = store.read_content(row.id)
-    if content is None or not content.get("text", "").strip():
+    if content is None:
         raise DraftRefusedError("the visitor's message is no longer kept, so it cannot be answered")
+    if not content.get("text", "").strip():
+        return _no_answer("no_text", NO_TEXT)
 
     policy = config.triage
-    language = row.language or policy.default_language
+    triaged = next(
+        (
+            m
+            for m in reversed(store.messages_in(conversation.id))
+            if m.direction == "inbound" and m.language
+        ),
+        None,
+    )
+    language = row.language or (triaged.language if triaged else None) or policy.default_language
     if language not in policy.languages:
         return _no_answer("language", UNSUPPORTED_LANGUAGE)
     handler = handlers.grounded(row.category or "")
@@ -163,6 +177,8 @@ def draft_reply(
             sender_address=content.get("sender_address", ""),
             text=content["text"],
             subject=content.get("subject", ""),
+            channel_kind=channel_kind,
+            inbox=inbox,
         )
     )
     decision = TriageDecision(
