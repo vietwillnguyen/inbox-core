@@ -452,15 +452,7 @@ class SyncSources(BaseModel):
     sources: List[Dict[str, Any]]
 
 
-class ModelJob(BaseModel):
-    job: str = Field(..., description="What the model does")
-    source: Optional[str] = Field(None, description="The knowledge source that names it")
-    model: str = Field(..., description="The model")
-    where: str = Field(..., description="Where it runs and with whose key")
-
-
 class ModelView(BaseModel):
-    jobs: List[ModelJob]
     can_change: bool
     store_error: bool
     spend: ModelSpend

@@ -537,10 +537,10 @@
       if (LIST_SOURCE_FIELDS.includes(name)) return listField([...path, name], fieldName(name), "One per line.");
       if (NUMBER_SOURCE_FIELDS.includes(name)) return numberField([...path, name], fieldName(name), { min: 1 });
       if (name === "model" && source.type === "instagram") {
-        return textField([...path, name], fieldName(name), { max: 300, hint: [
-          "Reads which posts are events. It runs in the sync, with the sync's own key. ",
-          h("button", { type: "button", class: "link", "data-go": "models", on: { click: () => window.InboxConsole.go("models") } }, "See it on Models"),
-        ] });
+        return h("div", { class: "field" },
+          h("p", null, h("b", null, "Model: "), source.model || "none"),
+          h("p", { class: "hint" }, "It runs in the nightly sync, with the sync's own key. ",
+            h("button", { type: "button", class: "link", "data-go": "models", on: { click: () => window.InboxConsole.go("models") } }, "Change it on Models")));
       }
       return textField([...path, name], fieldName(name), { max: 300 });
     };

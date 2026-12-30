@@ -23,7 +23,7 @@ from tests.chatwoot.test_console import admin, console_stack, get
 from tests.chatwoot.test_live_settings import publish
 
 KEY = "sync-read-key-" + "r" * 30
-PATH = "/sync/knowledge-sources"
+PATH = "/tab/sync/knowledge-sources"
 HEADERS = {"Authorization": f"Bearer {KEY}"}
 
 
@@ -112,16 +112,3 @@ def test_the_sync_fails_against_a_service_that_refuses_its_key(tmp_path: Path) -
             sources_key="wrong",
         )
     assert not (tmp_path / "knowledge.md").exists()
-
-
-def test_models_lists_the_model_that_reads_instagram_posts(tmp_path: Path) -> None:
-    stack = keyed(tmp_path)
-    mapping: dict[str, Any] = copy.deepcopy(dict(read_config_mapping(tmp_path / "client.toml")))
-    mapping["knowledge"]["sources"] = [
-        {"id": "posts", "type": "instagram", "account_id": "17841400000000000", "model": "m/one"},
-        {"id": "site", "type": "website", "url": "https://www.example.org"},
-    ]
-    assert publish(stack, mapping, 1).status_code == 200
-    jobs = get(stack, "/tab/assistant/models", admin(stack)).json()["jobs"]
-    assert [(j["source"], j["model"]) for j in jobs] == [("posts", "m/one")]
-    assert "sync's own key" in jobs[0]["where"]

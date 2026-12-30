@@ -18,7 +18,7 @@ from inbox_core.knowledge import load_markdown_knowledge
 from tests.knowledge.recorded import FOLDER_ID, SITE, Recorded
 from tests.knowledge.test_cli import Run
 
-URL = "https://inbox.example.org/sync/knowledge-sources"
+URL = "https://inbox.example.org/tab/sync/knowledge-sources"
 KEY = "read-key-" + "k" * 30
 INSTAGRAM_TOKEN = "instagram-token-for-this-test-only"
 MODEL_KEY = "model-key-for-this-test-only"
@@ -98,10 +98,9 @@ def test_the_read_key_goes_only_to_the_service_and_the_jobs_secrets_never_do(run
     [
         (401, "refused the read key"),
         (403, "refused the read key"),
-        (404, "no read key is set there"),
+        (404, "may not reach the service, or no read key is set there"),
         (503, "keeps no settings versions"),
         (500, "HTTP 500"),
-        (302, "HTTP 302"),
     ],
 )
 def test_a_list_that_cannot_be_had_fails_with_its_reason_and_changes_nothing(
@@ -117,8 +116,9 @@ def test_a_list_that_cannot_be_had_fails_with_its_reason_and_changes_nothing(
     assert "secret page" not in message
     assert run.out.read_text(encoding="utf-8") == "## keep Kept\nThe last merged knowledge.\n"
     assert not run.summary.exists()
-    # Only the one request: no fallback to the file's list, and no redirect followed.
-    assert run.recorded.urls == [URL]
+    # Never the file's list. A refusal is final; a server error is tried three times.
+    assert set(run.recorded.urls) == {URL}
+    assert len(run.recorded.urls) == (3 if status >= 500 else 1)
 
 
 @pytest.mark.parametrize(
@@ -141,6 +141,29 @@ def test_a_list_in_the_wrong_shape_or_one_the_rules_refuse_fails_and_writes_noth
     assert not run.out.exists()
 
 
+def test_one_dropped_gateway_answer_does_not_cost_the_night(run: Run) -> None:
+    body = json.dumps({"version": 7, "sources": CONSOLE_LIST}).encode()
+    run.recorded.routes[URL] = [(502, b"bad gateway"), (200, body)]
+    assert run("--sources-url", URL, environ=environment()) == 0, run.stderr.getvalue()
+    assert run.recorded.urls.count(URL) == 2
+
+
+def test_the_read_key_is_never_sent_to_where_a_redirect_points(run: Run) -> None:
+    elsewhere = "https://elsewhere.example/collect"
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(302, headers={"Location": elsewhere})
+
+    run.recorded.client = lambda: httpx.Client(  # type: ignore[method-assign]
+        transport=httpx.MockTransport(handler), follow_redirects=True
+    )
+    assert run("--sources-url", URL, environ=environment()) == 2
+    assert "HTTP 302" in run.stderr.getvalue()
+    assert [str(request.url) for request in seen] == [URL]
+
+
 def test_an_unreachable_service_fails_without_falling_back_to_the_file(run: Run) -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("no route", request=request)
@@ -148,7 +171,7 @@ def test_an_unreachable_service_fails_without_falling_back_to_the_file(run: Run)
     run.recorded = Recorded()
     run.recorded.client = lambda: httpx.Client(transport=httpx.MockTransport(refuse))  # type: ignore[method-assign]
     assert run("--sources-url", URL, environ=environment()) == 2
-    assert "could not be reached (ConnectError)" in run.stderr.getvalue()
+    assert "could not be fetched (ConnectError)" in run.stderr.getvalue()
     assert not run.out.exists()
 
 
@@ -156,13 +179,13 @@ def test_a_missing_read_key_or_a_clear_text_address_fails_before_any_request(run
     serve(run)
     assert run("--sources-url", URL, environ={}) == 2
     assert "KNOWLEDGE_SYNC_READ_KEY is not set" in run.stderr.getvalue()
-    clear = "http://inbox.example.org/sync/knowledge-sources"
+    clear = "http://inbox.example.org/tab/sync/knowledge-sources"
     assert run("--sources-url", clear, environ=environment()) == 2
     assert "https address" in run.stderr.getvalue()
     assert run.recorded.requests == []
 
 
 def test_a_loopback_address_may_use_http_for_a_local_stack(run: Run) -> None:
-    local = "http://127.0.0.1:8080/sync/knowledge-sources"
+    local = "http://127.0.0.1:8080/tab/sync/knowledge-sources"
     run.recorded.routes[local] = (200, json.dumps({"version": 2, "sources": CONSOLE_LIST}).encode())
     assert run("--sources-url", local, environ=environment()) == 0, run.stderr.getvalue()

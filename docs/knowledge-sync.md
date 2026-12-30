@@ -31,7 +31,7 @@ A run that cannot read a source, or whose gate finds anything, writes nothing an
 ## Configuring the sources
 
 The sources a client's console shows and edits are the ones the nightly sync reads.
-The client file is their starting value: the service imports it as the first settings version, and every version after that is the console's ([chatwoot.md](chatwoot.md#settings-you-can-change-while-it-runs)).
+The client file is their starting value: the service imports it as the first settings version. A console publish makes the next version. A later change to the client file, once the service restarts on it, becomes a new version that replaces the sources the console had saved ([chatwoot.md](chatwoot.md#settings-you-can-change-while-it-runs)); so with the address set, a source committed only to the file reaches the sync after the service imports that file, and the console's edits are not lost only while the file stays as it was.
 How the sync gets the running version's list is [below](#how-the-sync-gets-the-list); a sync given no address for it reads the file's own list.
 
 Sources live in the client configuration, beside the category table, in a `[knowledge]` section:
@@ -333,16 +333,16 @@ Use it for the questions visitors actually ask, titled as the question, with key
 The sync job runs in GitHub Actions, away from the service that keeps the settings versions, so it asks the service for the list.
 
 ```text
-nightly job ── GET /sync/knowledge-sources, Authorization: Bearer <read key> ──► service
+nightly job ── GET /tab/sync/knowledge-sources, Authorization: Bearer <read key> ──► service
             ◄── { "version": 7, "sources": [ ... the running version's knowledge.sources ... ] } ──
 ```
 
-- **Setup.** The host sets `INBOX_CORE_SYNC_READ_KEY` on the service (at least 32 random characters), and the repository gets the variable `KNOWLEDGE_SYNC_SOURCES_URL` (the service's public address with `/sync/knowledge-sources`) and the secret `KNOWLEDGE_SYNC_READ_KEY` (the same value).
-  Without the key the address answers 404 and the console says the sync reads only the organisation's file.
+- **Setup.** The host sets `INBOX_CORE_SYNC_READ_KEY` on the service (at least 32 random characters), and the repository gets the variable `KNOWLEDGE_SYNC_SOURCES_URL` (the service's public address with `/tab/sync/knowledge-sources`) and the secret `KNOWLEDGE_SYNC_READ_KEY` (the same value).
+  The address sits under `/tab/` because the shipped proxies send only that prefix to the service; a deployment with a different proxy must route it too. Without the key the address answers 404 and the console says the sync reads only the organisation's file.
 - **What goes over it.** Only the running version's `knowledge.sources`: ids, addresses, patterns and the Instagram account's numeric id and model name. A settings version never holds a secret (a version with text shaped like a key is refused when it is saved), so the list holds none, and everything else in the version stays in the service. The response is capped at 256 KiB.
 - **What stays in the job.** The Instagram token, the Drive key and the key of the model that reads posts are still the job's own secrets and never go to the service, a settings version or the console. The read key only reads this one list; it cannot change a version or read anything else.
 - **Why this is safe.** The key is sent only to an `https` address (a loopback address is allowed for a local stack) and never to a redirect's target. A wrong or missing key gets 401 without a hint, and the service compares keys in constant time. A change reaches answers only the way it did before: through the sync's pull request, the secret gate and the review of a person; the list only decides what the sync fetches, and the pull request body says which settings version it read.
-- **When it cannot get the list.** An unreachable service, a refused key, a 404 or 503, an answer in the wrong shape, a list the configuration rules refuse, or a list with no sources fails the run with that reason (never the key or the response), writes nothing and opens no pull request. It does not fall back to the file, because that would quietly bring back sources an administrator removed.
+- **When it cannot get the list.** After three tries like every source fetch, an unreachable service, a refused key, a 404 or 503, an answer in the wrong shape, a list the configuration rules refuse, or a list with no sources fails the run with that reason (never the key or the response), writes nothing and opens no pull request. It does not fall back to the file, because that would quietly bring back sources an administrator removed.
 - **The rest of `[knowledge]`.** Only the sources come from the service. `phone_regions`, `allow` and the other settings still come from the file, as the gate has always read them.
 - **A host that runs the sync by hand** sets `KNOWLEDGE_SYNC_SOURCES_URL` and `KNOWLEDGE_SYNC_READ_KEY` in its shell, or passes `--sources-url`, to read the console's list. With neither, `python -m inbox_core.knowledge sync --config client.toml --out knowledge.md` reads the file's own list, as it always has; the console then cannot change what that host fetches.
 

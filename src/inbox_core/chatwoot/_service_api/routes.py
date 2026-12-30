@@ -110,13 +110,6 @@ class ServiceApi(Protocol):
         """Counters of accepted and rejected webhooks and tab actions, by reason"""
         ...
 
-    async def sync_knowledge_sources(
-        self,
-        request: Request,
-    ) -> Response | Any:
-        """The running version's knowledge sources, for the nightly sync"""
-        ...
-
     async def draft_tab_page(
         self,
         request: Request,
@@ -456,6 +449,13 @@ class ServiceApi(Protocol):
         """Sign an agent in to the tab with their own Chatwoot access token"""
         ...
 
+    async def sync_knowledge_sources(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """The running version's knowledge sources, for the nightly sync"""
+        ...
+
 
 def build_router(api: ServiceApi) -> APIRouter:
     """A router for every operation in ``openapi.yaml``, delegating to ``api``."""
@@ -519,25 +519,6 @@ def build_router(api: ServiceApi) -> APIRouter:
         request: Request,
     ) -> Any:
         return await api.metrics(
-            request,
-        )
-
-    @router.get(
-        "/sync/knowledge-sources",
-        operation_id="sync_knowledge_sources",
-        summary="The running version's knowledge sources, for the nightly sync",
-        response_model=SyncSources,
-        responses={
-            401: {"model": Problem},
-            404: {"model": Problem},
-            503: {"model": Problem},
-        },
-        tags=["operations"],
-    )
-    async def sync_knowledge_sources(
-        request: Request,
-    ) -> Any:
-        return await api.sync_knowledge_sources(
             request,
         )
 
@@ -1379,6 +1360,25 @@ def build_router(api: ServiceApi) -> APIRouter:
         return await api.create_tab_session(
             request,
             body=body,
+        )
+
+    @router.get(
+        "/tab/sync/knowledge-sources",
+        operation_id="sync_knowledge_sources",
+        summary="The running version's knowledge sources, for the nightly sync",
+        response_model=SyncSources,
+        responses={
+            401: {"model": Problem},
+            404: {"model": Problem},
+            503: {"model": Problem},
+        },
+        tags=["operations"],
+    )
+    async def sync_knowledge_sources(
+        request: Request,
+    ) -> Any:
+        return await api.sync_knowledge_sources(
+            request,
         )
 
     return router

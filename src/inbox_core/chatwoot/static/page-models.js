@@ -97,34 +97,32 @@
     return wrap;
   }
 
-  // The model a source names is edited in that source, on the Knowledge page; this only shows it.
-  function renderJobs(jobs) {
-    const list = $("models-jobs");
-    list.replaceChildren();
-    if (!jobs.length) {
-      list.appendChild(el("li", "rows__item", "No other job names a model yet."));
-      return;
-    }
-    for (const job of jobs) {
-      const main = el("div", "rows__main");
-      main.appendChild(el("b", "", job.job + (job.source ? ` (${job.source})` : "")));
-      main.appendChild(el("span", "", job.model || "No model: every post that names a date is an event."));
-      main.appendChild(el("span", "muted", job.where));
-      const row = el("li", "rows__item");
-      row.appendChild(main);
-      if (job.source) {
-        const edit = el("button", "link", "Change it on Knowledge");
-        edit.type = "button";
-        edit.addEventListener("click", () => C().go("knowledge"));
-        row.appendChild(edit);
-      }
-      list.appendChild(row);
-    }
+  // The model that reads Instagram posts is a setting of its source, so it is a draft field here,
+  // saved with the version through the one publish bar. It runs in the nightly sync, not here.
+  function jobsCard() {
+    const { h, get, textField } = D;
+    const sources = get(["knowledge", "sources"]) || [];
+    const rows = sources.flatMap((source, index) => source.type !== "instagram" ? [] : [
+      h("li", { class: "category" },
+        h("span", { class: "rows__main" },
+          h("b", null, `Reading posts from Instagram account ${source.account_id || ""}`.trim()),
+          h("span", { class: "muted mono code-name" }, source.id || `source ${index + 1}`)),
+        textField(["knowledge", "sources", index, "model"], "Model", {
+          max: 300,
+          hint: "Reads which posts are events; empty means every post that names a date is an event. It runs in the nightly sync with the sync's own key, never in this service.",
+        })),
+    ]);
+    return D.draftCard("What each job uses",
+      "The routes above answer visitors. Other jobs name their own model where they are set up.",
+      rows.length ? h("ul", { class: "rows rows--cards" }, rows) : h("p", { class: "muted" }, "No other job names a model yet."));
   }
+
+  // The draft's models against the running version's, for the page's changed mark.
+  const jobModels = (settings) => ((D.get(["knowledge", "sources"], settings) || [])
+    .filter((source) => source.type === "instagram").map((source) => `${source.id}=${source.model || ""}`)).join("|");
 
   function renderModels(data) {
     modelData = data;
-    renderJobs(data.jobs || []);
     const notes = [];
     if (data.store_error) notes.push("The secret store could not be read, so routes and keys are not shown.");
     else if (!data.can_change) notes.push("This service has no secret store, so routes and keys can be read here but not changed.");
@@ -201,7 +199,9 @@
 
   D.define("models", {
     slices: [],
-    async open() {
+    changed: () => Boolean(D.S.live) && jobModels(D.S.draft) !== jobModels(D.S.live.settings),
+    async open(root) {
+      D.fill(root, { jobs: jobsCard });
       await loadView("/tab/assistant/models", renderModels);
     },
   });

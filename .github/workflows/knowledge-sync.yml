@@ -17,9 +17,10 @@ name: knowledge sync
 # pull-request write access) for CI to run on them. See docs/knowledge-sync.md.
 #
 # Which sources to read: with the variable KNOWLEDGE_SYNC_SOURCES_URL (the
-# service's /sync/knowledge-sources address) and the secret KNOWLEDGE_SYNC_READ_KEY
+# service's /tab/sync/knowledge-sources address) and the secret KNOWLEDGE_SYNC_READ_KEY
 # (the same value as the service's INBOX_CORE_SYNC_READ_KEY) the sync reads the
-# list the console saves; the client file is only its starting value. Without
+# list the service runs: the client file is its starting value, and a changed
+# client file replaces the console's sources once the service imports it. Without
 # them it reads the client file's own list. The read key only reads that list;
 # the Instagram token and the model key stay in this job.
 

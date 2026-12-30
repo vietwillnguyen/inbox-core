@@ -15,13 +15,15 @@ to another host.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
+from inbox_core.knowledge.sources import Fetcher
 from inbox_core.knowledge.sync import SourceError
 
 __all__ = [
@@ -33,10 +35,11 @@ __all__ = [
 ]
 
 SOURCES_URL_VARIABLE = "KNOWLEDGE_SYNC_SOURCES_URL"
-"""The service's sources address, such as ``https://inbox.example.org/sync/knowledge-sources``."""
+"""The service's sources address, such as ``https://inbox.example.org/tab/sync/knowledge-sources``."""
 READ_KEY_VARIABLE = "KNOWLEDGE_SYNC_READ_KEY"
 """The read key; the service holds the same value as ``INBOX_CORE_SYNC_READ_KEY``."""
 _MAX_BYTES = 256 * 1024
+_WHO = "service"
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
@@ -64,9 +67,25 @@ def _check_address(url: str) -> None:
         )
 
 
-def fetch_sources(client: httpx.Client, url: str, key: str | None) -> RemoteSources:
+def _explain(response: httpx.Response) -> str | None:
+    return {
+        401: "the service refused the read key",
+        403: "the service refused the read key",
+        404: "the address may not reach the service, or no read key is set there",
+        503: "the service keeps no settings versions to read sources from",
+    }.get(response.status_code)
+
+
+def fetch_sources(
+    client: httpx.Client,
+    url: str,
+    key: str | None,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+) -> RemoteSources:
     """Ask the service for its running source list; raises :class:`SourcesUnavailableError`.
 
+    Retried like every source fetch, so a restart at the cron minute does not cost a night.
     Every reason names what failed and never the key or the response body.
     """
     _check_address(url)
@@ -74,25 +93,22 @@ def fetch_sources(client: httpx.Client, url: str, key: str | None) -> RemoteSour
         raise SourcesUnavailableError(
             f"{READ_KEY_VARIABLE} is not set, so the service's source list cannot be read"
         )
+    fetcher = Fetcher(client, _WHO, sleep=sleep, explain=_explain, follow_redirects=False)
     try:
-        response = client.get(
+        response = fetcher.get(
             url,
+            "the list",
             headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
-            follow_redirects=False,
         )
-    except httpx.HTTPError as exc:
+    except SourceError as exc:
+        reason = str(exc).removeprefix(f"source {_WHO!r}: ")
         raise SourcesUnavailableError(
-            f"the service's source list could not be reached ({type(exc).__name__})"
+            f"the service's source list could not be read: {reason}"
         ) from None
-    reasons = {
-        401: "the service refused the read key",
-        403: "the service refused the read key",
-        404: "the service does not offer its source list (no read key is set there)",
-        503: "the service keeps no settings versions to read sources from",
-    }
     if response.status_code != 200:
-        why = reasons.get(response.status_code, f"it answered HTTP {response.status_code}")
-        raise SourcesUnavailableError(f"the service's source list could not be read: {why}")
+        raise SourcesUnavailableError(
+            f"the service's source list could not be read: it answered HTTP {response.status_code}"
+        )
     if len(response.content) > _MAX_BYTES:
         raise SourcesUnavailableError("the service's source list is larger than the sync accepts")
     try:

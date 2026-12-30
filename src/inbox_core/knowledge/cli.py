@@ -147,7 +147,7 @@ def run_sync(
     """
     remote: RemoteSources | None = None
     if sources_url:
-        remote = fetch_sources(client, sources_url, sources_key)
+        remote = fetch_sources(client, sources_url, sources_key, sleep=sleep)
         config = _with_sources(config_path, remote)
     else:
         config = load_config(config_path)

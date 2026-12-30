@@ -1449,23 +1449,9 @@ class ChatwootService:
         """The model routes in order, spend against the cap and each key's tier."""
         try:
             await self._administrator(request)
-            view = await run_in_threadpool(self._models.view, self._now())
-            return {**view, "jobs": self._model_jobs()}
+            return await run_in_threadpool(self._models.view, self._now())
         except _Refused as refused:
             return self._refuse(refused)
-
-    def _model_jobs(self) -> list[dict[str, str]]:
-        """The models that jobs outside the answering routes use, read from the running version."""
-        return [
-            {
-                "job": "Reading Instagram posts into the knowledge",
-                "source": source.id,
-                "model": source.model,
-                "where": "Runs in the nightly sync with the sync's own key, never in this service.",
-            }
-            for source in self._config.knowledge.sources
-            if source.type == "instagram"
-        ]
 
     async def reorder_model_routes(self, request: Request, body: Any) -> Any:
         """Write a new route order to the secret store; the host applies it."""

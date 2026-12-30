@@ -1516,9 +1516,10 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
 
             # Instagram keeps its model field.
             rows.nth(2).get_by_role("button", name="Edit source").click()
-            model = rows.nth(2).get_by_label("Model")
-            assert model.input_value() == "openrouter/example-model"
-            seen.append("the Instagram source keeps its model field")
+            shown = rows.nth(2).inner_text()
+            assert "Model: openrouter/example-model" in shown, shown
+            assert rows.nth(2).get_by_label("Model").count() == 0
+            seen.append("the Instagram source shows its model and links to Models")
 
             # Reading earlier messages is on the Assistant page, not on Knowledge.
             assert (
@@ -1583,13 +1584,25 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
             shot(page, "k3-read-at-next-sync")
             seen.append("a source added here says it is read at the next nightly sync")
             rows.nth(2).get_by_role("button", name="Edit source").click()
-            rows.nth(2).get_by_role("button", name="See it on Models").click()
-            jobs = inside.locator("#models-jobs")
-            jobs.get_by_text("openrouter/example-model").wait_for(timeout=15000)
+            rows.nth(2).get_by_role("button", name="Change it on Models").click()
+            jobs = inside.locator('#view-models [data-slot="jobs"]')
+            model = jobs.get_by_label("Model")
+            model.wait_for(timeout=15000)
+            assert model.input_value() == "openrouter/example-model"
             listed = jobs.inner_text()
+            assert "Instagram account 17841400000000000" in listed, listed
+            assert "posts" in listed, listed
             assert "nightly sync with the sync's own key" in listed, listed
+            model.fill("openrouter/other-model")
+            held = inside.locator("body").evaluate(
+                "() => window.InboxDraft.S.draft.knowledge.sources[2].model"
+            )
+            assert held == "openrouter/other-model", held
+            bar = inside.locator("#settings-bar").inner_text()
+            assert "Unpublished changes on" in bar, bar
+            assert "Models" in bar, bar
             shot(page, "k4-models-jobs")
-            seen.append(f"Models lists the Instagram model and where it runs: {listed[:70]!r}")
+            seen.append("the Instagram model is a draft field on Models and marks the page changed")
         finally:
             browser.close()
     return seen

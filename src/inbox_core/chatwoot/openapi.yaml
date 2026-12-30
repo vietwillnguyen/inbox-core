@@ -665,7 +665,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
-  /sync/knowledge-sources:
+  /tab/sync/knowledge-sources:
     get:
       operationId: sync_knowledge_sources
       tags: [operations]
@@ -2423,21 +2423,10 @@ components:
         sources:
           type: array
           items: {type: object, additionalProperties: true}
-    ModelJob:
-      type: object
-      required: [job, model, where]
-      properties:
-        job: {type: string, description: What the model does}
-        source: {type: string, description: The knowledge source that names it, when it has one}
-        model: {type: string, description: The model, or empty when none is set}
-        where: {type: string, description: Where it runs and with whose key}
     ModelView:
       type: object
-      required: [can_change, spend, routes, change, store_error, jobs]
+      required: [can_change, spend, routes, change, store_error]
       properties:
-        jobs:
-          type: array
-          items: {$ref: "#/components/schemas/ModelJob"}
         can_change: {type: boolean}
         store_error: {type: boolean}
         spend: {$ref: "#/components/schemas/ModelSpend"}
