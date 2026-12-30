@@ -95,7 +95,8 @@ A publish that turns on quick replies or adds a button, phrase or welcome text i
 
 An administrator edits quick replies on the console's Assistant page, under "Quick replies", as a draft that is checked and published like any other setting.
 
-- The welcome text and each button's words are written per language, with a count to 20 characters for the words; a language with no words is marked.
+- The welcome text is the greeting, written on the Greeting and sign-off card for each language with a chat preview beside it.
+  Each button's words are written per language, with a count to 20 characters for the words; a language with no words is marked.
 - A button's listed phrases are one list, one per line.
 - A button picks a knowledge entry.
   The entry's reply in each language is shown read-only, with a link to the Knowledge view; a language with no reply is marked, and the model then answers from that entry alone.

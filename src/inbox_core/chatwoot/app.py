@@ -784,8 +784,9 @@ def build_service(
                     raise HistoryTokenMissingError(
                         [
                             "history reading needs its token, CHATWOOT_HISTORY_TOKEN: an agent's, "
-                            "because a bot's may not list messages. Type it under History reading, "
-                            "or have the team that runs inbox-core run the seed with history on"
+                            "because a bot's may not list messages. Type it under Limits on the "
+                            "Assistant page, or have the team that runs inbox-core run the seed "
+                            "with history on"
                         ]
                     )
                 built_history = ChatwootHistory(

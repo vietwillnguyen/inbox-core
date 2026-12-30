@@ -433,11 +433,18 @@ vi = "Gặp nhân viên"
 
 
 @contextmanager
-def running_quick(tmp_path: Path, golden: bool = True) -> Iterator[tuple[Stack, str]]:
+def running_quick(
+    tmp_path: Path,
+    golden: bool = True,
+    extra: str = "",
+    replace: tuple[tuple[str, str], ...] = (),
+) -> Iterator[tuple[Stack, str]]:
     """The service with the example library, English and Vietnamese, and two quick replies.
 
     With ``golden`` (the default) it also holds the example's own 43 sorting tests, as a client
     whose repository supplies a test file would; without it the client has no sorting tests.
+    ``replace`` rewrites text of the example file and ``extra`` is appended to the whole file, so a
+    journey can start from settings saved before a console change.
     """
     from inbox_core.examples.demo import EXAMPLE_DIR
 
@@ -445,15 +452,19 @@ def running_quick(tmp_path: Path, golden: bool = True) -> Iterator[tuple[Stack, 
     origin = f"http://127.0.0.1:{port}"
     text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
     text = text.replace('es = "Spanish"', 'es = "Spanish"\nvi = "Vietnamese"', 1)
+    for old, new in replace:
+        assert old in text, old
+        text = text.replace(old, new, 1)
     config = tmp_path / "client.toml"
     # Saved choices the page must load unchanged: two topics that draft, and a price setting.
     text = text.replace("[triage]\n", '[triage]\nprices = "published_prices_only"\n', 1)
     text = text.replace(
         "[delivery]\n", '[delivery]\napproval_categories = ["faq", "membership"]\n', 1
     )
-    config.write_text(text + QUICK_REPLIES, encoding="utf-8")
+    config.write_text(text + QUICK_REPLIES + extra, encoding="utf-8")
     stack = build_stack(
         tmp_path,
+        history_token=AGENT_TOKEN,
         env={
             "INBOX_CORE_CONFIG": str(config),
             **({"INBOX_CORE_GOLDEN": str(EXAMPLE_DIR / "golden.toml")} if golden else {}),
@@ -562,6 +573,8 @@ def check_quick_reply_editor(shots: str | None = None) -> list[str]:
                 en.fill("Opening hours")
                 assert count.inner_text() == "13/20"
                 inside.locator("[data-editor=hours] [data-words=vi]").fill("Giờ mở cửa nhé")
+                # The welcome text is the greeting of the language picked on the Greeting card.
+                inside.locator("[data-greeting-language]").select_option("vi")
                 inside.locator("[data-welcome-text=vi]").fill("Chào mừng bạn đến thư viện.")
 
                 # Up to 3 next buttons: add three more buttons, so a fourth choice is held back.
@@ -778,7 +791,6 @@ def check_pages(shots: str | None = None) -> list[str]:
                     "assistant": [
                         "Profile",
                         "Greeting and sign-off",
-                        "Fixed replies by topic",
                         "Languages",
                         "Tone",
                         "Limits",
@@ -1067,7 +1079,10 @@ def check_pages(shots: str | None = None) -> list[str]:
                     live["settings"]["organisation"]["name"]
                     == "Brambleford Tool Library and Workshop"
                 )
-                assert live["settings"]["voice"]["tone"] == "Friendly and plain, short sentences."
+                assert (
+                    live["settings"]["voice"]["languages"]["en"]["tone"]
+                    == "Friendly and plain, short sentences."
+                )
                 assert inside.locator("#settings-count").inner_text() == "Nothing changed"
                 assert inside.locator(".tab-button .dot").count() == 0
                 seen.append(
@@ -1088,6 +1103,233 @@ def check_pages(shots: str | None = None) -> list[str]:
                 seen.append(
                     "History restores version 1 from a page of another edit; it runs as version 3"
                 )
+                assert errors == [], errors
+            except Exception:
+                if shots:
+                    page.screenshot(path=f"{shots}/failure.png")
+                raise
+            finally:
+                browser.close()
+    return seen
+
+
+LEGACY = """
+[voice]
+tone = "Plain and kind"
+sign_off = "Thanks, the library team"
+
+[history]
+turns = 0
+"""
+
+
+def check_assistant_page(shots: str | None = None) -> list[str]:
+    """Edit the Assistant page as an administrator, starting from settings saved before it changed.
+
+    Intent (INC-195, part assistant-page): the greeting, sign-off and hand-off line sit beside a
+    chat preview that follows the typing; languages are picked by name with the console filling
+    the code; tone is per language; the limits say what they count and hold the earlier messages
+    the assistant reads and a time zone picked from a list; the line that says it is an AI stays
+    optional under More messages; settings saved before load unchanged and no setting key changes.
+    """
+    from playwright.sync_api import sync_playwright
+
+    seen: list[str] = []
+
+    def shot(page: Any, name: str) -> None:
+        if shots:
+            page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+
+    legacy_zone = (
+        ('timezone = "Europe/London"', 'timezone = "Etc/GMT+5"'),
+        ('vi = "Vietnamese"', 'vi = "Vietnamese"\npt-br = "Portuguese (Brazil)"'),
+    )
+    with sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "admin").mkdir()
+        with running_quick(root / "admin", extra=LEGACY, replace=legacy_zone) as (_stack, origin):
+            browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                token = session_for(origin, ADMIN_TOKEN)
+                head = {"Authorization": f"Bearer {token}", "Origin": origin}
+                before = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
+                inside.locator('[data-view="assistant"]').click()
+                inside.locator("#view-assistant [data-slot=limits] select").wait_for(timeout=15000)
+                assert inside.locator("#settings-count").inner_text() == "Nothing changed"
+                seen.append(
+                    "opening Assistant on settings saved before changes nothing in the draft"
+                )
+
+                # Settings saved before show as they were: a sign-off at the top of the voice, a
+                # language whose code is not two letters, a time zone no list offers.
+                greeting = inside.locator("#view-assistant [data-slot=greeting]")
+                sign_off = greeting.get_by_label("Sign-off", exact=True)
+                assert sign_off.input_value() == "Thanks, the library team"
+                assert (
+                    inside.locator("[data-language=pt-br]")
+                    .inner_text()
+                    .startswith("Portuguese (Brazil)")
+                )
+                assert inside.locator("[data-language=pt-br] .code-name").inner_text() == "pt-br"
+                zone = inside.locator("#view-assistant [data-slot=limits]").get_by_label(
+                    "Time zone"
+                )
+                assert zone.input_value() == "Etc/GMT+5"
+                shared_tone = inside.locator("#view-assistant [data-slot=tone] details.fold")
+                assert shared_tone.locator("summary").inner_text() == "All languages"
+                shared_tone.locator("summary").click()
+                assert shared_tone.locator("textarea").input_value() == "Plain and kind"
+                seen.append(
+                    "a top-level sign-off and tone, code pt-br and zone Etc/GMT+5 load as saved"
+                )
+
+                # A live preview: typing changes the chat before anything is published, and the
+                # field keeps its focus.
+                preview = inside.locator("#greeting-preview-body")
+                text = greeting.locator("[data-welcome-text=en]")
+                text.fill("")
+                text.press_sequentially("Hello from the tool library.")
+                assert "Hello from the tool library." in preview.inner_text()
+                focused = text.evaluate("node => node === document.activeElement")
+                assert focused
+                assert "Thanks, the library team" in preview.inner_text()
+                sign_off.fill("Happy borrowing")
+                assert "Happy borrowing" in preview.inner_text()
+                assert "Thanks, the library team" not in preview.inner_text()
+                hand_off = greeting.get_by_label("Hand-off line", exact=True)
+                hand_off.fill("A volunteer will answer soon.")
+                assert "A volunteer will answer soon." in preview.inner_text()
+                assert inside.locator("#settings-count").inner_text() != "Nothing changed"
+                shot(page, "a1-greeting-preview")
+                seen.append(
+                    "greeting, sign-off and hand-off line show in the chat as they are typed"
+                )
+
+                # Another language shows its own words, falling back to the default's.
+                greeting.locator("[data-greeting-language]").select_option("es")
+                assert "Gracias por escribir" in preview.inner_text()
+                assert "Hello from the tool library." in preview.inner_text()
+                greeting.locator("[data-greeting-language]").select_option("en")
+                seen.append("Spanish shows its own hand-off line and the default's greeting")
+
+                # More messages: folded, the AI line optional with its one sentence.
+                more = greeting.locator("details.fold")
+                assert more.get_attribute("open") is None
+                more.locator("summary").click()
+                legend = more.locator("legend", has_text="Line that says it is an AI")
+                assert legend.count() == 1
+                said = more.inner_text()
+                assert "Goes before the first reply" in said
+                assert "some channels and laws ask for one" in said
+                assert "Empty sends no line" in said
+                assert "fixed replies by topic" in said.lower()
+                shot(page, "a2-more-messages")
+                seen.append("More messages holds the optional AI line with its sentence")
+
+                # Languages by name: the code is filled in, a language added once.
+                languages = inside.locator("#view-assistant [data-slot=languages]")
+                offered = languages.locator("select[name=language] option").all_inner_texts()
+                assert "French" in offered, offered
+                assert "English" not in offered, offered
+                languages.locator("select[name=language]").select_option(label="French")
+                languages.get_by_role("button", name="Add a language").click()
+                row = inside.locator("[data-language=fr]")
+                row.wait_for(timeout=15000)
+                assert row.locator(".code-name").inner_text() == "fr"
+                assert row.locator("select").input_value() == "person"
+                row.locator("select").select_option(label="Answers on its own")
+                row.locator("select").select_option(label="Drafts for a person")
+                # Narrowing keeps the publish free of the golden-set test.
+                inside.locator("[data-language=en] select").select_option(
+                    label="Drafts for a person"
+                )
+                # A second mode change must not undo the first: the draft is read at each change.
+                row.locator("select").select_option(label="Answers on its own")
+                inside.locator("[data-language=en] select").select_option(
+                    label="Drafts for a person"
+                )
+                inside.locator('[data-view="home"]').click()
+                inside.locator('[data-view="assistant"]').click()
+                assert inside.locator("[data-language=fr] select").input_value() == "own"
+                assert inside.locator("[data-language=en] select").input_value() == "person"
+                row = inside.locator("[data-language=fr]")
+                row.locator("select").select_option(label="Drafts for a person")
+                assert inside.locator("[data-language=en] .pill").inner_text() == "Default"
+                assert inside.locator("[data-language] .pill").count() == 1
+                shot(page, "a3-languages")
+                seen.append(
+                    "French is picked by name, saved as fr; each language answers alone or drafts"
+                )
+
+                # Removing a language removes every setting keyed by it, button words included.
+                inside.locator('button[aria-label="Remove language Vietnamese"]').click()
+                inside.locator("[data-language=vi]").wait_for(state="detached")
+                inside.locator('button[aria-label="Remove language Portuguese (Brazil)"]').click()
+                inside.locator("[data-language=pt-br]").wait_for(state="detached")
+
+                # Tone per language; the new language has its own block.
+                block = inside.locator("[data-tone-language=fr]")
+                block.get_by_label("Tone, in your own words").fill("Chaleureux et simple.")
+                block.get_by_label("Formality").select_option("formal")
+
+                # Limits: each labelled by what the code counts, with the earlier messages beside.
+                limits = inside.locator("#view-assistant [data-slot=limits]")
+                said = limits.inner_text()
+                assert "stops for loops and abuse" in said
+                one = limits.get_by_label("Replies in one conversation, at most")
+                assert one.input_value() == "3"
+                limits.get_by_label("Replies a day, at most", exact=True).fill("25")
+                limits.get_by_label("Conversations a day with one person, at most").fill("1")
+                turns = limits.get_by_label(
+                    "Earlier messages of a conversation the assistant reads"
+                )
+                turns.fill("3")
+                # Reading earlier messages needs an agent's token, kept beside the limits.
+                limits.locator("details.fold summary").click()
+                assert limits.get_by_label("History reader's token").is_visible()
+                assert "AI model provider" in limits.inner_text()
+                assert "privacy wording must say so first" in limits.inner_text()
+                zone.select_option("America/New_York")
+                shot(page, "a4-limits")
+                seen.append(
+                    "limits are labelled by what they count; earlier messages sit with them"
+                )
+
+                # Check and publish; the settings keep their names and hold what was typed.
+                inside.locator("#settings-bar button", has_text="Check").first.click()
+                inside.locator("#settings-report").wait_for(timeout=15000)
+                report = inside.locator("#settings-report")
+                inside.locator("#settings-report", has_text="checks").wait_for(timeout=15000)
+                assert "The code checks pass" in report.inner_text(), report.inner_text()
+                inside.locator("#settings-bar button.primary").click()
+                inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+                live = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
+                settings = live["settings"]
+                assert settings["quick_replies"]["welcome"]["en"] == "Hello from the tool library."
+                assert settings["voice"]["sign_off"] == "Happy borrowing"
+                assert settings["delivery"]["holding"]["en"] == "A volunteer will answer soon."
+                assert settings["triage"]["languages"]["fr"] == "French"
+                assert "pt-br" not in settings["triage"]["languages"]
+                assert "vi" not in settings["triage"]["languages"]
+                for button in settings["quick_replies"]["buttons"]:
+                    assert "vi" not in button.get("words", {}), button
+                assert settings["voice"]["tone"] == "Plain and kind"
+                assert "auto_languages" not in settings["delivery"], settings["delivery"]
+                assert settings["voice"]["languages"]["fr"] == {
+                    "tone": "Chaleureux et simple.",
+                    "formality": "formal",
+                }
+                assert settings["delivery"]["daily_send_cap"] == 25
+                assert settings["delivery"]["per_sender_daily_cap"] == 1
+                assert settings["history"]["turns"] == 3
+                assert settings["delivery"]["timezone"] == "America/New_York"
+                assert "disclosure" not in settings["delivery"], settings["delivery"]
+                # Nothing but what was typed changed: the keys the page owns are the keys of before.
+                for name in ("agent", "templates", "organisation", "knowledge"):
+                    assert settings.get(name) == before["settings"].get(name), name
+                seen.append("one publish saved every edit under the settings' existing names")
                 assert errors == [], errors
             except Exception:
                 if shots:
@@ -1995,6 +2237,7 @@ def main() -> int:
         *check_console(shots),
         *check_quick_reply_editor(shots),
         *check_pages(shots),
+        *check_assistant_page(shots),
         *check_knowledge_page(shots),
         *check_test_page(shots),
         *check_test_run(shots),

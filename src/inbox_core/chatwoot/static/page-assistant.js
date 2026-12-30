@@ -6,7 +6,7 @@
 
 (() => {
   const D = window.InboxDraft;
-  const { S, h, get, put, clone, label, isTable, languages, langName, textField, numberField, selectField, checkField, perLanguage, field, secretField, uid, touched } = D;
+  const { S, h, get, put, clone, label, isTable, languages, langName, textField, numberField, selectField, checkField, perLanguage, field, uid, touched } = D;
   const renderSection = D.redraw;
   const C = () => window.InboxConsole;
   const $ = (id) => document.getElementById(id);
@@ -30,16 +30,16 @@
       facts.appendChild(cell);
     };
     add("Name", data.name || "Not set");
-    add("Icon", data.icon ? `${ICON_GLYPHS[data.icon] || ""} ${data.icon}` : "Not set");
+    add("Picture", data.icon ? `${ICON_GLYPHS[data.icon] || ""} ${data.icon}` : "Not set");
     add("The seed would name Chatwoot's bot", data.in_chatwoot_as);
     const line = $("identity-disclosure");
     line.hidden = !data.disclosure_example;
-    line.textContent = data.disclosure_example ? "Disclosure line: " + data.disclosure_example : "";
+    line.textContent = data.disclosure_example ? "Line that says it is an AI: " + data.disclosure_example : "";
     $("identity-change").hidden = !data.can_request;
     $("identity-name").maxLength = data.name_max;
     $("identity-name").value = data.name || "";
     const icons = $("identity-icons");
-    icons.replaceChildren(el("legend", "", "Icon"));
+    icons.replaceChildren(el("legend", "", "Picture"));
     for (const icon of data.icons) {
       const wrap = el("label", "choice");
       const input = el("input");
@@ -246,9 +246,8 @@
     } else if (!welcome.length || onlyPerson(welcome)) {
       rows.push(h("p", { class: "qr-note" }, "No menu yet. A greeting is answered the usual way until a button with a current entry is in the welcome menu."));
     } else {
-      const text = (q.welcome[language] || q.welcome[defaultLanguage()] || Object.values(q.welcome)[0] || qrTexts().welcome[language] || qrTexts().welcome.en || "");
       rows.push(bubble("visitor", language === "vi" ? "Xin chào" : "Hi"));
-      rows.push(bubble("bot", text));
+      rows.push(bubble("bot", welcomeText(q, language)));
       rows.push(menuView(welcome, language, channel));
     }
     return rows;
@@ -467,15 +466,6 @@
       h("p", { class: "hint" }, "Buttons that answer a visitor's tap, or a message that is only the button's words, with the reply written in one knowledge entry and no model. Visitors on every channel see them; Instagram and Zalo get a numbered list."),
       h("div", { class: "qr" },
         h("div", { class: "qr__outline stack" },
-          h("fieldset", { class: "group", "data-welcome": "" },
-            h("legend", null, "Welcome text, sent when a visitor says hello"),
-            languages().map((code) => {
-              const id = uid();
-              return field(id, `${langName(code)} (${code})`, h("textarea", {
-                id, rows: 2, maxlength: 1000, "data-welcome-text": code,
-                on: { input: (event) => qrEdit((state) => { state.welcome[code] = event.target.value; }, true) },
-              }, q.welcome[code] || ""));
-            })),
           h("h3", null, "Menu"),
           h("p", { class: "hint", "data-qr-menu-count": "" }, menuCountText(q)),
           h("ul", { class: "rows rows--cards", "data-outline": "" },
@@ -500,33 +490,104 @@
   function profileCard() {
     const note = D.chatwootReady()
       ? "Publishing renames Chatwoot's one assistant bot in place; it never makes a second."
-      : (S.chatwoot && S.chatwoot.problem) || "The name changes what {agent} says in answers; Chatwoot's own bot keeps the name and icon in the client's file.";
+      : (S.chatwoot && S.chatwoot.problem) || "The name changes what {agent} says in answers; Chatwoot's own bot keeps the name and picture in the client's file.";
     return D.draftCard("Profile", note,
-      textField(["agent", "name"], "Name", { max: 40, hint: "Visitors see it on every answer. A line such as the AI disclosure can say {agent} for it." }),
-      selectField(["agent", "icon"], "Icon", ["heart", "star", "leaf", "sun"].map((i) => [i, i]), { blank: "None", hint: D.chatwootReady() ? "None removes the bot's icon in Chatwoot." : undefined }));
+      textField(["agent", "name"], "Name", { max: 40, hint: "Visitors see it on every answer. A line such as the one that says it is an AI can use {agent} for it." }),
+      selectField(["agent", "icon"], "Picture", ["heart", "star", "leaf", "sun"].map((i) => [i, i]), { blank: "None", hint: D.chatwootReady() ? "None removes the bot's picture in Chatwoot." : undefined }));
+  }
+
+  // ---- greeting, sign-off and hand-off line, with a chat preview that follows the typing ----
+
+  const G = { language: "" };
+  const greetingLanguage = () => (languages().includes(G.language) ? G.language : defaultLanguage());
+
+  // A sign-off saved at the top of [voice] before languages had their own stays where it is: the default
+  // language edits it there, so the value loads and saves unchanged.
+  function signOffPath(code) {
+    const own = get(["voice", "languages", code, "sign_off"]);
+    if (code === defaultLanguage() && get(["voice", "sign_off"]) && !own) return ["voice", "sign_off"];
+    return ["voice", "languages", code, "sign_off"];
+  }
+
+  const signOffOf = (code) => get(signOffPath(code)) || get(["voice", "sign_off"]) || "";
+
+  // The service's own order: the language's text, else the default's, else any, else its built-in one.
+  function welcomeText(q, language) {
+    return q.welcome[language] || q.welcome[defaultLanguage()] || Object.values(q.welcome)[0] || qrTexts().welcome[language] || qrTexts().welcome.en || "";
+  }
+
+  function holdingOf(code) {
+    return get(["delivery", "holding", code]) || get(["delivery", "holding", defaultLanguage()]) || "";
+  }
+
+  function greetingPreview(code) {
+    const holding = holdingOf(code);
+    const signOff = signOffOf(code);
+    const q = qrOf();
+    const welcome = welcomeMenu(q);
+    // The greeting goes out only with a welcome menu that has a button besides "Talk to a person".
+    const greeted = welcome.length && !onlyPerson(welcome);
+    return [
+      bubble("visitor", code === "vi" ? "Xin chào" : "Hi"),
+      greeted ? bubble("bot", welcomeText(q, code)) : h("p", { class: "qr-note" }, "No menu yet. A greeting is answered the usual way until a button with a current entry is in the welcome menu."),
+      bubble("visitor", "A question your knowledge answers"),
+      bubble("bot", signOff ? `An answer written from your knowledge.\n\n${signOff}` : "An answer written from your knowledge."),
+      bubble("visitor", "Can I talk to a person?"),
+      holding ? bubble("bot", holding) : h("p", { class: "qr-note" }, "No hand-off line is written, so the visitor gets no message saying a person will reply."),
+    ];
+  }
+
+  function greetingRefresh() {
+    const box = S.root.querySelector("#greeting-preview-body");
+    if (box) box.replaceChildren(...greetingPreview(greetingLanguage()));
   }
 
   function greetingCard() {
-    return D.draftCard("Greeting and sign-off",
-      "The words around an answer. The welcome text a visitor gets on saying hello is under Quick replies below, and the sign-off is under Tone.",
-      perLanguage(["delivery", "holding"], "Holding message", "Sent when a person will reply."),
-      perLanguage(["delivery", "links_label"], "Words before public links", "", { multiline: false }),
-      checkField(["delivery", "show_sources"], "End a grounded answer with links to the public pages it used"),
+    const code = greetingLanguage();
+    const id = uid();
+    const shared = get(["voice", "sign_off"]);
+    const path = signOffPath(code);
+    const editsShared = path.length === 2;
+    const inherited = code !== defaultLanguage() && !get(["voice", "languages", code, "sign_off"]) && shared;
+    const left = h("div", { class: "qr__outline stack" },
+      languages().length > 1 ? field(`${id}-language`, "Language", h("select", {
+        id: `${id}-language`, "data-greeting-language": "",
+        on: { change: (event) => { G.language = event.target.value; renderSection(); } },
+      }, languages().map((c) => h("option", { value: c, selected: c === code }, langName(c))))) : null,
+      field(`${id}-greeting`, "Greeting", h("textarea", {
+        id: `${id}-greeting`, rows: 2, maxlength: 1000, "data-welcome-text": code,
+        on: { input: (event) => qrEdit((q) => { q.welcome[code] = event.target.value; }, true) },
+      }, (qrOf().welcome[code]) || ""), qrOf().buttons.length ? "Sent when a visitor says hello, with the quick-reply buttons below." : "Add a quick-reply button below first: a greeting with no buttons cannot be published."),
+      textField(path, "Sign-off", { max: 60, hint: inherited ? `Left empty, this language ends with: ${inherited}` : editsShared ? "Every language without a sign-off of its own ends with this one." : "One line at the end of an answer. No digits, links or contact details." }),
+      shared && !editsShared ? textField(["voice", "sign_off"], "Sign-off for languages without their own", { max: 60, hint: "Saved before languages had their own." }) : null,
+      textField(["delivery", "holding", code], "Hand-off line", { multiline: true, hint: "Sent when a person will reply." }));
+    const aside = h("aside", { class: "qr-phone", "aria-label": "Preview" },
+      h("div", { class: "qr-phone__screen", id: "greeting-preview-body", "aria-live": "polite" }, greetingPreview(code)),
+      h("p", { class: "hint" }, `A chat in ${langName(code)}. It follows what you type, before anything is published.`));
+    const box = h("div", { class: "qr" }, left, aside);
+    box.addEventListener("input", greetingRefresh);
+    return D.draftCard("Greeting and sign-off", null,
+      box,
       D.fold("more-messages", "More messages",
         perLanguage(["delivery", "still_waiting"], "Still waiting", "Replaces the built-in note when a visitor writes again after a hand-off nobody answered."),
         perLanguage(["delivery", "identity"], "Are you a bot?", "The answer to that question. Empty uses the built-in one."),
-        perLanguage(["delivery", "disclosure"], "AI disclosure line", "Starts the first automatic reply. The default language's is required once any is set."),
-        numberField(["delivery", "disclosure_after_hours"], "Disclose again after this many hours", { min: 0 }),
-        numberField(["delivery", "reengage_after_hours"], "Step back in after this many hours of silence", { min: 0, hint: "0 is off." })));
+        perLanguage(["delivery", "disclosure"], "Line that says it is an AI", "Goes before the first reply, and some channels and laws ask for one. Empty sends no line. The default language's is required once any is set."),
+        numberField(["delivery", "disclosure_after_hours"], "Say it again after this many hours", { min: 0 }),
+        numberField(["delivery", "reengage_after_hours"], "Step back in after this many hours of silence", { min: 0, hint: "0 is off." }),
+        perLanguage(["delivery", "links_label"], "Words before public links", "", { multiline: false }),
+        checkField(["delivery", "show_sources"], "End a grounded answer with links to the public pages it used"),
+        h("h3", null, "Fixed replies by topic"),
+        fixedBody()));
   }
 
-  function fixedCard() {
+  function fixedBody() {
     const templates = get(["templates"]) || {};
     const list = [];
     for (const [category, byLanguage] of Object.entries(templates)) {
       for (const language of Object.keys(byLanguage)) list.push([category, language]);
     }
-    return D.draftCard("Fixed replies by topic", "Sent as written, with no model. inbox-core's checks still apply to them.",
+    return [
+      h("p", { class: "hint" }, "Sent as written, with no model. inbox-core's checks still apply to them."),
       h("ul", { class: "rows" }, list.map(([category, language]) => h(
         "li", { class: "rows__item rows__item--stack" },
         h("span", { class: "rows__main" }, h("span", null, `${D.topicLabel(category)}, ${langName(language)}`), D.codeName(`${category} (${language})`)),
@@ -550,9 +611,30 @@
         },
       },
       h("select", { name: "category", "aria-label": "Topic" }, D.categoryNames().map((n) => h("option", { value: n }, D.topicLabel(n)))),
-      h("select", { name: "language", "aria-label": "Language" }, languages().map((n) => h("option", { value: n }, `${langName(n)} (${n})`))),
-      h("button", { type: "submit" }, "Add an answer")));
+      h("select", { name: "language", "aria-label": "Language" }, languages().map((n) => h("option", { value: n }, langName(n)))),
+      h("button", { type: "submit" }, "Add an answer")),
+    ];
   }
+
+  // ---- languages, picked by name ----
+
+  // ISO 639 codes (two letters, and fil for Filipino) with English names. A language saved before with another code or
+  // name still loads: it is shown by the name it was saved with and kept as it is.
+  const LANGUAGE_LIST = [
+    ["af", "Afrikaans"], ["sq", "Albanian"], ["ar", "Arabic"], ["hy", "Armenian"], ["az", "Azerbaijani"], ["eu", "Basque"],
+    ["be", "Belarusian"], ["bn", "Bengali"], ["bs", "Bosnian"], ["bg", "Bulgarian"], ["my", "Burmese"], ["ca", "Catalan"],
+    ["zh", "Chinese"], ["hr", "Croatian"], ["cs", "Czech"], ["da", "Danish"], ["nl", "Dutch"], ["en", "English"],
+    ["et", "Estonian"], ["fil", "Filipino"], ["fi", "Finnish"], ["fr", "French"], ["gl", "Galician"], ["ka", "Georgian"],
+    ["de", "German"], ["el", "Greek"], ["gu", "Gujarati"], ["he", "Hebrew"], ["hi", "Hindi"], ["hu", "Hungarian"],
+    ["is", "Icelandic"], ["id", "Indonesian"], ["ga", "Irish"], ["it", "Italian"], ["ja", "Japanese"], ["kn", "Kannada"],
+    ["kk", "Kazakh"], ["km", "Khmer"], ["ko", "Korean"], ["lo", "Lao"], ["lv", "Latvian"], ["lt", "Lithuanian"],
+    ["mk", "Macedonian"], ["ms", "Malay"], ["ml", "Malayalam"], ["mt", "Maltese"], ["mr", "Marathi"], ["mn", "Mongolian"],
+    ["ne", "Nepali"], ["no", "Norwegian"], ["fa", "Persian"], ["pl", "Polish"], ["pt", "Portuguese"], ["pa", "Punjabi"],
+    ["ro", "Romanian"], ["ru", "Russian"], ["sr", "Serbian"], ["si", "Sinhala"], ["sk", "Slovak"], ["sl", "Slovenian"],
+    ["es", "Spanish"], ["sw", "Swahili"], ["sv", "Swedish"], ["ta", "Tamil"], ["te", "Telugu"], ["th", "Thai"],
+    ["tr", "Turkish"], ["uk", "Ukrainian"], ["ur", "Urdu"], ["uz", "Uzbek"], ["vi", "Vietnamese"], ["cy", "Welsh"],
+    ["zu", "Zulu"],
+  ];
 
   // Every setting that is keyed by a language goes with it, or the next check refuses the draft.
   function removeLanguage(code) {
@@ -561,50 +643,59 @@
     if (Array.isArray(auto)) put(["delivery", "auto_languages"], auto.filter((c) => c !== code));
     for (const name of ["holding", "still_waiting", "identity", "disclosure", "links_label"]) put(["delivery", name, code], "");
     put(["voice", "languages", code], "");
+    const q = qrOf();
+    delete q.welcome[code];
+    for (const b of q.buttons) if (b.words) delete b.words[code];
+    writeQr(q);
     for (const category of Object.keys(get(["templates"]) || {})) put(["templates", category, code], "");
     touched(true);
   }
 
+  const ON_ITS_OWN = "own";
+  const FOR_A_PERSON = "person";
+
   function languagesCard() {
     const codes = languages();
-    const table = get(["triage", "languages"]) || {};
-    const auto = get(["delivery", "auto_languages"]) || [];
-    const toggle = (path, current, value, on) => {
-      const set = new Set(current);
-      if (on) set.add(value); else set.delete(value);
-      put(path, [...set]);
+    const autoNow = get(["delivery", "auto_languages"]) || [];
+    const offered = LANGUAGE_LIST.filter(([code]) => !codes.includes(code));
+    const setMode = (code, mode) => {
+      // Read at the change: the page is not redrawn, so a list taken at render would undo the last one.
+      const set = new Set(get(["delivery", "auto_languages"]) || []);
+      if (mode === ON_ITS_OWN) set.add(code); else set.delete(code);
+      put(["delivery", "auto_languages"], [...set]);
       touched();
     };
     return D.draftCard("Languages", "The first language is the default.",
-      h("ul", { class: "rows" }, codes.map((code) => h(
-        "li", { class: "rows__item" },
-        h("input", {
-          type: "text", maxlength: 40, "aria-label": `Name of ${code}`, value: table[code],
-          on: { input: (event) => { table[code] = event.target.value; touched(); } },
-        }),
-        D.codeName(code),
-        h("label", { class: "choice" }, h("input", {
-          type: "checkbox", checked: auto.includes(code),
-          on: { change: (event) => toggle(["delivery", "auto_languages"], auto, code, event.target.checked) },
-        }), "answers on its own"),
-        h("button", { type: "button", class: "link", disabled: codes.length === 1, "aria-label": `Remove language ${langName(code)}`, on: { click: () => removeLanguage(code) } }, "Remove"))),
-      ),
+      h("ul", { class: "rows" }, codes.map((code, index) => h(
+        "li", { class: "rows__item", "data-language": code },
+        h("span", { class: "rows__main" }, h("span", null, langName(code)), D.codeName(code)),
+        index === 0 ? h("span", { class: "pill" }, "Default") : null,
+        h("select", {
+          "aria-label": `What the assistant does in ${langName(code)}`, "data-language-mode": code,
+          on: { change: (event) => setMode(code, event.target.value) },
+        },
+        h("option", { value: ON_ITS_OWN, selected: autoNow.includes(code) }, "Answers on its own"),
+        h("option", { value: FOR_A_PERSON, selected: !autoNow.includes(code) }, "Drafts for a person")),
+        h("button", { type: "button", class: "link", disabled: codes.length === 1, "aria-label": `Remove language ${langName(code)}`, on: { click: () => removeLanguage(code) } }, "Remove")))),
       h("form", {
         class: "row", on: {
           submit: (event) => {
             event.preventDefault();
-            const code = event.target.elements.code.value.trim();
-            const name = event.target.elements.name.value.trim();
-            if (!code || !name) return;
-            put(["triage", "languages", code], name);
+            const code = event.target.elements.language.value;
+            const found = LANGUAGE_LIST.find(([c]) => c === code);
+            if (!found) return;
+            put(["triage", "languages", code], found[1]);
             touched(true);
           },
         },
       },
-      h("input", { name: "code", type: "text", maxlength: 12, placeholder: "code, such as fr", "aria-label": "New language code" }),
-      h("input", { name: "name", type: "text", maxlength: 40, placeholder: "name, such as French", "aria-label": "New language name" }),
+      h("select", { name: "language", "aria-label": "Language to add" },
+        h("option", { value: "" }, "Choose a language"),
+        offered.map(([code, name]) => h("option", { value: code }, name))),
       h("button", { type: "submit" }, "Add a language")));
   }
+
+  // ---- tone, per language ----
 
   function voiceFields(prefix, inherit) {
     const choice = (name, text, values) => selectField([...prefix, name], text, values.map((v) => [v, v.replace("_", " ")]), { blank: inherit });
@@ -613,41 +704,45 @@
       h("div", { class: "grid2" },
         choice("formality", "Formality", ["casual", "neutral", "formal"]),
         choice("warmth", "Warmth", ["reserved", "warm", "very_warm"]),
-        choice("emoji", "Emoji", ["none", "few", "many"]),
-        textField([...prefix, "sign_off"], "Sign-off", { max: 60 })),
+        choice("emoji", "Emoji", ["none", "few", "many"])),
     ];
   }
 
   function toneCard() {
-    return D.draftCard("Tone", null,
-      voiceFields(["voice"], "Not set"),
-      h("h3", null, "By language"),
-      h("p", { class: "hint" }, "A language inherits whatever it leaves empty."),
-      languages().map((code) => {
-        const key = `voice:${code}`;
-        const open = S.opened.has(key) || Boolean(get(["voice", "languages", code]));
-        return h("div", { class: "cases" },
-          h("button", {
-            type: "button", class: "link", "aria-expanded": String(open),
-            on: { click: () => { if (S.opened.has(key)) S.opened.delete(key); else S.opened.add(key); renderSection(); } },
-          }, `${langName(code)}${open ? "" : ": inherits all five"}`),
-          open ? voiceFields(["voice", "languages", code], "Inherit") : null);
-      }));
+    // A tone saved at the top of [voice] before languages had their own is kept and edited here.
+    const shared = ["tone", "formality", "warmth", "emoji"].some((name) => get(["voice", name]));
+    return D.draftCard("Tone", "It shapes the wording of an answer only; every check in code still runs.",
+      shared ? D.fold("tone-shared", "All languages",
+        h("p", { class: "hint" }, "Used wherever a language below leaves a field empty."),
+        voiceFields(["voice"], "Not set")) : null,
+      languages().map((code) => h("div", { class: "stack", "data-tone-language": code },
+        h("h3", null, langName(code)),
+        voiceFields(["voice", "languages", code], shared ? "Same as all languages" : "Not set"))));
+  }
+
+  // ---- limits ----
+
+  const FALLBACK_ZONES = ["Africa/Cairo", "Africa/Johannesburg", "Africa/Lagos", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/New_York", "America/Sao_Paulo", "Asia/Bangkok", "Asia/Dubai", "Asia/Ho_Chi_Minh", "Asia/Kolkata", "Asia/Manila", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney", "Europe/Berlin", "Europe/London", "Europe/Paris", "Pacific/Auckland"];
+
+  function timeZones() {
+    let zones;
+    try { zones = Intl.supportedValuesOf("timeZone"); } catch (error) { zones = FALLBACK_ZONES; }
+    const saved = get(["delivery", "timezone"]);
+    return [...new Set(["UTC", ...zones, ...(saved ? [saved] : [])])];
   }
 
   function limitsCard() {
-    return D.draftCard("Limits", "How much the assistant may send. The delivery mode of each channel is on the Channels page.",
+    return D.draftCard("Limits", "These are stops for loops and abuse, not targets: a person is handed the conversation when a limit is reached.",
       h("div", { class: "grid2" },
+        numberField(["delivery", "max_bot_replies_per_conversation"], "Replies in one conversation, at most", { min: 1, hint: "Raise it only together with the earlier messages below, so the assistant can follow a longer conversation." }),
+        numberField(["history", "turns"], "Earlier messages of a conversation the assistant reads", { min: 0, max: 20, hint: "0 or empty is off. Those messages go to the AI model provider too, so the privacy wording must say so first." }),
         numberField(["delivery", "daily_send_cap"], "Replies a day, at most", { min: 0 }),
-        numberField(["delivery", "per_sender_daily_cap"], "Replies a day to one person", { min: 0 }),
-        numberField(["delivery", "max_bot_replies_per_conversation"], "Assistant replies in one conversation", { min: 1 }),
-        textField(["delivery", "timezone"], "Time zone", { max: 60, hint: "Such as Europe/London." })),
-      D.fold("history-reading", "Reading earlier messages in a conversation",
-        h("p", { class: "hint" }, "Earlier messages in a conversation go to the model provider too, so the privacy wording must say so first. Reading them needs an agent's token, because a bot's may not list messages; a publish that turns it on without one is refused."),
-        h("div", { class: "grid2" },
-          numberField(["history", "turns"], "Earlier messages read", { min: 0, max: 20, hint: "0 or empty is off." }),
-          numberField(["history", "max_chars"], "Characters of each", { min: 50, max: 2000 })),
-        secretField("CHATWOOT_HISTORY_TOKEN", "History reader's token", D.chatwootReady() ? "" : "Typing it needs the host's step broker.")));
+        numberField(["delivery", "per_sender_daily_cap"], "Conversations a day with one person, at most", { min: 0 }),
+        selectField(["delivery", "timezone"], "Time zone", timeZones().map((zone) => [zone, zone]), { blank: "Not set (UTC)", hint: "Decides when a day starts for the daily limits." })),
+      D.fold("history-reading", "Reading earlier messages: details",
+        h("p", { class: "hint" }, "Reading them needs an agent's token, because a bot's may not list messages; a publish that turns it on without one is refused."),
+        numberField(["history", "max_chars"], "Characters read of each message", { min: 50, max: 2000 }),
+        D.secretField("CHATWOOT_HISTORY_TOKEN", "History reader's token", D.chatwootReady() ? "" : "Typing it needs the host's step broker.")));
   }
 
   function quickCard() {
@@ -677,16 +772,16 @@
   });
 
   D.define("assistant", {
-    changed: () => Object.prototype.hasOwnProperty.call(S.secrets, "CHATWOOT_HISTORY_TOKEN"),
-    slices: [["history"],
+    slices: [
       ["agent"], ["voice"], ["templates"], ["quick_replies"], ["triage", "languages"], ["delivery", "auto_languages"],
       ["delivery", "holding"], ["delivery", "still_waiting"], ["delivery", "identity"], ["delivery", "disclosure"],
       ["delivery", "disclosure_after_hours"], ["delivery", "links_label"], ["delivery", "show_sources"],
       ["delivery", "reengage_after_hours"], ["delivery", "daily_send_cap"], ["delivery", "per_sender_daily_cap"],
-      ["delivery", "max_bot_replies_per_conversation"], ["delivery", "timezone"],
+      ["delivery", "max_bot_replies_per_conversation"], ["delivery", "timezone"], ["history"],
     ],
+    changed: () => Object.prototype.hasOwnProperty.call(S.secrets, "CHATWOOT_HISTORY_TOKEN"),
     async open(root) {
-      D.fill(root, { profile: profileCard, greeting: greetingCard, languages: languagesCard, tone: toneCard, limits: limitsCard, fixed: fixedCard, quick: quickCard });
+      D.fill(root, { profile: profileCard, greeting: greetingCard, languages: languagesCard, tone: toneCard, limits: limitsCard, quick: quickCard });
       await loadView("/tab/assistant/identity", renderIdentity);
       await loadView("/tab/assistant/responses", renderLive);
     },
