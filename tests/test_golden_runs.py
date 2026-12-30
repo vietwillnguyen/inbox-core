@@ -131,3 +131,23 @@ def test_a_failed_or_lost_run_never_counts_as_a_pass(runs: GoldenRuns, clock: Cl
     runs.start(DIGEST)
     clock.now += STALE_AFTER + timedelta(seconds=1)
     assert not runs.passed(DIGEST)
+
+
+def test_the_newest_finished_run_is_kept_for_the_page_to_read_again(
+    runs: GoldenRuns, clock: Clock
+) -> None:
+    """Intent: the last run's count and time survive a reload because the service keeps them."""
+    assert runs.latest() is None
+    first = runs.start(DIGEST)
+    assert runs.latest() is None
+    runs.finish(first["id"], RESULT)
+    clock.now += timedelta(minutes=5)
+    second = runs.start("b" * 64)
+    runs.finish(second["id"], {**RESULT, "status": "failed"})
+    clock.now += timedelta(minutes=5)
+    running = runs.start("c" * 64)
+    latest = runs.latest()
+    assert latest is not None
+    assert (latest["id"], latest["digest"]) == (second["id"], "b" * 64)
+    assert latest["check"]["status"] == "failed"
+    assert runs.get(running["id"]) is not None

@@ -52,6 +52,8 @@
     suggestionsConfirmed: false,
     inboxes: {},
     slots: [],
+    // Called each time a test run ends, so a page that shows its results can read them again.
+    goldenDone: new Set(),
   };
   const registry = {};
 
@@ -363,6 +365,50 @@
     return fit ? fit.cases.find((entry) => entry.id === id) : undefined;
   }
 
+  // The known questions, kept as [[smoke.questions]] (the form that holds up to three), and
+  // read from the older single question as well. ``from`` is a settings table, the draft's by default.
+  function smokeQuestions(from) {
+    const smoke = get(["smoke"], from);
+    if (!smoke) return [];
+    const found = [];
+    if (smoke.question !== undefined || smoke.answer_contains !== undefined) {
+      found.push({ question: smoke.question || "", answer_contains: smoke.answer_contains || [] });
+    }
+    for (const entry of smoke.questions || []) found.push(entry);
+    return found;
+  }
+
+  function writeQuestions(list) {
+    put(["smoke"], list.length ? { questions: list } : "");
+  }
+
+  // What the draft does to the tests the running version holds: sorting tests by their id, and
+  // answer checks by their place in the list.
+  function testChanges() {
+    const live = S.live;
+    const was = new Map(live.golden_cases.map((c) => [c.id, c]));
+    const now = new Map(S.cases.map((c) => [c.id, c]));
+    let added = [...now.keys()].filter((id) => !was.has(id)).length;
+    let removed = [...was.keys()].filter((id) => !now.has(id)).length;
+    let changed = [...now.keys()].filter((id) => was.has(id) && !same(was.get(id), now.get(id))).length;
+    const before = smokeQuestions(live.settings);
+    const after = smokeQuestions();
+    for (let i = 0; i < Math.max(before.length, after.length); i += 1) {
+      if (i >= before.length) added += 1;
+      else if (i >= after.length) removed += 1;
+      else if (!same(before[i], after[i])) changed += 1;
+    }
+    return { added, changed, removed };
+  }
+
+  function testChangesView() {
+    if (!S.live) return null;
+    const { added, changed, removed } = testChanges();
+    if (!added && !changed && !removed) return null;
+    return h("p", { class: "note", id: "settings-tests-changed" },
+      `Tests in this draft: ${added} added, ${changed} changed, ${removed} removed.`);
+  }
+
   function uncovered(name) {
     const fit = S.report && S.report.golden_fit;
     return Boolean(fit && fit.uncovered.includes(name));
@@ -387,17 +433,17 @@
         problemsList(check.problems)))),
       report.widened && report.widened.length
         ? h("p", { class: "note note--warn" }, `This change lets the assistant answer more on its own (${report.widened.map(topicLabel).join(", ")}). ` +
-          (report.golden_required ? "It is published only once the golden-set test passes on it, so Publish runs the test first." : ""))
+          (report.golden_required ? "It is published only once the tests pass on it, so Publish runs them first." : ""))
         : null,
       fit
         ? h("div", { class: "note" + (badCases.length || fit.uncovered.length ? " note--warn" : "") },
-          h("strong", null, "Golden test cases against this draft"),
+          h("strong", null, "Tests against this draft"),
           h("p", null, badCases.length
-            ? `${badCases.length} of ${fit.cases.length} cases do not fit the draft.`
-            : `All ${fit.cases.length} cases fit the draft.`),
+            ? `${badCases.length} of ${fit.cases.length} tests do not fit the draft.`
+            : `All ${fit.cases.length} tests fit the draft.`),
           badCases.map((c) => h("div", null, h("span", { class: "mono" }, c.id), problemsList(c.problems))),
-          fit.uncovered.length ? h("p", null, `No test case for: ${fit.uncovered.map(topicLabel).join(", ")}.`) : null,
-          !fit.fits ? h("p", null, "The golden-set test cannot run until each case fits.") : null)
+          fit.uncovered.length ? h("p", null, `No test for: ${fit.uncovered.map(topicLabel).join(", ")}.`) : null,
+          !fit.fits ? h("p", null, "The tests cannot run until each one fits.") : null)
         : null,
       goldenView());
   }
@@ -406,12 +452,12 @@
     const run = S.golden;
     if (!run) return null;
     if (run.status !== "done") {
-      return h("p", { class: "muted", role: "status" }, "The golden-set test is running. It calls the model for each case." +
+      return h("p", { class: "muted", role: "status" }, "The tests are running. They call the model for each test." +
         (S.pending && S.pending.run === run.id ? ` Nothing is ${S.pending.verb} yet: it is ${S.pending.verb} when the test passes, if you keep the console open.` : ""));
     }
     const check = run.check;
     return h("div", { class: "note" + (check && check.status === "failed" ? " note--warn" : "") },
-      h("strong", null, `Golden-set test: ${check ? check.status : "done"}`),
+      h("strong", null, `Test run: ${check ? check.status : "done"}`),
       check && check.detail ? h("p", null, check.detail) : null,
       check ? problemsList(check.problems) : null,
       S.golden.digest !== (S.report && S.report.digest) ? h("p", { class: "hint" }, "This result is for an earlier draft.") : null);
@@ -432,7 +478,7 @@
   function renderReview() {
     const box = dockPart("settings-review");
     if (!box) return;
-    box.replaceChildren(...[refusalView(), reportView()].filter(Boolean));
+    box.replaceChildren(...[refusalView(), testChangesView(), reportView()].filter(Boolean));
   }
 
   function renderBar() {
@@ -452,9 +498,9 @@
       h("div", { class: "row" },
         h("button", { type: "button", disabled: !changed || S.busy || waiting, on: { click: () => check(false) } }, "Check"),
         required || waiting ? null
-          : h("button", { type: "button", disabled: S.busy || Boolean(S.golden && S.golden.status === "running"), title: "Replays the golden test cases through the model, which costs model calls. A change that lets the assistant answer more runs it when you publish.", on: { click: () => check(true) } }, "Run the golden-set test"),
+          : h("button", { type: "button", disabled: S.busy || Boolean(S.golden && S.golden.status === "running"), title: "Runs your tests through the model, which costs model calls. A change that lets the assistant answer more runs them when you publish.", on: { click: () => check(true) } }, "Run the tests"),
         h("button", { type: "button", class: "primary", disabled: !changed || S.busy || waiting, on: { click: publish } },
-          waiting ? "Waiting for the golden-set test" : required ? "Run the golden-set test and publish" : "Publish"),
+          waiting ? "Waiting for the tests" : required ? "Run the tests and publish" : "Publish"),
         h("button", { type: "button", disabled: !changed || S.busy, on: { click: discard } }, "Discard changes"),
         h("button", { type: "button", class: "link", "aria-expanded": String(S.showHistory), on: { click: toggleHistory } }, S.showHistory ? "Hide history" : "History"),
         h("span", { class: "muted", id: "settings-count" }, changed
@@ -533,7 +579,7 @@
     if (!result) return;
     if (result.status === 409 && result.data && result.data.golden_run) {
       S.golden = result.data.golden_run;
-      S.api.status("A golden-set test is already running.", "error");
+      S.api.status("A test run is already going.", "error");
       pollGolden();
       renderReview();
       return;
@@ -557,7 +603,7 @@
       if (result.status === 401) { S.api.expired(); return; }
       if (result.status === 404) {
         S.golden = null;
-        dropPending((verb) => `The golden-set test is gone, so nothing was ${verb}.`);
+        dropPending((verb) => `The test run is gone, so nothing was ${verb}.`);
         renderReview();
         renderBar();
         return;
@@ -565,7 +611,12 @@
       if (result.ok) {
         S.golden = result.data;
         renderReview();
-        if (result.data.status === "done") { renderBar(); await finishPending(); return; }
+        if (result.data.status === "done") {
+          renderBar();
+          for (const read of S.goldenDone) read();
+          await finishPending();
+          return;
+        }
       }
       setTimeout(step, 2000);
     };
@@ -596,7 +647,7 @@
     S.pending = null;
     const check = S.golden.check;
     if (!check || check.status !== "passed") {
-      S.api.status(`The golden-set test did not pass, so nothing was ${pending.verb}.`, "error");
+      S.api.status(`The tests did not pass, so nothing was ${pending.verb}.`, "error");
       renderBar();
       return;
     }
@@ -609,7 +660,7 @@
       S.pending = { ...sent, run: data.golden_run.id };
       S.report = { ...data.report, digest: data.golden_run.digest };
       S.golden = data.golden_run;
-      S.api.status(`Nothing is ${sent.verb} yet. This change lets the assistant answer more, so the golden-set test runs first.`, "ok");
+      S.api.status(`Nothing is ${sent.verb} yet. This change lets the assistant answer more, so the tests run first.`, "ok");
       renderReview();
       redraw();
       renderBar();
@@ -626,7 +677,7 @@
       return;
     }
     S.report = null;
-    // A 409 is a newer version, unless it names the golden-set test of another draft that holds the publish.
+    // A 409 is a newer version, unless it names the test run of another draft that holds the publish.
     const busy = result.status === 409 && data.golden_run ? data.golden_run : null;
     S.refusal = { error: data.error || `That did not work (HTTP ${result.status}).`, changed: data.changed, problems: data.problems, stale: result.status === 409 && !busy };
     if (data.checks) S.report = { passed: Boolean(data.passed), widened: data.widened || [], golden_required: Boolean(data.golden_required), checks: data.checks, golden_fit: data.golden_fit || null, digest: data.digest };
@@ -659,7 +710,7 @@
     const versions = S.versions || [];
     box.replaceChildren(h("section", { class: "card" },
       h("h2", null, "Versions"),
-      h("p", { class: "hint" }, "Restoring publishes an earlier version again as a new one, with its golden test cases."),
+      h("p", { class: "hint" }, "Restoring publishes an earlier version again as a new one, with its tests."),
       h("ul", { class: "rows" }, versions.map((v) => h("li", { class: "rows__item" },
         h("span", { class: "rows__main" },
           h("span", null, `Version ${v.version}${v.version === S.live.version ? ", running" : ""}`),
@@ -773,5 +824,7 @@
     chatwootReady, secretState, inboxRow, inboxName, inboxLabel, changedInboxes, notificationVariables,
     uid, field, textField, numberField, selectField, checkField, listField, perLanguage, secretField,
     hostOverrides, overrideNote, fitOf, uncovered, problemsList, touched,
+    smokeQuestions, writeQuestions, check, dirty,
+    onGoldenDone: (read) => { S.goldenDone.add(read); },
   };
 })();

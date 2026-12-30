@@ -1267,7 +1267,9 @@ class ChatwootService:
 
                     def started() -> Any:
                         with live.typing(typed):
-                            return live.start_golden(dict(body.settings), golden_cases=cases)
+                            return live.start_golden(
+                                dict(body.settings), golden_cases=cases, report=report
+                            )
 
                     data["golden_run"] = await run_in_threadpool(started)
                 except PublishRefused as refused:
@@ -1288,6 +1290,14 @@ class ChatwootService:
             if found is None:
                 raise _Refused(404, "There is no such test run", "no such golden run")
             return found
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def settings_tests(self, request: Request) -> Any:
+        """The newest finished test run, kept by the service, and the running tests' digest."""
+        try:
+            await self._administrator(request)
+            return await run_in_threadpool(self._live_settings().last_tests)
         except _Refused as refused:
             return self._refuse(refused)
 
