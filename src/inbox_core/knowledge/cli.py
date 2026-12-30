@@ -11,6 +11,10 @@ added, changed and removed against the file that was there) for a pull
 request body. A Drive API key, if any, is read from ``GOOGLE_DRIVE_API_KEY``,
 and an ``instagram`` source's Graph API token from ``INSTAGRAM_ACCESS_TOKEN``.
 Neither is ever printed.
+With ``--sources-url`` (or ``KNOWLEDGE_SYNC_SOURCES_URL``) the list of sources
+is the one the running service holds in its settings version, read with
+``KNOWLEDGE_SYNC_READ_KEY``; a list that cannot be had fails the run and
+writes nothing. The tokens and model keys above never go to the service.
 ``--status`` writes the sync's result as JSON (ids and counts only) for the
 console's Knowledge view; ``INSTAGRAM_TOKEN_EXPIRES`` (``YYYY-MM-DD``), if
 set, is recorded there as the day that token stops working.
@@ -39,10 +43,22 @@ from typing import Any, TextIO
 
 import httpx
 
-from inbox_core.config import ConfigError, KnowledgeSource, load_config
+from inbox_core.config import (
+    ClientConfig,
+    ConfigError,
+    KnowledgeSource,
+    load_config,
+    read_config_mapping,
+)
 from inbox_core.knowledge import KnowledgeEntry, WholeKnowledge, parse_markdown_knowledge
 from inbox_core.knowledge.gate import Finding, GateError, check
 from inbox_core.knowledge.instagram import ACCESS_TOKEN_VARIABLE
+from inbox_core.knowledge.remote import (
+    READ_KEY_VARIABLE,
+    SOURCES_URL_VARIABLE,
+    RemoteSources,
+    fetch_sources,
+)
 from inbox_core.knowledge.sources import DRIVE_API_KEY_VARIABLE, make_client, make_sources
 from inbox_core.knowledge.sync import (
     Built,
@@ -74,6 +90,8 @@ class SyncOutcome:
     findings: tuple[Finding, ...]
     diff: KnowledgeDiff | None
     """None when the gate refused the knowledge and nothing was compared."""
+    sources_version: int | None = None
+    """The settings version the source list came from; None when it came from the file."""
 
     @property
     def passed(self) -> bool:
@@ -110,8 +128,15 @@ def run_sync(
     completion: Callable[..., Any] | None = None,
     now: datetime | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    sources_url: str | None = None,
+    sources_key: str | None = None,
 ) -> SyncOutcome:
     """Read, merge, gate and, if the gate passes, write ``out``.
+
+    With ``sources_url`` the list of sources comes from the running service's
+    settings version (``sources_key`` is its read key) in place of the file's
+    ``[[knowledge.sources]]``; the file still gives everything else. A list
+    that cannot be had fails the sync, never falling back to the file.
 
     ``now`` (by default the current time) decides, in the organisation's
     ``delivery.timezone``, which events are already over.
@@ -120,10 +145,22 @@ def run_sync(
     written then. That includes knowledge over ``knowledge.whole_max_tokens``
     for a client that answers from the whole knowledge (``knowledge.answering``).
     """
-    config = load_config(config_path)
+    remote: RemoteSources | None = None
+    if sources_url:
+        remote = fetch_sources(client, sources_url, sources_key)
+        config = _with_sources(config_path, remote)
+    else:
+        config = load_config(config_path)
     policy = config.knowledge
     if not policy.enabled:
-        raise ConfigError(["the configuration has no [[knowledge.sources]]"], config_path.name)
+        raise ConfigError(
+            [
+                "the service's source list has no sources"
+                if remote
+                else "the configuration has no [[knowledge.sources]]"
+            ],
+            config_path.name,
+        )
     zone = config.delivery.zone
     sources = make_sources(
         policy.sources,
@@ -141,15 +178,26 @@ def run_sync(
     reads = tuple((source.config, source.read()) for source in sources)
     built = build(reads)
     findings = tuple(check(built.entries, built.origin, policy))
+    version = remote.version if remote else None
     if findings:
-        return SyncOutcome(reads, built, findings, None)
+        return SyncOutcome(reads, built, findings, None, version)
     policy.check_whole_knowledge(WholeKnowledge(built.entries).tokens)
     text = render(built.entries)
     changes = diff_entries(_previous(out), built.entries)
     current = out.read_text(encoding="utf-8") if out.is_file() else None
     if current != text:
         _write_atomically(out, text)
-    return SyncOutcome(reads, built, findings, changes)
+    return SyncOutcome(reads, built, findings, changes, version)
+
+
+def _with_sources(config_path: Path, remote: RemoteSources) -> ClientConfig:
+    """The file's configuration with the service's source list in place of its own."""
+    mapping = dict(read_config_mapping(config_path))
+    table = mapping.get("knowledge")
+    knowledge = dict(table) if isinstance(table, dict) else {}
+    knowledge["sources"] = [dict(entry) for entry in remote.sources]
+    mapping["knowledge"] = knowledge
+    return ClientConfig.from_mapping(mapping, f"source list of settings version {remote.version}")
 
 
 def _cell(text: str) -> str:
@@ -180,7 +228,12 @@ def summary_markdown(outcome: SyncOutcome) -> str:
         lines.append(
             f"| {source.id} | {source.type} | {read.read} {unit} | {kept} | {len(read.skipped)} |"
         )
-    lines += ["", f"{len(built.entries)} entries in total."]
+    where = (
+        f"settings version {outcome.sources_version}, the one the console runs"
+        if outcome.sources_version is not None
+        else "the client file"
+    )
+    lines += ["", f"Sources read from {where}.", f"{len(built.entries)} entries in total."]
     if built.duplicates:
         lines.append(f"{built.duplicates} synced entries repeated an earlier one and were dropped.")
     lines.append("")
@@ -293,6 +346,15 @@ def _parser() -> argparse.ArgumentParser:
     sync.add_argument("--out", required=True, type=Path, help="the knowledge file to write")
     sync.add_argument("--summary", type=Path, default=None, help="write a Markdown report here")
     sync.add_argument(
+        "--sources-url",
+        default=None,
+        help=(
+            "read the list of sources from the running service at this address, with the "
+            f"read key in {READ_KEY_VARIABLE}, in place of the file's own; "
+            f"defaults to {SOURCES_URL_VARIABLE}"
+        ),
+    )
+    sync.add_argument(
         "--status",
         type=Path,
         default=None,
@@ -319,6 +381,8 @@ def main(
     environment = os.environ if environ is None else environ
     api_key = environment.get(DRIVE_API_KEY_VARIABLE, "").strip() or None
     token = environment.get(ACCESS_TOKEN_VARIABLE, "").strip() or None
+    sources_url = (args.sources_url or environment.get(SOURCES_URL_VARIABLE, "")).strip() or None
+    sources_key = environment.get(READ_KEY_VARIABLE, "").strip() or None
     owned = client is None
     http = client or make_client()
     try:
@@ -331,6 +395,8 @@ def main(
             completion=completion,
             now=now,
             sleep=sleep,
+            sources_url=sources_url,
+            sources_key=sources_key,
         )
     except (ConfigError, SourceError, GateError, ValueError) as exc:
         if args.status is not None:

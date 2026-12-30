@@ -35,7 +35,10 @@
   const fieldName = (name) => FIELD_NAMES[name] || label(name);
   // The first group of a kind's settings is what its row asks for; the rest sits under Advanced.
   const BASIC_FIELDS = { website: ["url"], google_drive: ["folder"], markdown: ["path"], instagram: ["account_id", "max_posts", "model"] };
-  const SOURCE_WARNING = "Saved with your version. The nightly sync does not read it until your organisation's file has it too.";
+  const SOURCE_READ_AT_SYNC = "Read at the next nightly sync.";
+  // A host that sets no read key for the sync leaves it reading the organisation's file alone.
+  const SOURCE_NOT_READ = "Saved with your version. The nightly sync does not read it until your organisation's file has it too.";
+  const sourceNote = () => (view && view.sync_reads_console ? SOURCE_READ_AT_SYNC : SOURCE_NOT_READ);
   const LIST_SOURCE_FIELDS = ["include", "exclude", "exclude_sections", "keep_words"];
   const NUMBER_SOURCE_FIELDS = ["max_posts"];
   const sourceTitle = (source) => window.InboxHomeState.sourceTitle(source, label);
@@ -533,6 +536,12 @@
       if (name === "link_to_source") return checkField([...path, name], "End answers from it with a link to its page");
       if (LIST_SOURCE_FIELDS.includes(name)) return listField([...path, name], fieldName(name), "One per line.");
       if (NUMBER_SOURCE_FIELDS.includes(name)) return numberField([...path, name], fieldName(name), { min: 1 });
+      if (name === "model" && source.type === "instagram") {
+        return textField([...path, name], fieldName(name), { max: 300, hint: [
+          "Reads which posts are events. It runs in the sync, with the sync's own key. ",
+          h("button", { type: "button", class: "link", "data-go": "models", on: { click: () => window.InboxConsole.go("models") } }, "See it on Models"),
+        ] });
+      }
       return textField([...path, name], fieldName(name), { max: 300 });
     };
     const patterns = source.type === "website"
@@ -561,7 +570,7 @@
           ? `The file is ${source.path}, beside your organisation's settings file in its repository. It changes by a commit there.`
           : "The file is named in your organisation's settings file, in its repository. It changes by a commit there."));
     }
-    if (unread) facts.push(h("p", { class: "hint source-warning" }, SOURCE_WARNING));
+    if (unread) facts.push(h("p", { class: "hint source-warning" }, sourceNote()));
     return h("li", { class: "category" },
       h("div", { class: "category__head" },
         h("span", { class: "rows__main" },
@@ -579,7 +588,9 @@
 
   function sourcesCard() {
     const sources = get(["knowledge", "sources"]) || [];
-    return D.draftCard("Sources", "Where answers are written from, and what the service knows of each. A source added or changed here is saved and checked with each version, but the nightly sync reads only your organisation's file: until the file has it too, the sync does not read it.",
+    return D.draftCard("Sources", view && view.sync_reads_console
+      ? "Where answers are written from, and what the service knows of each. A source added or changed here is read at the next nightly sync once the version is published. What the sync finds still reaches answers only through its pull request and the secret check."
+      : "Where answers are written from, and what the service knows of each. A source added or changed here is saved and checked with each version, but this service does not offer the sync its list, so the nightly sync reads only your organisation's file.",
       sources.length ? h("ul", { class: "rows rows--cards" }, sources.map((source, index) => sourceRow(source, index, sources)))
         : h("p", { class: "muted" }, "No knowledge sources are set up."),
       h("div", { class: "row" }, h("button", {

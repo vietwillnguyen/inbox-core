@@ -1560,6 +1560,38 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
             seen.append(f"a kept sync result reads as a sentence with a local date: {text}")
         finally:
             browser.close()
+    # A service that gives the nightly sync its list says the sync reads a source added here,
+    # and Models lists the model that reads Instagram posts.
+    with (
+        sync_playwright() as playwright,
+        tempfile.TemporaryDirectory() as folder,
+        running_knowledge(Path(folder), sync_read_key="s" * 40) as (_stack, origin),
+    ):
+        browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+        try:
+            inside.locator('[data-view="knowledge"]').click()
+            rows = inside.locator("#view-knowledge [data-slot=sources] li.category")
+            rows.first.wait_for(timeout=15000)
+            inside.get_by_role("button", name="Add a source").click()
+            added = rows.nth(3)
+            added.get_by_label("Address").fill("https://example.org/library")
+            text = added.inner_text()
+            assert "Read at the next nightly sync." in text, text
+            assert "does not read it" not in text, text
+            card = inside.locator("#view-knowledge [data-slot=sources]").inner_text()
+            assert "read at the next nightly sync once the version is published" in card, card
+            shot(page, "k3-read-at-next-sync")
+            seen.append("a source added here says it is read at the next nightly sync")
+            rows.nth(2).get_by_role("button", name="Edit source").click()
+            rows.nth(2).get_by_role("button", name="See it on Models").click()
+            jobs = inside.locator("#models-jobs")
+            jobs.get_by_text("openrouter/example-model").wait_for(timeout=15000)
+            listed = jobs.inner_text()
+            assert "nightly sync with the sync's own key" in listed, listed
+            shot(page, "k4-models-jobs")
+            seen.append(f"Models lists the Instagram model and where it runs: {listed[:70]!r}")
+        finally:
+            browser.close()
     return seen
 
 

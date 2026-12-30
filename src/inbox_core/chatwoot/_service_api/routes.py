@@ -69,6 +69,7 @@ from .models import (
     SuggestionList,
     SuggestionRejection,
     SuggestionTrial,
+    SyncSources,
     TestsState,
     TrialView,
     TryRequest,
@@ -107,6 +108,13 @@ class ServiceApi(Protocol):
         request: Request,
     ) -> Response | Any:
         """Counters of accepted and rejected webhooks and tab actions, by reason"""
+        ...
+
+    async def sync_knowledge_sources(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """The running version's knowledge sources, for the nightly sync"""
         ...
 
     async def draft_tab_page(
@@ -511,6 +519,25 @@ def build_router(api: ServiceApi) -> APIRouter:
         request: Request,
     ) -> Any:
         return await api.metrics(
+            request,
+        )
+
+    @router.get(
+        "/sync/knowledge-sources",
+        operation_id="sync_knowledge_sources",
+        summary="The running version's knowledge sources, for the nightly sync",
+        response_model=SyncSources,
+        responses={
+            401: {"model": Problem},
+            404: {"model": Problem},
+            503: {"model": Problem},
+        },
+        tags=["operations"],
+    )
+    async def sync_knowledge_sources(
+        request: Request,
+    ) -> Any:
+        return await api.sync_knowledge_sources(
             request,
         )
 

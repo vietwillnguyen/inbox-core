@@ -51,6 +51,8 @@ class ChatwootSettings:
     assignee_id: int | None = None
     session_seconds: int = 1800
     history_token: str = field(default="", repr=False)
+    sync_read_key: str = field(default="", repr=False)
+    """Optional: the key the nightly knowledge sync reads the console's source list with."""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ChatwootSettings:
@@ -83,6 +85,9 @@ class ChatwootSettings:
         assignee = source.get("INBOX_CORE_ASSIGNEE_ID", "").strip()
         if assignee and not assignee.isdigit():
             raise SettingsError("INBOX_CORE_ASSIGNEE_ID must be a whole number")
+        sync_key = source.get("INBOX_CORE_SYNC_READ_KEY", "").strip()
+        if sync_key and len(sync_key) < 32:
+            raise SettingsError("INBOX_CORE_SYNC_READ_KEY must be at least 32 characters")
         return cls(
             chatwoot_url=need("CHATWOOT_URL").rstrip("/"),
             chatwoot_origin=_origin("CHATWOOT_ORIGIN", need("CHATWOOT_ORIGIN")),
@@ -97,4 +102,5 @@ class ChatwootSettings:
             assignee_id=int(assignee) if assignee else None,
             session_seconds=session,
             history_token=source.get("CHATWOOT_HISTORY_TOKEN", "").strip(),
+            sync_read_key=sync_key,
         )

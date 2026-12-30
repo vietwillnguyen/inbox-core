@@ -97,8 +97,34 @@
     return wrap;
   }
 
+  // The model a source names is edited in that source, on the Knowledge page; this only shows it.
+  function renderJobs(jobs) {
+    const list = $("models-jobs");
+    list.replaceChildren();
+    if (!jobs.length) {
+      list.appendChild(el("li", "rows__item", "No other job names a model yet."));
+      return;
+    }
+    for (const job of jobs) {
+      const main = el("div", "rows__main");
+      main.appendChild(el("b", "", job.job + (job.source ? ` (${job.source})` : "")));
+      main.appendChild(el("span", "", job.model || "No model: every post that names a date is an event."));
+      main.appendChild(el("span", "muted", job.where));
+      const row = el("li", "rows__item");
+      row.appendChild(main);
+      if (job.source) {
+        const edit = el("button", "link", "Change it on Knowledge");
+        edit.type = "button";
+        edit.addEventListener("click", () => C().go("knowledge"));
+        row.appendChild(edit);
+      }
+      list.appendChild(row);
+    }
+  }
+
   function renderModels(data) {
     modelData = data;
+    renderJobs(data.jobs || []);
     const notes = [];
     if (data.store_error) notes.push("The secret store could not be read, so routes and keys are not shown.");
     else if (!data.can_change) notes.push("This service has no secret store, so routes and keys can be read here but not changed.");

@@ -208,6 +208,10 @@ class KnowledgeView(BaseModel):
     requests: List[SourceRequestRecord]
     can_request: bool
     operator_alerted: bool
+    sync_reads_console: Optional[bool] = Field(
+        None,
+        description="Whether the service offers the nightly sync its running source list, so a source saved here is read at the next nightly sync",
+    )
     changed_at: str = Field(
         ...,
         description="When the knowledge last changed, as a UTC ISO time the deploy sets, or empty when it is not known",
@@ -443,7 +447,20 @@ class ModelChangeState(BaseModel):
     id: str
 
 
+class SyncSources(BaseModel):
+    version: int = Field(..., description="The settings version the list is from")
+    sources: List[Dict[str, Any]]
+
+
+class ModelJob(BaseModel):
+    job: str = Field(..., description="What the model does")
+    source: Optional[str] = Field(None, description="The knowledge source that names it")
+    model: str = Field(..., description="The model")
+    where: str = Field(..., description="Where it runs and with whose key")
+
+
 class ModelView(BaseModel):
+    jobs: List[ModelJob]
     can_change: bool
     store_error: bool
     spend: ModelSpend

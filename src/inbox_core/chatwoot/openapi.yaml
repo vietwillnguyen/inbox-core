@@ -665,6 +665,41 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /sync/knowledge-sources:
+    get:
+      operationId: sync_knowledge_sources
+      tags: [operations]
+      summary: The running version's knowledge sources, for the nightly sync
+      description: >-
+        For the scheduled knowledge sync, which runs outside the service. Answered
+        only when the host sets INBOX_CORE_SYNC_READ_KEY, to a request that sends
+        that key as a bearer token; otherwise 404, so a service without it shows
+        nothing. Returns the running settings version's knowledge.sources as the
+        client file writes them and nothing else. A version holds no secret, so
+        the list holds none; the sync keeps its own Instagram token and model key.
+      security:
+        - syncReadKey: []
+      responses:
+        "200":
+          description: The sources and the settings version they are from
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SyncSources"}
+        "401":
+          description: The read key is missing or wrong
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "404":
+          description: This service offers no source list
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no settings versions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/assistant/knowledge:
     get:
       operationId: assistant_knowledge
@@ -1765,6 +1800,10 @@ paths:
               schema: {$ref: "#/components/schemas/Problem"}
 components:
   securitySchemes:
+    syncReadKey:
+      type: http
+      scheme: bearer
+      description: The key INBOX_CORE_SYNC_READ_KEY names, sent by the nightly knowledge sync.
     tabSession:
       type: http
       scheme: bearer
@@ -2066,6 +2105,11 @@ components:
           items: {$ref: "#/components/schemas/SourceRequestRecord"}
         can_request: {type: boolean}
         operator_alerted: {type: boolean}
+        sync_reads_console:
+          type: boolean
+          description: >-
+            Whether the service offers the nightly sync its running source list, so a source
+            saved here is read at the next nightly sync
         changed_at:
           type: string
           description: >-
@@ -2371,10 +2415,29 @@ components:
         what: {type: string}
         at: {type: string}
         id: {type: string}
+    SyncSources:
+      type: object
+      required: [version, sources]
+      properties:
+        version: {type: integer, description: The settings version the list is from}
+        sources:
+          type: array
+          items: {type: object, additionalProperties: true}
+    ModelJob:
+      type: object
+      required: [job, model, where]
+      properties:
+        job: {type: string, description: What the model does}
+        source: {type: string, description: The knowledge source that names it, when it has one}
+        model: {type: string, description: The model, or empty when none is set}
+        where: {type: string, description: Where it runs and with whose key}
     ModelView:
       type: object
-      required: [can_change, spend, routes, change, store_error]
+      required: [can_change, spend, routes, change, store_error, jobs]
       properties:
+        jobs:
+          type: array
+          items: {$ref: "#/components/schemas/ModelJob"}
         can_change: {type: boolean}
         store_error: {type: boolean}
         spend: {$ref: "#/components/schemas/ModelSpend"}

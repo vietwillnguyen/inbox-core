@@ -98,6 +98,7 @@ already been recorded. The website widget has no window.
 
 from __future__ import annotations
 
+import hmac
 import html
 import json
 import logging
@@ -1111,11 +1112,38 @@ class ChatwootService:
             "used": approved.cited_since(since) if approved is not None else None,
         }
 
+    async def sync_knowledge_sources(self, request: Request) -> Any:
+        """The running version's knowledge sources, for the nightly sync's read key."""
+        expected = self._settings.sync_read_key
+        if not expected:
+            return _problem(404, "this service offers no source list")
+        header = request.headers.get("authorization", "")
+        scheme, _, token = header.partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(
+            token.strip().encode(), expected.encode()
+        ):
+            self._count("tab_rejected", "sync read key")
+            return _problem(401, "the read key is missing or wrong")
+        try:
+            live = self._live_settings()
+            version = await run_in_threadpool(live.view)
+        except _Refused as refused:
+            return self._refuse(refused)
+        table = version["settings"].get("knowledge")
+        sources = table.get("sources") if isinstance(table, Mapping) else None
+        return JSONResponse(
+            {
+                "version": version["version"],
+                "sources": [dict(entry) for entry in sources or []],
+            },
+            headers=SECURITY_HEADERS,
+        )
+
     async def assistant_knowledge(self, request: Request) -> Any:
         """Each knowledge source with its last sync, and the sources requested but not added yet."""
         try:
             await self._administrator(request)
-            return await run_in_threadpool(
+            view = await run_in_threadpool(
                 knowledge_view,
                 self._config.knowledge.sources,
                 self._knowledge_status,
@@ -1129,6 +1157,7 @@ class ChatwootService:
                 ),
                 changed_at=self._knowledge_changed,
             )
+            return {**view, "sync_reads_console": bool(self._settings.sync_read_key)}
         except _Refused as refused:
             return self._refuse(refused)
 
@@ -1420,9 +1449,23 @@ class ChatwootService:
         """The model routes in order, spend against the cap and each key's tier."""
         try:
             await self._administrator(request)
-            return await run_in_threadpool(self._models.view, self._now())
+            view = await run_in_threadpool(self._models.view, self._now())
+            return {**view, "jobs": self._model_jobs()}
         except _Refused as refused:
             return self._refuse(refused)
+
+    def _model_jobs(self) -> list[dict[str, str]]:
+        """The models that jobs outside the answering routes use, read from the running version."""
+        return [
+            {
+                "job": "Reading Instagram posts into the knowledge",
+                "source": source.id,
+                "model": source.model,
+                "where": "Runs in the nightly sync with the sync's own key, never in this service.",
+            }
+            for source in self._config.knowledge.sources
+            if source.type == "instagram"
+        ]
 
     async def reorder_model_routes(self, request: Request, body: Any) -> Any:
         """Write a new route order to the secret store; the host applies it."""
