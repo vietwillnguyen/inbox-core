@@ -109,7 +109,7 @@ def test_a_new_client_shows_nothing_done_and_nothing_that_needs_an_administrator
         "Say who you are",
         "Add what it should know",
         "Choose how it speaks",
-        "Decide who answers what",
+        "Say what needs a person",
         "Try it on real questions",
         "Go live in one channel",
     ]

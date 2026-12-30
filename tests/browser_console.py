@@ -458,12 +458,8 @@ def running_quick(
         assert old in text, old
         text = text.replace(old, new, 1)
     config = tmp_path / "client.toml"
-    # Saved choices the page must load: two topics held for approval (retired, so each loads as
-    # a person), and a price setting.
+    # A saved choice the page must load: a price setting.
     text = text.replace("[triage]\n", '[triage]\nprices = "published_prices_only"\n', 1)
-    text = text.replace(
-        "[delivery]\n", '[delivery]\napproval_categories = ["faq", "membership"]\n', 1
-    )
     config.write_text(text + QUICK_REPLIES + extra, encoding="utf-8")
     stack = build_stack(
         tmp_path,
@@ -920,8 +916,9 @@ def check_pages(shots: str | None = None) -> list[str]:
                         ).input_value()
                     )
 
-                # The tool library example as saved, with two topics saved as held for approval:
-                # they load as a person, so a client set up before this sends no more than it did.
+                # The tool library example as saved. A retired approval list loads as a person in
+                # tests/test_config.py and tests/chatwoot/test_live_settings.py; here it would
+                # also break the 43 saved sorting tests, which expect those topics answered.
                 loaded = {
                     name: who_of(name)
                     for name in (
@@ -934,8 +931,8 @@ def check_pages(shots: str | None = None) -> list[str]:
                     )
                 }
                 assert loaded == {
-                    "Faq": "person",
-                    "Membership": "person",
+                    "Faq": "assistant",
+                    "Membership": "assistant",
                     "Reservation": "person",
                     "Damage report": "person",
                     "Automated": "nobody",
@@ -1299,30 +1296,25 @@ def check_assistant_page(shots: str | None = None) -> list[str]:
                 row = inside.locator("[data-language=fr]")
                 row.wait_for(timeout=15000)
                 assert row.locator(".code-name").inner_text() == "fr"
-                assert row.locator("select").input_value() == "person"
-                row.locator("select").select_option(label="Answers on its own")
-                row.locator("select").select_option(label="Drafts for a person")
+                # A new language answers by default; handing it to a person narrows.
+                assert row.locator("select").input_value() == "own"
+                row.locator("select").select_option(label="A person answers")
+                row.locator("select").select_option(label="The assistant answers")
                 # Narrowing keeps the publish free of the golden-set test.
-                inside.locator("[data-language=en] select").select_option(
-                    label="Drafts for a person"
-                )
+                inside.locator("[data-language=en] select").select_option(label="A person answers")
                 # A second mode change must not undo the first: the draft is read at each change.
-                row.locator("select").select_option(label="Answers on its own")
-                inside.locator("[data-language=en] select").select_option(
-                    label="Drafts for a person"
-                )
+                row.locator("select").select_option(label="A person answers")
+                inside.locator("[data-language=en] select").select_option(label="A person answers")
                 inside.locator('[data-view="home"]').click()
                 inside.locator('[data-view="assistant"]').click()
-                assert inside.locator("[data-language=fr] select").input_value() == "own"
+                assert inside.locator("[data-language=fr] select").input_value() == "person"
                 assert inside.locator("[data-language=en] select").input_value() == "person"
                 row = inside.locator("[data-language=fr]")
-                row.locator("select").select_option(label="Drafts for a person")
+                row.locator("select").select_option(label="A person answers")
                 assert inside.locator("[data-language=en] .pill").inner_text() == "Default"
                 assert inside.locator("[data-language] .pill").count() == 1
                 shot(page, "a3-languages")
-                seen.append(
-                    "French is picked by name, saved as fr; each language answers alone or drafts"
-                )
+                seen.append("French is picked by name, saved as fr; each language has an answerer")
 
                 # Removing a language removes every setting keyed by it, button words included.
                 inside.locator('button[aria-label="Remove language Vietnamese"]').click()

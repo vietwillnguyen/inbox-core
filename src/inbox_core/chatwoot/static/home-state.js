@@ -87,7 +87,7 @@
     const answered = topics ? topics.filter((t) => t.auto_answer).length : 0;
     steps.push({
       key: "who",
-      title: "Decide who answers what",
+      title: "Say what needs a person",
       page: "who",
       done: answered > 0,
       fact: !topics ? unread : answered ? `The assistant answers ${answered} of ${plural(topics.length, "topic", "topics")}` : "No topic is answered by the assistant",
