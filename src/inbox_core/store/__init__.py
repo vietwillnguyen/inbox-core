@@ -216,9 +216,19 @@ class ConversationStore(Protocol):
         ...
 
     def finish_outbound(
-        self, message_id: int, *, action: str, provider_ref: str | None, held_because: str = ""
+        self,
+        message_id: int,
+        *,
+        action: str,
+        provider_ref: str | None,
+        held_because: str = "",
+        counts_as_reply: bool = True,
     ) -> None:
-        """Record what delivery did; ``held`` and ``sent`` count as a bot reply, not the welcome."""
+        """Record what delivery did; ``held`` and ``sent`` count as a bot reply, not the welcome.
+
+        ``counts_as_reply`` false keeps a draft a person asked for out of the
+        conversation's bot reply count, which bounds what the assistant sends alone.
+        """
         ...
 
     def get_message(self, message_id: int) -> StoredMessage | None:

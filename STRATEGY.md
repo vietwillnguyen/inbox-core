@@ -39,7 +39,7 @@ inbox-core does not copy Captain's code; this comparison describes Captain from 
 | Finding a rule in a long document | No | Embeddings, top five, no score floor | Keyword search today; hybrid search planned |
 | Deciding the hand-off | No | The model calls a hand-off tool | Decided in code from the client's table (built) |
 | Never stating a price the reply cannot cite | No | Not checked in customer replies | Checked in code on every reply (built) |
-| Holding drafts for a person | No | Copilot suggests on request | Held drafts with sources, send, edit and discard (built) |
+| Holding drafts for a person | No | Copilot suggests on request | Held drafts with sources, send, edit and discard, and a Draft a reply button for a conversation a person has open (built) |
 | Any model | No | OpenAI only | Any model through LiteLLM, switched at run time (built) |
 | Remembering the customer | Notes by hand | Model-written contact notes | Planned, after the conversation history |
 | Suggesting answers from gaps | No | From human replies, ranked, approved by an admin | Planned |
@@ -121,7 +121,7 @@ Chatwoot runs unmodified, from its stock community image, so nothing patches Cha
 A small script in Chatwoot's own dashboard-scripts setting adds an **inbox-core** entry to its Settings list, so after each Chatwoot upgrade a browser check of that entry runs (docs/chatwoot.md).
 Chatwoot shows a Dashboard App only inside a conversation, so the admin views open from that entry or from any conversation's inbox-core settings tab.
 
-Inside a conversation, the tab shows the held draft (built) and *why this reply*: the guard, triage, tier, knowledge used, checks and delivery, step by step, from the audit record (built).
+Inside a conversation, the tab shows the held draft (built), a Draft a reply button (built) and *why this reply*: the guard, triage, tier, knowledge used, checks and delivery, step by step, from the audit record (built).
 
 Administrators see these views:
 

@@ -242,6 +242,7 @@
     $("mode").textContent = list.mode
       ? `Delivery mode here: ${list.mode}` + (list.mode_from ? ` (${list.mode_from})` : "")
       : "";
+    $("draft-request").hidden = CONSOLE || list.can_draft !== true;
     const container = $("drafts");
     container.replaceChildren();
     if (!list.drafts.length) {
@@ -299,6 +300,30 @@
       busy(false);
     });
     return node;
+  }
+
+  // One press is one model call, so the button stays down until the answer is in.
+  async function draftReply() {
+    const button = $("draft-reply");
+    const note = $("draft-reply-result");
+    note.hidden = true;
+    button.disabled = true;
+    status("Writing a draft...");
+    const result = await call("POST", `/tab/conversations/${conversationId}/draft-reply`);
+    button.disabled = false;
+    if (result.status === 401) { expired(true); return; }
+    if (!result.ok) {
+      status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
+      return;
+    }
+    if (result.data.outcome === "drafted") {
+      await load();
+      status("Draft ready. Nothing is sent until you send it.", "ok");
+      return;
+    }
+    status("");
+    note.textContent = "No draft was written. " + result.data.reason;
+    note.hidden = false;
   }
 
   async function afterAction(result, success) {
@@ -449,6 +474,7 @@
     button.addEventListener("click", () => go(button.dataset.view));
   }
 
+  $("draft-reply").addEventListener("click", draftReply);
   $("sign-in-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const input = $("token");

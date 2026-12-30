@@ -162,6 +162,8 @@ class HandlerRequest:
     message: IncomingMessage
     decision: TriageDecision
     config: ClientConfig
+    purpose: str = "answer"
+    """The spend purpose of the model call, ``answer`` unless a person asked for a draft."""
 
 
 @dataclass(frozen=True)
@@ -344,6 +346,7 @@ class GenerationRequest:
     channel_kind: str = ""
     inbox: str = ""
     history: tuple[HistoryTurn, ...] = field(default=(), repr=False)
+    purpose: str = "answer"
 
 
 @runtime_checkable
@@ -423,11 +426,14 @@ def _generator_failure(name: str, exc: Exception) -> str:
     is imported here because it imports this module.
     """
     from inbox_core.adapters.litellm import is_billing_error
+    from inbox_core.alerts import model_failure_kind
 
     if is_billing_error(exc):
         return (
             f"generator {name} failed: the model provider is out of credit ({type(exc).__name__})"
         )
+    if model_failure_kind(exc) == "model_budget":
+        return f"generator {name} failed: the daily model budget is used up ({type(exc).__name__})"
     return f"generator {name} failed ({type(exc).__name__})"
 
 
@@ -603,6 +609,7 @@ class GroundedAnswer:
             channel_kind=message.channel_kind,
             inbox=message.inbox,
             history=message.history,
+            purpose=request.purpose,
         )
         try:
             text = self._generator.generate(generation).strip()
@@ -689,6 +696,19 @@ class HandlerRegistry:
     def for_category(self, category: str) -> Handler:
         """The handler for ``category``."""
         return self._handlers.get(category, self.default)
+
+    def grounded(self, category: str) -> GroundedAnswer | None:
+        """The knowledge-answering handler for ``category``, else any registered one, else None.
+
+        A reply a person asked for is written from the knowledge whatever the topic, so a
+        category with a template or no handler still has one.
+        """
+        own = self._handlers.get(category)
+        if isinstance(own, GroundedAnswer):
+            return own
+        return next(
+            (h for _, h in sorted(self._handlers.items()) if isinstance(h, GroundedAnswer)), None
+        )
 
     def validate(self, config: ClientConfig) -> None:
         """Raise :class:`ConfigError` for a handler that could never run.

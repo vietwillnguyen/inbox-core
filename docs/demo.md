@@ -295,7 +295,7 @@ A row holds metadata only: when the call was made, the route that answered (`gem
 | `client:` | the client's organisation name as a slug, such as `client:quillmoor-cycle-works` |
 | `channel:` | the kind of channel: `web_widget`, `messenger`, `instagram`, `whatsapp`, `email` or `zalo` |
 | `inbox:` | the Chatwoot inbox's number |
-| `purpose:` | `triage` (classifying a message), `answer` (writing the reply) or `judge` (an eval's judge) |
+| `purpose:` | `triage` (classifying a message), `answer` (writing the reply), `judge` (an eval's judge), `suggestion` (a suggested entry from a person's reply) or `draft` (a reply a person asked for in the conversation view) |
 
 A tag is a fixed word or a number, never anything a visitor wrote; a channel or inbox inbox-core cannot name is left out.
 

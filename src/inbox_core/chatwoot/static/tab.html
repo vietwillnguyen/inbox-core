@@ -68,6 +68,13 @@
 
   <div id="view-conversation" class="stack" hidden>
     <p class="mode muted" id="mode" hidden></p>
+    <section class="card" id="draft-request" hidden>
+      <div class="row">
+        <button type="button" id="draft-reply">Draft a reply</button>
+        <span class="muted">Writes a draft from your knowledge for the visitor's latest message. Nothing is sent until you send it.</span>
+      </div>
+      <p class="muted" id="draft-reply-result" role="status" hidden></p>
+    </section>
     <section id="drafts" class="stack" hidden></section>
     <section class="card empty" id="empty" hidden>
       <h2>Nothing waiting</h2>

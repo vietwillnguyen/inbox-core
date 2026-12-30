@@ -270,7 +270,13 @@ class InMemoryConversationStore:
             return stored
 
     def finish_outbound(
-        self, message_id: int, *, action: str, provider_ref: str | None, held_because: str = ""
+        self,
+        message_id: int,
+        *,
+        action: str,
+        provider_ref: str | None,
+        held_because: str = "",
+        counts_as_reply: bool = True,
     ) -> None:
         """Record the outcome; ``held`` and ``sent`` count as a bot reply, not the welcome."""
         with self._lock:
@@ -281,7 +287,11 @@ class InMemoryConversationStore:
                 provider_ref=provider_ref,
                 held_because=held_because or None,
             )
-            if action in BOT_REPLY_ACTIONS and row.message.kind != QUICK_WELCOME_KIND:
+            if (
+                counts_as_reply
+                and action in BOT_REPLY_ACTIONS
+                and row.message.kind != QUICK_WELCOME_KIND
+            ):
                 conversation = self._conversations[row.message.conversation_id]
                 self._conversations[conversation.id] = replace(
                     conversation, bot_reply_count=conversation.bot_reply_count + 1
