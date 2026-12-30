@@ -845,6 +845,11 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert topic.locator("b").inner_text() == "Faq", topic.inner_text()
                 assert topic.locator(".code-name").inner_text() == "faq"
                 shot(page, "p5-who-answers")
+                inside.locator("#view-who .heading-row").scroll_into_view_if_needed()
+                shot(page, "p5b-who-rules")
+                inside.locator("#view-who tr.rule-row").nth(3).scroll_into_view_if_needed()
+                inside.locator("#view-who tr.rule-row").nth(3).locator("select").scroll_into_view_if_needed()
+                shot(page, "p5c-who-unsure")
                 # One table: no card, field or select outside it.
                 outside = inside.locator(
                     "#view-who [data-slot=topics] :is(input, select, textarea, button):not(table *)"

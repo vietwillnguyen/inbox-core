@@ -119,7 +119,7 @@
     const isFallback = get(["triage", "fallback_category"]) === rule.name;
     const tests = S.cases.filter((c) => c.expected_category === rule.name).length;
     const label = D.topicLabel(rule.name);
-    return h("tr", { class: "topic-row category" },
+    return h("tr", { class: "topic-row" },
       cell(
         S.added.has(rule.name)
           ? h("input", {
