@@ -354,7 +354,7 @@ class TestPublishedPricesOnly:
 
 
 class TestTheRetiredDraftForApprovalSetting:
-    """A file that still holds price replies for approval must never send one."""
+    """A former draft_for_approval file hands every price question to a person."""
 
     def test_the_old_value_loads_as_a_person_handling_every_price_question(self) -> None:
         loaded = ClientConfig.from_mapping(
@@ -388,8 +388,8 @@ class TestTheRetiredDraftForApprovalSetting:
         assert request.labels == ("handoff", "faq", "route-rule-money")
 
     def test_a_reply_that_states_a_cited_price_unasked_is_now_sent(self) -> None:
-        # The retired setting held such a reply. The captain kept the reading and chose a
-        # check of live clients before deploy, and docs/design.md says so.
+        # The retired setting held such a reply; docs/design.md asks an operator to check
+        # for such files before deploying.
         record, sink, _ = run(
             "always_hand_off", "A basic service costs £45.", triage=signals("faq")
         )
