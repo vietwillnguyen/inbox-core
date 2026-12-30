@@ -26,39 +26,65 @@
 
   const approvalList = () => get(["delivery", "approval_categories"]) || [];
 
+  // derive_tier settles a topic whose escalates_to is needs_executive or skip before it looks at
+  // auto_answer, so those two read as such whatever auto_answer says.
   function whoOf(rule) {
-    if (rule.auto_answer) return approvalList().includes(rule.name) ? "drafts" : "assistant";
     if (rule.escalates_to === "needs_executive") return "sensitive";
     if (rule.escalates_to === "skip") return "nobody";
+    if (rule.auto_answer) return approvalList().includes(rule.name) ? "drafts" : "assistant";
     return "person";
   }
 
-  // The draft is compared with the live version as JSON, so a change that is put back must put
-  // the keys back in the order they had.
+  const liveWhoOf = (rule) => {
+    const liveList = get(["delivery", "approval_categories"], S.live.settings) || [];
+    if (rule.escalates_to === "needs_executive") return "sensitive";
+    if (rule.escalates_to === "skip") return "nobody";
+    if (rule.auto_answer) return liveList.includes(rule.name) ? "drafts" : "assistant";
+    return "person";
+  };
+  const liveRule = (name) => (get(["triage", "categories"], S.live.settings) || []).find((c) => c.name === name);
+
+  // The draft is compared with the live version as JSON, so a choice put back must restore the
+  // saved form of the topic: the same keys present or absent, in the same order, and the name at
+  // its place in the approval list.
   function setWho(rule, who) {
     const drafted = who === "drafts";
     const answers = who === "assistant" || drafted;
-    const before = approvalList();
-    const approval = new Set(before);
-    if (drafted) approval.add(rule.name); else approval.delete(rule.name);
-    // escalates_to is where a message goes when the assistant does not answer; the file form
-    // for an answered topic names needs_admin, so a reset lands there.
+    const live = liveRule(rule.name);
+    const restore = live && liveWhoOf(live) === who;
     let tier = rule.escalates_to;
-    if (!answers) tier = who === "sensitive" ? "needs_executive" : who === "nobody" ? "skip" : "needs_admin";
+    if (restore) tier = live.escalates_to;
+    else if (!answers) tier = who === "sensitive" ? "needs_executive" : who === "nobody" ? "skip" : "needs_admin";
     else if (tier === "skip" || tier === "needs_executive") tier = "needs_admin";
+    const auto = restore ? "auto_answer" in live : answers;
+    const order = restore ? Object.keys(live) : Object.keys(rule);
     const next = {};
-    for (const key of Object.keys(rule)) {
-      if (key === "auto_answer") { if (answers) next[key] = true; } else if (key === "escalates_to") next[key] = tier;
-      else {
-        next[key] = rule[key];
-        if (key === "name" && answers && !("auto_answer" in rule)) next.auto_answer = true;
-      }
+    for (const key of [...order, ...Object.keys(rule)]) {
+      if (key in next) continue;
+      if (key === "auto_answer") { if (auto) next[key] = restore ? live.auto_answer : true; }
+      else if (key === "escalates_to") { if (tier) next[key] = tier; }
+      else if (key in rule) next[key] = rule[key];
+    }
+    if (auto && !("auto_answer" in next)) {
+      const entries = Object.entries(next);
+      const at = entries.findIndex(([key]) => key === "name") + 1;
+      entries.splice(at, 0, ["auto_answer", restore ? live.auto_answer : true]);
+      for (const key of Object.keys(next)) delete next[key];
+      Object.assign(next, Object.fromEntries(entries));
     }
     if (tier && !("escalates_to" in next)) next.escalates_to = tier;
     for (const key of Object.keys(rule)) delete rule[key];
     Object.assign(rule, next);
-    if (approval.size !== before.length || !before.every((name) => approval.has(name))) {
-      put(["delivery", "approval_categories"], [...approval]);
+
+    const before = approvalList();
+    const approval = before.filter((name) => name !== rule.name);
+    if (drafted) {
+      const liveList = get(["delivery", "approval_categories"], S.live.settings) || [];
+      const at = liveList.indexOf(rule.name);
+      approval.splice(at < 0 ? approval.length : Math.min(at, approval.length), 0, rule.name);
+    }
+    if (approval.length !== before.length || approval.some((name, i) => name !== before[i])) {
+      put(["delivery", "approval_categories"], approval);
     }
   }
 
@@ -94,6 +120,18 @@
     on: { change: (event) => onChange(event.target.value) },
   }, choices.map(([v, name]) => h("option", { value: v, selected: v === value }, name)));
 
+  // A new topic has no description yet, and a check refuses that, so its fold starts open.
+  function coverFold(rule, label) {
+    const key = `cover:${rule.name}`;
+    if (!rule.description) S.opened.add(`fold:${key}`);
+    return D.fold(key, "What it covers",
+      h("textarea", {
+        rows: 2, "aria-label": `What ${label} covers`,
+        on: { input: (event) => { rule.description = event.target.value; touched(); } },
+      }, rule.description || ""),
+      h("p", { class: "hint" }, "The model picks one topic for each message from these descriptions."));
+  }
+
   function topicRow(rule) {
     const isFallback = get(["triage", "fallback_category"]) === rule.name;
     const tests = S.cases.filter((c) => c.expected_category === rule.name).length;
@@ -106,18 +144,12 @@
             on: { change: (event) => renameCategory(rule, event.target.value.trim()) },
           })
           : h("span", { class: "rows__main" }, h("b", null, label), D.codeName(rule.name)),
-        isFallback ? h("span", { class: "pill" }, "used when unsure") : null,
+        isFallback ? h("span", { class: "pill" }, "used if the model cannot be reached") : null,
         D.uncovered(rule.name) ? h("span", { class: "pill pill--warn" }, "no test case") : null,
-        h("details", { class: "fold" },
-          h("summary", null, "What it covers"),
-          h("textarea", {
-            rows: 2, "aria-label": `What ${label} covers`,
-            on: { input: (event) => { rule.description = event.target.value; touched(); } },
-          }, rule.description || ""),
-          h("p", { class: "hint" }, "The model picks one topic for each message from these descriptions.")),
+        coverFold(rule, label),
         h("button", {
           type: "button", class: "link", disabled: isFallback,
-          title: isFallback ? "Used when the assistant is unsure; choose another in the unsure row below" : undefined,
+          title: isFallback ? "Used if the model cannot be reached; choose another in the unsure row below" : undefined,
           "aria-label": `Remove topic ${label}`,
           on: { click: () => removeCategory(rule) },
         }, "Remove")),
@@ -136,7 +168,7 @@
 
   function rulesRows() {
     const threshold = get(["triage", "confidence_threshold"]);
-    const percent = typeof threshold === "number" ? Math.round(threshold * 100) : "";
+    const percent = typeof threshold === "number" ? Number((threshold * 100).toFixed(2)) : "";
     const names = D.categoryNames();
     const fixed = (text) => h("span", null, text);
     return [
@@ -145,7 +177,12 @@
         fixed("A person, for sensitive matters"), flagged("expected_mentions_money")),
       ruleRow("What something costs", "A question about a price the client publishes.",
         choice("Who answers what something costs", PRICE_CHOICES, get(["triage", "prices"]) || "always_hand_off",
-          (value) => { put(["triage", "prices"], value); touched(); }),
+          (value) => {
+          // A version saved without the setting means the default; picking the default back stays that.
+          const unset = get(["triage", "prices"], S.live.settings) === undefined && value === "always_hand_off";
+          put(["triage", "prices"], unset ? "" : value);
+          touched();
+        }),
         flagged("expected_asks_listed_price"),
         h("div", { class: "field" },
           h("label", null, "Other published money topics"),
@@ -170,13 +207,17 @@
             on: {
               input: (event) => {
                 const raw = event.target.value.trim();
-                put(["triage", "confidence_threshold"], raw === "" ? "" : Math.round(Number(raw)) / 100);
+                // Only a whole percent from 1 to 100 is saved, so the draft holds what the box shows.
+                const whole = /^\d+$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 100;
+                event.target.setCustomValidity(raw === "" || whole ? "" : "Use a whole number from 1 to 100.");
+                if (raw !== "" && !whole) return;
+                put(["triage", "confidence_threshold"], raw === "" ? "" : Number(raw) / 100);
                 touched();
               },
             },
           }),
-          h("label", null, "Filed under"),
-          choice("Topic used when unsure", names.map((n) => [n, D.topicLabel(n)]), get(["triage", "fallback_category"]),
+          h("label", null, "If the model cannot be reached, file under"),
+          choice("Topic used if the model cannot be reached", names.map((n) => [n, D.topicLabel(n)]), get(["triage", "fallback_category"]),
             (value) => { put(["triage", "fallback_category"], value); touched(true); }))),
     ];
   }
@@ -204,7 +245,7 @@
           }, "Add a topic"))),
           h("tr", { class: "heading-row" }, h("th", { colspan: 3 }, "Whatever the topic")),
           h("tr", { class: "note-row" }, h("td", { colspan: 3, class: "hint" },
-            "These rows come first: the service checks them in code before the topic counts. A channel set to Draft already holds every reply.")),
+            "These rows come first: the service checks them in code before a topic's own choice. Two choices are settled earlier: a topic set to A person, for sensitive matters goes to a senior person whatever the rows below the money row say, and a topic set to Nobody is skipped before them. A channel set to Draft already holds every reply.")),
           rulesRows())));
   }
 
