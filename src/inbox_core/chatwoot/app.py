@@ -88,7 +88,7 @@ from inbox_core.chatwoot.service import ChatwootService, Submit, thread_submit
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
 from inbox_core.chatwoot.sink import ChatwootHandOff, ChatwootReplySink
 from inbox_core.config import ClientConfig, ConfigError, load_config, read_config_mapping
-from inbox_core.crypto import FieldCipher, parse_keys
+from inbox_core.crypto import parse_keys
 from inbox_core.delivery import (
     Delivery,
     DeliveryMode,
@@ -114,7 +114,6 @@ from inbox_core.knowledge import (
     DEFAULT_STOPWORDS,
     InMemoryRetriever,
     KnowledgeEntry,
-    Retriever,
     load_markdown_knowledge,
 )
 from inbox_core.knowledge.live import (
@@ -142,9 +141,9 @@ from inbox_core.settings_versions import (
 )
 from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
 from inbox_core.suggestions import (
-    AnswerHome,
     Suggester,
     SuggestionAdmin,
+    SuggestionStore,
     SuggestionWriter,
     TrialAnswer,
 )
@@ -469,6 +468,10 @@ class HistoryTokenMissingError(ConfigError, SettingsError):
     """History is on and no token reads it: a draft's check says so, and a start stops."""
 
 
+class SuggestionsKeyMissingError(ConfigError, SettingsError):
+    """Suggested answers are on and no reader key reads replies: a check says so."""
+
+
 def host_steps_from_env(env: Mapping[str, str]) -> HostSteps | None:
     """The host's step broker, on the socket ``INBOX_CORE_HOST_STEP_SOCKET`` names, if it names one.
 
@@ -517,8 +520,26 @@ def settings_candidates(
     file. A restart therefore keeps the console's newest settings that work
     instead of falling back to the file. A version skipped for not validating
     is added to ``skipped`` when it is given.
+
+    Once a saved version has suggested answers off, an older saved version with
+    them on is passed over: falling back to it after the newer one failed to
+    build would turn on a setting an administrator had turned off. The client
+    file stays the last resort.
     """
+    turned_off = False
     for version in versions.history():
+        raw = version.mapping.get("suggestions")
+        on = isinstance(raw, dict) and raw.get("enabled") is True
+        if turned_off and on:
+            logger.warning(
+                "settings version %d turns suggested answers on, but a newer version turned "
+                "them off; skipping it",
+                version.number,
+            )
+            if skipped is not None:
+                skipped.append(version.number)
+            continue
+        turned_off = turned_off or not on
         try:
             yield (
                 ClientConfig.from_mapping(version.mapping, f"settings version {version.number}"),
@@ -570,89 +591,16 @@ def tell_operator_of(version: int, live: int, alerts: OperatorAlerts | None) -> 
         logger.warning("settings alert failed (%s)", type(exc).__name__)
 
 
-@dataclass(frozen=True)
-class SuggestionParts:
-    """What suggesting answers needs, each ``None`` when this service cannot do it."""
+def suggestions_written(token: str, kind: str, suggester: Suggester | None) -> bool:
+    """Whether a version that turns suggested answers on can write them: a reader key and a model.
 
-    writer: SuggestionWriter | None
-    admin: SuggestionAdmin
-
-
-def suggestions_written(
-    settings: ChatwootSettings, kind: str, suggester: Suggester | None, *, enabled: bool
-) -> bool:
-    """Whether this service writes suggestions: the client turned them on, with a token and model.
-
-    ``enabled`` is ``[suggestions] enabled``: a history client's token alone never sends a team
-    member's reply to the model provider.
+    The version's own switch is checked by the caller. A key alone never sends a team member's
+    reply to the model provider; the switch does.
 
     Without it nothing is counted either, so no hand-off code or edited draft is kept for a
-    writer that does not exist, and a token added later does not write a backlog.
+    writer that does not exist, and a key added later does not write a backlog.
     """
-    return (
-        enabled
-        and bool(settings.history_token)
-        and (suggester is not None or kind != "example-keywords")
-    )
-
-
-def suggestion_parts_for(
-    settings: ChatwootSettings,
-    source: Mapping[str, str],
-    *,
-    store: SqlAlchemyConversationStore,
-    cipher: FieldCipher,
-    transport: httpx.BaseTransport | None,
-    suggester: Suggester | None,
-    kind: str,
-    enabled: bool,
-    model_name: str,
-    api_base: str,
-    clock: Callable[[], datetime],
-    current: Callable[[], ClientConfig],
-    entries: Callable[[], Sequence[KnowledgeEntry]],
-    retriever: Callable[[], Retriever | None],
-    trial: Callable[[str, KnowledgeEntry], TrialAnswer],
-    home: AnswerHome | None = None,
-) -> SuggestionParts:
-    """The writer and the administrator's actions.
-
-    The writer needs the client's ``[suggestions] enabled``, the history token (only an agent's
-    token may list messages) and a model to write with. Without any of them there is no writer,
-    and the administrator's list is empty.
-    """
-    admin = SuggestionAdmin(
-        store, config=current, cipher=cipher, home=home, trial=trial, clock=clock
-    )
-    if not suggestions_written(settings, kind, suggester, enabled=enabled):
-        logger.info("suggested answers are not written (not turned on, no token or no model)")
-        return SuggestionParts(None, admin)
-    if suggester is None:
-        from inbox_core.adapters.litellm import SUGGESTER_TIMEOUT, LiteLLMSuggester, client_id
-
-        suggester = LiteLLMSuggester(
-            model=model_name,
-            api_base=api_base or None,
-            api_key=source.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None,
-            timeout=model_timeout(source.get("INBOX_CORE_MODEL_TIMEOUT", "")) or SUGGESTER_TIMEOUT,
-            client_id=client_id(current()),
-        )
-    evidence = ChatwootEvidence(
-        ChatwootApi(
-            settings.chatwoot_url, settings.account_id, settings.history_token, transport=transport
-        )
-    )
-    writer = SuggestionWriter(
-        suggestions=store,
-        store=store,
-        suggester=suggester,
-        evidence=evidence,
-        config=current,
-        cipher=cipher,
-        retriever=retriever,
-        clock=clock,
-    )
-    return SuggestionParts(writer, admin)
+    return bool(token) and (suggester is not None or kind != "example-keywords")
 
 
 def build_service(
@@ -725,9 +673,6 @@ def build_service(
         knowledge = LiveKnowledge(
             hand_written, synced, answers=answer_versions, stopwords=stopwords
         )
-        # Deploy-time, like the reader token it needs: every settings version must agree,
-        # so the counting, the writer and the start-up stop all read this one value.
-        suggestions_on = config.suggestions.enabled
         kind = source.get("INBOX_CORE_CLASSIFIER", "litellm").strip()
         if kind not in ("litellm", "example-keywords"):
             raise SettingsError("INBOX_CORE_CLASSIFIER must be litellm or example-keywords")
@@ -758,6 +703,39 @@ def build_service(
                 client_id=client_id(cfg),
             )
 
+        def make_suggestion_writer(cfg: ClientConfig, reader_key: str) -> SuggestionWriter:
+            """The writer one version that has suggested answers on runs with."""
+            model = suggester
+            if model is None:
+                from inbox_core.adapters.litellm import (
+                    SUGGESTER_TIMEOUT,
+                    LiteLLMSuggester,
+                    client_id,
+                )
+
+                model = LiteLLMSuggester(
+                    model=model_name,
+                    api_base=api_base or None,
+                    api_key=source.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None,
+                    timeout=model_timeout(source.get("INBOX_CORE_MODEL_TIMEOUT", ""))
+                    or SUGGESTER_TIMEOUT,
+                    client_id=client_id(cfg),
+                )
+            return SuggestionWriter(
+                suggestions=store,
+                store=store,
+                suggester=model,
+                evidence=ChatwootEvidence(
+                    ChatwootApi(
+                        settings.chatwoot_url, settings.account_id, reader_key, transport=transport
+                    )
+                ),
+                config=lambda: service.config,
+                cipher=cipher,
+                retriever=lambda: knowledge,
+                clock=now,
+            )
+
         def assemble(
             cfg: ClientConfig,
             extra: Sequence[KnowledgeEntry] = (),
@@ -770,10 +748,6 @@ def build_service(
             the known questions of a change not saved yet; handlers a caller injected are used
             as they are.
             """
-            if cfg.suggestions.enabled != suggestions_on:
-                raise ConfigError(
-                    ["suggestions.enabled is set in client.toml at deploy, not by a version"]
-                )
             generator = make_generator(cfg)
             built_classifier: TriageClassifier
             if kind == "example-keywords":
@@ -823,6 +797,28 @@ def build_service(
                         transport=transport,
                     )
                 )
+            counted: SuggestionStore | None = None
+            writer: SuggestionWriter | None = None
+            if cfg.suggestions.enabled:
+                # The reader key is History reading's: one agent's token, from the secret store
+                # (typed with the draft or saved earlier) or the process's environment.
+                reader_key = secrets.get(HISTORY_TOKEN, "").strip() or settings.history_token
+                if not reader_key:
+                    if secret_layer.unreachable:
+                        raise BrokerUnreachableError("the step broker could not be reached")
+                    raise SuggestionsKeyMissingError(
+                        [
+                            "suggested answers need the reader key, CHATWOOT_HISTORY_TOKEN: an "
+                            "agent's, because a bot's may not list messages. Type it under "
+                            "Suggested answers, or have the team that runs inbox-core run the "
+                            "seed with suggestions on"
+                        ]
+                    )
+                if suggestions_written(reader_key, kind, suggester):
+                    counted = store
+                    writer = make_suggestion_writer(cfg, reader_key)
+                else:
+                    logger.info("suggested answers are not written (no model)")
             try:
                 built_notifications = chatwoot_notifications(settings, cfg, secrets)
             except ConfigError as exc:
@@ -842,6 +838,8 @@ def build_service(
                     auto_languages=cfg.delivery.auto_languages,
                     caps=fallback_caps,
                 ),
+                suggestions=counted,
+                suggestion_writer=writer,
             )
 
         audit_path = source.get("INBOX_CORE_AUDIT_PATH", "").strip()
@@ -853,13 +851,6 @@ def build_service(
         secret_layer = SecretLayer(source, steps)
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
         fallback_caps = InMemorySendCaps.from_policy(config.delivery)
-
-        if suggestions_on and not settings.history_token:
-            raise SettingsError(
-                "CHATWOOT_HISTORY_TOKEN is not set, which suggestions.enabled needs: an "
-                "agent's token, because a bot's may not list messages"
-            )
-        counts_replies = suggestions_written(settings, kind, suggester, enabled=suggestions_on)
 
         settings_live: list[LiveSettings] = []
 
@@ -884,7 +875,7 @@ def build_service(
                 # Every reply staff make reaches the service: in Chatwoot, and from
                 # Meta's apps as echoes (inbox_core.chatwoot.webhook).
                 sees_person_replies=True,
-                suggestions=store if counts_replies else None,
+                suggestions=built.suggestions,
                 quick_replies=QuickReplies(
                     store=store,
                     entries=knowledge.by_id,
@@ -979,23 +970,13 @@ def build_service(
             known_questions=known_questions,
             clock=now,
         )
-        suggestion_parts = suggestion_parts_for(
-            settings,
-            source,
-            store=store,
+        suggestion_admin = SuggestionAdmin(
+            store,
+            config=lambda: service.config,
             cipher=cipher,
-            transport=transport,
-            suggester=suggester,
-            kind=kind,
-            enabled=suggestions_on,
-            model_name=model_name,
-            api_base=api_base,
-            clock=now,
-            current=lambda: service.config,
-            entries=lambda: knowledge.entries,
-            retriever=lambda: knowledge,
-            trial=lambda question, entry: trial_of(question, entry, service.config),
             home=approved_answers,
+            trial=lambda question, entry: trial_of(question, entry, service.config),
+            clock=now,
         )
         service = ChatwootService(
             settings=settings,
@@ -1013,9 +994,9 @@ def build_service(
             source_requests=source_requests_for(requests_path, config),
             identity_requests=identity_requests_for(identity_path, config),
             model_console=model_console,
-            suggestions=store if counts_replies else None,
-            suggestion_writer=suggestion_parts.writer,
-            suggestion_admin=suggestion_parts.admin,
+            suggestions=built.suggestions,
+            suggestion_writer=built.suggestion_writer,
+            suggestion_admin=suggestion_admin,
             approved_answers=approved_answers,
             knowledge=knowledge,
             submit=submit or thread_submit,
@@ -1031,6 +1012,8 @@ def build_service(
                 source_requests=source_requests_for(requests_path, cfg),
                 identity_requests=identity_requests_for(identity_path, cfg),
                 operator_alerts=parts.alerts,
+                suggestions=parts.suggestions,
+                suggestion_writer=parts.suggestion_writer,
             )
 
         if file_config is not None:
@@ -1050,6 +1033,9 @@ def build_service(
                 else 0,
                 host_steps=steps,
                 secret_layer=secret_layer,
+                reader_key_held=lambda: bool(
+                    secret_layer.env().get(HISTORY_TOKEN, "").strip() or settings.history_token
+                ),
             )
             live.use_alerts(built.alerts)
             settings_live.append(live)
@@ -1063,4 +1049,4 @@ def build_service(
         # Nothing else holds the engine yet; do not leak its connections.
         engine.dispose()
         raise
-    return ServiceParts(service, pipeline, store, api, suggestion_parts.writer)
+    return ServiceParts(service, pipeline, store, api, built.suggestion_writer)

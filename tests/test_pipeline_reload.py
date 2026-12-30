@@ -30,6 +30,7 @@ def reload(h: Harness, **changes: Any) -> None:
         "notifications": None,
         "alerts": None,
         "history": None,
+        "suggestions": None,
     }
     values.update(changes)
     h.pipeline.reload(**values)

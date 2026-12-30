@@ -804,6 +804,10 @@ Suggestions are stored in their own encrypted table, at most one per conversatio
 Approving moves the entry into the approved answers (`AnswerHome`, `approved_service.py`), kept as versions in the service's database; the checks run once more and a refusal names its rule.
 The stores keep the draft text an edit replaced inside the candidate, because the message store overwrites a draft with the edit when it is sent.
 Staff replies after a hand-off reach the model provider through this call, so the client's published privacy wording must say so.
+The switch is a setting of the settings version, not a deploy file: turning it on from off needs the administrator's tick that the published wording says so, the service stamps who and when into the version (`suggestions.confirmed_by`, `suggestions.confirmed_at`, replaced if a client sends them), and a restore never turns it on.
+Counting replies, the writer and the reader key are built with each version, as History reading's reader is, so a publish turns them on or off together and a version that has it on and no key cannot be built.
+The golden-set digest leaves the two stamps out, so a pass for a draft as checked holds for it as saved.
+The deployment's reader rule is unchanged: a reader exists only for a client whose file needs one.
 `run_suggestion_sweep` is the privacy sweep for this path.
 See [chatwoot.md](chatwoot.md#suggested-answers-from-peoples-replies) for operating it.
 

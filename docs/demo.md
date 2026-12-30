@@ -747,7 +747,7 @@ The seed makes one: a dedicated agent for the client's account, "History reader 
   Every `up` and `seed` sets that again, so a Messenger, Instagram, WhatsApp or email inbox connected later is read too, and one the bot no longer answers is not.
 - Nobody signs in as it or gets its email: its address is under `.invalid`, a name reserved for addresses that never deliver, and its password is never kept.
 - It is always offline, so Chatwoot's auto-assignment never gives it a conversation, and it asks for no notification.
-- A client with neither `[history]` nor `[suggestions] enabled = true` gets no reader, and the service no token.
+- A client whose file has neither `[history]` nor `[suggestions] enabled = true` gets no reader, and the service no token; an administrator who turns suggested answers on in the console types a reader key instead.
   When a client stops needing it, the next `up` or `seed` deletes the reader, its token first.
 
 Leave the reader as it is in the dashboard's agents.

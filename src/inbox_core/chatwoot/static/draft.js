@@ -47,6 +47,9 @@
     // which secrets are set. Typed secrets and inbox choices wait here until a publish sends them.
     chatwoot: null,
     secrets: {},
+    // Ticked on Knowledge when suggested answers are turned on: the published privacy wording says
+    // the team's replies reach the AI model provider. Sent with the publish; the service records it.
+    suggestionsConfirmed: false,
     inboxes: {},
     slots: [],
   };
@@ -500,6 +503,7 @@
     S.cases = clone(S.live.golden_cases);
     S.added = new Set();
     S.secrets = {};
+    S.suggestionsConfirmed = false;
     S.inboxes = {};
     S.report = null;
     S.refusal = null;
@@ -521,7 +525,7 @@
     }
   }
 
-  const payload = () => ({ settings: clone(S.draft), golden_cases: clone(S.cases), secrets: { ...S.secrets } });
+  const payload = () => ({ settings: clone(S.draft), golden_cases: clone(S.cases), secrets: { ...S.secrets }, suggestions_confirmed: S.suggestionsConfirmed });
 
   async function check(withGolden) {
     S.refusal = null;
@@ -707,6 +711,7 @@
     S.cases = clone(result.data.golden_cases || []);
     S.added = new Set();
     S.secrets = {};
+    S.suggestionsConfirmed = false;
     S.inboxes = {};
     S.report = null;
     S.refusal = null;
