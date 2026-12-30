@@ -223,3 +223,14 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .fold { margin-top: 8px; }
 .fold > summary { cursor: pointer; font-weight: 500; }
 .fold[open] > summary { margin-bottom: 8px; }
+
+.who-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.who-table th, .who-table td { text-align: left; vertical-align: top; padding: 8px 6px; border-top: 1px solid var(--line); }
+.who-table thead th { border-top: 0; font-size: 12px; font-weight: 500; color: var(--muted); }
+.who-table td:nth-child(2) { width: 46%; }
+.who-table td:nth-child(2) select { width: 100%; }
+.who-table td:nth-child(3) { white-space: nowrap; width: 1%; }
+.who-table .heading-row th { padding-top: 16px; font-size: 14px; }
+.who-table .note-row td { border-top: 0; padding-top: 0; }
+.who-table .topic-row .rows__main, .who-table .rule-row .rows__main { display: flex; flex-direction: column; gap: 2px; }
+.who-table .field { margin-top: 8px; }

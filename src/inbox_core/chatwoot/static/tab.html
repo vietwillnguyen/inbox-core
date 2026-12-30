@@ -87,7 +87,7 @@
       <ul class="rows">
         <li class="rows__item"><span class="rows__main"><b>Knowledge</b><span class="muted">About your organisation, the sources, suggested and approved answers.</span></span><button type="button" class="link" data-go="knowledge">Open</button></li>
         <li class="rows__item"><span class="rows__main"><b>Assistant</b><span class="muted">Name, greeting and messages, languages, tone, limits, quick replies.</span></span><button type="button" class="link" data-go="assistant">Open</button></li>
-        <li class="rows__item"><span class="rows__main"><b>Who answers</b><span class="muted">Topics, who answers each, confidence, prices, approval.</span></span><button type="button" class="link" data-go="who">Open</button></li>
+        <li class="rows__item"><span class="rows__main"><b>Who answers</b><span class="muted">One table: who answers each topic, and the rules checked first.</span></span><button type="button" class="link" data-go="who">Open</button></li>
         <li class="rows__item"><span class="rows__main"><b>Channels</b><span class="muted">Each inbox, its mode, and who is told.</span></span><button type="button" class="link" data-go="channels">Open</button></li>
         <li class="rows__item"><span class="rows__main"><b>Test</b><span class="muted">Try a message, test cases and known questions.</span></span><button type="button" class="link" data-go="test">Open</button></li>
         <li class="rows__item"><span class="rows__main"><b>Models</b><span class="muted">Which model answers first, keys and spend.</span></span><button type="button" class="link" data-go="models">Open</button></li>
@@ -191,18 +191,6 @@
 
   <div id="view-who" class="stack" hidden>
     <div class="stack" data-slot="topics"></div>
-    <div class="stack" data-slot="answering"></div>
-    <div class="stack" data-slot="prices"></div>
-    <section class="card">
-      <h2>What the running version does</h2>
-      <p class="muted">Read only: what the assistant does with each kind of message in the version that is live now. Change it in your draft above.</p>
-      <div id="responses-groups" class="stack"></div>
-      <h3>Money</h3>
-      <p id="responses-prices"></p>
-      <p class="muted" id="responses-senior"></p>
-      <h3>Published money topics</h3>
-      <ul class="rows" id="responses-topics"></ul>
-    </section>
   </div>
 
   <div id="view-channels" class="stack" hidden>
