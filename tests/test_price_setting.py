@@ -387,6 +387,16 @@ class TestTheRetiredDraftForApprovalSetting:
         (request,) = [r for step, r in actions.calls if step == "add_labels"]
         assert request.labels == ("handoff", "faq", "route-rule-money")
 
+    def test_a_reply_that_states_a_cited_price_unasked_is_now_sent(self) -> None:
+        # The retired setting held such a reply. The captain kept the reading and chose a
+        # check of live clients before deploy, and docs/design.md says so.
+        record, sink, _ = run(
+            "always_hand_off", "A basic service costs £45.", triage=signals("faq")
+        )
+        assert record.decision == "answered"
+        assert record.sources == ("KB-10",)
+        assert sink.sent[0].text == "A basic service costs £45."
+
     def test_an_ordinary_answer_without_a_price_is_sent(self) -> None:
         record, _, _ = run("published_prices_only", "We open at 9am.", triage=signals("faq"))
         assert record.decision == "answered"
