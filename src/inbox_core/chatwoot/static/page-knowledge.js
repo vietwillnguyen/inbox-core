@@ -44,6 +44,64 @@
   // What the service knows about each source it runs with, kept to draw the one list from.
   let view = null;
 
+  // Suggested answers are a setting in the draft, like History reading: they run from the publish
+  // that turns them on. What is sent, and the wording to publish first, are stated before the tick.
+  let askingToTurnOn = false;
+  const SENT_TO_PROVIDER = [
+    "The visitor's question the assistant could not answer.",
+    "The reply your team wrote to it.",
+    "The assistant's draft that reply replaced, if a person edited one before sending.",
+  ];
+  const PRIVACY_WORDING = "When our assistant cannot answer a question and a member of our team replies, " +
+    "we send the question, the team's reply and, if the reply replaced an assistant draft, that draft " +
+    "to our AI model provider, once, so that it can write one suggested answer for our team to review. " +
+    "A suggestion reaches visitors only after a person approves it.";
+  const whoConfirmed = (record) => {
+    const by = String(record.confirmed_by || "").replace(/^chatwoot-user:(\d+)$/, "Chatwoot user $1");
+    if (!by && !record.confirmed_at) return "Set in your organisation's file, which is the deployer's own choice.";
+    return `Confirmed${by ? ` by ${by}` : ""}${record.confirmed_at ? ` on ${when(record.confirmed_at)}` : ""}.`;
+  };
+
+  function suggestCard() {
+    const now = Boolean(get(["suggestions", "enabled"]));
+    const live = Boolean((S.live.settings.suggestions || {}).enabled);
+    const record = S.live.settings.suggestions || {};
+    let body;
+    if (now && live) {
+      body = [
+        h("p", null, "On. The assistant writes a suggestion from each reply your team gives to a question it could not answer. ", whoConfirmed(record)),
+        h("p", { class: "hint" }, "Turning it off stops new suggestions from the publish. Answers you approved keep answering visitors."),
+        h("div", { class: "row" }, h("button", { type: "button", on: { click: () => { put(["suggestions", "enabled"], ""); touched(true); } } }, "Turn off")),
+      ];
+    } else if (now) {
+      body = [
+        h("p", null, "Will turn on when you publish. You confirmed the privacy wording in this draft."),
+        h("div", { class: "row" }, h("button", { type: "button", on: { click: () => { put(["suggestions", "enabled"], ""); S.suggestionsConfirmed = false; askingToTurnOn = false; delete S.secrets.CHATWOOT_HISTORY_TOKEN; touched(true); } } }, "Cancel")),
+      ];
+    } else if (askingToTurnOn) {
+      body = [
+        h("p", null, "Turning it on sends these to the AI model provider, once for each suggestion, to write it:"),
+        h("ul", null, SENT_TO_PROVIDER.map((line) => h("li", null, line))),
+        h("p", null, "Add this to your published privacy wording first:"),
+        h("blockquote", null, PRIVACY_WORDING),
+        h("div", { class: "field" }, h("label", { class: "choice" },
+          h("input", { type: "checkbox", checked: S.suggestionsConfirmed, on: { change: (event) => { S.suggestionsConfirmed = event.target.checked; D.redraw(); } } }),
+          "My published privacy wording says this.")),
+        D.secretField("CHATWOOT_HISTORY_TOKEN", "Reader key", "If this server already holds the key, leave it empty; a publish without one is refused with the reason."),
+        h("div", { class: "row" },
+          h("button", { type: "button", class: "primary", disabled: S.suggestionsConfirmed ? undefined : true, on: { click: () => { put(["suggestions", "enabled"], true); askingToTurnOn = false; touched(true); } } }, "Turn on"),
+          h("button", { type: "button", on: { click: () => { askingToTurnOn = false; S.suggestionsConfirmed = false; delete S.secrets.CHATWOOT_HISTORY_TOKEN; D.redraw(); } } }, "Not now")),
+      ];
+    } else {
+      body = [
+        h("p", null, "Off. Nothing from your team's replies is counted or sent to a model."),
+        h("div", { class: "row" }, h("button", { type: "button", on: { click: () => { askingToTurnOn = true; D.redraw(); } } }, "Turn on…")),
+      ];
+    }
+    return D.draftCard("Writing suggested answers",
+      "The assistant turns a reply your team gave to a question it could not answer into a suggestion you review below.", body);
+  }
+
   function renderKnowledge(data) {
     view = data;
     $("knowledge-note").textContent = [
@@ -195,11 +253,9 @@
     return node;
   }
 
-  // The card always says On or Off. Off is a deploy-time setting of the organisation, so the card
-  // says why and who can turn it on instead of leaving the administrator to look for a switch.
-  const OFF_WHY = "Off, because your organisation's deployment does not switch it on. " +
-    "The team that runs inbox-core turns it on; an administrator cannot from this page. " +
-    "Before they do, the privacy wording must say that your team's replies reach the AI model provider, which writes each suggestion.";
+  // The list below always says On or Off, and where to turn it on.
+  const OFF_WHY = "Off. Turn it on in the card above; the publish makes it run. " +
+    "Before that, the privacy wording must say that your team's replies reach the AI model provider, which writes each suggestion.";
 
   function showState(on, count) {
     const state = $("suggestions-state");
@@ -537,9 +593,9 @@
   });
 
   D.define("knowledge", {
-    slices: [["organisation"], ["knowledge"]],
+    slices: [["organisation"], ["knowledge"], ["suggestions"]],
     async open(root) {
-      D.fill(root, { about: aboutCard, sources: sourcesCard, advanced: advancedCard });
+      D.fill(root, { about: aboutCard, sources: sourcesCard, suggest: suggestCard, advanced: advancedCard });
       await loadView("/tab/assistant/knowledge", renderKnowledge);
       await loadSuggestions();
       await loadAnswers();

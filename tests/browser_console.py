@@ -947,7 +947,7 @@ Come in.
 
 @contextmanager
 def running_knowledge(
-    tmp_path: Path, status: dict[str, Any] | None = None
+    tmp_path: Path, status: dict[str, Any] | None = None, **stack_options: Any
 ) -> Iterator[tuple[Stack, str]]:
     """The service with a website, an answers file and an Instagram source.
 
@@ -975,6 +975,7 @@ def running_knowledge(
         },
         chatwoot_origin=CHATWOOT_ORIGIN,
         public_origin=origin,
+        **stack_options,
     )
     server = uvicorn.Server(
         uvicorn.Config(create_app(stack.parts.service), port=port, log_level="error")
@@ -1039,9 +1040,8 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
             state = inside.locator("#suggestions-state").inner_text()
             note = inside.locator("#suggestions-note").inner_text()
             assert state == "Off", state
-            assert "team that runs inbox-core" in note, note
-            assert "does not switch it on" in note, note
-            seen.append(f"Suggested answers reads Off and says why and who: {note[:60]}")
+            assert "Turn it on in the card above" in note, note
+            seen.append(f"Suggested answers reads Off and says where to turn it on: {note[:60]}")
 
             # Opening the editor shows the saved patterns as plain starts, and changes nothing.
             rows.first.get_by_role("button", name="Edit source").click()
@@ -1135,6 +1135,95 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
     return seen
 
 
+def check_suggestions_switch(shots: str | None = None) -> list[str]:
+    """An administrator turns suggested answers on in Knowledge, then off.
+
+    Intent (INC-212): Turn on states what is sent and the privacy wording, needs the tick, runs
+    from the publish and records who confirmed; Turn off stops it at the next publish.
+    """
+    from playwright.sync_api import sync_playwright
+
+    seen: list[str] = []
+
+    def shot(page: Any, name: str) -> None:
+        if shots:
+            page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+
+    def published(origin: str) -> dict[str, Any]:
+        token = session_for(origin, ADMIN_TOKEN)
+        head = {"Authorization": f"Bearer {token}", "Origin": origin}
+        found: dict[str, Any] = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
+        return found
+
+    with (
+        sync_playwright() as playwright,
+        tempfile.TemporaryDirectory() as folder,
+        running_knowledge(
+            Path(folder), history_token=AGENT_TOKEN, suggester=FakeSuggester(), suggestions=False
+        ) as (_stack, origin),
+    ):
+        browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            inside.locator('[data-view="knowledge"]').wait_for(timeout=15000)
+            inside.locator('[data-view="knowledge"]').click()
+            card = inside.locator("#view-knowledge [data-slot=suggest]")
+            card.get_by_text("Off. Nothing from your team's replies").wait_for(timeout=15000)
+            card.get_by_role("button", name="Turn on").click()
+            text = card.inner_text()
+            for line in (
+                "The visitor's question the assistant could not answer.",
+                "The reply your team wrote to it.",
+                "Add this to your published privacy wording first",
+                "to our AI model provider",
+            ):
+                assert line in text, (line, text)
+            confirm = card.get_by_role("button", name="Turn on", exact=True)
+            assert confirm.is_disabled()
+            if shots:
+                card.evaluate("node => node.scrollIntoView({block: 'start'})")
+                page.screenshot(path=f"{shots}/s1-turn-on-asks.png")
+            seen.append(
+                "Turn on states what is sent and the wording, and its button waits for the tick"
+            )
+
+            card.get_by_label("My published privacy wording says this.").check()
+            assert not confirm.is_disabled()
+            confirm.click()
+            card.get_by_text("Will turn on when you publish").wait_for(timeout=15000)
+            assert published(origin)["settings"].get("suggestions") is None
+            inside.locator("#settings-bar button.primary").click()
+            inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+            recorded = published(origin)["settings"]["suggestions"]
+            assert recorded["enabled"] is True, recorded
+            assert recorded["confirmed_by"] == "chatwoot-user:1", recorded
+            assert recorded["confirmed_at"], recorded
+            card.get_by_text("Confirmed by Chatwoot user 1 on").wait_for(timeout=15000)
+            assert inside.locator("#suggestions-state").inner_text() == "On"
+            if shots:
+                card.evaluate("node => node.scrollIntoView({block: 'start'})")
+                page.screenshot(path=f"{shots}/s2-turned-on.png")
+            seen.append(
+                "the publish turned it on, recorded who confirmed and when, and the card says so"
+            )
+
+            card.get_by_role("button", name="Turn off").click()
+            inside.locator("#settings-bar button.primary").click()
+            inside.locator("#status.ok", has_text="Version 3").wait_for(timeout=30000)
+            assert not published(origin)["settings"].get("suggestions", {}).get("enabled")
+            card.get_by_text("Off. Nothing from your team's replies").wait_for(timeout=15000)
+            seen.append("Turn off and a publish stop it and the card reads Off again")
+            assert errors == [], errors
+        except Exception:
+            if shots:
+                page.screenshot(path=f"{shots}/failure.png")
+            raise
+        finally:
+            browser.close()
+    return seen
+
+
 def main() -> int:
     shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
     for line in [
@@ -1142,6 +1231,7 @@ def main() -> int:
         *check_quick_reply_editor(shots),
         *check_pages(shots),
         *check_knowledge_page(shots),
+        *check_suggestions_switch(shots),
     ]:
         print(line)
     return 0

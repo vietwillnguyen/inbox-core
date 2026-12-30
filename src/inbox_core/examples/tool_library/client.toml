@@ -124,7 +124,9 @@ es = "Gracias por escribir a la Brambleford Tool Library. Una persona voluntaria
 # team member's reply to something it could not answer (or its correction of
 # an answer), for an administrator to review. It sends the question, that
 # reply and any answer or draft it replaced to the model provider, so the
-# privacy wording must say so first. The deployment then creates the reader
-# agent and gives the service CHATWOOT_HISTORY_TOKEN (docs/chatwoot.md).
+# privacy wording must say so first. An administrator can also turn it on in
+# the console's Knowledge page; this file's value is the starting version.
+# Set here, the deployment creates the reader agent and gives the service
+# CHATWOOT_HISTORY_TOKEN (docs/chatwoot.md).
 # [suggestions]
 # enabled = true

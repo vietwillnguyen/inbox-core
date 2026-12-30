@@ -730,6 +730,15 @@ class Pipeline:
         """The settings this pipeline is running under now."""
         return self._live.config
 
+    def use_suggestions(self, suggestions: SuggestionStore | None) -> None:
+        """Count (or stop counting) people's replies toward suggested answers from now on.
+
+        Set with each settings version, because the client turns suggestions on and off in
+        its settings. ``None`` counts nothing and keeps no hand-off code, so no reply is
+        kept for a writer that does not run. A message being handled finishes as it began.
+        """
+        self._suggestions = suggestions
+
     def reload(
         self,
         *,

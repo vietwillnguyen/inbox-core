@@ -79,6 +79,7 @@ from inbox_core.settings_versions import (
     SqlAlchemySettingsVersions,
     summarise,
 )
+from inbox_core.suggestions import SuggestionStore, SuggestionWriter
 from inbox_core.triage import TriageClassifier
 from inbox_core.trial import Trial
 
@@ -91,6 +92,7 @@ __all__ = [
     "SideChanges",
     "draft_digest",
     "file_digest",
+    "stamp_suggestions",
 ]
 
 logger = logging.getLogger("inbox_core.chatwoot")
@@ -111,6 +113,16 @@ def draft_digest(mapping: Mapping[str, Any], golden_cases: Sequence[Mapping[str,
 
     A golden-set run carries it, so a pass is known to be for exactly this draft.
     """
+    # Who confirmed the privacy wording, and when, is stamped at publish: a pass for the draft
+    # as checked must still hold for the draft as saved.
+    suggestions = mapping.get("suggestions")
+    if isinstance(suggestions, Mapping):
+        mapping = {
+            **mapping,
+            "suggestions": {
+                k: v for k, v in suggestions.items() if k not in ("confirmed_by", "confirmed_at")
+            },
+        }
     text = json.dumps(
         [mapping, list(golden_cases)], sort_keys=True, default=str, ensure_ascii=False
     )
@@ -127,6 +139,9 @@ class Assembled:
     alerts: OperatorAlerts | None
     history: HistoryReader | None
     fallback: Delivery
+    suggestions: SuggestionStore | None = None
+    """Where people's replies are counted; ``None`` when this version writes no suggestions."""
+    suggestion_writer: SuggestionWriter | None = None
 
 
 @dataclass(frozen=True)
@@ -290,6 +305,8 @@ class LiveSettings:
             history=built.history,
         )
         self._apply_to_service(config, built)
+        # After the steps that can fail, so a version that did not build leaves counting as it was.
+        self._pipeline.use_suggestions(built.suggestions)
         self._alerts = built.alerts
         self._running = version.number
         self._failed = 0
@@ -567,6 +584,7 @@ class LiveSettings:
             config, report = check_draft(mapping, live=self.config, runtime=self, golden=cases)
         if config is None or not report.passed:
             raise PublishRefused(422, "The draft did not pass its checks", report.as_data())
+        self._require_confirmation(config, source)
         self._refuse_side_early(config, side, typed)
         if report.widened:
             # The golden run starts a thread, which copies the typed secrets from here.
@@ -595,6 +613,29 @@ class LiveSettings:
     def typing(self, typed: Mapping[str, str]) -> AbstractContextManager[None]:
         """Let the checks build with the secrets typed in the draft."""
         return self._secret_layer.typing(typed) if self._secret_layer else nullcontext()
+
+    def _require_confirmation(self, config: ClientConfig, source: SettingsSource) -> None:
+        """Refuse turning suggested answers on without a recorded privacy confirmation.
+
+        Only the step from off to on asks: a version that keeps it on, or a client file's own
+        switch, was confirmed or chosen by the deployer. A restore never turns it on, however
+        the old version read, because the confirmation is about today's published wording.
+        """
+        if not config.suggestions.enabled or self.config.suggestions.enabled:
+            return
+        if source != "restore" and config.suggestions.confirmed_at:
+            return
+        raise PublishRefused(
+            422,
+            "Suggested answers are turned on only after you confirm the privacy wording",
+            {
+                "problems": [
+                    "Tick that the published privacy wording says your team's replies reach the "
+                    "AI model provider, then publish again. A restore cannot turn it on: turn it "
+                    "on in Knowledge."
+                ]
+            },
+        )
 
     def _refuse_side_early(
         self, config: ClientConfig, side: SideChanges | None, typed: Mapping[str, str]
@@ -703,6 +744,36 @@ class LiveSettings:
             source="restore",
             golden_cases=old.golden,
         )
+
+
+def stamp_suggestions(
+    mapping: Mapping[str, Any],
+    *,
+    live: ClientConfig,
+    confirmed: bool,
+    by: str,
+    at: str,
+) -> dict[str, Any]:
+    """The draft with its suggestions confirmation set by the service, never by the page.
+
+    Turning on from off records ``by`` and ``at`` when the administrator ticked ``confirmed``
+    and nothing otherwise; staying on keeps the running version's record; off clears it. A
+    confirmation written into the draft by a client is overwritten, so a record names who
+    really ticked.
+    """
+    table = mapping.get("suggestions")
+    if not isinstance(table, Mapping):
+        return dict(mapping)
+    kept = {k: v for k, v in table.items() if k not in ("confirmed_by", "confirmed_at")}
+    if kept.get("enabled") is True:
+        if live.suggestions.enabled:
+            record = live.suggestions
+            if record.confirmed_at:
+                kept["confirmed_by"] = record.confirmed_by
+                kept["confirmed_at"] = record.confirmed_at
+        elif confirmed:
+            kept["confirmed_by"], kept["confirmed_at"] = by, at
+    return {**mapping, "suggestions": kept}
 
 
 def _step_refusal(failed: Exception) -> PublishRefused:

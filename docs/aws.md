@@ -1036,7 +1036,7 @@ So turn it on in this order:
 
 The owner's dashboard then lists the reader under Settings > Agents, as "History reader (inbox-core, not a person)".
 Removing `[history]` and `[suggestions]` from the client's configuration deletes the reader and its token at the next deploy.
-Turning on `[suggestions]` has the same order: privacy wording first (it says replies from the team reach the model provider), then a tag that has the reader, then the client's change.
+Turning on suggested answers has the same order: privacy wording first (it says replies from the team reach the model provider), then a tag that has the reader, then the switch: an administrator's tick and publish in the console's Knowledge page, or the client's change setting `[suggestions] enabled = true`. A client turned on from the console whose file sets neither setting has no reader made for it, so the administrator types the reader key once in the same card.
 
 ### Which knowledge file the host reads
 

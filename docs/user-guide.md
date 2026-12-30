@@ -150,7 +150,7 @@ The reports count only conversations that are still kept: the demo deletes old c
 
 ## Suggested answers
 
-When a person on your team answers a question the assistant could not, inbox-core can write one suggested answer from that person's own words, if your client has the feature turned on.
+When a person on your team answers a question the assistant could not, inbox-core can write one suggested answer from that person's own words, once an administrator has turned the feature on.
 Nothing reaches a visitor until an administrator approves it.
 Only Chatwoot administrators see the list: open **inbox-core** in Chatwoot's Settings list, then **Knowledge**.
 
@@ -164,7 +164,11 @@ Only Chatwoot administrators see the list: open **inbox-core** in Chatwoot's Set
   An answer past its last day is marked expired and is no longer used.
 - **Remove** takes an approved answer back. The page asks first; press **Remove** again to confirm, or **Cancel** to keep it. The assistant stops using it at once.
 
-If the list says suggestions are off, ask the team that runs inbox-core to turn them on.
+If the list says suggestions are off, an administrator turns them on in the **Writing suggested answers** card at the top of **Knowledge**.
+Press **Turn on**, read what is sent to the AI model provider (the visitor's question, your team's reply and the assistant draft it replaced), add the wording shown to your published privacy wording, tick that it says so and press **Publish**.
+The version records who ticked and when.
+If the server holds no reader key, type it once in the same card.
+**Turn off** and **Publish** stop new suggestions; approved answers keep working.
 
 ## Email
 

@@ -50,7 +50,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 | `INBOX_CORE_TAB_SECRET` | At least 32 characters; signs draft-tab sessions |
 | `INBOX_CORE_TAB_SESSION_SECONDS` | How long a tab sign-in lasts; default 1800, between 60 and 28800 |
 | `INBOX_CORE_DATABASE_URL`, `INBOX_CORE_ENCRYPTION_KEYS` | The core's SQL store and its key setting (required: the store is the draft queue) |
-| `CHATWOOT_HISTORY_TOKEN` | Optional: the access token of a dedicated agent who belongs only to the client's inboxes (never an administrator's: the service never holds one), needed when the client config sets `[history]` or `[suggestions] enabled = true` (a bot's token may not list messages). The deployment creates it for either setting. The service stops at start-up without it when either is on; a console publish that turns history on takes it typed into the secret store (see [Reading the conversation so far](#reading-the-conversation-so-far) and [Suggested answers](#suggested-answers-from-peoples-replies)) |
+| `CHATWOOT_HISTORY_TOKEN` | Optional: the access token of a dedicated agent who belongs only to the client's inboxes (never an administrator's: the service never holds one), needed when the client config sets `[history]` or `[suggestions] enabled = true`, or a console publish turns either on (a bot's token may not list messages). The deployment creates it for a client whose file sets either setting. The service stops at start-up without it when its running version has either on; a console publish that turns history or suggested answers on takes it typed into the secret store (see [Reading the conversation so far](#reading-the-conversation-so-far) and [Suggested answers](#suggested-answers-from-peoples-replies)) |
 | `INBOX_CORE_ASSIGNEE_ID` | Optional agent id that hand-offs and held drafts are assigned to. The service assigns right after it opens the conversation, so Chatwoot notifies that agent of the assignment, and it adds the label `inbox-core-assigns`, so the seed's hand-off rule stands down (see [Telling a person](#telling-a-person)) |
 | `INBOX_CORE_MODE` | Optional runtime override of the delivery mode for every channel; anything unknown reads as `off` |
 | `INBOX_CORE_MODE_CHANNELS`, `INBOX_CORE_MODE_INBOXES` | Optional runtime overrides for a kind of channel and for an inbox, as `web_widget=auto,email=draft` and `12=off` (see [Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)); an entry that is not a channel kind or inbox id with `off`, `draft` or `auto` stops the service at start-up |
@@ -351,7 +351,7 @@ Each message becomes one turn, by who wrote it:
 | Private notes, activity messages, templates, anything else | left out |
 
 Turning `[history]` on sends up to `history.turns` earlier messages of the conversation to the model provider, the team's own replies included.
-Suggested answers send the person's replies after a hand-off to the model provider too, with or without `[history]`, only for a client that sets `[suggestions] enabled = true`; see [Suggested answers from people's replies](#suggested-answers-from-peoples-replies).
+Suggested answers send the person's replies after a hand-off to the model provider too, with or without `[history]`, only for a client whose settings turn suggested answers on; see [Suggested answers from people's replies](#suggested-answers-from-peoples-replies).
 The client's published privacy wording must say so before it is turned on.
 
 The turns are read live for each message and kept in memory only for that message.
@@ -365,20 +365,38 @@ It never changes what the assistant says: a suggestion is only a proposal until 
 
 ### Turning it on
 
-Suggested answers are off for every client until its `client.toml` says so:
+Suggested answers are off until an administrator turns them on in the console's **Knowledge** page, in the card **Writing suggested answers**.
+It is a setting in a settings version, like History reading: it goes into the draft, is checked with it and runs from the publish that saves it, in seconds, with no restart or deploy.
+
+**Turn on** first says what is sent: the visitor's question the assistant could not answer, the reply the team wrote to it and, when a person edited a held draft before sending, the draft that reply replaced.
+They go to the AI model provider, once for each suggestion, to write that one suggestion.
+It then shows the privacy wording to add to the published privacy policy, and its button stays off until the administrator ticks that the published wording says so.
+The publish is refused without the tick, with the reason.
+The service records who ticked and when, from the signed-in session and its own clock, in the version's `[suggestions]` table as `confirmed_by` and `confirmed_at`, so History names the change and Export shows the record; a confirmation written into a draft by a client is replaced.
+Only the step from off to on asks: a version that keeps it on keeps the record, and **Restore** never turns it on, because the confirmation is about the wording published today.
+
+The reader key follows History reading's pattern.
+It is the same `CHATWOOT_HISTORY_TOKEN`, an agent's token because a bot's may not list messages.
+Where the server already holds one (the deployment made a reader for the client, or an earlier publish typed one), turning on needs nothing typed.
+Where it holds none, the card's **Reader key** field is typed once; the publish saves it into the secret store before the version and is refused, saving nothing, without one.
+The check says the same before anyone publishes.
+
+**Turn off** stops new suggestions from the publish that saves it: no reply is counted, read or sent to the model provider after it.
+Suggestions still waiting stay in the list and approved answers keep answering visitors.
+A reply counted while it was on and not yet written is written if it is turned on again.
+
+A client file that already sets the switch is the starting value:
 
 ```toml
 [suggestions]
 enabled = true
 ```
 
-The deployment reads that switch.
-For a client that turns it on, the seed creates the dedicated reader agent and the service gets its token as `CHATWOOT_HISTORY_TOKEN`, the same agent `[history]` uses ([demo.md](demo.md#reading-the-conversation-so-far)); a client that has both shares one.
-A client with only `[history]` has the token but writes no suggestion: the switch, not the token, decides whether a team member's reply goes to the model provider.
-The service stops at start-up when the switch is on and the token is missing.
-Setting it back to false removes the reader at the next deploy, unless `[history]` still needs it.
-The privacy wording must say that replies from the team reach the model provider before it is turned on.
-The switch is set in `client.toml` and read at start-up; a version saved or restored in the console cannot change it (the console refuses one that does), so a change takes effect after the next deploy.
+The file's value is imported as version 1, or as a new version when the file changes, like every other setting, and carries no confirmation because the person who deployed it chose it.
+The deployment keeps its rule: the seed creates the dedicated reader agent, and the service gets its token as `CHATWOOT_HISTORY_TOKEN`, only for a client whose file sets `[history]` or `[suggestions] enabled = true`, and removes it at the next deploy otherwise ([demo.md](demo.md#reading-the-conversation-so-far)); a client that has both shares one.
+A client with only a reader writes no suggestion: the switch, not the key, decides whether a team member's reply goes to the model provider.
+The service stops at start-up when the running version has the switch on and no key is held.
+Writing suggestions uses the billed model route, as visitors' answers do; the free key only runs tests.
 
 ### Which replies count
 
@@ -401,14 +419,14 @@ Private notes, the bot's own posts and replies from a Gmail mailbox are not a pe
 
 A counted reply is written when the conversation is resolved, or 24 hours after the person's last reply, whichever comes first.
 After a webhook's own work is done, the service sweeps for due suggestions on a worker of its own (at most every five minutes), and again when a conversation is resolved, so a visitor never waits for it.
-`python -m inbox_core.chatwoot suggest` does the same sweep from cron and prints a JSON count by outcome; it needs no extra setting beyond `[suggestions] enabled`.
+`python -m inbox_core.chatwoot suggest` does the same sweep from cron and prints a JSON count by outcome; it needs the switch on in the running version and the reader key.
 A model that is down is tried again on the next sweep, up to three times.
 
 The sweep makes one model call per suggestion, with spend purpose `suggestion`.
 It reads the handed-off message from the encrypted store and the person's messages through the history token (`CHATWOOT_HISTORY_TOKEN`), because a bot's token may not list messages.
 Chatwoot lists only the latest 20 messages of a conversation, so a very long conversation is read from its end.
 A person's reply over a draft that is still held counts for nothing: only a discarded or sent draft does.
-Without the switch, the token or a model, or with the example keyword classifier, no suggestion is counted or written and the list stays empty.
+Without the switch, the key or a model, or with the example keyword classifier, no suggestion is counted or written and the list stays empty.
 The model returns a title, keywords and an answer, or `one-off` for a case that is not a question the next person asks; for an edited draft or a correction it also says whether a fact was added or corrected.
 
 ### What is checked in code
@@ -569,7 +587,7 @@ Everything below is read when the page asks, from files the service keeps: nothi
   The answers file's row says where the file is kept, by its path beside the organisation's settings file in its repository, and that it changes by a commit there.
   The Instagram source keeps its model field.
   A source added or edited here is saved with the version, but the nightly sync reads only the organisation's file, so the card says the sync reads only the organisation's file, and each row added or changed in the open draft says it does not read it until the file has it too (that row note goes once the version is published; the card note stays).
-  The *Suggested answers* card always says **On** or **Off**; when off it says why and that the team that runs inbox-core turns it on.
+  The *Writing suggested answers* card holds the switch ([Turning it on](#turning-it-on)); the *Suggested answers* list below always says **On** or **Off** and, when off, where to turn it on.
   Reading earlier messages is on the Assistant page, under Limits.
   The sync writes the fields above with `--status`; `INSTAGRAM_TOKEN_EXPIRES` (`YYYY-MM-DD`) in its environment records the expiry.
   *Ask for a source* takes a link to a website, a shared Drive folder or a Google Sheet and only records it as a request, then tells the operator through `INBOX_CORE_ALERT_URL` (the request's id and type, never the link; best effort, the request is kept either way).
