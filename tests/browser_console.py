@@ -848,7 +848,9 @@ def check_pages(shots: str | None = None) -> list[str]:
                 inside.locator("#view-who .heading-row").scroll_into_view_if_needed()
                 shot(page, "p5b-who-rules")
                 inside.locator("#view-who tr.rule-row").nth(3).scroll_into_view_if_needed()
-                inside.locator("#view-who tr.rule-row").nth(3).locator("select").scroll_into_view_if_needed()
+                inside.locator("#view-who tr.rule-row").nth(3).locator(
+                    "select"
+                ).scroll_into_view_if_needed()
                 shot(page, "p5c-who-unsure")
                 # One table: no card, field or select outside it.
                 outside = inside.locator(
