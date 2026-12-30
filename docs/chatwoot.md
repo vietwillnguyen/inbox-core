@@ -481,18 +481,22 @@ Each one has its question, answer and keywords as editable fields, the checks it
 - **Reject** needs a reason and ends the suggestion; the question is not suggested again for 90 days.
 
 Below the review list, **Answers your team approved** lists the [approved answers](#approved-answers) newest first, with how many are live.
-Each shows its question, the day it was approved, any last day, and how many sent replies cited it in the last 90 days.
+Each shows its question in bold and the answer's own text beneath it, then the day it was approved or written, any last day, and how many sent replies cited it in the last 90 days.
 An answer past its last day is marked expired and is not counted as live.
 An answer approved in the review list appears here at once.
 **Remove** asks first, saying the assistant stops using the answer at once; **Cancel** keeps it.
 Confirmed, the answer leaves the list and the assistant stops using it on its next message.
-The version before the removal still holds it, so it can be restored through the endpoints below; the console has no restore button.
+The version before the removal still holds it, so it can be restored.
+**Write an answer** opens a form for the question (the title), the answer, keywords and an optional last day; **Edit** beside each **Remove** opens the same form filled in.
+A refused save shows the rule's own sentence beside the form and keeps what was typed.
+**Earlier versions and export** lists every saved version with who, when and a note; **Restore** asks first and saves the old list again as a new version, and **Download file** saves that version as Markdown.
+Writing, editing, removing and restoring save at once and are live in seconds; the card says so and they never count in the publish bar.
 
 The **Home** page adds four figures for the last seven days: gaps found (suggestions written, and repeats that joined a waiting one), closed (approved), waiting (now), and used in replies.
 Used in replies counts sent replies in those days that cited an approved answer; a reply that cited two answers counts once.
 They are counts only; no view shows a visitor's message text.
 
-Not built: editing, adding or keeping approved answers in the console, a view where the agent who replied confirms a suggestion first, and a view ranking every gap, including questions nobody answered.
+Not built: keeping a stale answer from the console, editing the answers that come from the organisation's file, a view where the agent who replied confirms a suggestion first, and a view ranking every gap, including questions nobody answered.
 
 ## Approved answers
 

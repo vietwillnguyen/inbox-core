@@ -170,6 +170,9 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .pill--live { color: var(--ok); }
 .answer { flex-wrap: wrap; }
 .answer .rows__main { flex: 1 1 240px; }
+.answer__text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text, inherit); margin: 2px 0 4px; }
+.answer__form { flex: 1 0 100%; }
+.answer-form, #answer-write-slot .answer-form { margin-top: 10px; }
 .answer__actions { margin-left: auto; justify-content: flex-end; }
 .answer__actions button.link { flex: none; }
 

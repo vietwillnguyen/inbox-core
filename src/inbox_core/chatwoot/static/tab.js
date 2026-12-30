@@ -228,6 +228,26 @@
     return { ok: response.ok, status: response.status, data };
   }
 
+  // Fetches a file with the session and offers it as a download; a page never reads the token.
+  async function download(path, filename) {
+    const current = session();
+    const response = await fetch(path, {
+      headers: current ? { Authorization: "Bearer " + current.token } : {},
+      credentials: "omit",
+      cache: "no-store",
+    });
+    if (!response.ok) return { ok: false, status: response.status };
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    return { ok: true, status: response.status };
+  }
+
   function formatWhen(iso) {
     const at = new Date(iso);
     if (Number.isNaN(at.getTime())) return "";
@@ -467,7 +487,7 @@
   }
 
   // What the page files may use of the shell. A page never reads the session itself.
-  const consoleApi = { call, status, expired, el, when, loadView, renderSteps, go, refreshNav, signOut };
+  const consoleApi = { call, download, status, expired, el, when, loadView, renderSteps, go, refreshNav, signOut };
   window.InboxConsole = consoleApi;
 
   for (const button of document.querySelectorAll(".tab-button")) {
