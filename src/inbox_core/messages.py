@@ -118,9 +118,14 @@ class IncomingMessage:
     public reply in this conversation, for one the store cannot see (a reply
     from a mail client never reaches the store).
 
-    ``check`` marks a deployment check's own message (the demo bundle's smoke
-    test): it is handled like any other, but a hand-off or held draft it
-    causes sends no notification and is assigned to no one by the pipeline.
+    ``check`` marks a message from a contact named like a deployment check
+    (the demo bundle's smoke test): it is handled like any other, but a
+    hand-off or held draft it causes sends no notification and is assigned to
+    no one by the pipeline. Anyone may give themselves such a name, so that
+    is all it does. ``own_check`` marks a check the deployment proved its
+    own (:mod:`inbox_core.chatwoot.check_names`): its replies are neither
+    counted against the send caps nor held by them, so a check cannot use up
+    the day's sends that people's messages need.
 
     ``history`` is the conversation so far: a bounded number of earlier
     messages, oldest first, never including this one. The pipeline fills it
@@ -144,6 +149,7 @@ class IncomingMessage:
     extension: ChannelExtension | None = None
     attachments: int = 0
     check: bool = False
+    own_check: bool = False
     channel_kind: str = ""
     inbox: str = ""
     history: tuple[HistoryTurn, ...] = field(default=(), repr=False)

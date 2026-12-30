@@ -1,4 +1,4 @@
-"""``python -m inbox_core.chatwoot`` with ``serve``, ``retention``, ``remind`` or ``modes``.
+"""``python -m inbox_core.chatwoot`` with ``serve``, ``retention``, ``remind``, ``modes`` and more.
 
 ``serve`` runs the service with uvicorn. Its access log is off: a webhook's
 URL carries the unguessable path token, which must not reach a log.
@@ -23,6 +23,12 @@ given (a Chatwoot inbox id and its channel type, such as
 ``3:Channel::WebWidget``). It reads only the client's configuration and the
 ``INBOX_CORE_MODE`` settings, exactly as the service does, so the demo's smoke
 test and its status ask the running service's own container.
+
+``check-name`` prints, as JSON, a new contact name for one of the deployment's
+own channel checks, made with ``INBOX_CORE_TAB_SECRET``
+(:mod:`inbox_core.chatwoot.check_names`): the service skips the send caps for
+a check only when it made its contact's name, so the smoke test asks the
+running service's own container for each.
 """
 
 from __future__ import annotations
@@ -63,6 +69,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="an inbox id and its Chatwoot channel type, such as 3:Channel::WebWidget",
     )
     commands.add_parser("questions", help="the known questions of the settings it runs, as JSON")
+    commands.add_parser("check-name", help="a new contact name for a channel check, as JSON")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     if args.command == "modes":
@@ -71,6 +78,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _report(args.since, args.until, parser)
     if args.command == "questions":
         return _questions(parser)
+    if args.command == "check-name":
+        return _check_name(parser)
 
     from inbox_core.chatwoot.settings import ChatwootSettings
 
@@ -184,6 +193,18 @@ def _questions(parser: argparse.ArgumentParser) -> int:
         for found in config.smoke_checks
     ]
     print(json.dumps(asked, sort_keys=True))
+    return 0
+
+
+def _check_name(parser: argparse.ArgumentParser) -> int:
+    from inbox_core.chatwoot.check_names import CheckNames
+
+    # Stripped as ChatwootSettings.from_env strips it, so the running service
+    # proves the name; that is the only setting it needs.
+    secret = os.environ.get("INBOX_CORE_TAB_SECRET", "").strip()
+    if not secret:
+        parser.error("INBOX_CORE_TAB_SECRET is not set")
+    print(json.dumps({"name": CheckNames(secret).mint()}))
     return 0
 
 
