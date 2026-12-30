@@ -83,6 +83,7 @@ for name in rand cdir keep_sync_key sync_settings; do
   [ -n "$text" ] || fail "the host has no function ${name}"
   eval "$text"
 done
+# shellcheck disable=SC2034 # read by cdir, evaluated above from the host script
 STATE_DIR=$work/state
 d=$(cdir alpha)
 mkdir -p "$d"
