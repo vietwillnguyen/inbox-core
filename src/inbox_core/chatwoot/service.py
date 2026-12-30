@@ -258,6 +258,11 @@ ASSET_TYPES = {
     "page-test.js": "text/javascript; charset=utf-8",
     "page-models.js": "text/javascript; charset=utf-8",
     "tab.css": "text/css; charset=utf-8",
+    "home-state.js": "text/javascript; charset=utf-8",
+    "milo-face.png": "image/png",
+    "milo-wave.png": "image/png",
+    "milo-clipboard.png": "image/png",
+    "milo-thinking.png": "image/png",
 }
 WINDOWED_CHANNELS = {
     "Channel::FacebookPage": "Messenger",
@@ -957,8 +962,10 @@ class ChatwootService:
         media = ASSET_TYPES.get(str(asset))
         if media is None:
             return _problem(404, "no such asset")
-        text = resources.files("inbox_core.chatwoot").joinpath(f"static/{asset}").read_text()
-        return Response(text, media_type=media, headers=self._page_headers())
+        # An allow-listed name only: a binary picture is read as bytes, a script or sheet as text.
+        file = resources.files("inbox_core.chatwoot").joinpath(f"static/{asset}")
+        body: str | bytes = file.read_bytes() if media == "image/png" else file.read_text()
+        return Response(body, media_type=media, headers=self._page_headers())
 
     def _page_headers(self) -> dict[str, str]:
         policy = (

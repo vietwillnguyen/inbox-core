@@ -59,3 +59,9 @@ def test_a_server_with_no_reader_key_shows_the_field_on_the_suggestions_card() -
     from tests.browser_console import check_suggestions_key_field
 
     assert check_suggestions_key_field()
+
+
+def test_an_administrator_sees_setup_steps_and_what_needs_them_on_home_in_a_browser() -> None:
+    from tests.browser_console import check_home
+
+    assert check_home()

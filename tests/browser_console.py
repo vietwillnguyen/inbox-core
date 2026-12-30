@@ -2231,6 +2231,329 @@ def check_suggestions_key_field() -> list[str]:
     return ["a server with no reader key shows the field before and after Turn on"]
 
 
+@contextmanager
+def running_home(
+    tmp_path: Path,
+    text: str,
+    *,
+    mode: str = "auto",
+    status: dict[str, Any] | None = None,
+    golden: bool = False,
+    waiting: int = 0,
+) -> Iterator[tuple[Stack, str]]:
+    """The service on a client file of the caller's own, with what Home reads made as asked.
+
+    ``status`` is a kept sync result, ``golden`` gives the example's own sorting tests and
+    ``waiting`` is how many suggested answers wait for review.
+    """
+    from inbox_core.examples.demo import EXAMPLE_DIR
+
+    port = free_port()
+    origin = f"http://127.0.0.1:{port}"
+    config = tmp_path / "client.toml"
+    config.write_text(text, encoding="utf-8")
+    env = {"INBOX_CORE_CONFIG": str(config)}
+    if golden:
+        env["INBOX_CORE_GOLDEN"] = str(EXAMPLE_DIR / "golden.toml")
+    if status is not None:
+        (tmp_path / "status.json").write_text(json.dumps(status), encoding="utf-8")
+        env["INBOX_CORE_KNOWLEDGE_STATUS"] = str(tmp_path / "status.json")
+    suggester = FakeSuggester()
+    stack = build_stack(
+        tmp_path,
+        mode=mode,
+        env=env,
+        history_token=AGENT_TOKEN,
+        suggester=suggester,
+        chatwoot_origin=CHATWOOT_ORIGIN,
+        public_origin=origin,
+    )
+    if waiting:
+        made(stack, suggester, 20)
+    if waiting > 1:
+        made(stack, suggester, 21, **DEPOSIT)
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(stack.parts.service), port=port, log_level="error")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    with socket.socket() as probe:
+        for _ in range(100):
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                break
+            threading.Event().wait(0.1)
+    try:
+        yield stack, origin
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        stack.parts.store.close()
+
+
+def home_steps(inside: Any) -> dict[str, bool]:
+    """Each setup step on Home, by its key, and whether it is ticked."""
+    rows = inside.locator("#home-setup-list li")
+    return {
+        str(row.get_attribute("data-step")): row.get_attribute("data-done") == "true"
+        for row in rows.all()
+    }
+
+
+def home_needs(inside: Any) -> list[str]:
+    """The text of each Needs you row."""
+    return [
+        row.locator(".rows__main").inner_text()
+        for row in inside.locator("#home-needs-list li").all()
+    ]
+
+
+def reopen_home(inside: Any) -> None:
+    reopen(inside, "home", "#home-setup-list")
+    # Attached, not visible: at six of six the list is folded away.
+    inside.locator("#home-setup-list li").first.wait_for(state="attached", timeout=15000)
+
+
+def check_home(shots: str | None = None) -> list[str]:
+    """Home: the six setup steps from real state, Needs you, the status cards and Milo.
+
+    Intent (INC-195, part home-setup): a new client shows 0 of 6 done and Needs you is empty;
+    each step ticks only from published state and opens the page that finishes it; Needs you lists
+    suggested answers waiting, a source that could not be read (only where sync results are kept),
+    a failing test and a token close to expiry; the list folds away at six of six; layout c-hub
+    adds the six status cards; Milo is decoration with empty alt text.
+    """
+    from datetime import UTC, datetime, timedelta
+    from unittest import mock
+
+    from playwright.sync_api import sync_playwright
+
+    from inbox_core.evals.judge import Verdict
+    from inbox_core.examples.demo import EXAMPLE_DIR
+
+    seen: list[str] = []
+
+    def shot(page: Any, name: str) -> None:
+        if shots:
+            page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+
+    base = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+    pages = {
+        "identity": "assistant",
+        "knowledge": "knowledge",
+        "voice": "assistant",
+        "who": "who",
+        "try": "test",
+        "live": "channels",
+    }
+
+    def alt_texts(inside: Any) -> list[str | None]:
+        return [i.get_attribute("alt") for i in inside.locator("#view-home img").all()]
+
+    with sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
+        fresh = base.replace("auto_answer = true\n", "")
+        (Path(folder) / "fresh").mkdir()
+        with running_home(Path(folder) / "fresh", fresh, mode="off") as (_stack, origin):
+            browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                inside.locator("#home-setup-list li").first.wait_for(timeout=15000)
+                assert inside.locator("#view-home").is_visible()
+                assert inside.locator("#home-setup-count").inner_text() == "0 of 6 done"
+                assert home_steps(inside) == dict.fromkeys(pages, False)
+                facts = [
+                    row.locator(".muted").inner_text()
+                    for row in inside.locator("#home-setup-list li").all()
+                ]
+                assert facts == [
+                    "Your assistant has no name yet",
+                    "No sources yet",
+                    "Plain default voice",
+                    "No topic is answered by the assistant",
+                    "No tests yet",
+                    "Every inbox is off",
+                ], facts
+                assert home_needs(inside) == []
+                assert inside.locator("#home-needs-note").inner_text() == (
+                    "Nothing needs you right now."
+                )
+                assert inside.locator("#home-hub").is_hidden()
+                shot(page, "h1-new-client")
+                seen.append(
+                    "a new client's Home shows 0 of 6 done, one fact each, and Needs you empty"
+                )
+
+                alts = alt_texts(inside)
+                assert len(alts) >= 2, alts
+                assert set(alts) == {""}, alts
+                loaded = inside.locator("#view-home img").evaluate_all(
+                    "images => images.map((i) => i.complete && i.naturalWidth > 0)"
+                )
+                assert all(loaded), loaded
+                setup = inside.locator("#milo-setup").get_attribute("src")
+                needs = inside.locator("#milo-needs").get_attribute("src")
+                assert setup == "/tab/assets/milo-wave.png", setup
+                assert needs == "/tab/assets/milo-clipboard.png", needs
+                seen.append("Milo's pictures load and every one has empty alt text beside words")
+
+                for key, view in pages.items():
+                    reopen_home(inside)
+                    inside.locator(f'#home-setup-list [data-step="{key}"] button').click()
+                    inside.locator(f"#view-{view}").wait_for(state="visible", timeout=15000)
+                seen.append("each step's Open button shows the page that finishes it")
+
+                inside.locator("html").evaluate("node => { node.dataset.layout = 'c-hub'; }")
+                reopen_home(inside)
+                inside.locator("#home-hub-cards .hub__card").first.wait_for(timeout=15000)
+                cards = inside.locator("#home-hub-cards .hub__card")
+                assert [c.get_attribute("data-page") for c in cards.all()] == [
+                    "knowledge",
+                    "assistant",
+                    "who",
+                    "channels",
+                    "test",
+                    "models",
+                ]
+                shot(page, "h2-hub")
+                cards.nth(5).locator("button").click()
+                inside.locator("#view-models").wait_for(state="visible", timeout=15000)
+                inside.locator("html").evaluate("node => { delete node.dataset.layout; }")
+                reopen_home(inside)
+                assert inside.locator("#home-hub-cards .hub__card").count() == 0
+                seen.append(
+                    "layout c-hub adds six status cards that open their pages; none otherwise"
+                )
+                assert errors == [], errors
+            except BaseException:
+                if shots:
+                    page.screenshot(path=f"{shots}/failure.png", full_page=True)
+                raise
+            finally:
+                browser.close()
+
+        soon = (datetime.now(UTC).date() + timedelta(days=10)).isoformat()
+        kept = {
+            "version": 1,
+            "at": "2027-01-03T09:00:00+00:00",
+            "result": "failed",
+            "detail": "",
+            "sources": [{"id": "site", "type": "website", "entries": 0, "refused": 0}],
+            "token_expires": {"posts": soon},
+        }
+        named = base + '\n[agent]\nname = "Mabel"\n' + KNOWLEDGE_SOURCES
+        ladder = "Can I reserve the ladder for Saturday?"
+
+        def accepts(**_kwargs: Any) -> Verdict:
+            return Verdict(True, {}, (), "")
+
+        (Path(folder) / "set").mkdir()
+        with (
+            mock.patch("inbox_core.chatwoot.app.judge_for", return_value=accepts),
+            running_home(Path(folder) / "set", named, status=kept, golden=True, waiting=2) as (
+                _stack,
+                origin,
+            ),
+        ):
+            browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                inside.locator("#home-setup-list li").first.wait_for(timeout=15000)
+                assert home_steps(inside) == {
+                    "identity": True,
+                    "knowledge": True,
+                    "voice": False,
+                    "who": True,
+                    "try": False,
+                    "live": True,
+                }, home_steps(inside)
+                assert inside.locator("#home-setup-count").inner_text() == "4 of 6 done"
+                needs = home_needs(inside)
+                assert needs == [
+                    "2 suggested answers waiting for you",
+                    "Pages listed in the sitemap of www.example.org could not be read",
+                    "The access token for Captions of the latest 50 Instagram posts "
+                    f"expires {soon}",
+                ], needs
+                assert inside.locator("#milo-needs").get_attribute("src") == (
+                    "/tab/assets/milo-thinking.png"
+                )
+                shot(page, "h3-needs-you")
+                seen.append(
+                    "four steps tick from the client's file and inboxes; Needs you lists the "
+                    "waiting suggestions, the unreadable source and the token close to expiry"
+                )
+
+                inside.locator('#home-needs-list [data-need="suggestions"] button').click()
+                inside.locator("#view-knowledge").wait_for(state="visible", timeout=15000)
+                reopen_home(inside)
+                inside.locator('#home-needs-list [data-need="source-site"] button').click()
+                inside.locator("#view-knowledge").wait_for(state="visible", timeout=15000)
+                seen.append("a Needs you row opens the page that finishes it")
+
+                inside.locator('[data-view="assistant"]').click()
+                tone = inside.locator("#view-assistant [data-slot=tone] textarea").first
+                tone.wait_for(timeout=15000)
+                tone.fill("Friendly and plain, short sentences.")
+                reopen_home(inside)
+                assert home_steps(inside)["voice"] is False
+                seen.append("a tone typed but not published does not tick Choose how it speaks")
+
+                inside.locator("#settings-bar button", has_text="Check").first.click()
+                inside.locator("#settings-report", has_text="The code checks pass").wait_for(
+                    timeout=15000
+                )
+                inside.locator("#settings-bar button.primary").click()
+                inside.locator("#status.ok", has_text="Version 2").wait_for(timeout=30000)
+                reopen_home(inside)
+                assert home_steps(inside)["voice"] is True
+                assert inside.locator("#home-setup-count").inner_text() == "5 of 6 done"
+                seen.append("publishing the tone ticks Choose how it speaks: 5 of 6 done")
+
+                inside.locator('[data-view="test"]').click()
+                inside.locator("#tests-add").wait_for(timeout=15000)
+                inside.locator("#tests-add").click()
+                form = inside.locator("#test-form")
+                form.get_by_label("A message a visitor might send").fill(ladder)
+                form.get_by_label("It should go to the topic").select_option(label="Faq")
+                form.get_by_label("Who should answer").select_option(label="The assistant")
+                form.get_by_label("The answer must mention").fill("Wednesdays")
+                form.get_by_role("button", name="Add the test").click()
+                inside.locator("#tests-run").click()
+                inside.locator("#tests-last", has_text="Last run").wait_for(timeout=90000)
+                reopen_home(inside)
+                assert home_steps(inside)["try"] is True
+                needs = home_needs(inside)
+                assert any(n.endswith("failed in the last run") for n in needs), needs
+                assert inside.locator("#home-setup-count").inner_text() == (
+                    "All six steps are done."
+                )
+                assert inside.locator("#home-setup-title").inner_text() == "Setup is done"
+                folded = inside.locator("#home-setup-steps").evaluate("node => node.open")
+                assert folded is False
+                assert inside.locator("#milo-setup").get_attribute("src") == (
+                    "/tab/assets/milo-face.png"
+                )
+                shot(page, "h4-folded")
+                inside.locator("#home-setup-steps summary").click()
+                assert inside.locator("#home-setup-list li").first.is_visible()
+                seen.append(
+                    "a test run ticks Try it, lists the failing test, and at 6 of 6 the list folds"
+                )
+                last7 = inside.locator("#overview-week").text_content() or ""
+                assert "Messages" in last7, last7
+                assert "Handed off" in last7, last7
+                seen.append("Last 7 days keeps its figures")
+                assert errors == [], errors
+            except BaseException:
+                if shots:
+                    page.screenshot(path=f"{shots}/failure.png", full_page=True)
+                raise
+            finally:
+                browser.close()
+    return seen
+
+
 def main() -> int:
     shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
     for line in [
@@ -2241,6 +2564,7 @@ def main() -> int:
         *check_knowledge_page(shots),
         *check_test_page(shots),
         *check_test_run(shots),
+        *check_home(shots),
     ]:
         print(line)
     return 0

@@ -789,6 +789,11 @@ class Asset(StrEnum):
     page_channels_js = "page-channels.js"
     page_test_js = "page-test.js"
     page_models_js = "page-models.js"
+    home_state_js = "home-state.js"
+    milo_face_png = "milo-face.png"
+    milo_wave_png = "milo-wave.png"
+    milo_clipboard_png = "milo-clipboard.png"
+    milo_thinking_png = "milo-thinking.png"
     tab_css = "tab.css"
 
 

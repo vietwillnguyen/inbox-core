@@ -105,7 +105,7 @@ paths:
     get:
       operationId: draft_tab_asset
       tags: [draft-tab]
-      summary: The tab's script or stylesheet
+      summary: The tab's script, stylesheet or picture
       parameters:
         - name: asset
           in: path
@@ -122,6 +122,11 @@ paths:
               - page-channels.js
               - page-test.js
               - page-models.js
+              - home-state.js
+              - milo-face.png
+              - milo-wave.png
+              - milo-clipboard.png
+              - milo-thinking.png
               - tab.css
       responses:
         "200":
@@ -129,6 +134,8 @@ paths:
           content:
             text/plain:
               schema: {type: string}
+            image/png:
+              schema: {type: string, format: binary}
         "404":
           description: No such asset
           content:
