@@ -489,7 +489,7 @@ Confirmed, the answer leaves the list and the assistant stops using it on its ne
 The version before the removal still holds it, so it can be restored.
 **Write an answer** opens a form for the question (the title), the answer, keywords and an optional last day; **Edit** beside each **Remove** opens the same form filled in.
 A refused save shows the rule's own sentence beside the form and keeps what was typed.
-**Earlier versions and export** lists every saved version with who, when and a note; **Restore** asks first and saves the old list again as a new version, and **Download file** saves that version as Markdown.
+**Earlier versions and export** lists every saved version with what changed (the answer named by its title), when, and how many answers it holds; **Restore** asks first and saves the old list again as a new version, and **Download file** saves that version as Markdown.
 Writing, editing, removing and restoring save at once and are live in seconds; the card says so and they never count in the publish bar.
 
 The **Home** page adds four figures for the last seven days: gaps found (suggestions written, and repeats that joined a waiting one), closed (approved), waiting (now), and used in replies.
