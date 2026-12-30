@@ -109,7 +109,7 @@
     const inboxes = overview ? list(overview.inboxes) : null;
     // The saved mode stays Draft or Auto when the Assistant switch on Channels detaches the bot, so
     // an inbox whose bot Chatwoot reports as detached answers nobody. Where no step broker lists
-    // inboxes (hosted clients, or a read that failed), the mode alone is all there is to go on.
+    // inboxes (the demo bundle, a single-client host, or a read that failed), the mode alone is all there is to go on.
     const detached = new Set(
       list(chatwoot && chatwoot.available ? chatwoot.inboxes : []).filter((row) => row.on === false).map((row) => String(row.id)),
     );

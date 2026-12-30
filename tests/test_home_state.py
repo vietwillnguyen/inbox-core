@@ -144,7 +144,7 @@ def test_go_live_does_not_count_an_inbox_whose_assistant_is_switched_off(tmp_pat
     detached = home({**views, "chatwoot": off})["steps"][5]
     assert detached["done"] is False
     assert detached["fact"] == "Every inbox is off"
-    # No step broker (hosted clients) or a failed read: the mode alone decides.
+    # No step broker (the demo bundle or a single-client host) or a failed read: the mode alone decides.
     assert home({**views, "chatwoot": {"available": False, "inboxes": []}})["steps"][5]["done"]
     assert home(views)["steps"][5]["done"] is True
 
