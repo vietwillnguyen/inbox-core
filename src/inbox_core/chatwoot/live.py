@@ -67,6 +67,7 @@ from inbox_core.pipeline import Pipeline
 from inbox_core.settings_checks import (
     CheckReport,
     CheckResult,
+    answer_checks_of,
     check_code,
     check_draft,
     check_golden,
@@ -421,6 +422,7 @@ class LiveSettings:
         mapping: Mapping[str, Any],
         *,
         golden_cases: Sequence[Mapping[str, Any]] | None = None,
+        report: CheckReport | None = None,
     ) -> dict[str, Any]:
         """Start the golden-set test on a draft in the background; one at a time.
 
@@ -430,7 +432,8 @@ class LiveSettings:
         the poll; one test goes at a time for the whole client. The run carries
         the digest of the draft it tests and its start time, so another tab can
         tell whether it is the draft on screen. ``golden_cases`` are the draft's,
-        None for the running version's.
+        None for the running version's. ``report`` is the check just made of the draft: the
+        run keeps what its known questions got rather than asking them again.
         """
         cases = tuple(self._golden_of(self._running) if golden_cases is None else golden_cases)
         config, code = check_code(mapping, self, cases)
@@ -442,7 +445,7 @@ class LiveSettings:
         if runs is None:
             raise PublishRefused(404, "This service keeps no golden-set test runs")
         try:
-            return self._start_run(runs, draft_digest(mapping, cases), config, cases)
+            return self._start_run(runs, draft_digest(mapping, cases), config, cases, report)
         except GoldenBusy as busy:
             raise PublishRefused(
                 409, "A golden-set test is already running", {"golden_run": busy.run}
@@ -454,6 +457,7 @@ class LiveSettings:
         digest: str,
         config: ClientConfig,
         cases: Sequence[Mapping[str, Any]],
+        report: CheckReport | None = None,
     ) -> dict[str, Any]:
         """Record a run and score it in a thread. Raises :class:`GoldenBusy` if one goes."""
         started = runs.start(digest)
@@ -461,7 +465,7 @@ class LiveSettings:
         # with the draft; the copy carries them.
         threading.Thread(
             target=contextvars.copy_context().run,
-            args=(self._run_golden, runs, started["id"], config, tuple(cases)),
+            args=(self._run_golden, runs, started["id"], config, tuple(cases), report),
             name="golden-test",
             daemon=True,
         ).start()
@@ -494,7 +498,7 @@ class LiveSettings:
         if runs.passed(digest):
             return
         try:
-            run = self._start_run(runs, digest, config, cases)
+            run = self._start_run(runs, digest, config, cases, report)
         except GoldenBusy as busy:
             if busy.run["digest"] != digest:
                 raise PublishRefused(
@@ -511,12 +515,14 @@ class LiveSettings:
         run_id: str,
         config: ClientConfig,
         cases: Sequence[Mapping[str, Any]],
+        report: CheckReport | None,
     ) -> None:
         try:
             result = check_golden(config, self, cases)
         except Exception as exc:  # the run must end, or the next test is refused until it expires
             logger.warning("golden-set test stopped (%s)", type(exc).__name__)
             result = CheckResult("golden_set", "failed", "The golden-set test stopped.")
+        answers = answer_checks_of(report) if report else ()
         runs.finish(
             run_id,
             {
@@ -524,12 +530,27 @@ class LiveSettings:
                 "status": result.status,
                 "detail": result.detail,
                 "problems": list(result.problems),
+                "cases": [dict(row) for row in result.cases],
+                "answer_checks": [dict(row) for row in answers],
             },
         )
 
     def golden_run(self, run_id: str) -> dict[str, Any] | None:
         """A background golden-set run's state and result, or None for an unknown id."""
         return self._golden_runs.get(run_id) if self._golden_runs else None
+
+    def last_tests(self) -> dict[str, Any]:
+        """The newest finished test run, and the digest of the running version's tests.
+
+        The console says a row's result is for the tests on screen when the run's digest is the
+        digest of the draft it last checked, or this one when the draft holds no change.
+        """
+        runs = self._golden_runs
+        running = self.view()
+        return {
+            "last_run": runs.latest() if runs else None,
+            "digest": self.digest(running["settings"], golden_cases=running["golden_cases"]),
+        }
 
     def try_message(
         self, mapping: Mapping[str, Any], text: str, *, channel_kind: str = "", inbox: str = ""

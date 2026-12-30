@@ -178,3 +178,33 @@ def test_the_disclosure_line_uses_the_agent_name(language: str) -> None:
     )
     trial = harness(client=client).pipeline.try_message(QUESTION)
     assert trial.disclosure == "Hi, I'm Mai, the workshop assistant, an AI."
+
+
+def test_a_tried_message_reports_the_signals_the_model_raised_for_keeping_as_a_test() -> None:
+    """Intent: Keep as a test saves what a sorting test must expect, not only the topic."""
+    h = harness(classifier=FakeClassifier(default=signals("faq", asks_for_human=True, money=True)))
+    trial = h.pipeline.try_message(QUESTION)
+    assert trial.signals == ("expected_asks_for_human", "expected_mentions_money")
+    plain = harness().pipeline.try_message(QUESTION)
+    assert plain.signals == ()
+
+
+def test_a_result_below_the_confidence_threshold_is_flagged_unsure_for_keeping() -> None:
+    """Intent: Keep as a test must know the model was unsure."""
+    sure = harness().pipeline.try_message(QUESTION)
+    assert sure.unsure is False
+    unsure = harness(
+        classifier=FakeClassifier(default=signals("faq", confidence=0.01))
+    ).pipeline.try_message(QUESTION)
+    assert (unsure.tier, unsure.unsure) == ("needs_admin", True)
+
+
+def test_a_message_a_person_gets_for_another_reason_is_not_flagged_unsure() -> None:
+    """Intent: Keep as a test keeps the answerer the trial got unless only doubt decided it."""
+    for kind in (
+        signals("faq", confidence=0.01, asks_for_human=True),
+        signals("faq", confidence=0.01, money=True),
+        signals("faq", confidence=0.01, language="xx"),
+    ):
+        trial = harness(classifier=FakeClassifier(default=kind)).pipeline.try_message(QUESTION)
+        assert trial.unsure is False, kind

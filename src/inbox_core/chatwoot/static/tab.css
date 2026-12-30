@@ -235,3 +235,10 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .who-table .note-row td { border-top: 0; padding-top: 0; }
 .who-table .topic-row .rows__main, .who-table .rule-row .rows__main { display: flex; flex-direction: column; gap: 2px; }
 .who-table .field { margin-top: 8px; }
+/* The Test page's one table of tests. */
+.tests { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.tests th { text-align: left; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 4px 8px; }
+.tests td { vertical-align: top; padding: 8px; border-top: 1px solid var(--line, #ddd); overflow-wrap: anywhere; }
+.test-actions { white-space: nowrap; }
+.test-actions .link + .link { margin-left: 8px; }
+.form--inline { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 12px; margin-top: 8px; }
