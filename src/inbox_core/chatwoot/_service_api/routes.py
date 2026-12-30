@@ -121,7 +121,7 @@ class ServiceApi(Protocol):
         request: Request,
         asset: Asset,
     ) -> Response | Any:
-        """The tab's script or stylesheet"""
+        """The tab's script, stylesheet or picture"""
         ...
 
     async def list_answers(
@@ -531,7 +531,7 @@ def build_router(api: ServiceApi) -> APIRouter:
     @router.get(
         "/tab/assets/{asset}",
         operation_id="draft_tab_asset",
-        summary="The tab's script or stylesheet",
+        summary="The tab's script, stylesheet or picture",
         response_model=str,
         responses={
             404: {"model": Problem},

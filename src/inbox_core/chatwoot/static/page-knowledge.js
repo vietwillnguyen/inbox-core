@@ -26,7 +26,7 @@
       "keep_words", "include", "exclude", "link_to_source",
     ],
   };
-  const KIND_NAMES = { website: "Website", google_drive: "Google Drive folder", markdown: "Your organisation's answers file", instagram: "Instagram account" };
+  const { KIND_NAMES } = window.InboxHomeState;
   const FIELD_NAMES = {
     url: "Address", folder: "Folder link", path: "File path", account_id: "Account id", max_posts: "Posts to read",
     model: "Model", general_posts: "Posts that are not events", past_events: "Past events", date_order: "Order of numeric dates",
@@ -38,8 +38,7 @@
   const SOURCE_WARNING = "Saved with your version. The nightly sync does not read it until your organisation's file has it too.";
   const LIST_SOURCE_FIELDS = ["include", "exclude", "exclude_sections", "keep_words"];
   const NUMBER_SOURCE_FIELDS = ["max_posts"];
-  const sourceAddress = (source) => source.url || source.folder || source.path || source.account_id || "";
-  const sourceTitle = (source) => `${KIND_NAMES[source.type] || label(source.type)}${sourceAddress(source) ? ` · ${sourceAddress(source)}` : ""}`;
+  const sourceTitle = (source) => window.InboxHomeState.sourceTitle(source, label);
 
   // What the service knows about each source it runs with, kept to draw the one list from.
   let view = null;

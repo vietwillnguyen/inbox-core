@@ -6,6 +6,7 @@
 <title>inbox-core</title>
 <link rel="stylesheet" href="/tab/assets/tab.css">
 <script src="/tab/assets/draft.js" defer></script>
+<script src="/tab/assets/home-state.js" defer></script>
 <script src="/tab/assets/page-home.js" defer></script>
 <script src="/tab/assets/page-knowledge.js" defer></script>
 <script src="/tab/assets/page-assistant.js" defer></script>
@@ -88,17 +89,21 @@
   </div>
 
   <div id="view-home" class="stack" hidden>
-    <section class="card">
-      <h2>Where things are</h2>
-      <p class="muted">Every setting has one page. Changes you make on any page are one draft, published together with the bar at the bottom.</p>
-      <ul class="rows">
-        <li class="rows__item"><span class="rows__main"><b>Knowledge</b><span class="muted">About your organisation, the sources, suggested and approved answers.</span></span><button type="button" class="link" data-go="knowledge">Open</button></li>
-        <li class="rows__item"><span class="rows__main"><b>Assistant</b><span class="muted">Name, greeting and messages, languages, tone, limits, quick replies.</span></span><button type="button" class="link" data-go="assistant">Open</button></li>
-        <li class="rows__item"><span class="rows__main"><b>Who answers</b><span class="muted">One table: who answers each topic, and the rules checked first.</span></span><button type="button" class="link" data-go="who">Open</button></li>
-        <li class="rows__item"><span class="rows__main"><b>Channels</b><span class="muted">Each inbox, its mode, and who is told.</span></span><button type="button" class="link" data-go="channels">Open</button></li>
-        <li class="rows__item"><span class="rows__main"><b>Test</b><span class="muted">Try a message and keep the messages you want checked.</span></span><button type="button" class="link" data-go="test">Open</button></li>
-        <li class="rows__item"><span class="rows__main"><b>Models</b><span class="muted">Which model answers first, keys and spend.</span></span><button type="button" class="link" data-go="models">Open</button></li>
-      </ul>
+    <section class="card" id="home-setup" aria-labelledby="home-setup-title">
+      <details id="home-setup-steps" open>
+        <summary class="milo-head">
+          <img class="milo" id="milo-setup" src="/tab/assets/milo-wave.png" alt="" width="64">
+          <span class="milo-head__words"><h2 id="home-setup-title">Set up your assistant</h2><span class="muted" id="home-setup-count"></span></span>
+        </summary>
+        <ol class="rows setup" id="home-setup-list"></ol>
+      </details>
+    </section>
+    <section class="card" id="home-needs" aria-labelledby="home-needs-title">
+      <div class="milo-head">
+        <img class="milo" id="milo-needs" src="/tab/assets/milo-clipboard.png" alt="" width="64">
+        <div class="milo-head__words"><h2 id="home-needs-title">Needs you</h2><p class="muted" id="home-needs-note"></p></div>
+      </div>
+      <ul class="rows" id="home-needs-list"></ul>
     </section>
     <section class="card">
       <h2>Last 7 days</h2>

@@ -242,6 +242,17 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .test-actions { white-space: nowrap; }
 .test-actions .link + .link { margin-left: 8px; }
 .form--inline { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 12px; margin-top: 8px; }
+
+.milo-head { display: flex; align-items: center; gap: 12px; cursor: default; }
+.milo-head__words { display: flex; flex-direction: column; min-width: 0; }
+summary.milo-head { cursor: pointer; list-style: none; }
+summary.milo-head::-webkit-details-marker { display: none; }
+.milo { width: 64px; height: auto; flex: none; }
+.setup { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.setup__step { gap: 10px; }
+.setup__step .rows__main { flex: 1; }
+.setup__mark { flex: none; min-width: 46px; height: 22px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; line-height: 20px; text-align: center; color: var(--muted); }
+.setup__mark--done { border-color: var(--ok); color: var(--ok); }
 .table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 .table th, .table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .table thead th { font-size: 12px; font-weight: 500; color: var(--muted); }
