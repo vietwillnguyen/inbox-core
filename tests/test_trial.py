@@ -197,3 +197,14 @@ def test_a_result_below_the_confidence_threshold_is_flagged_unsure_for_keeping()
         classifier=FakeClassifier(default=signals("faq", confidence=0.01))
     ).pipeline.try_message(QUESTION)
     assert (unsure.tier, unsure.unsure) == ("needs_admin", True)
+
+
+def test_a_message_a_person_gets_for_another_reason_is_not_flagged_unsure() -> None:
+    """Intent: Keep as a test keeps the answerer the trial got unless only doubt decided it."""
+    for kind in (
+        signals("faq", confidence=0.01, asks_for_human=True),
+        signals("faq", confidence=0.01, money=True),
+        signals("faq", confidence=0.01, language="xx"),
+    ):
+        trial = harness(classifier=FakeClassifier(default=kind)).pipeline.try_message(QUESTION)
+        assert trial.unsure is False, kind

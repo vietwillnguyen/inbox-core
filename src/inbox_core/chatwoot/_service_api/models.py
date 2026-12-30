@@ -353,7 +353,7 @@ class TrialView(BaseModel):
     )
     unsure: bool = Field(
         ...,
-        description="The model's confidence was below the threshold, so a person gets it",
+        description="Only the model's low confidence decided who answers; at full confidence the rules give another answerer",
     )
     signals: List[str] = Field(
         ...,

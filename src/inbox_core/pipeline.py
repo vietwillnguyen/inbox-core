@@ -179,8 +179,8 @@ from inbox_core.triage import (
     TriageSignals,
     TriageUnavailable,
     decide,
+    derive_tier,
     escalation_reason,
-    is_confident,
 )
 from inbox_core.trial import Trial, TrialEntry, TrialOutcome
 
@@ -939,7 +939,7 @@ class Pipeline:
             classifier=decision.classifier,
             tier=decision.tier,
             model_asked=model_asked,
-            unsure=model_asked and not is_confident(decision.confidence, self._config.triage),
+            unsure=model_asked and self._decided_by_doubt(decision),
             follow_up=tuple(
                 name
                 for name, on in (
@@ -971,6 +971,11 @@ class Pipeline:
             )
             return replace(triaged, reason=reason)
         return self._try_answer(message, decision, choice, triaged)
+
+    def _decided_by_doubt(self, decision: TriageDecision) -> bool:
+        """Whether the model's low confidence alone gave the tier: full confidence gives another."""
+        sure = replace(decision.signals(), confidence=1.0)
+        return derive_tier(sure, self._config.triage) != decision.tier
 
     def _try_quick(self, matched: Match, choice: ModeChoice, channel_kind: str) -> Trial:
         """A trial of a quick reply: its fixed text or a hand-off, and the menu sent with it."""

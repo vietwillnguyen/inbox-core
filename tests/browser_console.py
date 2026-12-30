@@ -1646,34 +1646,46 @@ def check_test_page(shots: str | None = None) -> list[str]:
                 assert "A person on your team" in facts, facts
                 assert "length guard" in facts, facts
                 assert not inside.locator("#try-keep").is_visible()
-                unsure_body = {
+
+                def keep_after_try(body: dict[str, Any], text: str) -> tuple[dict[str, Any], str]:
+                    page.route("**/tab/assistant/try", lambda route: route.fulfill(json=body))
+                    inside.locator("#try-text").fill(text)
+                    inside.locator("#try-button").click()
+                    inside.locator("#try-keep:not([disabled])").wait_for()
+                    inside.locator("#try-text").fill("typed after the answer came")
+                    inside.locator("#try-keep").click()
+                    page.unroute("**/tab/assistant/try")
+                    made = inside.locator("body").evaluate(
+                        "() => window.InboxDraft.S.cases[window.InboxDraft.S.cases.length - 1]"
+                    )
+                    return made, inside.locator("#try-kept").inner_text()
+
+                page.unroute("**/tab/assistant/try")
+                # A language the draft does not list: kept as 'other' with the answerer it got.
+                foreign = {
                     **tried_body,
-                    "outcome": "would_hold",
+                    "outcome": "would_hand_off",
                     "topic": "faq",
                     "language": "xx",
                     "tier": "needs_admin",
                     "unsorted": "",
-                    "unsure": True,
                 }
-                page.unroute("**/tab/assistant/try")
-                page.route("**/tab/assistant/try", lambda route: route.fulfill(json=unsure_body))
-                inside.locator("#try-text").fill("Hola, a que hora abren")
-                inside.locator("#try-button").click()
-                inside.locator("#try-keep").wait_for()
-                inside.locator("#try-text").fill("typed after the answer came")
-                inside.locator("#try-keep").click()
-                page.unroute("**/tab/assistant/try")
-                kept = inside.locator("body").evaluate(
-                    "() => window.InboxDraft.S.cases[window.InboxDraft.S.cases.length - 1]"
-                )
+                kept, said = keep_after_try(foreign, "Hola, a que hora abren")
                 assert kept["text"] == "Hola, a que hora abren", kept
-                assert (kept["language"], kept["expected_category"]) == ("other", "faq"), kept
-                assert kept["expected_tier"] == "auto_answer", kept
-                said = inside.locator("#try-kept").inner_text()
-                assert "model was unsure" in said, said
+                assert (kept["language"], kept["expected_tier"]) == ("other", "needs_admin"), kept
+                assert "unsure" not in said, said
                 row = inside.locator("#tests-table tbody tr", has_text="Hola, a que hora abren")
                 assert "Another language" in row.inner_text(), row.inner_text()
                 row.get_by_role("button", name=re.compile("^Remove")).click()
+                # Only low confidence handed it to a person: kept with the answerer the rules give.
+                doubtful = {**foreign, "language": "en", "unsure": True}
+                kept, said = keep_after_try(doubtful, "Is the ladder free to use")
+                assert kept["text"] == "Is the ladder free to use", kept
+                assert (kept["language"], kept["expected_tier"]) == ("en", "auto_answer"), kept
+                assert "model was unsure" in said, said
+                inside.locator("#tests-table tbody tr", has_text="Is the ladder free").get_by_role(
+                    "button", name=re.compile("^Remove")
+                ).click()
                 seen.append(
                     "Try names a person for a guard stop; Keep stores the tried text and 'other'"
                 )

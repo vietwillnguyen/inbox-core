@@ -72,7 +72,7 @@ class Trial:
     signals: tuple[str, ...] = ()
     """The yes-or-no signals the classifier raised, by the name a golden case expects them under."""
     unsure: bool = False
-    """The model answered, but below the confidence a test assumes, so a person got the message."""
+    """Only low confidence gave this tier; a test, which assumes full confidence, differs."""
     knowledge: tuple[TrialEntry, ...] = ()
     checks: tuple[str, ...] = ()
     reply: str = field(default="", repr=False)

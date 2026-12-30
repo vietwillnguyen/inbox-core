@@ -2249,7 +2249,7 @@ components:
         unsorted:
           type: string
           description: Why the model did not sort the message, in plain words; empty when it did
-        unsure: {type: boolean, description: "The model's confidence was below the threshold, so a person gets it"}
+        unsure: {type: boolean, description: "Only the model's low confidence decided who answers; at full confidence the rules give another answerer"}
         signals:
           type: array
           items: {type: string}
