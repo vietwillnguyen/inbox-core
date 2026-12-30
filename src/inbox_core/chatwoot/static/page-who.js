@@ -24,63 +24,46 @@
     ["always_hand_off", "A person, for sensitive matters"],
   ];
 
-  const approvalList = () => get(["delivery", "approval_categories"]) || [];
+  const approvalList = (settings) => get(["delivery", "approval_categories"], settings) || [];
 
   // derive_tier settles a topic whose escalates_to is needs_executive or skip before it looks at
   // auto_answer, so those two read as such whatever auto_answer says.
-  function whoOf(rule) {
+  function whoOf(rule, approval) {
     if (rule.escalates_to === "needs_executive") return "sensitive";
     if (rule.escalates_to === "skip") return "nobody";
-    if (rule.auto_answer) return approvalList().includes(rule.name) ? "drafts" : "assistant";
+    if (rule.auto_answer) return approval.includes(rule.name) ? "drafts" : "assistant";
     return "person";
   }
 
-  const liveWhoOf = (rule) => {
-    const liveList = get(["delivery", "approval_categories"], S.live.settings) || [];
-    if (rule.escalates_to === "needs_executive") return "sensitive";
-    if (rule.escalates_to === "skip") return "nobody";
-    if (rule.auto_answer) return liveList.includes(rule.name) ? "drafts" : "assistant";
-    return "person";
-  };
   const liveRule = (name) => (get(["triage", "categories"], S.live.settings) || []).find((c) => c.name === name);
 
-  // The draft is compared with the live version as JSON, so a choice put back must restore the
-  // saved form of the topic: the same keys present or absent, in the same order, and the name at
-  // its place in the approval list.
+  // The draft is compared with the live version as JSON. A choice other than the saved one can
+  // never equal the saved topic, so it only sets or removes the two keys. Putting the saved
+  // choice back restores the saved topic: those keys present or absent as saved, in the saved
+  // order, and the name at its saved place in the approval list.
   function setWho(rule, who) {
     const drafted = who === "drafts";
     const answers = who === "assistant" || drafted;
     const live = liveRule(rule.name);
-    const restore = live && liveWhoOf(live) === who;
-    let tier = rule.escalates_to;
-    if (restore) tier = live.escalates_to;
-    else if (!answers) tier = who === "sensitive" ? "needs_executive" : who === "nobody" ? "skip" : "needs_admin";
-    else if (tier === "skip" || tier === "needs_executive") tier = "needs_admin";
-    const auto = restore ? "auto_answer" in live : answers;
-    const order = restore ? Object.keys(live) : Object.keys(rule);
-    const next = {};
-    for (const key of [...order, ...Object.keys(rule)]) {
-      if (key in next) continue;
-      if (key === "auto_answer") { if (auto) next[key] = restore ? live.auto_answer : true; }
-      else if (key === "escalates_to") { if (tier) next[key] = tier; }
-      else if (key in rule) next[key] = rule[key];
+    if (live && whoOf(live, approvalList(S.live.settings)) === who) {
+      const next = {};
+      for (const key of [...Object.keys(live), ...Object.keys(rule)]) {
+        if (key in next) continue;
+        if (key === "auto_answer" || key === "escalates_to") { if (key in live) next[key] = live[key]; }
+        else if (key in rule) next[key] = rule[key];
+      }
+      for (const key of Object.keys(rule)) delete rule[key];
+      Object.assign(rule, next);
+    } else {
+      if (answers) rule.auto_answer = true; else delete rule.auto_answer;
+      if (!answers) rule.escalates_to = who === "sensitive" ? "needs_executive" : who === "nobody" ? "skip" : "needs_admin";
+      else if (rule.escalates_to === "skip" || rule.escalates_to === "needs_executive") rule.escalates_to = "needs_admin";
     }
-    if (auto && !("auto_answer" in next)) {
-      const entries = Object.entries(next);
-      const at = entries.findIndex(([key]) => key === "name") + 1;
-      entries.splice(at, 0, ["auto_answer", restore ? live.auto_answer : true]);
-      for (const key of Object.keys(next)) delete next[key];
-      Object.assign(next, Object.fromEntries(entries));
-    }
-    if (tier && !("escalates_to" in next)) next.escalates_to = tier;
-    for (const key of Object.keys(rule)) delete rule[key];
-    Object.assign(rule, next);
 
     const before = approvalList();
     const approval = before.filter((name) => name !== rule.name);
     if (drafted) {
-      const liveList = get(["delivery", "approval_categories"], S.live.settings) || [];
-      const at = liveList.indexOf(rule.name);
+      const at = approvalList(S.live.settings).indexOf(rule.name);
       approval.splice(at < 0 ? approval.length : Math.min(at, approval.length), 0, rule.name);
     }
     if (approval.length !== before.length || approval.some((name, i) => name !== before[i])) {
@@ -153,7 +136,7 @@
           "aria-label": `Remove topic ${label}`,
           on: { click: () => removeCategory(rule) },
         }, "Remove")),
-      cell(choice(`Who answers ${label}`, TOPIC_CHOICES, whoOf(rule), (who) => { setWho(rule, who); touched(true); })),
+      cell(choice(`Who answers ${label}`, TOPIC_CHOICES, whoOf(rule, approvalList()), (who) => { setWho(rule, who); touched(true); })),
       cell(testCount(tests)));
   }
 
@@ -207,12 +190,19 @@
             on: {
               input: (event) => {
                 const raw = event.target.value.trim();
-                // Only a whole percent from 1 to 100 is saved, so the draft holds what the box shows.
+                // Only a whole percent from 1 to 100 is saved; a refused value is replaced by the
+                // saved one when the box is left, so the box never keeps what the draft does not.
                 const whole = /^\d+$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 100;
                 event.target.setCustomValidity(raw === "" || whole ? "" : "Use a whole number from 1 to 100.");
                 if (raw !== "" && !whole) return;
                 put(["triage", "confidence_threshold"], raw === "" ? "" : Number(raw) / 100);
                 touched();
+              },
+              change: (event) => {
+                if (event.target.checkValidity()) return;
+                event.target.setCustomValidity("");
+                const saved = get(["triage", "confidence_threshold"]);
+                event.target.value = typeof saved === "number" ? Number((saved * 100).toFixed(2)) : "";
               },
             },
           }),

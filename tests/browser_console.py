@@ -442,6 +442,11 @@ def running_quick(tmp_path: Path) -> Iterator[tuple[Stack, str]]:
     text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
     text = text.replace('es = "Spanish"', 'es = "Spanish"\nvi = "Vietnamese"', 1)
     config = tmp_path / "client.toml"
+    # Saved choices the page must load unchanged: two topics that draft, and a price setting.
+    text = text.replace("[triage]\n", '[triage]\nprices = "published_prices_only"\n', 1)
+    text = text.replace(
+        "[delivery]\n", '[delivery]\napproval_categories = ["faq", "membership"]\n', 1
+    )
     config.write_text(text + QUICK_REPLIES, encoding="utf-8")
     stack = build_stack(
         tmp_path,
@@ -868,17 +873,25 @@ def check_pages(shots: str | None = None) -> list[str]:
                 # The tool library example as saved: what each topic loads as.
                 loaded = {
                     name: who_of(name)
-                    for name in ("Faq", "Reservation", "Damage report", "Automated", "Other")
+                    for name in (
+                        "Faq",
+                        "Membership",
+                        "Reservation",
+                        "Damage report",
+                        "Automated",
+                        "Other",
+                    )
                 }
                 assert loaded == {
-                    "Faq": "assistant",
+                    "Faq": "drafts",
+                    "Membership": "drafts",
                     "Reservation": "person",
                     "Damage report": "sensitive",
                     "Automated": "nobody",
                     "Other": "person",
                 }, loaded
                 rules = inside.locator("#view-who tr.rule-row")
-                assert rules.nth(1).locator("select").input_value() == "always_hand_off"
+                assert rules.nth(1).locator("select").input_value() == "published_prices_only"
                 assert rules.nth(1).locator("textarea").input_value() == ""
                 assert rules.nth(3).locator('input[type="number"]').input_value() == "60"
                 assert rules.nth(3).locator("select").input_value() == "other"
@@ -921,6 +934,27 @@ def check_pages(shots: str | None = None) -> list[str]:
 
                 # Each choice writes the settings it always wrote, and putting it back restores
                 # the saved topic exactly, including a topic saved with no escalates_to.
+                # What each pick leaves in escalates_to: reservation is saved without one.
+                tier: dict[str, dict[str, str | None]] = {
+                    "faq": {
+                        "drafts": "needs_admin",
+                        "sensitive": "needs_executive",
+                        "nobody": "skip",
+                        "assistant": "needs_admin",
+                        "person": "needs_admin",
+                    },
+                    "reservation": {
+                        "drafts": None,
+                        "sensitive": "needs_executive",
+                        "nobody": "skip",
+                        "assistant": "needs_admin",
+                        "person": None,
+                    },
+                }
+                drafting = {
+                    "faq": ["faq", "membership"],
+                    "reservation": ["faq", "membership", "reservation"],
+                }
                 for name, key in (("Faq", "faq"), ("Reservation", "reservation")):
                     saved = loaded[name]
                     for pick in ("drafts", "sensitive", "nobody", "assistant", "person"):
@@ -931,15 +965,14 @@ def check_pages(shots: str | None = None) -> list[str]:
                         assert who_of(name) == pick
                         assert (key in approval()) == (pick == "drafts"), (pick, approval())
                         assert rule.get("auto_answer", False) == (pick in ("assistant", "drafts"))
-                        assert rule.get("escalates_to") == {
-                            "sensitive": "needs_executive",
-                            "nobody": "skip",
-                        }.get(pick, rule.get("escalates_to")), (pick, rule)
+                        assert rule.get("escalates_to") == tier[key][pick], (key, pick, rule)
+                        if pick == "drafts":
+                            assert approval() == drafting[key], (key, approval())
                     inside.locator(
                         f'#view-who select[aria-label="Who answers {name}"]'
                     ).select_option(saved)
                     assert draft_rule(key) == live_rule(key), (key, draft_rule(key))
-                    assert approval() == []
+                    assert approval() == ["faq", "membership"], approval()
                 percent = rules.nth(3).locator('input[type="number"]')
                 percent.fill("65")
                 saved_threshold = inside.locator("body").evaluate(
@@ -947,6 +980,8 @@ def check_pages(shots: str | None = None) -> list[str]:
                 )
                 assert saved_threshold == 0.65, saved_threshold
                 percent.fill("0.6")
+                percent.blur()
+                assert percent.input_value() == "65", percent.input_value()
                 kept = inside.locator("body").evaluate(
                     "(_) => window.InboxDraft.get(['triage', 'confidence_threshold'])"
                 )
@@ -960,7 +995,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                     )
                     == "draft_for_approval"
                 )
-                price.select_option("always_hand_off")
+                price.select_option("published_prices_only")
                 rules.nth(1).locator("textarea").fill("opening hours")
                 assert inside.locator("body").evaluate(
                     "(_) => window.InboxDraft.get(['triage', 'published_money_topics'])"
