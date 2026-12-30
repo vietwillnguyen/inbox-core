@@ -15,6 +15,7 @@ folder that gets a picture of each step; a failure leaves ``failure.png`` there.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
@@ -945,7 +946,9 @@ Come in.
 
 
 @contextmanager
-def running_knowledge(tmp_path: Path) -> Iterator[tuple[Stack, str]]:
+def running_knowledge(
+    tmp_path: Path, status: dict[str, Any] | None = None
+) -> Iterator[tuple[Stack, str]]:
     """The service with a website, an answers file and an Instagram source, none synced yet."""
     from inbox_core.examples.demo import EXAMPLE_DIR
 
@@ -958,6 +961,8 @@ def running_knowledge(tmp_path: Path) -> Iterator[tuple[Stack, str]]:
     )
     knowledge = tmp_path / "knowledge.md"
     knowledge.write_text(SYNCED_SITE, encoding="utf-8")
+    if status is not None:
+        (tmp_path / "status.json").write_text(json.dumps(status), encoding="utf-8")
     stack = build_stack(
         tmp_path,
         env={
@@ -1098,6 +1103,30 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
             if shots:
                 page.screenshot(path=f"{shots}/failure.png")
             raise
+        finally:
+            browser.close()
+    # With sync results kept, a row says Synced and the viewer's own date, never the placeholder.
+    kept = {
+        "version": 1,
+        "at": "2027-01-03T09:00:00+00:00",
+        "result": "ok",
+        "detail": "",
+        "sources": [{"id": "site", "type": "website", "entries": 9, "refused": 0}],
+    }
+    with (
+        sync_playwright() as playwright,
+        tempfile.TemporaryDirectory() as folder,
+        running_knowledge(Path(folder), kept) as (_stack, origin),
+    ):
+        browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+        try:
+            inside.locator('[data-view="knowledge"]').click()
+            row = inside.locator("#view-knowledge [data-slot=sources] .source-says").first
+            row.wait_for(timeout=15000)
+            text = row.inner_text()
+            assert re.fullmatch(r"Synced .*2027.*, 9 entries\.", text), text
+            assert "{" not in text, text
+            seen.append(f"a kept sync result reads as a sentence with a local date: {text}")
         finally:
             browser.close()
     return seen
