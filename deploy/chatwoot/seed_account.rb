@@ -342,7 +342,7 @@ end
   category_labels +
   # The labels a Who answers row routes by: Chatwoot's Automation editor offers only labels the account has.
   category_labels.map { |name| "route-topic-#{name}" } +
-  %w[money person unsure price].map { |name| "route-rule-#{name}" }).each do |title|
+  %w[money person unsure].map { |name| "route-rule-#{name}" }).each do |title|
   account.labels.find_or_create_by!(title: title)
 end
 

@@ -45,7 +45,6 @@ description = "not written by a person: newsletters, receipts, out-of-office rep
 
 [delivery]
 mode = "auto"
-auto_languages = ["en"]
 # Six earlier messages are read; the number of automatic replies per conversation
 # only stops loops, because a message that did not land goes to a person.
 max_bot_replies_per_conversation = 6

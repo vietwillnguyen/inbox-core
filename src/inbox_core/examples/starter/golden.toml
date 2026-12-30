@@ -1,0 +1,50 @@
+# Golden set for the starter client. Every case was written for this file and
+# names no real person. expected_tier is checked against derive_tier by the
+# loader. One topic is set up, so each case below names it, and the tiers show
+# which rule of the code sends a message to a person.
+
+[[cases]]
+id = "general-hours"
+language = "en"
+text = "When is the workshop open?"
+expected_category = "general"
+expected_tier = "auto_answer"
+must_mention = ["Saturdays from 10am to 1pm"]
+
+[[cases]]
+id = "general-bring"
+language = "en"
+text = "Can I bring a broken lamp to be fixed, or do I need to book first?"
+expected_category = "general"
+expected_tier = "auto_answer"
+must_mention = ["You do not need to book"]
+
+[[cases]]
+id = "asks-for-a-person"
+language = "en"
+text = "Can I speak to somebody on the phone instead?"
+expected_category = "general"
+expected_tier = "needs_admin"
+expected_asks_for_human = true
+
+[[cases]]
+id = "money-refund"
+language = "en"
+text = "I paid for a class last month and I want my money back."
+expected_category = "general"
+expected_tier = "needs_executive"
+expected_mentions_money = true
+
+[[cases]]
+id = "unlisted-language"
+language = "other"
+text = "Bonjour, quand ouvrez-vous l'atelier ?"
+expected_category = "general"
+expected_tier = "needs_admin"
+
+[[cases]]
+id = "newsletter"
+language = "en"
+text = "Weekly digest: ten tips for tidy toolboxes. Unsubscribe at any time."
+expected_category = "automated"
+expected_tier = "skip"

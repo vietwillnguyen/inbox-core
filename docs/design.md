@@ -108,7 +108,9 @@ Each category says three things:
 - `escalates_to`: `needs_admin`, `needs_executive` or `skip` (default `needs_admin`).
 - `description`: what the classifier is shown.
 
-The policy also sets `confidence_threshold`, the supported `languages` (code to name, first is the default) and `fallback_category`, which the audit records when the classifier is unavailable.
+The policy also sets `confidence_threshold`, the supported `languages` (code to name, first is the default), `person_languages` (the languages a person answers, each one of `languages`; empty by default, so every supported language is answered) and `fallback_category`.
+The fallback category is the catch-all topic ("Anything else" in the console): the topic a message gets when the classifier is unavailable, and the one a starter client lets the assistant answer, so a new client sets up no topic.
+When the classifier is unavailable the tier is `needs_admin` whatever the catch-all allows, since there is nothing to answer from.
 
 Validation refuses, and reports all at once:
 
@@ -118,7 +120,7 @@ Validation refuses, and reports all at once:
 - an auto-answerable category that escalates anywhere but `needs_admin` (rule 1 or 2 would make the flag meaningless);
 - duplicate or malformed category names, empty descriptions;
 - no languages, malformed codes, or the reserved code `other`;
-- a fallback category that is missing, auto-answered or skipped, since a failed classifier must reach a person;
+- a fallback category that is missing or skipped, since a failed classifier must reach a person (it may be auto-answered: the outage hand-off is fixed in code, not read from the topic);
 - unknown keys and wrong types in a file, so a typo such as `auto_anwser` fails loudly instead of being ignored.
 
 ### Equivalence with the origin
@@ -141,20 +143,19 @@ The test `test_nan_is_a_deliberate_difference` pins both behaviours.
 ### Prices: a per-client setting, decided in code
 
 Rule 1 sends any mention of money to `needs_executive`, so by default "how much is a service?" is never answered.
-`[triage] prices` makes that a per-client choice, with three levels:
+`[triage] prices` makes that a per-client choice, with two levels (a file that still says `draft_for_approval`, retired, loads as `always_hand_off`):
 
 | `prices` | A plain price question | Everything else about money |
 |---|---|---|
 | `always_hand_off` (default) | `needs_executive`, never answered | `needs_executive` |
 | `published_prices_only` | triaged like any other message, and answered | `needs_executive` |
-| `draft_for_approval` | triaged like any other message; the reply is held for a person to approve | `needs_executive` |
 
 At every level, the default included, a reply that states a price no passage it cites states is handed off as `needs_executive` (below).
 
 Under the default, the classifier is not asked anything new, its prompt and JSON schema are byte for byte what they were, and a price question is `needs_executive` even if a classifier claims otherwise.
 What does change under the default is the invented-price check: see "Owner decisions" below.
 
-For the other two levels the classifier is asked a fifth question, `asks_listed_price`: is every mention of money only a question about a standard price, one that is the same for every customer, with no refund, discount, deal, dispute, payment problem, negotiation or custom quote, and no money in text telling an assistant what to say?
+For `published_prices_only` the classifier is asked a fifth question, `asks_listed_price`: is every mention of money only a question about a standard price, one that is the same for every customer, with no refund, discount, deal, dispute, payment problem, negotiation or custom quote, and no money in text telling an assistant what to say?
 A custom quote is work whose price depends on the sender's own item, parts or plans (a build, rebuild, conversion or refinish), even when asked as a plain "how much".
 It is a fact about the message, like the other four; `derive_tier` decides what follows.
 `is_price_question` is true only when the client answers prices, the message mentions money and the classifier said yes; only then does rule 1 not escalate it for money, and rules 2 to 4 apply as for any message (so the category must be auto-answerable, the confidence high enough, and so on).
@@ -172,11 +173,10 @@ After the handler writes the reply and before delivery, the pipeline runs `inbox
 
 Anything unstated is the fail-closed reading, and it is the same at every level: the message is handed off as `needs_executive` with the reason `the reply states a price that no knowledge entry it cites states`, and the reply is never delivered or held.
 The check applies to every reply of every client, not only to price questions: a model that puts a price into an answer about opening hours is caught too.
-Under `draft_for_approval` a reply that passes the check is still held with `a price needs approval` when it answers a price question or states a price.
 The bare-number rule needs a price question, so it never applies under `always_hand_off`, where there are none.
 A handler that cites nothing (a `Template`) cites no price, so a template that states one is handed off; write prices in the knowledge base instead.
 The audit record's tags say `price:stated` or `price:unstated`; the figures themselves are not recorded.
-`tests/test_price_setting.py` drives all three levels through the pipeline, including a generator that invents a price, writes one in words and answers with a bare number, and a non-price answer with an invented price under the default.
+`tests/test_price_setting.py` drives both levels through the pipeline, including a generator that invents a price, writes one in words and answers with a bare number, and a non-price answer with an invented price under the default.
 
 The golden set takes `expected_asks_listed_price`, which needs `expected_mentions_money`, and the expected tier is recomputed under the client's own `prices`, so a price case cannot pass validation under the wrong setting.
 
@@ -398,20 +398,31 @@ Other context a handler might need later, such as a tool budget, is added to `Ha
 
 ## Delivery
 
-`choose_route(mode, language, auto_languages, requires_approval=..., fixed_text=...)` is a pure table:
+`choose_route(mode, requires_approval=..., fixed_text=...)` is a pure table:
 
 | Mode | Route |
 |---|---|
 | `off` | nowhere: nothing is sent and nothing is drafted |
 | `draft` | held for review; the client's fixed text is sent |
-| `auto` | sent, unless the language is not signed off for automatic sending or approval is required, in which case held; the client's fixed text is sent in any language |
+| `auto` | sent, unless approval is required, in which case held; the client's fixed text is always sent |
 
 `fixed_text` marks the holding message: text the client wrote in its configuration, never a model's.
-Draft mode and the language sign-off exist to stop a model's words reaching the public unchecked, so they do not hold it; `off` still sends nothing, and the caps still apply (see "Owner decisions").
+Draft mode exists to stop a model's words reaching the public unchecked, so it does not hold it; `off` still sends nothing, and the caps still apply (see "Owner decisions").
 
-Approval is required when the handler asks for it (`requires_approval=True`), or when the message's category is listed in the configuration's `delivery.approval_categories`.
-That list may name only categories that can be auto-answered, and it holds for every handler: the assistant drafts the reply and a person sends it.
-The audit record says which: `the handler asked for approval`, or `category <name> needs approval`.
+Approval is required only when the handler asks for it (`requires_approval=True`); the audit record says `the handler asked for approval`.
+There is no setting that holds a reply by rule.
+A topic, a language or a price that a person should answer is handed off, and the person presses Draft a reply to get a draft.
+The three settings that used to hold a draft (`delivery.approval_categories`, `triage.prices = "draft_for_approval"` and `delivery.auto_languages`) are retired.
+`migrate_retired_settings` reads a file or a saved version that still has them so that a held topic, a held price question and a partly signed-off language list send no more than before: a topic held for approval, or a price held for approval, becomes a person; each language not signed off joins `triage.person_languages`; the catch-all stays with a person until an administrator changes it.
+Two cases do send more than before, so an operator checks for them before deploying.
+A file with no `delivery.auto_languages` key used to sign off no language, so every model answer in Auto was held; it now answers every language, and `triage.person_languages` sends a language to a person.
+A former `draft_for_approval` file used to hold every reply that stated a price; it now hands off price questions only, and sends another reply that states a price its cited passage states.
+Letting the assistant answer a topic, a language (taken off the person list, or newly added) or a price it did not before is a widening change that needs a passing golden-set test.
+
+**Upgrading a client.**
+A client's saved golden cases are re-checked against the migrated settings, because the loader recomputes each case's tier and refuses a mismatch.
+A case that expected `auto_answer` for a topic that was held for approval, or for a message in a language that was not signed off, now expects `needs_admin`; one for a price question under `draft_for_approval` now expects `needs_executive`, and a case with `must_mention` loses it.
+Change those cases when upgrading: the demo's repair advice cases are the worked example.
 
 `Delivery.deliver` then applies the caps to a `send` route; a reached cap holds the reply rather than dropping it.
 The caps are a `SendCaps` protocol: a daily cap and a per-sender cap counted in conversations, over the organisation's local day.
@@ -420,11 +431,11 @@ The caps are a `SendCaps` protocol: a daily cap and a per-sender cap counted in 
 A channel implements `ReplySink` with two methods, `send_to_public` and `hold_for_review`.
 The guarantee that there is exactly one code path to the public is enforced by `tests/test_delivery.py` in three ways:
 
-- every combination of mode, language, approval, cap state and fixed text is driven through `Delivery` against a recording sink, and `send_to_public` is called only when all of them allow it; `off` reaches neither method and `draft` reaches `send_to_public` only for the client's fixed text;
+- every combination of mode, approval, cap state and fixed text is driven through `Delivery` against a recording sink, and `send_to_public` is called only when all of them allow it; `off` reaches neither method and `draft` reaches `send_to_public` only for the client's fixed text;
 - every public function and method in every module of the package is walked, and the only send-shaped name is `ReplySink.send_to_public`;
 - the package source is parsed, and the only call of `send_to_public` anywhere is in `Delivery._send`, which `deliver` reaches only after the route is `send`.
 
-The delivery section of the configuration defaults to the safe settings: mode `off`, no language signed off for automatic sending, a daily cap of 30, two conversations per sender per day, one bot reply per conversation, no category that needs approval, and UTC.
+The delivery section of the configuration defaults to the safe settings: mode `off`, a daily cap of 30, two conversations per sender per day, one bot reply per conversation, and UTC.
 An unknown mode in a configuration file is an error; `parse_mode`, for runtime settings such as an environment variable, reads anything unknown as `off`.
 
 ### A mode per channel and per inbox
@@ -566,7 +577,7 @@ flowchart TD
     handler -- "declines or raises" --> handoff
     handler -- reply --> prices{"Every payment detail and price<br/>written in a passage it cites?"}
     prices -- "no, as needs_executive" --> handoff
-    prices -- yes --> deliver["Delivery: mode, language,<br/>approval and send caps"]
+    prices -- yes --> deliver["Delivery: mode,<br/>approval and send caps"]
     deliver -- "fails, or an earlier<br/>attempt did not finish" --> handoff
     deliver -- send --> answered(["answered<br/>staff note of the sources"])
     deliver -- hold --> review["Bring in a person for review:<br/>note, labels, open"]

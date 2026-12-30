@@ -66,7 +66,6 @@ def pantry(**delivery: Any) -> ClientConfig:
     base = load_config(FIXTURE / "client.toml")
     values: dict[str, Any] = {
         "mode": DeliveryMode.AUTO,
-        "auto_languages": frozenset({"en"}),
         "holding": {"en": HOLDING},
     }
     values.update(delivery)

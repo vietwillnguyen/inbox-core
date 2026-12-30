@@ -1,22 +1,21 @@
-"""Delivery: the mode gate, the language gate, send caps, and the one path to the public.
+"""Delivery: the mode gate, send caps, and the one path to the public.
 
-Three modes and one question: given the mode, the reply's language and the
-caps, where may this reply go?
+Three modes and one question: given the mode and the caps, where may this
+reply go?
 
 - ``off``: nowhere. Nothing is sent and nothing is drafted. The pipeline still
   records and still escalates, because knowing about a sensitive message is not
   something a delivery switch should be able to turn off.
 - ``draft``: held for a person to review. Never sent.
-- ``auto``: sent, but only in a language the client has signed off for
-  automatic sending, only within the caps, and only if the handler did not ask
+- ``auto``: sent, but only within the caps and only if the handler did not ask
   for approval. Every reason not to send holds the reply for review rather than
   dropping it.
 
 The client's own fixed text (``fixed_text``: the holding message of a
 hand-off, written in the client's configuration, never by a model) is sent in
 ``draft`` and ``auto`` alike, in any language it is written in, within the
-caps: draft mode and the language sign-off exist to stop the model's words,
-and a visitor handed to a person must be told so. ``off`` still sends nothing.
+caps: draft mode exists to stop the model's words, and a visitor handed to a
+person must be told so. ``off`` still sends nothing.
 
 A ``preface`` given to :meth:`Delivery.deliver` (the client's line saying the
 replies are automated; see :mod:`inbox_core.pipeline`) goes before the reply's
@@ -489,8 +488,6 @@ HANDLER_APPROVAL = "the handler asked for approval"
 
 def choose_route(
     mode: DeliveryMode,
-    language: str,
-    auto_languages: frozenset[str],
     *,
     requires_approval: bool = False,
     approval_reason: str = HANDLER_APPROVAL,
@@ -498,9 +495,9 @@ def choose_route(
 ) -> tuple[Route, str]:
     """Where a reply may go before caps are considered, and why not further.
 
-    A pure table: ``off`` is nowhere, ``draft`` is held, and ``auto`` sends
-    only a reply in a signed-off language that did not ask for approval.
-    ``approval_reason`` is the fixed phrase recorded when approval holds it.
+    A pure table: ``off`` is nowhere, ``draft`` is held, and ``auto`` sends a
+    reply that did not ask for approval. ``approval_reason`` is the fixed
+    phrase recorded when a handler's request for approval holds it.
     ``fixed_text`` (the client's own words, such as the holding message) is
     sent in any mode but ``off``.
     """
@@ -512,8 +509,6 @@ def choose_route(
         return Route.HOLD, "draft mode"
     if requires_approval:
         return Route.HOLD, approval_reason
-    if language not in auto_languages:
-        return Route.HOLD, f"language {language} is not signed off for automatic sending"
     return Route.SEND, ""
 
 
@@ -523,7 +518,7 @@ class ReleaseRefusedError(RuntimeError):
 
 @dataclass
 class Delivery:
-    """Delivers replies through a sink under a mode, language gates and caps.
+    """Delivers replies through a sink under a mode and caps.
 
     This is the only object in the package that may call
     :meth:`ReplySink.send_to_public`.
@@ -531,12 +526,7 @@ class Delivery:
 
     sink: ReplySink
     mode: DeliveryMode
-    auto_languages: frozenset[str]
     caps: SendCaps
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.auto_languages, frozenset):
-            raise ValueError("auto_languages must be a frozenset of language codes")
 
     def deliver(
         self,
@@ -559,13 +549,10 @@ class Delivery:
         mode when it is not :attr:`mode` (see :class:`DeliveryModes`).
         ``check`` says the reply answers a check's own message: it is neither
         counted against the caps nor held by them, so a check cannot use up the
-        day's sends that people's messages need. The mode and language gates
-        still apply.
+        day's sends that people's messages need. The mode gate still applies.
         """
         route, why = choose_route(
             self.mode if mode is None else mode,
-            reply.language,
-            self.auto_languages,
             requires_approval=requires_approval,
             approval_reason=approval_reason,
             fixed_text=fixed_text,
@@ -590,7 +577,7 @@ class Delivery:
     ) -> DeliveryResult:
         """Send a held draft a person approved. Refused only when delivery is ``off``.
 
-        The mode, language and handler gates exist to stop the assistant
+        The mode and handler gates exist to stop the assistant
         sending on its own; a person approving a specific text is the decision
         those gates defer to, so they do not apply. The caps do not apply
         either (they bound the assistant, not staff), but the send is counted.

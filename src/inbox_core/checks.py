@@ -32,8 +32,7 @@ __all__ = ["ReplyChecks", "check_reply"]
 class ReplyChecks:
     """What the post-checks found in one reply.
 
-    ``price_question`` is whether the message asked what something costs,
-    which the pipeline's ``draft_for_approval`` price setting reads.
+    ``price_question`` is whether the message asked what something costs.
     """
 
     payments: PaymentCheck

@@ -109,7 +109,7 @@ def test_a_new_client_shows_nothing_done_and_nothing_that_needs_an_administrator
         "Say who you are",
         "Add what it should know",
         "Choose how it speaks",
-        "Decide who answers what",
+        "Say what needs a person",
         "Try it on real questions",
         "Go live in one channel",
     ]
@@ -126,7 +126,7 @@ def test_a_new_client_shows_nothing_done_and_nothing_that_needs_an_administrator
         "Your assistant has no name yet",
         "No sources yet",
         "Plain default voice",
-        "No topic is answered by the assistant",
+        "Every topic goes to a person",
         "No tests yet",
         "Every inbox is off",
     ]
@@ -165,7 +165,7 @@ def test_each_step_ticks_from_its_own_state_and_no_other(tmp_path: Path) -> None
     steps = home(views)["steps"]
     assert [s["done"] for s in steps] == [True, True, True, True, True, False]
     assert steps[5]["fact"] == "Drafting only, nothing is answered yet"
-    assert steps[3]["fact"] == "The assistant answers 1 of 9 topics"
+    assert steps[3]["fact"] == "7 of 9 topics go to a person"
     assert steps[4]["fact"] == "3 tests, all as expected"
 
     views["overview"]["inboxes"][0]["mode"] = "auto"

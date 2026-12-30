@@ -639,8 +639,8 @@
   // Every setting that is keyed by a language goes with it, or the next check refuses the draft.
   function removeLanguage(code) {
     put(["triage", "languages", code], "");
-    const auto = get(["delivery", "auto_languages"]);
-    if (Array.isArray(auto)) put(["delivery", "auto_languages"], auto.filter((c) => c !== code));
+    const people = get(["triage", "person_languages"]);
+    if (Array.isArray(people)) put(["triage", "person_languages"], people.filter((c) => c !== code));
     for (const name of ["holding", "still_waiting", "identity", "disclosure", "links_label"]) put(["delivery", name, code], "");
     put(["voice", "languages", code], "");
     const q = qrOf();
@@ -656,13 +656,15 @@
 
   function languagesCard() {
     const codes = languages();
-    const autoNow = get(["delivery", "auto_languages"]) || [];
+    const people = get(["triage", "person_languages"]) || [];
     const offered = LANGUAGE_LIST.filter(([code]) => !codes.includes(code));
     const setMode = (code, mode) => {
       // Read at the change: the page is not redrawn, so a list taken at render would undo the last one.
-      const set = new Set(get(["delivery", "auto_languages"]) || []);
-      if (mode === ON_ITS_OWN) set.add(code); else set.delete(code);
-      put(["delivery", "auto_languages"], [...set]);
+      const set = new Set(get(["triage", "person_languages"]) || []);
+      if (mode === FOR_A_PERSON) set.add(code); else set.delete(code);
+      // The saved order is kept, so putting a choice back leaves the draft unchanged.
+      const saved = get(["triage", "person_languages"], S.live.settings) || [];
+      put(["triage", "person_languages"], [...saved.filter((c) => set.has(c)), ...[...set].filter((c) => !saved.includes(c))]);
       touched();
     };
     return D.draftCard("Languages", "The first language is the default.",
@@ -671,11 +673,11 @@
         h("span", { class: "rows__main" }, h("span", null, langName(code)), D.codeName(code)),
         index === 0 ? h("span", { class: "pill" }, "Default") : null,
         h("select", {
-          "aria-label": `What the assistant does in ${langName(code)}`, "data-language-mode": code,
+          "aria-label": `Who answers in ${langName(code)}`, "data-language-mode": code,
           on: { change: (event) => setMode(code, event.target.value) },
         },
-        h("option", { value: ON_ITS_OWN, selected: autoNow.includes(code) }, "Answers on its own"),
-        h("option", { value: FOR_A_PERSON, selected: !autoNow.includes(code) }, "Drafts for a person")),
+        h("option", { value: ON_ITS_OWN, selected: !people.includes(code) }, "The assistant answers"),
+        h("option", { value: FOR_A_PERSON, selected: people.includes(code) }, "A person answers")),
         h("button", { type: "button", class: "link", disabled: codes.length === 1, "aria-label": `Remove language ${langName(code)}`, on: { click: () => removeLanguage(code) } }, "Remove")))),
       h("form", {
         class: "row", on: {
@@ -773,7 +775,7 @@
 
   D.define("assistant", {
     slices: [
-      ["agent"], ["voice"], ["templates"], ["quick_replies"], ["triage", "languages"], ["delivery", "auto_languages"],
+      ["agent"], ["voice"], ["templates"], ["quick_replies"], ["triage", "languages"], ["triage", "person_languages"],
       ["delivery", "holding"], ["delivery", "still_waiting"], ["delivery", "identity"], ["delivery", "disclosure"],
       ["delivery", "disclosure_after_hours"], ["delivery", "links_label"], ["delivery", "show_sources"],
       ["delivery", "reengage_after_hours"], ["delivery", "daily_send_cap"], ["delivery", "per_sender_daily_cap"],

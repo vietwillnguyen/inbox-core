@@ -841,7 +841,6 @@ def build_service(
                     sink,
                     # The service gives each fallback its conversation's own mode.
                     mode=delivery_modes(cfg, source).resolve().mode,
-                    auto_languages=cfg.delivery.auto_languages,
                     caps=fallback_caps,
                 ),
                 suggestions=counted,

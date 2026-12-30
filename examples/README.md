@@ -5,9 +5,11 @@ Nothing in it describes a real organisation, place or person, and every address 
 
 It ships inside the package, in [`src/inbox_core/examples/tool_library/`](../src/inbox_core/examples/tool_library/), so the demo command works from an installed wheel as well as from a checkout:
 
-- `client.toml`: nine categories (two auto-answerable, four that always go to a senior person), English and Spanish, a membership template, draft mode with English signed off for automatic sending.
+- `client.toml`: nine categories (two auto-answerable, four that always go to a senior person), English and Spanish, a membership template, draft mode.
 - `knowledge.md`: thirty knowledge entries, each with Spanish keywords so a Spanish question finds the English entry.
 - `golden.toml`: forty-three messages across every category in both languages, plus multi-topic, money-mention and unsupported-language cases; the loader checks every expected tier against `derive_tier`.
+
+A smaller starting point is the **Home Repair Co-op**, in [`src/inbox_core/examples/starter/`](../src/inbox_core/examples/starter/): the built-in rules, one catch-all topic the assistant answers, and a short knowledge file, so a new client sets up no topic.
 
 Run a message through the whole pipeline and see the audit record:
 

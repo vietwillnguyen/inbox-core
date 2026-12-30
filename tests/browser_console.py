@@ -458,11 +458,8 @@ def running_quick(
         assert old in text, old
         text = text.replace(old, new, 1)
     config = tmp_path / "client.toml"
-    # Saved choices the page must load unchanged: two topics that draft, and a price setting.
+    # A saved choice the page must load: a price setting.
     text = text.replace("[triage]\n", '[triage]\nprices = "published_prices_only"\n', 1)
-    text = text.replace(
-        "[delivery]\n", '[delivery]\napproval_categories = ["faq", "membership"]\n', 1
-    )
     config.write_text(text + QUICK_REPLIES + extra, encoding="utf-8")
     stack = build_stack(
         tmp_path,
@@ -798,7 +795,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                         "Limits",
                         "Quick replies",
                     ],
-                    "who": ["Who answers"],
+                    "who": ["What goes to a person"],
                     "channels": ["Where the assistant answers", "Who is told"],
                     "test": ["Try a message", "Your tests"],
                     "models": ["Routes, first tried first", "Spend", "Replace a key"],
@@ -878,11 +875,10 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert topic.locator("b").inner_text() == "Faq", topic.inner_text()
                 assert topic.locator(".code-name").inner_text() == "faq"
                 shot(page, "p5-who-answers")
-                inside.locator("#view-who .heading-row").scroll_into_view_if_needed()
-                shot(page, "p5b-who-rules")
-                # Put the row above the unsure row at the top, so the unsure row sits whole below
-                # it and clear of the bar under the page.
-                inside.locator("#view-who tr.rule-row").nth(2).evaluate(
+                inside.locator("#view-who tr.catch-all-row").scroll_into_view_if_needed()
+                shot(page, "p5b-who-anything-else")
+                # Put the unsure row at the top, so it sits whole below the bar under the page.
+                inside.locator("#view-who tr.rule-row").nth(0).evaluate(
                     "(row) => row.scrollIntoView({ block: 'start' })"
                 )
                 shot(page, "p5c-who-unsure")
@@ -893,19 +889,25 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert outside == 0, outside
                 titles = inside.locator("#view-who tr.rule-row b").all_inner_texts()
                 assert titles == [
+                    "Your knowledge has no answer, or the assistant is unsure",
+                    "The visitor asks for a person, or says the answer did not help",
                     "Refunds, discounts, disputes and any other money matter",
                     "What something costs",
-                    "The visitor asks for a person, or says the answer did not help",
-                    "The assistant is unsure",
                 ], titles
-                assert inside.locator("#view-who .heading-row").inner_text() == "Whatever the topic"
+                # The list ends in Anything else, the catch-all, and holds no choice that drafts.
+                last = inside.locator("#view-who tbody tr").last
+                assert "Anything else" in last.inner_text(), last.inner_text()
+                assert inside.locator("#view-who .heading-row").count() == 0
                 note = inside.locator("#view-who .note-row").inner_text()
-                assert "Draft already holds every reply" in note
+                assert "A channel set to Draft holds every reply" in note
                 assert "Nobody" in note, note
                 assert "Must not be missed" in note, note
                 assert "Goes to is read from Chatwoot" in note, note
                 heads = inside.locator("#view-who thead th").all_inner_texts()
-                assert heads == ["Topic", "Who answers", "Goes to", "Test cases"], heads
+                assert heads == ["When", "Who answers", "Goes to", "Test cases"], heads
+                for select in inside.locator("#view-who select").all():
+                    offered = select.locator("option").all_inner_texts()
+                    assert not any("draft" in text.lower() for text in offered), offered
 
                 def who_of(name: str) -> str:
                     return str(
@@ -914,7 +916,9 @@ def check_pages(shots: str | None = None) -> list[str]:
                         ).input_value()
                     )
 
-                # The tool library example as saved: what each topic loads as.
+                # The tool library example as saved. A retired approval list loads as a person in
+                # tests/test_config.py and tests/chatwoot/test_live_settings.py; here it would
+                # also break the 43 saved sorting tests, which expect those topics answered.
                 loaded = {
                     name: who_of(name)
                     for name in (
@@ -923,31 +927,42 @@ def check_pages(shots: str | None = None) -> list[str]:
                         "Reservation",
                         "Damage report",
                         "Automated",
-                        "Other",
+                        "Anything else",
                     )
                 }
                 assert loaded == {
-                    "Faq": "drafts",
-                    "Membership": "drafts",
+                    "Faq": "assistant",
+                    "Membership": "assistant",
                     "Reservation": "person",
                     "Damage report": "person",
                     "Automated": "nobody",
-                    "Other": "person",
+                    "Anything else": "person",
                 }, loaded
+                catch_all_options = inside.locator(
+                    '#view-who select[aria-label="Who answers Anything else"] option'
+                ).evaluate_all("(options) => options.map((option) => option.value)")
+                assert catch_all_options == ["assistant", "person"], catch_all_options
                 rules = inside.locator("#view-who tr.rule-row")
-                assert rules.nth(1).locator("select").input_value() == "published_prices_only"
-                assert rules.nth(1).locator("textarea").input_value() == ""
-                assert rules.nth(3).locator('input[type="number"]').input_value() == "60"
-                assert rules.nth(3).locator("select").input_value() == "other"
+                assert rules.nth(3).locator("select").input_value() == "published_prices_only"
+                prices_offered = (
+                    rules.nth(3)
+                    .locator("select option")
+                    .evaluate_all("(options) => options.map((option) => option.value)")
+                )
+                assert prices_offered == ["published_prices_only", "always_hand_off"], (
+                    prices_offered
+                )
+                assert rules.nth(3).locator("textarea").input_value() == ""
+                assert rules.nth(0).locator('input[type="number"]').input_value() == "60"
                 # Counts stated from the example's own set: 14 faq cases, 3 that mention
                 # money, 2 that ask for a person.
                 row = inside.locator("#view-who tr.topic-row").first
                 assert row.locator("button[data-go=test]").inner_text() == "14"
                 counts = [
-                    rules.nth(i).locator("button[data-go=test]").inner_text() for i in range(3)
+                    rules.nth(i).locator("button[data-go=test]").inner_text() for i in (1, 2, 3)
                 ]
-                assert counts == ["3", "0", "2"], counts
-                assert rules.nth(3).locator("td").nth(3).inner_text() == "No test flag"
+                assert counts == ["2", "3", "0"], counts
+                assert rules.nth(0).locator("td").nth(3).inner_text() == "No test flag"
 
                 def draft_rule(name: str) -> str:
                     return str(
@@ -968,53 +983,47 @@ def check_pages(shots: str | None = None) -> list[str]:
                         )
                     )
 
-                def approval() -> list[str]:
+                def retired_keys() -> list[object]:
                     return list(
                         inside.locator("body").evaluate(
-                            """(_) => window.InboxDraft.get(["delivery", "approval_categories"])
-                          || []"""
+                            """(_) => [
+                              window.InboxDraft.get(["delivery", "approval_categories"]),
+                              window.InboxDraft.get(["delivery", "auto_languages"]),
+                            ].filter((value) => value !== undefined)"""
                         )
                     )
 
+                assert retired_keys() == [], retired_keys()
                 # Each choice writes the settings it always wrote, and putting it back restores
                 # the saved topic exactly, including a topic saved with no escalates_to.
                 # What each pick leaves in escalates_to: reservation is saved without one.
                 tier: dict[str, dict[str, str | None]] = {
                     "faq": {
-                        "drafts": "needs_admin",
                         "nobody": "skip",
                         "assistant": "needs_admin",
                         "person": "needs_admin",
                     },
                     "reservation": {
-                        "drafts": None,
                         "nobody": "skip",
                         "assistant": "needs_admin",
                         "person": None,
                     },
                 }
-                drafting = {
-                    "faq": ["faq", "membership"],
-                    "reservation": ["faq", "membership", "reservation"],
-                }
                 for name, key in (("Faq", "faq"), ("Reservation", "reservation")):
                     saved = loaded[name]
-                    for pick in ("drafts", "nobody", "assistant", "person"):
+                    for pick in ("nobody", "assistant", "person"):
                         inside.locator(
                             f'#view-who select[aria-label="Who answers {name}"]'
                         ).select_option(pick)
                         rule = json.loads(draft_rule(key))
                         assert who_of(name) == pick
-                        assert (key in approval()) == (pick == "drafts"), (pick, approval())
-                        assert rule.get("auto_answer", False) == (pick in ("assistant", "drafts"))
+                        assert rule.get("auto_answer", False) == (pick == "assistant")
                         assert rule.get("escalates_to") == tier[key][pick], (key, pick, rule)
-                        if pick == "drafts":
-                            assert approval() == drafting[key], (key, approval())
                     inside.locator(
                         f'#view-who select[aria-label="Who answers {name}"]'
                     ).select_option(saved)
                     assert draft_rule(key) == live_rule(key), (key, draft_rule(key))
-                    assert approval() == ["faq", "membership"], approval()
+                    assert retired_keys() == [], retired_keys()
 
                 # "Must not be missed" is the topic's level, ticked in its Edit form; the list
                 # reads "A person" for it.
@@ -1036,18 +1045,29 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert ticked.get("auto_answer", False) is False, ticked
                 assert ticked["escalates_to"] == "needs_executive", ticked
                 assert who_of("Faq") == "person"
-                assert "faq" not in approval(), approval()
                 tick("Faq").uncheck()
                 assert json.loads(draft_rule("faq"))["escalates_to"] == "needs_admin"
-                inside.locator('#view-who select[aria-label="Who answers Faq"]').select_option(
-                    "drafts"
-                )
+                # A select left on its value fires no change, so go away and come back.
+                faq_choice = inside.locator('#view-who select[aria-label="Who answers Faq"]')
+                faq_choice.select_option("nobody")
+                faq_choice.select_option("assistant")
                 assert draft_rule("faq") == live_rule("faq")
-                assert approval() == ["faq", "membership"], approval()
+                # The catch-all can be handed to the assistant and back.
+                anything = inside.locator(
+                    '#view-who select[aria-label="Who answers Anything else"]'
+                )
+                anything.select_option("assistant")
+                assert json.loads(draft_rule("other")).get("auto_answer") is True
+                anything.select_option("person")
+                assert draft_rule("other") == live_rule("other")
                 # With no step broker behind this console, Goes to says so in words.
-                goes = inside.locator("#view-who tr.topic-row").first.locator("td").nth(2)
+                goes = (
+                    inside.locator("#view-who tr.topic-row", has_text="Reservation")
+                    .locator("td")
+                    .nth(2)
+                )
                 assert "no step broker" in goes.inner_text(), goes.inner_text()
-                percent = rules.nth(3).locator('input[type="number"]')
+                percent = rules.nth(0).locator('input[type="number"]')
                 percent.fill("65")
                 saved_threshold = inside.locator("body").evaluate(
                     "(_) => window.InboxDraft.get(['triage', 'confidence_threshold'])"
@@ -1061,31 +1081,25 @@ def check_pages(shots: str | None = None) -> list[str]:
                 )
                 assert kept == 0.65, kept
                 percent.fill("60")
-                price = rules.nth(1).locator("select")
-                price.select_option("draft_for_approval")
+                price = rules.nth(3).locator("select")
+                price.select_option("always_hand_off")
                 assert (
                     inside.locator("body").evaluate(
                         "(_) => window.InboxDraft.get(['triage', 'prices'])"
                     )
-                    == "draft_for_approval"
+                    == "always_hand_off"
                 )
                 price.select_option("published_prices_only")
-                rules.nth(1).locator("textarea").fill("opening hours")
+                rules.nth(3).locator("textarea").fill("opening hours")
                 assert inside.locator("body").evaluate(
                     "(_) => window.InboxDraft.get(['triage', 'published_money_topics'])"
                 ) == ["opening hours"]
-                rules.nth(1).locator("textarea").fill("")
-                rules.nth(3).locator("select").select_option("faq")
-                assert (
-                    inside.locator("body").evaluate(
-                        "(_) => window.InboxDraft.get(['triage', 'fallback_category'])"
-                    )
-                    == "faq"
-                )
-                rules.nth(3).locator("select").select_option("other")
+                rules.nth(3).locator("textarea").fill("")
                 row.locator("button[data-go=test]").click()
                 inside.locator("#view-test").wait_for(state="visible", timeout=15000)
-                seen.append("Who answers is one table; each choice writes its old setting")
+                seen.append(
+                    "Who answers is one short list ending in Anything else; no choice drafts"
+                )
                 inside.locator('[data-view="who"]').click()
                 inside.locator('[data-view="test"]').click()
                 inside.locator("#view-test #tests-add").wait_for(timeout=15000)
@@ -1287,30 +1301,25 @@ def check_assistant_page(shots: str | None = None) -> list[str]:
                 row = inside.locator("[data-language=fr]")
                 row.wait_for(timeout=15000)
                 assert row.locator(".code-name").inner_text() == "fr"
-                assert row.locator("select").input_value() == "person"
-                row.locator("select").select_option(label="Answers on its own")
-                row.locator("select").select_option(label="Drafts for a person")
+                # A new language answers by default; handing it to a person narrows.
+                assert row.locator("select").input_value() == "own"
+                row.locator("select").select_option(label="A person answers")
+                row.locator("select").select_option(label="The assistant answers")
                 # Narrowing keeps the publish free of the golden-set test.
-                inside.locator("[data-language=en] select").select_option(
-                    label="Drafts for a person"
-                )
+                inside.locator("[data-language=en] select").select_option(label="A person answers")
                 # A second mode change must not undo the first: the draft is read at each change.
-                row.locator("select").select_option(label="Answers on its own")
-                inside.locator("[data-language=en] select").select_option(
-                    label="Drafts for a person"
-                )
+                row.locator("select").select_option(label="A person answers")
+                inside.locator("[data-language=en] select").select_option(label="A person answers")
                 inside.locator('[data-view="home"]').click()
                 inside.locator('[data-view="assistant"]').click()
-                assert inside.locator("[data-language=fr] select").input_value() == "own"
+                assert inside.locator("[data-language=fr] select").input_value() == "person"
                 assert inside.locator("[data-language=en] select").input_value() == "person"
                 row = inside.locator("[data-language=fr]")
-                row.locator("select").select_option(label="Drafts for a person")
+                row.locator("select").select_option(label="A person answers")
                 assert inside.locator("[data-language=en] .pill").inner_text() == "Default"
                 assert inside.locator("[data-language] .pill").count() == 1
                 shot(page, "a3-languages")
-                seen.append(
-                    "French is picked by name, saved as fr; each language answers alone or drafts"
-                )
+                seen.append("French is picked by name, saved as fr; each language has an answerer")
 
                 # Removing a language removes every setting keyed by it, button words included.
                 inside.locator('button[aria-label="Remove language Vietnamese"]').click()
@@ -1365,7 +1374,7 @@ def check_assistant_page(shots: str | None = None) -> list[str]:
                 for button in settings["quick_replies"]["buttons"]:
                     assert "vi" not in button.get("words", {}), button
                 assert settings["voice"]["tone"] == "Plain and kind"
-                assert "auto_languages" not in settings["delivery"], settings["delivery"]
+                assert settings["triage"]["person_languages"] == ["en", "fr"], settings["triage"]
                 assert settings["voice"]["languages"]["fr"] == {
                     "tone": "Chaleureux et simple.",
                     "formality": "formal",
@@ -2775,7 +2784,7 @@ def check_home(shots: str | None = None) -> list[str]:
                     "Your assistant has no name yet",
                     "No sources yet",
                     "Plain default voice",
-                    "No topic is answered by the assistant",
+                    "Every topic goes to a person",
                     "No tests yet",
                     "Every inbox is off",
                 ], facts
@@ -3286,12 +3295,47 @@ def check_goes_to(shots: str | None = None) -> list[str]:
     return seen
 
 
+def check_legacy_who() -> list[str]:
+    """A client saved with a retired approval list sees those topics as A person on Who answers.
+
+    Intent (INC-219): no existing client sends more. The example's own sorting tests expect those
+    topics answered, so this journey starts a client with none.
+    """
+    from playwright.sync_api import sync_playwright
+
+    seen: list[str] = []
+    held = (("[delivery]\n", '[delivery]\napproval_categories = ["faq", "membership"]\n'),)
+    with sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "admin").mkdir()
+        with running_quick(root / "admin", golden=False, replace=held) as (_stack, origin):
+            browser, _page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            try:
+                inside.locator("#view-home").wait_for(state="visible", timeout=15000)
+                inside.locator('[data-view="who"]').click()
+                inside.locator("#view-who tr.topic-row").first.wait_for(timeout=15000)
+                for name in ("Faq", "Membership"):
+                    choice = inside.locator(f'#view-who select[aria-label="Who answers {name}"]')
+                    assert choice.input_value() == "person", (name, choice.input_value())
+                retired = inside.locator("body").evaluate(
+                    """(_) => window.InboxDraft.get(["delivery", "approval_categories"])"""
+                )
+                assert retired is None, retired
+                seen.append(
+                    "topics saved as held for approval load as A person, with no retired key"
+                )
+            finally:
+                browser.close()
+    return seen
+
+
 def main() -> int:
     shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
     for line in [
         *check_console(shots),
         *check_quick_reply_editor(shots),
         *check_pages(shots),
+        *check_legacy_who(),
         *check_assistant_page(shots),
         *check_knowledge_page(shots),
         *check_test_page(shots),

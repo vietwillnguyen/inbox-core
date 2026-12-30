@@ -27,7 +27,8 @@ The four rules, in this order, and the order is the design:
 2. Otherwise a skipped category (``automated``) is ``skip``, whatever the
    confidence and even if the text "asks for a person": an auto-responder
    saying "contact my colleague" must not start a loop.
-3. Otherwise an unsupported language, an explicit ask for a person, a message
+3. Otherwise an unsupported language, a language the client hands to a person
+   (``triage.person_languages``), an explicit ask for a person, a message
    that says the assistant's earlier answer did not help or repeats a
    question it already answered, or a confidence below the threshold (or not
    a finite number) is ``needs_admin``. This is the fail-closed rule, and the
@@ -246,7 +247,7 @@ def derive_tier(signals: TriageSignals, policy: TriagePolicy) -> Tier:
         return "skip"
 
     if (
-        signals.language not in policy.languages
+        not policy.answers_language(signals.language)
         or signals.asks_for_human
         or missed_answer(signals)
         or not is_confident(signals.confidence, policy)
@@ -281,7 +282,7 @@ def deciding_row(signals: TriageSignals, policy: TriagePolicy) -> str:
     ``topic:<name>`` for a topic's own row, or ``rule:money``, ``rule:person``
     or ``rule:unsure`` for one of the "whatever the topic" rows. It follows the
     order :func:`escalation_reason` checks, so the row named is the reason
-    given. A reason with no row of its own (an unsupported language, or the
+    given. A reason with no row of its own (a language a person answers, or the
     sender asking again) is filed under the topic, the nearest row there is.
     """
     if signals.category in policy.executive_categories:
@@ -290,7 +291,7 @@ def deciding_row(signals: TriageSignals, policy: TriagePolicy) -> str:
         return "rule:money"
     if signals.asks_for_human or signals.says_unhelpful:
         return "rule:person"
-    if signals.repeats_question or signals.language not in policy.languages:
+    if signals.repeats_question or not policy.answers_language(signals.language):
         return f"topic:{signals.category}"
     if not is_confident(signals.confidence, policy):
         return "rule:unsure"
@@ -316,6 +317,8 @@ def escalation_reason(signals: TriageSignals, policy: TriagePolicy) -> str:
     if signals.language not in policy.languages:
         shown = signals.language if _SAFE_CODE.match(signals.language) else "code"
         return f"unsupported language {shown}"
+    if not policy.answers_language(signals.language):
+        return f"language {signals.language} is handled by a person"
     if not is_confident(signals.confidence, policy):
         threshold = policy.confidence_threshold or 0.0
         return f"confidence {signals.confidence:.2f} below threshold {threshold:.2f}"

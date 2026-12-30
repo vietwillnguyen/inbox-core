@@ -138,7 +138,6 @@ class TestFirstReply:
             bike_config(languages={"en": "English", "vi": "Vietnamese", "es": "Spanish"}),
             delivery=DeliveryPolicy(
                 mode=DeliveryMode.AUTO,
-                auto_languages=frozenset({"en", "vi", "es"}),
                 max_bot_replies_per_conversation=10,
                 disclosure={"en": DISCLOSURE, "vi": DISCLOSURE_VI},
             ),

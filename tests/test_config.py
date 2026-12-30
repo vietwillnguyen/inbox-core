@@ -16,6 +16,7 @@ from inbox_core.config import (
     SmokeCheck,
     TriagePolicy,
     load_config,
+    migrate_retired_settings,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -170,10 +171,18 @@ class TestValidationRejects:
             lambda: minimal_policy(fallback_category="missing")
         )
 
-    @pytest.mark.parametrize("fallback", ["faq", "automated"])
-    def test_a_fallback_category_that_would_not_reach_a_person(self, fallback: str) -> None:
+    def test_a_skipped_fallback_category_is_refused(self) -> None:
         assert "fallback_category" in problems_of(
-            lambda: minimal_policy(fallback_category=fallback)
+            lambda: minimal_policy(fallback_category="automated")
+        )
+
+    def test_the_catch_all_may_be_a_topic_the_assistant_answers(self) -> None:
+        # The classifier-outage hand-off sets its tier itself; see the pipeline tests.
+        assert minimal_policy(fallback_category="faq").fallback_category == "faq"
+
+    def test_a_person_language_must_be_listed(self) -> None:
+        assert "person_languages names unconfigured language 'fr'" in problems_of(
+            lambda: minimal_policy(person_languages=("fr",))
         )
 
     def test_every_problem_is_reported_at_once(self) -> None:
@@ -217,6 +226,11 @@ class TestLoadingFromFiles:
     def test_from_mapping_equals_load(self) -> None:
         data = tomllib.loads(ORIGIN.read_text(encoding="utf-8"))
         assert ClientConfig.from_mapping(data) == load_config(ORIGIN)
+
+    def test_a_file_that_names_no_person_language_answers_every_language(self) -> None:
+        config = load_config(ORIGIN)
+        assert config.triage.person_languages == ()
+        assert all(config.triage.answers_language(code) for code in config.triage.languages)
 
     def test_an_unknown_key_is_an_error_not_ignored(self) -> None:
         data = tomllib.loads(ORIGIN.read_text(encoding="utf-8"))
@@ -517,3 +531,59 @@ class TestSmokeQuestion:
     )
     def test_wrong_questions_are_refused(self, smoke: object, problem: str) -> None:
         assert problem in problems_of(lambda: ClientConfig.from_mapping(self.data(smoke)))
+
+
+class TestRetiredSettingsLoadAsAPerson:
+    """A file written before answer by default never sends more after it (the plan's rule)."""
+
+    def legacy(self) -> dict[str, Any]:
+        data = tomllib.loads(ORIGIN.read_text(encoding="utf-8"))
+        data["triage"]["prices"] = "draft_for_approval"
+        data["delivery"] = {
+            "mode": "auto",
+            "auto_languages": ["en"],
+            "approval_categories": ["faq"],
+        }
+        return data
+
+    def test_a_topic_held_for_approval_becomes_a_person(self) -> None:
+        config = ClientConfig.from_mapping(self.legacy())
+        assert config.triage.category("faq") is not None
+        assert not config.triage.category("faq").auto_answer  # type: ignore[union-attr]
+        assert config.triage.category("signup").auto_answer  # type: ignore[union-attr]
+
+    def test_a_price_held_for_approval_becomes_a_person(self) -> None:
+        assert ClientConfig.from_mapping(self.legacy()).triage.prices == "always_hand_off"
+
+    def test_a_language_that_drafted_goes_to_a_person(self) -> None:
+        config = ClientConfig.from_mapping(self.legacy())
+        assert config.triage.person_languages == ("vi",)
+        assert config.triage.answers_language("en")
+        assert not config.triage.answers_language("vi")
+
+    def test_the_migrated_mapping_has_no_retired_key_and_migrates_to_itself(self) -> None:
+        once = migrate_retired_settings(self.legacy())
+        assert "approval_categories" not in once["delivery"]
+        assert "auto_languages" not in once["delivery"]
+        assert once["triage"]["prices"] == "always_hand_off"
+        assert once["triage"]["person_languages"] == ["vi"]
+        assert migrate_retired_settings(once) == once
+        assert ClientConfig.from_mapping(once) == ClientConfig.from_mapping(self.legacy())
+
+    def test_the_migration_leaves_the_files_own_mapping_alone(self) -> None:
+        data = self.legacy()
+        migrate_retired_settings(data)
+        assert data["delivery"]["approval_categories"] == ["faq"]
+
+    def test_a_malformed_retired_value_is_still_reported(self) -> None:
+        data = self.legacy()
+        data["delivery"]["approval_categories"] = "faq"
+        assert "approval_categories" in problems_of(lambda: ClientConfig.from_mapping(data))
+
+    def test_an_explicit_person_language_is_kept_beside_the_migrated_ones(
+        self,
+    ) -> None:
+        data = self.legacy()
+        data["triage"]["person_languages"] = ["en"]
+        config = ClientConfig.from_mapping(data)
+        assert set(config.triage.person_languages) == {"en", "vi"}

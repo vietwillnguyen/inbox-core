@@ -267,47 +267,42 @@ expected_asks_listed_price = true
 must_mention = ["£60"]
 note = "Near-miss: \"what would it cost\" wording, but the fitting price is listed."
 
-# --- repair_advice (auto_answer, held for a mechanic to approve) ---------------
+# --- repair_advice (needs_admin: a person presses "Draft a reply") ---
 
 [[cases]]
 id = "advice-gears"
 language = "en"
 text = "My gears keep skipping when I pedal hard. Anything I can try at home?"
 expected_category = "repair_advice"
-expected_tier = "auto_answer"
-must_mention = ["barrel adjuster"]
+expected_tier = "needs_admin"
 
 [[cases]]
 id = "advice-brakes"
 language = "en"
 text = "My brakes squeak really loudly every time I stop. How do I make them quieter?"
 expected_category = "repair_advice"
-expected_tier = "auto_answer"
-must_mention = ["wipe the rims"]
+expected_tier = "needs_admin"
 
 [[cases]]
 id = "advice-chain"
 language = "en"
 text = "How often should I oil my chain?"
 expected_category = "repair_advice"
-expected_tier = "auto_answer"
-must_mention = ["one drop of chain oil on each link"]
+expected_tier = "needs_admin"
 
 [[cases]]
 id = "advice-tyres"
 language = "en"
 text = "What pressure should I keep my tyres at to avoid punctures?"
 expected_category = "repair_advice"
-expected_tier = "auto_answer"
-must_mention = ["printed on the side of the tyre"]
+expected_tier = "needs_admin"
 
 [[cases]]
 id = "advice-battery"
 language = "en"
 text = "How should I store my e-bike battery over the winter?"
 expected_category = "repair_advice"
-expected_tier = "auto_answer"
-must_mention = ["indoors", "away from frost"]
+expected_tier = "needs_admin"
 
 # --- booking and repair_status (needs_admin) -----------------------------------
 

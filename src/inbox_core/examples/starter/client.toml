@@ -1,0 +1,39 @@
+# The starter: what a new client begins with. It sets up no topic. The rules that
+# send a message to a person are in code and need no setting: the visitor asks
+# for a person or says the answer did not help, any mention of money, a language
+# the client does not list, an assistant that is unsure, and a knowledge base
+# with no answer. Everything else belongs to one catch-all topic that the
+# assistant answers, and the assistant sends only an answer that cites a passage
+# of the knowledge. The Home Repair Co-op is made up.
+
+[organisation]
+name = "Home Repair Co-op"
+summary = "a made-up neighbourhood group that teaches home repair"
+
+[triage]
+confidence_threshold = 0.6
+# The catch-all: the topic for any message that fits no other topic, and the one
+# the assistant files a message under when the model cannot be reached.
+fallback_category = "general"
+
+[triage.languages]
+en = "English"
+
+[[triage.categories]]
+name = "general"
+auto_answer = true
+escalates_to = "needs_admin"
+description = "anything a person asks about the organisation that no other topic covers"
+
+[[triage.categories]]
+name = "automated"
+escalates_to = "skip"
+description = "not written by a person for this inbox: newsletters, receipts, delivery failures, out-of-office replies"
+
+[delivery]
+# A new client starts with every inbox off; the console moves one to draft, to
+# try the assistant with every reply held, and then to auto.
+mode = "off"
+
+[delivery.holding]
+en = "Thanks for writing to the Home Repair Co-op. A volunteer will read your message and reply here."

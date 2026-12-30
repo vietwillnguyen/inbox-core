@@ -109,6 +109,7 @@ The common ones:
 | `the sender asked for a person` | The visitor asked to talk to someone | Reply yourself |
 | `the visitor chose to talk to a person` | The visitor tapped or typed the "Talk to a person" button | Reply yourself |
 | `no model to answer a quick reply from its entry` | A button's entry has no reply in the visitor's language and no model could be reached | Reply yourself |
+| `language xx is handled by a person` | The settings name this language as one a person answers (Assistant page, Languages) | Reply yourself, or press Draft a reply |
 | `unsupported language ...` | The message is in a language the assistant is not set up for | Reply yourself |
 | `confidence 0.xx below threshold 0.yy` | The assistant was not sure what the message was about | Reply yourself; if it happens often for a simple question, the knowledge may need an entry |
 | `no knowledge entry scored at least ...` | Nothing in the knowledge base matched the question | Reply yourself, and consider adding an entry to the knowledge |

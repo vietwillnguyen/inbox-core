@@ -56,7 +56,7 @@ from inbox_core.chatwoot.host_steps import (
     plan_steps,
     secret_problems_for,
 )
-from inbox_core.config import ClientConfig, ConfigError
+from inbox_core.config import ClientConfig, ConfigError, migrate_retired_settings
 from inbox_core.delivery import Delivery, ModeSettings
 from inbox_core.evals.judge import Judge
 from inbox_core.golden_runs import GoldenBusy, GoldenRuns
@@ -325,7 +325,7 @@ class LiveSettings:
         return {
             "version": self._running,
             "newest": self._versions.latest_number(),
-            "settings": dict(current.mapping) if current else {},
+            "settings": migrate_retired_settings(current.mapping) if current else {},
             "golden_cases": golden,
             "author": current.author if current else "",
             "at": current.created_at.isoformat() if current else "",

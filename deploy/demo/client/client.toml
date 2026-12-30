@@ -27,8 +27,6 @@ description = "a general question about the shop: opening hours, where it is, ho
 
 [[triage.categories]]
 name = "repair_advice"
-auto_answer = true
-escalates_to = "needs_admin"
 description = "the sender asks how to look after or fix a problem with their own bike themselves: gears, brakes, chain, tyres, e-bike batteries"
 
 [[triage.categories]]
@@ -77,10 +75,8 @@ name = "Quillmoor assistant"
 
 [delivery]
 mode = "auto"
-auto_languages = ["en"]
-# Repair advice is answered from the knowledge base but checked by a mechanic
-# before the visitor sees it: the public demo's approval path.
-approval_categories = ["repair_advice"]
+# Repair advice goes to a person, who can press "Draft a reply" in Chatwoot to
+# have the assistant write one from the knowledge base, then edit and send it.
 # The widget shows the feature: an answer ends with a link to the public page
 # of each entry it used that names one in knowledge.md ("More: <link>"),
 # never an entry's id or title. The pages are on the reserved .example domain.

@@ -196,6 +196,25 @@ class TestStart:
         assert only["version"] == 1
         assert only["changed"] == []
 
+    def test_a_settings_file_with_a_retired_setting_is_shown_as_the_person_it_means(
+        self, tmp_path: Path
+    ) -> None:
+        client = tmp_path / "legacy-client.toml"
+        text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+        assert "[delivery]\n" in text
+        client.write_text(
+            text.replace("[delivery]\n", '[delivery]\napproval_categories = ["faq"]\n', 1),
+            encoding="utf-8",
+        )
+        stack = build_stack(tmp_path, env={"INBOX_CORE_CONFIG": str(client)})
+        try:
+            shown = get(stack, SETTINGS).json()["settings"]
+            assert "approval_categories" not in shown["delivery"]
+            faq = next(c for c in shown["triage"]["categories"] if c["name"] == "faq")
+            assert not faq.get("auto_answer", False)
+        finally:
+            stack.parts.store.close()
+
     def test_a_restart_on_the_same_file_keeps_a_console_change(self, tmp_path: Path) -> None:
         first = build_stack(tmp_path)
         try:

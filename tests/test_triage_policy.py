@@ -61,6 +61,12 @@ class TestTheFourRules:
     def test_rule_3_fails_closed_to_a_person(self, kwargs: dict[str, object]) -> None:
         assert derive_tier(signals(**kwargs), POLICY) == "needs_admin"  # type: ignore[arg-type]
 
+    def test_rule_3_a_language_a_person_answers_goes_to_a_person(self) -> None:
+        policy = dataclasses.replace(POLICY, person_languages=("es",))
+        assert derive_tier(signals(language="es"), policy) == "needs_admin"
+        assert derive_tier(signals(language="en"), policy) == "auto_answer"
+        assert "es" in escalation_reason(signals(language="es"), policy)
+
     def test_rule_3_threshold_is_inclusive(self) -> None:
         assert derive_tier(signals(confidence=0.6), POLICY) == "auto_answer"
 

@@ -59,6 +59,13 @@ A model's output that the table does not list is refused, not coerced.
 Every failure ends with a person being told, never with a guessed answer or a silent drop.
 Defaults are the safe settings: delivery is `off` or `draft`, prices are handed off, and every optional feature is off.
 
+**Answer by default, with a short list that goes to a person.**
+A new client sets up no topic: the starter settings hold the built-in rules and one catch-all topic the assistant answers.
+The assistant still sends only an answer that cites a passage of the knowledge and clears the confidence check; anything else is handed off.
+The Who answers page is that short list, whose rows come first: no answer or unsure, asks for a person, refunds and disputes, prices, and any topic the administrator adds, ending in "Anything else".
+No setting holds a draft by rule any more: a person presses Draft a reply, and Draft stays a mode of each inbox as the trial before Auto.
+A client set up before this keeps what it held as a person, with two exceptions checked before deploy: a file that never listed signed-off languages now answers every language, and a former `draft_for_approval` price setting no longer holds a reply that states a price it cited.
+
 **One path to the public, with a person in front of it.**
 Exactly one code path can send to the public.
 `off` sends nothing, `draft` never sends, and `auto` sends only what every gate allows.

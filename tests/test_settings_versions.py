@@ -429,6 +429,19 @@ class TestWhatAVersionMayHold:
             versions.save(bad, base=1, author="Dana", note="", source="console")
         assert versions.latest_number() == 1
 
+    def test_a_retired_setting_is_saved_as_the_person_it_means(self) -> None:
+        # The console edits the saved mapping, so a version that kept a retired key would
+        # bring it back over an administrator's edit.
+        retired = example()
+        retired["delivery"]["approval_categories"] = ["faq"]
+        retired["delivery"]["auto_languages"] = ["en"]
+        saved = normalise_mapping(retired)
+        assert "approval_categories" not in saved["delivery"]
+        assert "auto_languages" not in saved["delivery"]
+        faq = next(c for c in saved["triage"]["categories"] if c["name"] == "faq")
+        assert not faq.get("auto_answer", False)
+        assert saved["triage"]["person_languages"] == ["es"]
+
     def test_values_that_would_change_on_the_next_read_are_refused(self) -> None:
         with pytest.raises(SettingsRejected):
             normalise_mapping({"when": datetime(2030, 1, 1, tzinfo=UTC)})

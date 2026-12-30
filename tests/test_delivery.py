@@ -88,37 +88,29 @@ class TestParseMode:
 
 
 class TestChooseRoute:
-    AUTO = frozenset({"en"})
-
     def test_off_routes_nowhere(self) -> None:
-        assert choose_route(DeliveryMode.OFF, "en", self.AUTO) == (Route.NONE, "delivery is off")
+        assert choose_route(DeliveryMode.OFF) == (Route.NONE, "delivery is off")
 
     def test_draft_always_holds(self) -> None:
-        assert choose_route(DeliveryMode.DRAFT, "en", self.AUTO) == (Route.HOLD, "draft mode")
+        assert choose_route(DeliveryMode.DRAFT) == (Route.HOLD, "draft mode")
 
-    def test_auto_sends_a_signed_off_language(self) -> None:
-        assert choose_route(DeliveryMode.AUTO, "en", self.AUTO) == (Route.SEND, "")
-
-    def test_auto_holds_a_language_not_signed_off(self) -> None:
-        assert choose_route(DeliveryMode.AUTO, "es", self.AUTO) == (
-            Route.HOLD,
-            "language es is not signed off for automatic sending",
-        )
+    def test_auto_sends_an_answer(self) -> None:
+        # Answering by default: no language or topic setting holds an answer in auto.
+        assert choose_route(DeliveryMode.AUTO) == (Route.SEND, "")
 
     def test_auto_holds_a_reply_that_requires_approval(self) -> None:
-        assert choose_route(DeliveryMode.AUTO, "en", self.AUTO, requires_approval=True) == (
+        assert choose_route(DeliveryMode.AUTO, requires_approval=True) == (
             Route.HOLD,
             "the handler asked for approval",
         )
 
     @pytest.mark.parametrize("mode", [DeliveryMode.DRAFT, DeliveryMode.AUTO])
-    def test_the_clients_fixed_text_is_sent_in_any_language(self, mode: DeliveryMode) -> None:
-        # A holding message is the client's own words, not the model's: neither
-        # draft mode nor the language sign-off holds it.
-        assert choose_route(mode, "es", self.AUTO, fixed_text=True) == (Route.SEND, "")
+    def test_the_clients_fixed_text_is_sent_in_draft_mode_too(self, mode: DeliveryMode) -> None:
+        # A holding message is the client's own words, not the model's: draft mode does not hold it.
+        assert choose_route(mode, fixed_text=True) == (Route.SEND, "")
 
     def test_off_routes_fixed_text_nowhere_too(self) -> None:
-        assert choose_route(DeliveryMode.OFF, "en", self.AUTO, fixed_text=True) == (
+        assert choose_route(DeliveryMode.OFF, fixed_text=True) == (
             Route.NONE,
             "delivery is off",
         )
@@ -126,19 +118,15 @@ class TestChooseRoute:
     def test_the_approval_reason_can_be_named(self) -> None:
         assert choose_route(
             DeliveryMode.AUTO,
-            "en",
-            self.AUTO,
             requires_approval=True,
-            approval_reason="category booking needs approval",
-        ) == (Route.HOLD, "category booking needs approval")
+            approval_reason="the handler asked for a look",
+        ) == (Route.HOLD, "the handler asked for a look")
 
 
 class TestDelivery:
     def build(self, mode: DeliveryMode, caps: SendCaps | None = None) -> tuple[Delivery, Any]:
         sink = RecordingSink()
-        delivery = Delivery(
-            sink, mode=mode, auto_languages=frozenset({"en"}), caps=caps or FixedCaps()
-        )
+        delivery = Delivery(sink, mode=mode, caps=caps or FixedCaps())
         return delivery, sink
 
     def test_off_touches_no_sink_at_all(self) -> None:
@@ -206,16 +194,10 @@ class TestDelivery:
                 raise ConnectionError("down")
 
         caps = FixedCaps()
-        delivery = Delivery(
-            Failing(), mode=DeliveryMode.AUTO, auto_languages=frozenset({"en"}), caps=caps
-        )
+        delivery = Delivery(Failing(), mode=DeliveryMode.AUTO, caps=caps)
         with pytest.raises(ConnectionError):
             delivery.deliver(reply(), sender_key="k")
         assert caps.recorded == []
-
-    def test_auto_languages_must_be_codes(self) -> None:
-        with pytest.raises(ValueError, match="auto_languages"):
-            Delivery(RecordingSink(), mode=DeliveryMode.AUTO, auto_languages="en", caps=FixedCaps())  # type: ignore[arg-type]
 
     def test_the_mode_is_readable(self) -> None:
         delivery, _ = self.build(DeliveryMode.DRAFT)
@@ -230,9 +212,7 @@ class TestTheOnlyPathToThePublic:
             DeliveryMode, ("en", "es", "other"), (False, True), (False, True), (False, True)
         ):
             sink = RecordingSink()
-            delivery = Delivery(
-                sink, mode=mode, auto_languages=frozenset({"en"}), caps=FixedCaps(allowed)
-            )
+            delivery = Delivery(sink, mode=mode, caps=FixedCaps(allowed))
             delivery.deliver(
                 reply(language), sender_key="k", requires_approval=approval, fixed_text=fixed
             )
@@ -241,9 +221,7 @@ class TestTheOnlyPathToThePublic:
                 # The client's own fixed text: only off and the caps stop it.
                 should_send = mode is not DeliveryMode.OFF and allowed
             else:
-                should_send = (
-                    mode is DeliveryMode.AUTO and language == "en" and not approval and allowed
-                )
+                should_send = mode is DeliveryMode.AUTO and not approval and allowed
             assert bool(sink.sent) is should_send, case
             if mode is DeliveryMode.OFF:
                 assert sink.held == [], "off must not even draft"
@@ -347,7 +325,7 @@ class TestTheOnlyPathToThePublic:
     def test_release_approved_refuses_under_off_and_sends_otherwise(self) -> None:
         for mode in DeliveryMode:
             sink, caps = RecordingSink(), FixedCaps(allowed=False)
-            delivery = Delivery(sink, mode=mode, auto_languages=frozenset(), caps=caps)
+            delivery = Delivery(sink, mode=mode, caps=caps)
             if mode is DeliveryMode.OFF:
                 with pytest.raises(ReleaseRefusedError):
                     delivery.release_approved(reply("es"), sender_key="s")
@@ -442,17 +420,15 @@ class TestDeliveryPolicyConfig:
         data["delivery"] = delivery
         return ClientConfig.from_mapping(data)
 
-    def test_defaults_are_off_and_nothing_auto_sends(self) -> None:
+    def test_defaults_are_off(self) -> None:
         policy = bike_config().delivery
         assert policy.mode is DeliveryMode.OFF
-        assert policy.auto_languages == frozenset()
         assert policy.max_bot_replies_per_conversation == 1
 
     def test_loads_from_a_file(self) -> None:
         config = self.load(
             {
                 "mode": "draft",
-                "auto_languages": ["en"],
                 "daily_send_cap": 10,
                 "per_sender_daily_cap": 1,
                 "max_bot_replies_per_conversation": 3,
@@ -462,7 +438,6 @@ class TestDeliveryPolicyConfig:
         )
         policy = config.delivery
         assert policy.mode is DeliveryMode.DRAFT
-        assert policy.auto_languages == frozenset({"en"})
         assert config.holding_text("vi") == "Chúng tôi sẽ trả lời."
         assert policy.zone == ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -470,8 +445,6 @@ class TestDeliveryPolicyConfig:
         ("delivery", "problem"),
         [
             ({"mode": "aut"}, "mode"),
-            ({"auto_languages": ["fr"]}, "auto_languages"),
-            ({"auto_languages": "en"}, "auto_languages"),
             ({"daily_send_cap": 0}, "daily_send_cap"),
             ({"per_sender_daily_cap": True}, "per_sender_daily_cap"),
             ({"max_bot_replies_per_conversation": -1}, "max_bot_replies"),
@@ -481,21 +454,13 @@ class TestDeliveryPolicyConfig:
             ({"holding": "hi"}, "holding"),
             ({"colour": "blue"}, "colour"),
             ("off", "delivery must be a table"),
-            ({"approval_categories": "faq"}, "approval_categories must be a list"),
-            ({"approval_categories": ["bookings"]}, "'bookings', which is not a listed category"),
-            ({"approval_categories": ["donation"]}, "'donation', which is never auto-answered"),
+            ({"approval_categories": 5}, "approval_categories"),
+            ({"auto_languages": "en"}, "auto_languages"),
         ],
     )
     def test_bad_delivery_settings_are_refused(self, delivery: Any, problem: str) -> None:
         with pytest.raises(ConfigError, match=problem):
             self.load(delivery)
-
-    def test_approval_categories_load(self) -> None:
-        config = self.load({"approval_categories": ["signup"]})
-        assert config.delivery.approval_categories == frozenset({"signup"})
-
-    def test_no_category_needs_approval_by_default(self) -> None:
-        assert self.load({}).delivery.approval_categories == frozenset()
 
     def test_holding_falls_back_to_the_default_language(self) -> None:
         config = self.load({"holding": {"en": "A person will reply soon."}})
@@ -514,7 +479,6 @@ class TestDeliveryPolicyConfig:
     ("kwargs", "problem"),
     [
         ({"mode": "auto"}, "delivery.mode"),
-        ({"auto_languages": {"en"}}, "auto_languages"),
     ],
 )
 def test_delivery_policy_built_in_python_is_validated(kwargs: dict[str, Any], problem: str) -> None:
