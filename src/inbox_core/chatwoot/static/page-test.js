@@ -260,7 +260,6 @@
   function lastRunLine() {
     const run = last && last.last_run;
     if (!run) return "No run yet. Run all the tests to see what each one gets.";
-    if (!run.check) return "The last run is still going.";
     const cases = run.check.cases || [];
     const checks = (run.check.answer_checks || []).filter((c) => c.status !== "skipped");
     const total = cases.length + checks.length;
@@ -299,10 +298,10 @@
         h("button", { type: "button", id: "tests-add", disabled: Boolean(form && !form.at), on: { click: () => openForm(null) } }, "Add a test"),
         empty ? null : h("button", {
           type: "button", class: "primary", id: "tests-run", disabled: running || S.busy ? true : undefined,
-          title: "Runs every test through the model, which costs model calls.",
+          title: "Runs every test through the same model and key as your replies.",
           on: { click: () => runAll() },
         }, running ? "Running the tests..." : `Run all ${plural(all.length, "test")}`),
-        empty ? null : h("span", { class: "hint" }, `Calls the model for ${plural(all.length, "test")}, so it costs what they cost.`)),
+        empty ? null : h("span", { class: "hint" }, `Calls the model for ${plural(all.length, "test")}. Tests use the same model and key as your replies, so a run costs what that many replies cost.`)),
       empty ? null : h("p", { class: "muted", id: "tests-last" }, lastRunLine()),
       form && !form.at ? formCard() : null,
       all.length

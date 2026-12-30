@@ -638,6 +638,8 @@ Everything below is read when the page asks, from files the service keeps: nothi
   *Run all N tests* says how many and that it calls the model; it starts the same background test as the bar's *Run the tests*, so the model key it uses and the rules it applies are unchanged.
   Each row shows what the last run got in words.
   The service keeps the last finished run (`GET /tab/assistant/settings/tests`: the run, with each sorting test's topic, tier and outcome and each answer check's outcome, never a message or a reply, and the digest of the running tests), so the last run's count and time survive a reload.
+  Runs use the service's own model, key and judge, the same as replies; the page says so beside the run button.
+  A key kept only for tests is not built.
   The page says the results are for earlier tests when the run's digest is not the digest of the draft last checked, or of the running version when the draft holds no change.
   An edited test keeps its old result until it is run again.
   A run scores the sorting tests together only when every topic has a test and each test the assistant answers says what the answer must mention (the rule the publish test already had); until then the page says what is missing and the answer checks are still scored.
