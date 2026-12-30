@@ -847,8 +847,8 @@ def check_pages(shots: str | None = None) -> list[str]:
                 shot(page, "p5-who-answers")
                 inside.locator("#view-who .heading-row").scroll_into_view_if_needed()
                 shot(page, "p5b-who-rules")
-                inside.locator("#view-who tr.rule-row").nth(3).scroll_into_view_if_needed()
-                # Scroll the unsure row to the top so the bar under the page does not cover it.
+                # Put the row above the unsure row at the top, so the unsure row sits whole below
+                # it and clear of the bar under the page.
                 inside.locator("#view-who tr.rule-row").nth(2).evaluate(
                     "(row) => row.scrollIntoView({ block: 'start' })"
                 )
