@@ -16,6 +16,7 @@
   const el = (...args) => C().el(...args);
 
   const MAX_CHECKS = 3;
+  const OTHER = "Another language";
   const WHO = [
     ["auto_answer", "The assistant"],
     ["needs_admin", "A person on your team"],
@@ -87,8 +88,9 @@
   function unscoredWhy(run) {
     const said = `${run.check.detail || ""} ${(run.check.problems || []).join(" ")}`;
     if (/no judge/.test(said)) return "this service has no judge to score answers";
-    if (/stopped|could not be run/.test(said)) return "the run stopped before it scored them";
+    if (/did not finish|stopped|could not be run/.test(said)) return "the run did not finish, so run the tests again";
     if (/no golden set/.test(said)) return "there are no sorting tests to run";
+    if (/has no .*cases?\b/.test(said)) return "every topic needs a test, and some have none yet";
     if (/does not fit/.test(said)) return "a test does not fit the draft, so none could be scored";
     const gap = gaps();
     if (gap.topics.length || gap.unfinished.length) return "the tests do not cover every topic yet, or one lacks what the answer must mention";
@@ -228,7 +230,7 @@
           field(`${id}-x`, "A message a visitor might send", h("textarea", { id: `${id}-x`, rows: 3, maxlength: 2000, on: { input: set("text") } }, f.text)),
           h("div", { class: "grid2" },
             field(`${id}-l`, "Language", h("select", { id: `${id}-l`, on: { change: set("language") } },
-              [...new Set([...languages(), "other", f.language])].map((code) => h("option", { value: code, selected: code === f.language }, langName(code) === code ? code : `${langName(code)} (${code})`)))),
+              [...new Set([...languages(), "other", f.language])].map((code) => h("option", { value: code, selected: code === f.language }, code === "other" ? OTHER : langName(code) === code ? code : `${langName(code)} (${code})`)))),
             field(`${id}-t`, "It should go to the topic", h("select", { id: `${id}-t`, on: { change: (event) => { f.category = event.target.value; f.tier = defaultTier(f.category); D.redraw(); } } },
               topics.map((name) => h("option", { value: name, selected: name === f.category }, names.includes(name) ? D.topicLabel(name) : `${D.topicLabel(name)} (no longer a topic)`)))),
             field(`${id}-w`, "Who should answer", h("select", { id: `${id}-w`, on: { change: set("tier") } },
@@ -252,6 +254,8 @@
 
   function remove(row) {
     if (isOpen(row)) form = null;
+    // Answer checks are numbered by place: removing an earlier one moves the open form with its question.
+    if (form && form.kind === "check" && row.kind === "check" && form.number > row.number) form.number -= 1;
     if (row.kind === "check") D.writeQuestions(answerChecks().filter((_, index) => index + 1 !== row.number));
     else S.cases = S.cases.filter((c) => c !== row.entry);
     touched(true);
@@ -264,7 +268,7 @@
     const checks = (run.check.answer_checks || []).filter((c) => c.status !== "skipped");
     const total = cases.length + checks.length;
     const at = `Last run, ${when(run.started_at)}`;
-    if (!total) return `${at}: nothing was scored.`;
+    if (!total) return `${at}: nothing was scored: ${unscoredWhy(run)}.`;
     const bad = cases.filter((c) => !c.ok).length + checks.filter((c) => c.status === "failed").length;
     const stale = isStale(run) ? " Your tests have changed since, so run them again." : "";
     const unscored = cases.length ? "" : ` The sorting tests were not scored: ${unscoredWhy(run)}.`;
@@ -323,7 +327,7 @@
       h("td", null, h("span", null, short(textOf(row)) || "(empty)"),
         row.kind === "check" ? h("span", { class: "pill pill--code" }, "Asked at every publish") : null,
         fit && fit.problems.length ? h("ul", { class: "problems" }, fit.problems.map((p) => h("li", null, p))) : null),
-      h("td", null, row.kind === "sort" ? [h("span", null, D.topicLabel(e.expected_category)), h("span", { class: "muted" }, ` · ${langName(e.language)}`)] : h("span", { class: "muted" }, "Any")),
+      h("td", null, row.kind === "sort" ? [h("span", null, D.topicLabel(e.expected_category)), h("span", { class: "muted" }, ` · ${e.language === "other" ? OTHER : langName(e.language)}`)] : h("span", { class: "muted" }, "Any")),
       h("td", null, expectedOf(row).map((line) => h("div", null, line))),
       h("td", null, h("span", { class: got.state === "failed" ? "status error" : got.state === "ok" ? "status ok" : "muted" }, got.words)),
       h("td", { class: "test-actions" },
@@ -368,16 +372,16 @@
     return h("div", null, h("dt", null, term), h("dd", null, text));
   }
 
-  function renderTrial(data) {
+  function renderTrial(data, text) {
     tried = data;
-    triedText = $("try-text").value.trim();
+    triedText = text;
     $("try-result").hidden = false;
     const decided = Boolean(data.topic);
     $("try-outcome").textContent = data.outcome_text;
     const used = (data.knowledge || []).filter((entry) => entry.used).map((entry) => entry.title || entry.id);
     $("try-facts").replaceChildren(
       fact("Topic", decided ? D.topicLabel(data.topic) : `Not sorted: ${data.unsorted || "the model was not asked"}`),
-      fact("Who answers", data.tier ? who(data.tier) : "No one: it is stopped before anyone is asked"),
+      fact("Who answers", data.tier ? who(data.tier) : data.outcome === "would_hand_off" ? who("needs_admin") : "No one: it is dropped before anyone is asked"),
       fact("Knowledge used", used.length ? used.join("; ") : "None"),
       fact("Mode", MODES[data.mode] || data.mode));
     C().renderSteps($("try-steps"), data.steps);
@@ -396,9 +400,8 @@
     const language = languages().includes(tried.language) ? tried.language : "other";
     // A test assumes full confidence. A result a person got only because the model was unsure is kept
     // with the answerer the rules give for that topic, which is what the test can be scored against.
-    const rules = defaultTier(tried.topic);
-    const unsure = tried.tier !== rules && !(tried.signals || []).length && language !== "other" && tried.tier === "needs_admin";
-    const tier = unsure ? rules : tried.tier;
+    const unsure = Boolean(tried.unsure);
+    const tier = unsure ? defaultTier(tried.topic) : tried.tier;
     const entry = { id: caseId(tried.topic, language), text: triedText, language, expected_category: tried.topic, expected_tier: tier };
     for (const key of tried.signals || []) entry[key] = true;
     S.cases.push(entry);
@@ -427,7 +430,7 @@
       return;
     }
     status("Nothing was sent or stored.", "ok");
-    renderTrial(result.data);
+    renderTrial(result.data, body.text.trim());
   });
 
   D.define("test", {

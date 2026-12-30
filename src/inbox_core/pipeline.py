@@ -180,6 +180,7 @@ from inbox_core.triage import (
     TriageUnavailable,
     decide,
     escalation_reason,
+    is_confident,
 )
 from inbox_core.trial import Trial, TrialEntry, TrialOutcome
 
@@ -938,6 +939,7 @@ class Pipeline:
             classifier=decision.classifier,
             tier=decision.tier,
             model_asked=model_asked,
+            unsure=model_asked and not is_confident(decision.confidence, self._config.triage),
             follow_up=tuple(
                 name
                 for name, on in (

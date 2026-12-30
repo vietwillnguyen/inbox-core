@@ -187,3 +187,13 @@ def test_a_tried_message_reports_the_signals_the_model_raised_for_keeping_as_a_t
     assert trial.signals == ("expected_asks_for_human", "expected_mentions_money")
     plain = harness().pipeline.try_message(QUESTION)
     assert plain.signals == ()
+
+
+def test_a_result_below_the_confidence_threshold_is_flagged_unsure_for_keeping() -> None:
+    """Intent: Keep as a test must know the model was unsure."""
+    sure = harness().pipeline.try_message(QUESTION)
+    assert sure.unsure is False
+    unsure = harness(
+        classifier=FakeClassifier(default=signals("faq", confidence=0.01))
+    ).pipeline.try_message(QUESTION)
+    assert (unsure.tier, unsure.unsure) == ("needs_admin", True)

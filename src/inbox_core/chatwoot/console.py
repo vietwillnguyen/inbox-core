@@ -1128,6 +1128,7 @@ def _trial_dict(
         "language": trial.language if trial.model_asked else "",
         "tier": trial.tier,
         "unsorted": _unsorted(trial),
+        "unsure": trial.unsure,
         "signals": list(trial.signals),
         "knowledge": [
             {"id": entry.id, "title": titles.get(entry.id, ""), "used": entry.used}

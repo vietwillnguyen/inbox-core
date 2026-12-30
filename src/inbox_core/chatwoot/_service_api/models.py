@@ -351,6 +351,10 @@ class TrialView(BaseModel):
         ...,
         description="Why the model did not sort the message, in plain words; empty when it did",
     )
+    unsure: bool = Field(
+        ...,
+        description="The model's confidence was below the threshold, so a person gets it",
+    )
     signals: List[str] = Field(
         ...,
         description="The yes-or-no signals the model raised, named as a sorting test expects them",

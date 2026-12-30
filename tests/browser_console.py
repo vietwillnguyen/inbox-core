@@ -1539,6 +1539,144 @@ def check_test_page(shots: str | None = None) -> list[str]:
                 seen.append(
                     "an answer check kept as the single [smoke] question can be edited and removed"
                 )
+
+                # Removing an earlier answer check keeps the open form on its own question.
+                checks = inside.locator('#tests-table tr[data-kind="check"]')
+                assert checks.count() == 2, checks.count()
+                checks.nth(1).get_by_role("button", name=re.compile("^Edit")).click()
+                checks.nth(0).get_by_role("button", name=re.compile("^Remove")).click()
+                shifted = inside.locator("#test-form").get_by_label("The question", exact=True)
+                assert shifted.input_value() == f"{hours} (2)", shifted.input_value()
+                shifted.fill("Do you open on Sundays?")
+                inside.get_by_role("button", name="Save the change").click()
+                after = inside.locator('#tests-table tr[data-kind="check"]').all_inner_texts()
+                assert len(after) == 1, after
+                assert "Sundays" in after[0], after
+                assert hours not in after[0], after
+                inside.locator("body").evaluate(
+                    """() => {
+                        window.InboxDraft.put(["smoke"], window.keptSmoke);
+                        window.InboxDraft.touched(true);
+                    }"""
+                )
+                seen.append(
+                    "removing an earlier answer check keeps the open form on its own question"
+                )
+
+                # The words for a run that scored no sorting test, from what the service read back.
+                def last_run_says(check: dict) -> str:
+                    body = {
+                        "last_run": {
+                            "id": "r1",
+                            "status": "done",
+                            "digest": "d",
+                            "started_at": "2026-01-01T00:00:00Z",
+                            "check": check,
+                        },
+                        "digest": "d",
+                    }
+                    page.route(
+                        "**/tab/assistant/settings/tests",
+                        lambda route: route.fulfill(json=body),
+                    )
+                    inside.locator("body").evaluate(
+                        "() => [...window.InboxDraft.S.goldenDone].forEach((read) => read())"
+                    )
+                    page.wait_for_timeout(500)
+                    page.unroute("**/tab/assistant/settings/tests")
+                    return inside.locator("#view-test").inner_text()
+
+                base = {"name": "golden_set", "status": "failed", "cases": [], "answer_checks": []}
+                words = {
+                    "has no cases": (
+                        {
+                            **base,
+                            "detail": "The golden set does not fit the draft.",
+                            "problems": ["category 'faq' has no cases"],
+                        },
+                        "every topic needs a test",
+                    ),
+                    "expired": (
+                        {
+                            **base,
+                            "detail": "The golden-set test did not finish; start it again.",
+                            "problems": [],
+                        },
+                        "the run did not finish",
+                    ),
+                    "no judge": (
+                        {
+                            **base,
+                            "detail": "This service has no judge to score answers.",
+                            "problems": [],
+                        },
+                        "no judge",
+                    ),
+                }
+                for name, (check, expected) in words.items():
+                    said = last_run_says(check)
+                    assert f"Not scored: {expected}" in said or expected in said, (name, said)
+                    assert "see the note above" not in said, said
+                seen.append(
+                    "an unscored run says its cause: a topic with no test, an expired run, no judge"
+                )
+
+                # What Try says off the model path and what Keep saves, from stood-in answers.
+                tried_body = {
+                    "outcome": "would_hand_off",
+                    "outcome_text": "Would be handed to a person.",
+                    "mode": "auto",
+                    "origin": "",
+                    "steps": [],
+                    "reply": "",
+                    "disclosure": "",
+                    "topic": "",
+                    "language": "",
+                    "tier": "",
+                    "unsorted": "it was stopped by the length guard before the model was asked",
+                    "unsure": False,
+                    "signals": [],
+                    "knowledge": [],
+                }
+                page.route("**/tab/assistant/try", lambda route: route.fulfill(json=tried_body))
+                inside.locator("#try-text").fill("x" * 5)
+                inside.locator("#try-button").click()
+                inside.locator("#try-facts", has_text="Who answers").wait_for()
+                facts = inside.locator("#try-facts").inner_text()
+                assert "A person on your team" in facts, facts
+                assert "length guard" in facts, facts
+                assert not inside.locator("#try-keep").is_visible()
+                unsure_body = {
+                    **tried_body,
+                    "outcome": "would_hold",
+                    "topic": "faq",
+                    "language": "xx",
+                    "tier": "needs_admin",
+                    "unsorted": "",
+                    "unsure": True,
+                }
+                page.unroute("**/tab/assistant/try")
+                page.route("**/tab/assistant/try", lambda route: route.fulfill(json=unsure_body))
+                inside.locator("#try-text").fill("Hola, a que hora abren")
+                inside.locator("#try-button").click()
+                inside.locator("#try-keep").wait_for()
+                inside.locator("#try-text").fill("typed after the answer came")
+                inside.locator("#try-keep").click()
+                page.unroute("**/tab/assistant/try")
+                kept = inside.locator("body").evaluate(
+                    "() => window.InboxDraft.S.cases[window.InboxDraft.S.cases.length - 1]"
+                )
+                assert kept["text"] == "Hola, a que hora abren", kept
+                assert (kept["language"], kept["expected_category"]) == ("other", "faq"), kept
+                assert kept["expected_tier"] == "auto_answer", kept
+                said = inside.locator("#try-kept").inner_text()
+                assert "model was unsure" in said, said
+                row = inside.locator("#tests-table tbody tr", has_text="Hola, a que hora abren")
+                assert "Another language" in row.inner_text(), row.inner_text()
+                row.get_by_role("button", name=re.compile("^Remove")).click()
+                seen.append(
+                    "Try names a person for a guard stop; Keep stores the tried text and 'other'"
+                )
                 review = inside.locator("#settings-tests-changed").inner_text()
                 assert review == "Tests in this draft: 4 added, 0 changed, 0 removed.", review
                 seen.append(f"the publish review counts them: {review}")

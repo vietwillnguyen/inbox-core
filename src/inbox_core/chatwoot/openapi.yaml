@@ -2224,7 +2224,7 @@ components:
           description: One of the administrator's inboxes, whose delivery mode the trial runs under
     TrialView:
       type: object
-      required: [outcome, outcome_text, mode, origin, steps, reply, disclosure, topic, language, tier, unsorted, signals, knowledge]
+      required: [outcome, outcome_text, mode, origin, steps, reply, disclosure, topic, language, tier, unsorted, unsure, signals, knowledge]
       properties:
         outcome:
           type: string
@@ -2249,6 +2249,7 @@ components:
         unsorted:
           type: string
           description: Why the model did not sort the message, in plain words; empty when it did
+        unsure: {type: boolean, description: "The model's confidence was below the threshold, so a person gets it"}
         signals:
           type: array
           items: {type: string}
