@@ -242,3 +242,8 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .test-actions { white-space: nowrap; }
 .test-actions .link + .link { margin-left: 8px; }
 .form--inline { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 12px; margin-top: 8px; }
+.table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.table th, .table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.table thead th { font-size: 12px; font-weight: 500; color: var(--muted); }
+.table .table__name { font-weight: 500; }
+.table .hint { margin: 4px 0 0; }

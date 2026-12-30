@@ -147,6 +147,10 @@ class OverviewInbox(BaseModel):
     inbox_id: int
     name: str
     channel: str
+    kind: str = Field(
+        ...,
+        description="The kind of channel a delivery mode is set for (web_widget; messenger; instagram; whatsapp; email; zalo); or empty when the channel has none",
+    )
     mode: Literal["off", "draft", "auto"]
     origin: str = Field(
         ...,
@@ -666,6 +670,10 @@ class ChatwootInbox(BaseModel):
     id: int
     name: str
     channel: str
+    kind: str = Field(
+        ...,
+        description="The kind of channel a delivery mode is set for (web_widget; messenger; instagram; whatsapp; email; zalo); or empty when the channel has none",
+    )
     on: bool = Field(..., description="Whether the assistant's bot is attached")
 
 
@@ -679,6 +687,10 @@ class ChatwootSide(BaseModel):
     reader_key: Optional[bool] = Field(
         False,
         description="Whether the server already holds the reader key, in its environment or secret store",
+    )
+    account: int = Field(
+        ...,
+        description="The Chatwoot account the console is for, which a link to Chatwoot's own pages needs",
     )
     bot: Optional[ChatwootBot] = Field(
         None,
