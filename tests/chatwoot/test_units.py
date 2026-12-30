@@ -180,6 +180,106 @@ class TestTheAssignsLabel:
         assert without.conversations[4]["labels"] == ["handoff"]
 
 
+class TestARowsRuleAssignsItsHandOffs:
+    """A hand-off whose Who answers row has a Chatwoot rule is that rule's alone."""
+
+    ROW = "route-topic-reservation"
+
+    def request(self, purpose: str = "hand_off", *labels: str) -> HandOffRequest:
+        return HandOffRequest(
+            purpose,  # type: ignore[arg-type]
+            "chatwoot",
+            "4",
+            "m",
+            None,
+            "reservation",
+            "needs_admin",
+            "r",
+            labels or ("handoff", "reservation", self.ROW),
+            "n",
+        )
+
+    def actions(self, fake: FakeChatwoot, assignee: int | None, ruled: Any) -> ChatwootHandOff:
+        from inbox_core.chatwoot.api import ChatwootApi
+        from tests.chatwoot.fake import BOT_TOKEN
+
+        api = ChatwootApi("http://c.test", 1, BOT_TOKEN, transport=fake.transport())
+        return ChatwootHandOff(api, assignee_id=assignee, routed=ruled)
+
+    def hand_off(
+        self, fake: FakeChatwoot, assignee: int | None, ruled: Any, request: HandOffRequest
+    ) -> None:
+        fake.conversation(4)
+        actions = self.actions(fake, assignee, ruled)
+        actions.add_labels(request)
+        actions.assign(request)
+
+    def assigns(self, fake: FakeChatwoot) -> list[Any]:
+        return [body for kind, _, body in fake.writes if kind == "assign"]
+
+    def test_the_service_stands_aside_for_the_rule_even_with_a_deploy_assignee(self) -> None:
+        fake = FakeChatwoot()
+        self.hand_off(fake, 5, lambda: {self.ROW}, self.request())
+        assert fake.conversations[4]["labels"] == [
+            "handoff",
+            "reservation",
+            self.ROW,
+            "inbox-core-routed",
+        ]
+        assert self.assigns(fake) == []
+
+    def test_a_row_with_no_rule_goes_where_it_went_before(self) -> None:
+        fake = FakeChatwoot()
+        self.hand_off(fake, 5, lambda: {"route-topic-faq"}, self.request())
+        assert fake.conversations[4]["labels"] == [
+            "handoff",
+            "reservation",
+            self.ROW,
+            "inbox-core-assigns",
+        ]
+        assert len(self.assigns(fake)) == 1
+
+    def test_no_assignee_and_no_rule_leaves_the_seeded_rule_to_assign(self) -> None:
+        fake = FakeChatwoot()
+        self.hand_off(fake, None, lambda: set(), self.request())
+        assert fake.conversations[4]["labels"] == ["handoff", "reservation", self.ROW]
+        assert self.assigns(fake) == []
+
+    def test_a_lookup_that_fails_changes_nothing(self) -> None:
+        def broken() -> set[str]:
+            raise ConnectionError("broker down")
+
+        fake = FakeChatwoot()
+        self.hand_off(fake, 5, broken, self.request())
+        assert fake.conversations[4]["labels"][-1] == "inbox-core-assigns"
+        assert len(self.assigns(fake)) == 1
+
+    def test_a_held_draft_is_routed_too(self) -> None:
+        fake = FakeChatwoot()
+        request = self.request("review", "draft-pending", "faq", "route-topic-faq")
+        self.hand_off(fake, 5, lambda: {"route-topic-faq"}, request)
+        assert fake.conversations[4]["labels"][-1] == "inbox-core-routed"
+        assert self.assigns(fake) == []
+
+    def test_a_hand_off_whose_labels_failed_is_still_assigned(self) -> None:
+        from inbox_core.chatwoot.api import ChatwootApi, ChatwootError
+        from tests.chatwoot.fake import BOT_TOKEN
+
+        fake = FakeChatwoot()
+        fake.conversation(4)
+
+        class Refusing(ChatwootApi):
+            def add_labels(self, conversation_id: int, labels: tuple[str, ...]) -> None:
+                raise ChatwootError("add labels", 500)
+
+        api = Refusing("http://c.test", 1, BOT_TOKEN, transport=fake.transport())
+        actions = ChatwootHandOff(api, assignee_id=5, routed=lambda: {self.ROW})
+        with pytest.raises(ChatwootError):
+            actions.add_labels(self.request())
+        actions.assign(self.request())
+        assert len(self.assigns(fake)) == 1
+
+
 class TestWiring:
     def test_an_unknown_classifier_is_refused(self, tmp_path: Path) -> None:
         with pytest.raises(SettingsError, match="INBOX_CORE_CLASSIFIER"):

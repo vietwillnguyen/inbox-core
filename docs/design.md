@@ -849,7 +849,7 @@ The reason is that money sent to a wrong account is lost, and the check is cheap
 The hand-off order is note, labels, open, assign (it was assign, then open).
 Chatwoot does not notify an assignment made while a conversation is pending, so with the old order a Chatwoot client's `INBOX_CORE_ASSIGNEE_ID` was assigned silently and nobody was told.
 Assigning is still best effort, and nothing is assigned when the opening fails.
-The seed's automation rule stays as the alternative for a client that wants Chatwoot to choose the assignee; when both are configured the service's assignee wins, through the `inbox-core-assigns` label (see [chatwoot.md](chatwoot.md), "Telling a person").
+The seed's automation rule stays as the alternative for a client that wants Chatwoot to choose the assignee; when both are configured the service's assignee wins, through the `inbox-core-assigns` label, and a rule an administrator made for the hand-off's Who answers row beats both, through `inbox-core-routed` (see [chatwoot.md](chatwoot.md), "Telling a person").
 The cost: with inbox auto-assignment on and an agent online, Chatwoot assigns that agent as the conversation opens and the service then reassigns it, so two people are notified; such a client should turn auto-assignment off.
 
 ### The holding message is sent in draft mode (behaviour change)

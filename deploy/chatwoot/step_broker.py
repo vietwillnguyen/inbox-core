@@ -18,6 +18,13 @@ Operations:
              bot_profile  rename the bot and/or change its icon, in place
              bot_inbox    attach or detach the bot for one inbox
              secret       store a value under a name
+             route_rule   make the automation rule that assigns a conversation opened
+                          with a route label to the named team or agent, in the shape of
+                          the seed's hand-off rule; refused when a rule already assigns
+                          that label, which is then Chatwoot's to change
+  routes   the automation rules that assign a hand-off by its route label (label to the
+           team or agent it goes to), the account's teams and agents by name, and the
+           path of Chatwoot's Automation page. Nothing that is a secret.
   secrets  every stored value, for the service to build a version with; the
            socket's mode (0600, owned by the service's user) is the only reader.
 
@@ -51,6 +58,10 @@ from typing import Any
 ICONS = ("heart", "star", "leaf", "sun")
 SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
 SECRET_VALUE = re.compile(r"[\x21-\x7e]{1,2048}")
+ROUTE_LABEL = re.compile(r"route-(?:topic|rule)-[a-z0-9][a-z0-9_-]{0,40}")
+ASSIGNS_LABEL = "inbox-core-assigns"
+RULE_PREFIX = "inbox-core route "
+MAX_RULE_PAGES = 10
 RESERVED = re.compile(r"(INBOX_CORE|CHATWOOT)_(?!HISTORY_TOKEN$)")
 MAX_REQUEST = 65536
 TIMEOUT = 20
@@ -160,6 +171,162 @@ class Broker:
         bot = seen.get("agent_bot") if isinstance(seen, dict) else None
         return isinstance(bot, dict) and bot.get("id") == bot_id
 
+    def _listing(self, tail: str) -> list[dict[str, Any]]:
+        """A Chatwoot list, whether it comes bare or under ``payload``."""
+        answer = self._http("GET", self._path(tail), None, None)
+        if isinstance(answer, dict):
+            answer = answer.get("payload", [])
+        return [row for row in answer or [] if isinstance(row, dict) and "id" in row]
+
+    def _rules(self) -> list[dict[str, Any]]:
+        """Every automation rule, whether or not Chatwoot pages the list."""
+        seen: dict[int, dict[str, Any]] = {}
+        for page in range(1, MAX_RULE_PAGES + 1):
+            fresh = [
+                row
+                for row in self._listing(f"automation_rules?page={page}")
+                if int(row["id"]) not in seen
+            ]
+            if not fresh:
+                break
+            seen.update({int(row["id"]): row for row in fresh})
+        return [seen[key] for key in sorted(seen)]
+
+    @staticmethod
+    def _route_labels(rule: Mapping[str, Any]) -> list[str]:
+        """The route labels a rule matches a conversation by, when it fires on opening."""
+        if not rule.get("active") or rule.get("event_name") != "conversation_opened":
+            return []
+        found: list[str] = []
+        for condition in rule.get("conditions") or []:
+            if (
+                isinstance(condition, dict)
+                and condition.get("attribute_key") == "labels"
+                and condition.get("filter_operator") == "equal_to"
+            ):
+                found.extend(
+                    v
+                    for v in condition.get("values") or []
+                    if isinstance(v, str) and ROUTE_LABEL.fullmatch(v)
+                )
+        return found
+
+    def routes(self) -> dict[str, Any]:
+        """Who each route label goes to, and the teams and agents a new rule may name."""
+        teams = [
+            {"id": int(r["id"]), "name": str(r.get("name", ""))} for r in self._listing("teams")
+        ]
+        agents = [
+            {"id": int(r["id"]), "name": str(r.get("name", ""))} for r in self._listing("agents")
+        ]
+        names = {
+            "team": {t["id"]: t["name"] for t in teams},
+            "agent": {a["id"]: a["name"] for a in agents},
+        }
+        routes: dict[str, dict[str, Any]] = {}
+        for rule in self._rules():
+            labels = self._route_labels(rule)
+            for action in rule.get("actions") or []:
+                kind = {"assign_team": "team", "assign_agent": "agent"}.get(
+                    action.get("action_name") if isinstance(action, dict) else None
+                )
+                params = action.get("action_params") if kind else None
+                target = params[0] if isinstance(params, list) and params else None
+                if kind is None or isinstance(target, bool) or not isinstance(target, int | str):
+                    continue
+                try:
+                    target_id = int(target)
+                except ValueError:
+                    continue
+                for label in labels:
+                    found = routes.setdefault(
+                        label,
+                        {
+                            "kind": kind,
+                            "id": target_id,
+                            "name": names[kind].get(target_id, ""),
+                            "rules": 0,
+                        },
+                    )
+                    found["rules"] += 1
+                break
+        return {
+            "routes": routes,
+            "teams": teams,
+            "agents": agents,
+            "automation_path": f"/app/accounts/{self._account}/settings/automation/list",
+        }
+
+    def _route_rule(self, step: Mapping[str, Any]) -> None:
+        label, name, kind = step.get("label"), step.get("name"), step.get("assignee_kind")
+        if not isinstance(label, str) or not ROUTE_LABEL.fullmatch(label):
+            raise StepError("that is not a route label")
+        if not isinstance(name, str) or not name.strip():
+            raise StepError("name the team or agent the hand-offs go to")
+        if kind not in (None, "team", "agent"):
+            raise StepError("a rule assigns to a team or an agent")
+        seen = self.routes()
+        if label in seen["routes"]:
+            raise StepError(
+                "a rule already assigns this row's hand-offs; change or remove it on "
+                "Chatwoot's Automation page"
+            )
+        wanted = name.strip().casefold()
+        matches = [
+            ("team", row) for row in seen["teams"] if row["name"].strip().casefold() == wanted
+        ] + [("agent", row) for row in seen["agents"] if row["name"].strip().casefold() == wanted]
+        if kind:
+            matches = [m for m in matches if m[0] == kind]
+        if not matches:
+            raise StepError(f"there is no team or agent called {name.strip()[:60]} in Chatwoot")
+        if len(matches) > 1:
+            raise StepError(
+                f"more than one team or agent is called {name.strip()[:60]}; say which one it is"
+            )
+        chosen_kind, chosen = matches[0]
+        self._http(
+            "POST",
+            self._path("automation_rules"),
+            {
+                "name": f"{RULE_PREFIX}{label}",
+                "description": (
+                    f"Assign a conversation inbox-core handed off ({label}) that nobody has "
+                    f"to {chosen['name']}, so Chatwoot notifies them"
+                ),
+                "event_name": "conversation_opened",
+                "active": True,
+                "conditions": [
+                    {
+                        "attribute_key": "labels",
+                        "filter_operator": "equal_to",
+                        "values": [label],
+                        "query_operator": "AND",
+                    },
+                    {
+                        "attribute_key": "labels",
+                        "filter_operator": "not_equal_to",
+                        "values": [ASSIGNS_LABEL],
+                        "query_operator": "AND",
+                    },
+                    {
+                        "attribute_key": "assignee_id",
+                        "filter_operator": "is_not_present",
+                        "values": [],
+                        "query_operator": None,
+                    },
+                ],
+                "actions": [
+                    {
+                        "action_name": f"assign_{chosen_kind}",
+                        "action_params": [chosen["id"]],
+                    }
+                ],
+            },
+            None,
+        )
+        if label not in self.routes()["routes"]:
+            raise StepError("Chatwoot did not keep the new rule")
+
     # ---- secrets ----------------------------------------------------------------------
 
     def _stored(self) -> dict[str, str]:
@@ -223,6 +390,8 @@ class Broker:
                     self._bot_inbox(step)
                 elif kind == "secret":
                     self._secret(step)
+                elif kind == "route_rule":
+                    self._route_rule(step)
                 else:
                     raise StepError("an unknown step")
             except StepError as failed:
@@ -293,6 +462,8 @@ class Broker:
             op = request.get("op")
             if op == "view":
                 return {"ok": True, "value": self.view()}
+            if op == "routes":
+                return {"ok": True, "value": self.routes()}
             if op == "secrets":
                 return {"ok": True, "value": self.secrets()}
             if op == "steps" and isinstance(request.get("steps"), list):

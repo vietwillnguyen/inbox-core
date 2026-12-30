@@ -889,7 +889,10 @@ def check_pages(shots: str | None = None) -> list[str]:
                 note = inside.locator("#view-who .note-row").inner_text()
                 assert "Draft already holds every reply" in note
                 assert "Nobody" in note, note
-                assert "sensitive matters" in note, note
+                assert "Must not be missed" in note, note
+                assert "Goes to is read from Chatwoot" in note, note
+                heads = inside.locator("#view-who thead th").all_inner_texts()
+                assert heads == ["Topic", "Who answers", "Goes to", "Test cases"], heads
 
                 def who_of(name: str) -> str:
                     return str(
@@ -914,7 +917,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                     "Faq": "drafts",
                     "Membership": "drafts",
                     "Reservation": "person",
-                    "Damage report": "sensitive",
+                    "Damage report": "person",
                     "Automated": "nobody",
                     "Other": "person",
                 }, loaded
@@ -931,7 +934,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                     rules.nth(i).locator("button[data-go=test]").inner_text() for i in range(3)
                 ]
                 assert counts == ["3", "0", "2"], counts
-                assert rules.nth(3).locator("td").nth(2).inner_text() == "No test flag"
+                assert rules.nth(3).locator("td").nth(3).inner_text() == "No test flag"
 
                 def draft_rule(name: str) -> str:
                     return str(
@@ -966,14 +969,12 @@ def check_pages(shots: str | None = None) -> list[str]:
                 tier: dict[str, dict[str, str | None]] = {
                     "faq": {
                         "drafts": "needs_admin",
-                        "sensitive": "needs_executive",
                         "nobody": "skip",
                         "assistant": "needs_admin",
                         "person": "needs_admin",
                     },
                     "reservation": {
                         "drafts": None,
-                        "sensitive": "needs_executive",
                         "nobody": "skip",
                         "assistant": "needs_admin",
                         "person": None,
@@ -985,7 +986,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                 }
                 for name, key in (("Faq", "faq"), ("Reservation", "reservation")):
                     saved = loaded[name]
-                    for pick in ("drafts", "sensitive", "nobody", "assistant", "person"):
+                    for pick in ("drafts", "nobody", "assistant", "person"):
                         inside.locator(
                             f'#view-who select[aria-label="Who answers {name}"]'
                         ).select_option(pick)
@@ -1001,6 +1002,38 @@ def check_pages(shots: str | None = None) -> list[str]:
                     ).select_option(saved)
                     assert draft_rule(key) == live_rule(key), (key, draft_rule(key))
                     assert approval() == ["faq", "membership"], approval()
+
+                # "Must not be missed" is the topic's level, ticked in its Edit form; the list
+                # reads "A person" for it.
+                def tick(name: str) -> Any:
+                    row = inside.locator("#view-who tr.topic-row", has_text=name)
+                    if row.locator("details.fold").first.get_attribute("open") is None:
+                        row.locator("details.fold > summary").first.click()
+                    return row.locator("input[type=checkbox]")
+
+                assert tick("Damage report").is_checked()
+                assert not tick("Faq").is_checked()
+                tick("Damage report").uncheck()
+                assert json.loads(draft_rule("damage_report"))["escalates_to"] == "needs_admin"
+                assert who_of("Damage report") == "person"
+                tick("Damage report").check()
+                assert draft_rule("damage_report") == live_rule("damage_report")
+                tick("Faq").check()
+                ticked = json.loads(draft_rule("faq"))
+                assert ticked.get("auto_answer", False) is False, ticked
+                assert ticked["escalates_to"] == "needs_executive", ticked
+                assert who_of("Faq") == "person"
+                assert "faq" not in approval(), approval()
+                tick("Faq").uncheck()
+                assert json.loads(draft_rule("faq"))["escalates_to"] == "needs_admin"
+                inside.locator('#view-who select[aria-label="Who answers Faq"]').select_option(
+                    "drafts"
+                )
+                assert draft_rule("faq") == live_rule("faq")
+                assert approval() == ["faq", "membership"], approval()
+                # With no step broker behind this console, Goes to says so in words.
+                goes = inside.locator("#view-who tr.topic-row").first.locator("td").nth(2)
+                assert "no step broker" in goes.inner_text(), goes.inner_text()
                 percent = rules.nth(3).locator('input[type="number"]')
                 percent.fill("65")
                 saved_threshold = inside.locator("body").evaluate(
@@ -3106,6 +3139,130 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
     return seen
 
 
+class RouteSteps:
+    """A step broker that knows two teams, an agent and one rule, and makes rules on request."""
+
+    def __init__(self) -> None:
+        self.made: list[tuple[str, str, str | None]] = []
+        self.rules: dict[str, dict[str, Any]] = {
+            "route-topic-reservation": {"kind": "team", "id": 4, "name": "Repairs", "rules": 1}
+        }
+
+    def routes(self) -> dict[str, Any]:
+        return {
+            "routes": self.rules,
+            "teams": [{"id": 3, "name": "Front desk"}, {"id": 4, "name": "Repairs"}],
+            "agents": [{"id": 21, "name": "Ada Okafor"}],
+            "automation_path": "/app/accounts/1/settings/automation/list",
+        }
+
+    def run(self, steps: Any) -> None:
+        for step in steps:
+            self.made.append((step.label, step.name, step.assignee_kind))
+            self.rules[step.label] = {"kind": "team", "id": 3, "name": step.name, "rules": 1}
+
+    def view(self) -> dict[str, Any]:
+        return {"bot": {"name": "Helper"}, "inboxes": [], "secrets": []}
+
+    def secrets(self) -> dict[str, str]:
+        return {}
+
+
+@contextmanager
+def running_who(tmp_path: Path, steps: RouteSteps) -> Iterator[tuple[Stack, str]]:
+    """The service with a step broker that has routes, and the example library's topics."""
+    port = free_port()
+    origin = f"http://127.0.0.1:{port}"
+    stack = build_stack(
+        tmp_path, host_steps=steps, chatwoot_origin=CHATWOOT_ORIGIN, public_origin=origin
+    )
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(stack.parts.service), port=port, log_level="error")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    with socket.socket() as probe:
+        for _ in range(100):
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                break
+            threading.Event().wait(0.1)
+    try:
+        yield stack, origin
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        stack.parts.store.close()
+
+
+def check_goes_to(shots: str | None = None) -> list[str]:
+    """Who answers, Goes to: a row's team read from Chatwoot's rules, and Add a rule.
+
+    Intent (INC-216): each row a person answers or sends shows the team or agent that Chatwoot's
+    automation rules assign its hand-offs to, as a link to Chatwoot's Automation page, or Add a
+    rule, which asks for a name and makes one Chatwoot rule; the console stores no team.
+    """
+    from playwright.sync_api import sync_playwright
+
+    seen: list[str] = []
+    steps = RouteSteps()
+    with (
+        sync_playwright() as playwright,
+        tempfile.TemporaryDirectory() as folder,
+        running_who(Path(folder), steps) as (_stack, origin),
+    ):
+        browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            inside.locator('[data-view="who"]').wait_for(timeout=15000)
+            inside.locator('[data-view="who"]').click()
+            reservation = inside.locator("#view-who tr.topic-row", has_text="Reservation")
+            link = reservation.locator("td").nth(2).locator("a")
+            link.wait_for(timeout=15000)
+            assert link.inner_text() == "Repairs"
+            assert link.get_attribute("href") == (
+                f"{CHATWOOT_ORIGIN}/app/accounts/1/settings/automation/list"
+            )
+            assert link.get_attribute("target") == "_blank"
+            assert "(team)" in reservation.locator("td").nth(2).inner_text()
+            seen.append("a row with a rule shows its team as a link to Chatwoot's Automation page")
+
+            damage = inside.locator("#view-who tr.topic-row", has_text="Damage report")
+            assert damage.locator("td").nth(2).locator("input[type=text]").count() == 1
+            faq = inside.locator("#view-who tr.topic-row", has_text="Faq").locator("td").nth(2)
+            assert faq.inner_text() == "The assistant answers", faq.inner_text()
+            automated = inside.locator("#view-who tr.topic-row", has_text="Automated")
+            assert automated.locator("td").nth(2).inner_text() == "Nobody: skipped"
+            seen.append("a row with no rule asks for a team or agent; an assistant row says so")
+
+            box = damage.locator("td").nth(2).locator("input[type=text]")
+            box.fill("Front desk (team)")
+            damage.locator("td").nth(2).get_by_role("button", name="Add a rule").click()
+            damage.locator("td").nth(2).locator("a", has_text="Front desk").wait_for(timeout=15000)
+            assert steps.made == [("route-topic-damage_report", "Front desk", "team")], steps.made
+            assert not [k for k in steps.made if "team" in k[0]], "no team is stored here"
+            seen.append("Add a rule sent the label and name to the host and the row now shows it")
+
+            money = inside.locator("#view-who tr.rule-row", has_text="Refunds").locator("td").nth(2)
+            assert money.locator("input[type=text]").count() == 1
+            note = inside.locator("#view-who .note-row").inner_text()
+            assert "Goes to is read from Chatwoot's automation rules" in note, note
+            # A draft is not touched by any of it.
+            assert inside.locator("#settings-count").inner_text() == "Nothing changed"
+            seen.append("nothing in the draft changed: the rule is Chatwoot's")
+            shot_path = f"{shots}/goes-to.png" if shots else None
+            if shot_path:
+                page.screenshot(path=shot_path, full_page=True)
+            assert not errors, errors
+        except Exception:
+            if shots:
+                page.screenshot(path=f"{shots}/failure.png")
+            raise
+        finally:
+            browser.close()
+    return seen
+
+
 def main() -> int:
     shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
     for line in [
@@ -3119,6 +3276,7 @@ def main() -> int:
         *check_answers_editor(shots),
         *check_channels(shots),
         *check_home(shots),
+        *check_goes_to(shots),
     ]:
         print(line)
     return 0

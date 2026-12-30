@@ -74,6 +74,7 @@ from inbox_core.chatwoot.host_steps import (
     BrokerHostSteps,
     BrokerUnreachableError,
     HostSteps,
+    RouteLabels,
     SecretLayer,
     Step,
     StepFailed,
@@ -685,7 +686,12 @@ def build_service(
             model_name = source.get("INBOX_CORE_MODEL", "").strip() or DEFAULT_MODEL
             api_base = source.get("INBOX_CORE_MODEL_API_BASE", "").strip()
         sink = ChatwootReplySink(api, sleep=sleep or time.sleep)
-        handoff = ChatwootHandOff(api, assignee_id=settings.assignee_id)
+        steps = host_steps if host_steps is not None else host_steps_from_env(source)
+        handoff = ChatwootHandOff(
+            api,
+            assignee_id=settings.assignee_id,
+            routed=RouteLabels(steps) if steps is not None else None,
+        )
         overrides = mode_overrides(source)
 
         def make_generator(cfg: ClientConfig) -> Generator:
@@ -847,7 +853,6 @@ def build_service(
         requests_path = source.get("INBOX_CORE_SOURCE_REQUESTS", "").strip()
         identity_path = source.get("INBOX_CORE_IDENTITY_REQUESTS", "").strip()
         model_console = model_console_from_env(source, parameter_store)
-        steps = host_steps if host_steps is not None else host_steps_from_env(source)
         secret_layer = SecretLayer(source, steps)
         audit = audit or (JsonlAuditSink(audit_path) if audit_path else LoggingAuditSink())
         fallback_caps = InMemorySendCaps.from_policy(config.delivery)

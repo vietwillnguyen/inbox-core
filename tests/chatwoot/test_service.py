@@ -130,7 +130,13 @@ class TestAnswering:
         assert writes[2][1]["private"] is True
         assert "Category: damage_report. Tier: needs_executive." in writes[2][1]["content"]
         # inbox-core-assigns tells the seed's hand-off rule that this service assigns.
-        assert writes[3][1] == ["inbox-core", "handoff", "damage_report", "inbox-core-assigns"]
+        assert writes[3][1] == [
+            "inbox-core",
+            "handoff",
+            "damage_report",
+            "route-topic-damage_report",
+            "inbox-core-assigns",
+        ]
         assert writes[4][1] == "open"
         assert writes[5][1] == 5
         assert last_decision(stack) == "handed_off"
@@ -144,6 +150,7 @@ class TestAnswering:
             "inbox-core",
             "handoff",
             "damage_report",
+            "route-topic-damage_report",
             "inbox-core-assigns",
         ]
 

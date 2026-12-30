@@ -25,7 +25,9 @@ from __future__ import annotations
 import json
 import re
 import socket
-from collections.abc import Iterator, Mapping, Sequence
+import threading
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -39,6 +41,7 @@ __all__ = [
     "BrokerHostSteps",
     "BrokerUnreachableError",
     "HostSteps",
+    "RouteLabels",
     "SecretLayer",
     "Step",
     "StepFailed",
@@ -75,15 +78,19 @@ class Step:
     ``bot_profile`` changes the one agent bot's name and/or icon in place
     (``name``, ``icon``; an empty icon removes it); ``bot_inbox`` attaches
     (``on``) or detaches the bot for ``inbox``; ``secret`` stores ``value``
-    under ``name``.
+    under ``name``; ``route_rule`` makes the one Chatwoot automation rule that
+    assigns a conversation opened with ``label`` to the team or agent called
+    ``name`` (``assignee_kind`` says which when a team and an agent share it).
     """
 
-    kind: Literal["bot_profile", "bot_inbox", "secret"]
+    kind: Literal["bot_profile", "bot_inbox", "secret", "route_rule"]
     name: str | None = None
     icon: str | None = None
     inbox: int | None = None
     on: bool | None = None
     value: str = field(default="", repr=False)
+    label: str | None = None
+    assignee_kind: Literal["team", "agent"] | None = None
 
     def as_request(self) -> dict[str, Any]:
         """The broker's form of the step."""
@@ -92,6 +99,8 @@ class Step:
             body.update(name=self.name, value=self.value)
         elif self.kind == "bot_inbox":
             body.update(inbox=self.inbox, on=self.on)
+        elif self.kind == "route_rule":
+            body.update(label=self.label, name=self.name, assignee_kind=self.assignee_kind)
         else:
             if self.name is not None:
                 body["name"] = self.name
@@ -111,6 +120,14 @@ class HostSteps(Protocol):
 
     def secrets(self) -> dict[str, str]:
         """Every stored secret's value, for the service to build a version with."""
+
+    def routes(self) -> dict[str, Any]:
+        """The automation rules that route a hand-off, and who one can be given to.
+
+        ``routes`` maps a route label to ``{"kind", "id", "name"}`` (a team or an agent),
+        ``teams`` and ``agents`` list ``{"id", "name"}``, and ``automation_path`` is
+        Chatwoot's Automation page.
+        """
 
 
 class BrokerHostSteps:
@@ -166,6 +183,52 @@ class BrokerHostSteps:
         if not isinstance(value, dict):
             raise StepFailed("the host's step broker answered with something else")
         return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)}
+
+    def routes(self) -> dict[str, Any]:
+        """The route rules, and the teams and agents a new one may name."""
+        value = self._call({"op": "routes"})
+        if not isinstance(value, dict):
+            raise StepFailed("the host's step broker answered with something else")
+        return value
+
+
+class RouteLabels:
+    """The route labels some Chatwoot rule assigns, read from the broker and kept briefly.
+
+    A hand-off asks this once for its labels, so the broker is read at most once
+    in ``ttl`` seconds however many hand-offs there are. A broker that cannot be
+    reached answers an empty set: the hand-off then goes where it went before
+    routes existed, and the failure is not kept, so the next one asks again.
+    """
+
+    def __init__(
+        self,
+        steps: HostSteps,
+        *,
+        ttl: float = 15.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._steps = steps
+        self._ttl = ttl
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._read_at: float | None = None
+        self._labels: frozenset[str] = frozenset()
+
+    def __call__(self) -> frozenset[str]:
+        """The labels, from the last read when it is recent enough."""
+        with self._lock:
+            now = self._clock()
+            if self._read_at is not None and now - self._read_at < self._ttl:
+                return self._labels
+            try:
+                seen = self._steps.routes().get("routes", {})
+            except (StepFailed, AttributeError):
+                self._read_at = None
+                return frozenset()
+            self._labels = frozenset(label for label in seen if isinstance(label, str))
+            self._read_at = now
+            return self._labels
 
 
 class SecretLayer:

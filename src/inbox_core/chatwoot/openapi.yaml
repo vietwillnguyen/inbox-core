@@ -1431,6 +1431,82 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/settings/routes:
+    get:
+      operationId: settings_routes
+      tags: [console]
+      summary: Who Chatwoot's automation rules give each Who answers row's hand-offs to
+      description: >-
+        For Chatwoot administrators only. Each route label that a Chatwoot
+        automation rule assigns, to the team or agent it assigns it to, read
+        through the host's step broker, with the account's teams and agents by
+        name and the path of Chatwoot's Automation page. The rules are
+        Chatwoot's; the service stores no team and holds no administrator
+        credential. When the host runs no step broker, ``available`` is false
+        and ``problem`` says so.
+      security:
+        - tabSession: []
+      responses:
+        "200":
+          description: The routes
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RouteView"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+    post:
+      operationId: add_route
+      tags: [console]
+      summary: Make the Chatwoot automation rule that assigns one row's hand-offs
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Creates one
+        Chatwoot automation rule, in the shape of the seeded hand-off rule: when
+        a conversation opens with the row's label and nobody is assigned, assign
+        it to the named team or agent. Refused when a rule already assigns that
+        label. The rule is Chatwoot's from then on, changed and removed there.
+      security:
+        - tabSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RouteAdd"}
+      responses:
+        "200":
+          description: The routes after the rule was made
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RouteView"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "409":
+          description: >-
+            No rule was made, with the reason: no step broker, no team or agent of that
+            name, a rule already assigns the label, or Chatwoot refused it
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: Not a route label
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/assistant/settings/versions:
     get:
       operationId: settings_versions
@@ -2814,6 +2890,50 @@ components:
       required: [name]
       properties:
         name: {type: string}
+    RouteTarget:
+      type: object
+      required: [kind, id, name, rules]
+      properties:
+        kind: {type: string, enum: [team, agent]}
+        id: {type: integer}
+        name: {type: string}
+        rules:
+          type: integer
+          description: How many active rules assign this label; more than one can notify twice
+    RoutePerson:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+    RouteView:
+      type: object
+      required: [available, problem, routes, teams, agents, automation_path]
+      properties:
+        available: {type: boolean}
+        problem: {type: string}
+        routes:
+          type: object
+          additionalProperties: {$ref: "#/components/schemas/RouteTarget"}
+        teams:
+          type: array
+          items: {$ref: "#/components/schemas/RoutePerson"}
+        agents:
+          type: array
+          items: {$ref: "#/components/schemas/RoutePerson"}
+        automation_path:
+          type: string
+          description: Chatwoot's Automation page, relative to the dashboard
+    RouteAdd:
+      type: object
+      required: [label, name]
+      properties:
+        label:
+          type: string
+          maxLength: 64
+          pattern: "^route-(topic|rule)-[a-z0-9][a-z0-9_-]{0,40}$"
+        name: {type: string, minLength: 1, maxLength: 120}
+        assignee_kind: {type: string, enum: [team, agent]}
     ChatwootSide:
       type: object
       required: [available, problem, account, inboxes, secrets]

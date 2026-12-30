@@ -338,7 +338,7 @@ elsif reader
   reader.destroy!
 end
 
-(%w[inbox-core handoff draft-pending classifier-unavailable inbox-core-unavailable inbox-core-assigns automated] +
+(%w[inbox-core handoff draft-pending classifier-unavailable inbox-core-unavailable inbox-core-assigns inbox-core-routed automated] +
   category_labels).each do |title|
   account.labels.find_or_create_by!(title: title)
 end
@@ -392,7 +392,10 @@ rule.update!(
 # auto-assignment gives it to an agent online as it opens), and one labelled
 # inbox-core-assigns, which the service adds when it assigns the conversation
 # itself right after opening it. So when both are configured the service's
-# assignee wins and nobody is notified twice.
+# assignee wins and nobody is notified twice. It also skips one labelled
+# inbox-core-routed, which the service adds when a rule an administrator made
+# for the hand-off's Who answers row (labelled route-topic-... or
+# route-rule-...) assigns it, so that rule is the only one that does.
 handoff_rule = AutomationRule.find_or_initialize_by(account: account, name: 'inbox-core hand-off')
 on_call = User.find_by!(email: handoff_assignee_email) unless handoff_assignee_email.empty?
 if on_call.nil?
@@ -407,7 +410,7 @@ else
     active: true,
     conditions: [
       { attribute_key: 'labels', filter_operator: 'equal_to', values: %w[handoff draft-pending], query_operator: 'AND' },
-      { attribute_key: 'labels', filter_operator: 'not_equal_to', values: %w[inbox-core-assigns], query_operator: 'AND' },
+      { attribute_key: 'labels', filter_operator: 'not_equal_to', values: %w[inbox-core-assigns inbox-core-routed], query_operator: 'AND' },
       { attribute_key: 'assignee_id', filter_operator: 'is_not_present', values: [], query_operator: nil }
     ],
     actions: [{ action_name: 'assign_agent', action_params: [on_call.id] }]

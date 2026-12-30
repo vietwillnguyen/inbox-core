@@ -49,6 +49,7 @@ __all__ = [
     "HANDOFF_LABEL",
     "HANDOFF_STEPS",
     "REVIEW_LABEL",
+    "ROUTED_LABEL",
     "UNAVAILABLE_LABEL",
     "HandOffActions",
     "HandOffPurpose",
@@ -56,6 +57,7 @@ __all__ = [
     "NoHandOffActions",
     "handoff_labels",
     "handoff_note",
+    "route_label",
 ]
 
 HandOffPurpose = Literal["hand_off", "review", "answered"]
@@ -68,6 +70,13 @@ HANDOFF_STEPS = ("add_internal_note", "add_labels", "open_for_person", "assign")
 HANDOFF_LABEL = "handoff"
 REVIEW_LABEL = "draft-pending"
 UNAVAILABLE_LABEL = "classifier-unavailable"
+
+ROUTED_LABEL = "inbox-core-routed"
+"""Added, with the route label, when a Chatwoot rule assigns this row's hand-offs.
+
+The seed's hand-off rule skips a conversation with it, so the row's rule is the
+only one that assigns.
+"""
 
 _LABEL = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
@@ -143,13 +152,38 @@ class NoHandOffActions:
         """Nothing to open."""
 
 
+def route_label(row: str) -> str | None:
+    """The label that names a Who answers row, or ``None`` when it cannot be a label.
+
+    ``row`` is :func:`inbox_core.triage.deciding_row`'s answer, ``topic:<name>``
+    or ``rule:<name>``. A topic's label is ``route-topic-<name>``, so no topic
+    can take the label of a "whatever the topic" row (``route-rule-<name>``).
+    """
+    kind, _, name = row.partition(":")
+    if kind not in ("topic", "rule") or not name:
+        return None
+    label = f"route-{kind}-{name}"
+    return label if _LABEL.match(label) else None
+
+
 def handoff_labels(
-    purpose: HandOffPurpose, category: str, *, classifier_unavailable: bool
+    purpose: HandOffPurpose,
+    category: str,
+    *,
+    classifier_unavailable: bool,
+    row: str = "",
 ) -> tuple[str, ...]:
-    """The labels for a hand-off or review: what happened, the category, and any failure."""
+    """The labels for a hand-off or review: what happened, the category, the row and any failure.
+
+    The row label is the one a Chatwoot automation rule matches to assign the
+    conversation to the team that row goes to.
+    """
     labels = [REVIEW_LABEL if purpose == "review" else HANDOFF_LABEL]
     if category and _LABEL.match(category):
         labels.append(category)
+    routed = route_label(row) if row else None
+    if routed:
+        labels.append(routed)
     if classifier_unavailable:
         labels.append(UNAVAILABLE_LABEL)
     return tuple(labels)

@@ -141,6 +141,7 @@ from inbox_core.chatwoot.console import (
     why_view,
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
+from inbox_core.chatwoot.host_steps import StepFailed
 from inbox_core.chatwoot.live import (
     LiveSettings,
     PublishHeld,
@@ -1213,6 +1214,29 @@ class ChatwootService:
             side = await run_in_threadpool(self._live_settings().chatwoot_view)
             inboxes = [{**row, "kind": channel_kind(row["channel"])} for row in side["inboxes"]]
             return {**side, "account": self._settings.account_id, "inboxes": inboxes}
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def settings_routes(self, request: Request) -> Any:
+        """Who Chatwoot's automation rules give each Who answers row's hand-offs to."""
+        try:
+            await self._administrator(request)
+            return await run_in_threadpool(self._live_settings().routes_view)
+        except _Refused as refused:
+            return self._refuse(refused)
+
+    async def add_route(self, request: Request, body: Any) -> Any:
+        """Make the Chatwoot automation rule that assigns one row's hand-offs."""
+        try:
+            self._origin(request)
+            await self._administrator(request)
+            live = self._live_settings()
+            try:
+                return await run_in_threadpool(
+                    live.add_route, body.label, body.name, body.assignee_kind
+                )
+            except StepFailed as failed:
+                return _problem(409, failed.reason)
         except _Refused as refused:
             return self._refuse(refused)
 

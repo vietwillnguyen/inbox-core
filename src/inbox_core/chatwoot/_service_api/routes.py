@@ -46,7 +46,9 @@ from .models import (
     Problem,
     ResponsesView,
     ReviewOutcome,
+    RouteAdd,
     RouteOrder,
+    RouteView,
     SendRequest,
     Session,
     SessionRequest,
@@ -307,6 +309,21 @@ class ServiceApi(Protocol):
         body: SettingsRestore,
     ) -> Response | Any:
         """Publish an earlier version again as a new version"""
+        ...
+
+    async def settings_routes(
+        self,
+        request: Request,
+    ) -> Response | Any:
+        """Who Chatwoot's automation rules give each Who answers row's hand-offs to"""
+        ...
+
+    async def add_route(
+        self,
+        request: Request,
+        body: RouteAdd,
+    ) -> Response | Any:
+        """Make the Chatwoot automation rule that assigns one row's hand-offs"""
         ...
 
     async def settings_tests(
@@ -1014,6 +1031,43 @@ def build_router(api: ServiceApi) -> APIRouter:
     )
     async def restore_settings(request: Request, body: SettingsRestore) -> Any:
         return await api.restore_settings(
+            request,
+            body=body,
+        )
+
+    @router.get(
+        "/tab/assistant/settings/routes",
+        operation_id="settings_routes",
+        summary="Who Chatwoot's automation rules give each Who answers row's hand-offs to",
+        response_model=RouteView,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def settings_routes(
+        request: Request,
+    ) -> Any:
+        return await api.settings_routes(
+            request,
+        )
+
+    @router.post(
+        "/tab/assistant/settings/routes",
+        operation_id="add_route",
+        summary="Make the Chatwoot automation rule that assigns one row's hand-offs",
+        response_model=RouteView,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+            409: {"model": Problem},
+            422: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def add_route(request: Request, body: RouteAdd) -> Any:
+        return await api.add_route(
             request,
             body=body,
         )

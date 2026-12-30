@@ -140,7 +140,7 @@ class TestThePipelineCallsThem:
         request = actions.calls[0][1]
         assert request.purpose == "hand_off"
         assert request.thread_key == "conv-1"
-        assert request.labels == ("handoff", "refund")
+        assert request.labels == ("handoff", "refund", "route-topic-refund")
         assert request.category == "refund"
         assert request.tier == "needs_executive"
         assert "Reason: executive category refund." in request.note
@@ -191,7 +191,12 @@ class TestThePipelineCallsThem:
         )
         record = h.pipeline.process(message(QUESTION))
         assert record.decision == "handed_off"
-        assert actions.calls[1][1].labels == ("handoff", "other", "classifier-unavailable")
+        assert actions.calls[1][1].labels == (
+            "handoff",
+            "other",
+            "route-topic-other",
+            "classifier-unavailable",
+        )
 
     def test_a_held_draft_is_opened_for_review(self) -> None:
         actions = RecordingHandOff()
@@ -206,7 +211,7 @@ class TestThePipelineCallsThem:
         ]
         request = actions.calls[0][1]
         assert request.purpose == "review"
-        assert request.labels == ("draft-pending", "faq")
+        assert request.labels == ("draft-pending", "faq", "route-topic-faq")
         assert "Sources: KB-01 Opening hours." in request.note
         assert "Held because: draft mode." in request.note
         # Holding a draft is not a hand-off: the conversation stays the bot's.

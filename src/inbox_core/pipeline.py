@@ -180,6 +180,7 @@ from inbox_core.triage import (
     TriageUnavailable,
     decide,
     derive_tier,
+    deciding_row,
     escalation_reason,
 )
 from inbox_core.trial import Trial, TrialEntry, TrialOutcome
@@ -457,6 +458,8 @@ class _Draft:
     bot_replies: int | None = None
     reply_cap: int | None = None
     reason_code: str = ""
+    row: str = ""
+    """The Who answers row that decided the hand-off, as :func:`deciding_row` names it."""
 
     @property
     def mode(self) -> DeliveryMode:
@@ -1328,12 +1331,15 @@ class Pipeline:
                 return
             draft.reason = reason
             if draft.escalate_to is not None:
+                # An invented price or payment detail is a money matter, whatever the topic.
+                draft.row = "rule:money"
                 decision = decision.with_tier(draft.escalate_to)
                 draft.tier = decision.tier
         elif decision.classifier == UNAVAILABLE:
             draft.reason = "classifier unavailable"
         else:
             draft.reason = escalation_reason(decision.signals(), self._config.triage)
+            draft.row = deciding_row(decision.signals(), self._config.triage)
         self._hand_off(message, conversation, row, decision, draft)
 
     def _with_history(self, message: IncomingMessage, draft: _Draft) -> IncomingMessage:
@@ -1706,6 +1712,7 @@ class Pipeline:
         ):
             requires_approval = True
             approval_reason = PRICE_APPROVAL
+            draft.row = "rule:price"
 
         if self._config.delivery.show_sources:
             text = with_public_links(
@@ -2170,7 +2177,10 @@ class Pipeline:
             tier=tier or "needs_admin",
             reason=reason,
             labels=handoff_labels(
-                purpose, category, classifier_unavailable=draft.classifier == UNAVAILABLE
+                purpose,
+                category,
+                classifier_unavailable=draft.classifier == UNAVAILABLE,
+                row=draft.row or f"topic:{category}",
             ),
             note=handoff_note(
                 purpose,
