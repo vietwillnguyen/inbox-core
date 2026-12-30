@@ -50,7 +50,7 @@ For a real deployment set `INBOX_CORE_CLASSIFIER=litellm` (the default), install
 | `INBOX_CORE_TAB_SECRET` | At least 32 characters; signs draft-tab sessions |
 | `INBOX_CORE_TAB_SESSION_SECONDS` | How long a tab sign-in lasts; default 1800, between 60 and 28800 |
 | `INBOX_CORE_DATABASE_URL`, `INBOX_CORE_ENCRYPTION_KEYS` | The core's SQL store and its key setting (required: the store is the draft queue) |
-| `CHATWOOT_HISTORY_TOKEN` | Optional: the access token of a dedicated agent who belongs only to the client's inboxes (never an administrator's: the service never holds one), needed when the client config sets `[history]` or `[suggestions] enabled = true`, or a console publish turns either on (a bot's token may not list messages). The deployment creates it for a client whose file sets either setting. The service stops at start-up without it when its running version has either on; a console publish that turns history or suggested answers on takes it typed into the secret store (see [Reading the conversation so far](#reading-the-conversation-so-far) and [Suggested answers](#suggested-answers-from-peoples-replies)) |
+| `CHATWOOT_HISTORY_TOKEN` | Optional: the access token of a dedicated agent who belongs only to the client's inboxes (never an administrator's: the service never holds one), needed when the client config sets `[history]` or `[suggestions] enabled = true`, or a console publish turns either on (a bot's token may not list messages). The deployment creates it for a client whose file sets either setting. The service will not start a version with either on and no key held: it tries the next older saved version, then the client file, and alerts the operator that a version was skipped; a console publish that turns history or suggested answers on takes it typed into the secret store (see [Reading the conversation so far](#reading-the-conversation-so-far) and [Suggested answers](#suggested-answers-from-peoples-replies)) |
 | `INBOX_CORE_ASSIGNEE_ID` | Optional agent id that hand-offs and held drafts are assigned to. The service assigns right after it opens the conversation, so Chatwoot notifies that agent of the assignment, and it adds the label `inbox-core-assigns`, so the seed's hand-off rule stands down (see [Telling a person](#telling-a-person)) |
 | `INBOX_CORE_MODE` | Optional runtime override of the delivery mode for every channel; anything unknown reads as `off` |
 | `INBOX_CORE_MODE_CHANNELS`, `INBOX_CORE_MODE_INBOXES` | Optional runtime overrides for a kind of channel and for an inbox, as `web_widget=auto,email=draft` and `12=off` (see [Delivery mode by channel and inbox](#delivery-mode-by-channel-and-inbox)); an entry that is not a channel kind or inbox id with `off`, `draft` or `auto` stops the service at start-up |
@@ -378,7 +378,7 @@ Only the step from off to on asks: a version that keeps it on keeps the record, 
 The reader key follows History reading's pattern.
 It is the same `CHATWOOT_HISTORY_TOKEN`, an agent's token because a bot's may not list messages.
 Where the server already holds one (the deployment made a reader for the client, or an earlier publish typed one), turning on needs nothing typed.
-Where it holds none, the card's **Reader key** field is typed once; the publish saves it into the secret store before the version and is refused, saving nothing, without one.
+Where it holds none, the card shows a **Reader key** field (it is hidden where the server holds one), typed once; the publish saves it into the secret store before the version and is refused, saving nothing, without one.
 The check says the same before anyone publishes.
 
 **Turn off** stops new suggestions from the publish that saves it: no reply is counted, read or sent to the model provider after it.
@@ -395,7 +395,7 @@ enabled = true
 The file's value is imported as version 1, or as a new version when the file changes, like every other setting, and carries no confirmation because the person who deployed it chose it.
 The deployment keeps its rule: the seed creates the dedicated reader agent, and the service gets its token as `CHATWOOT_HISTORY_TOKEN`, only for a client whose file sets `[history]` or `[suggestions] enabled = true`, and removes it at the next deploy otherwise ([demo.md](demo.md#reading-the-conversation-so-far)); a client that has both shares one.
 A client with only a reader writes no suggestion: the switch, not the key, decides whether a team member's reply goes to the model provider.
-The service stops at start-up when the running version has the switch on and no key is held.
+At start-up a saved version with the switch on and no key held does not build, so the service tries the next older saved version and alerts the operator; an older version with the switch on is passed over when a newer saved version turned it off, so a failed newer version never brings suggested answers back.
 Writing suggestions uses the billed model route, as visitors' answers do; the free key only runs tests.
 
 ### Which replies count

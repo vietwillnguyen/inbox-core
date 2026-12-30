@@ -47,6 +47,7 @@
   // Suggested answers are a setting in the draft, like History reading: they run from the publish
   // that turns them on. What is sent, and the wording to publish first, are stated before the tick.
   let askingToTurnOn = false;
+  let keyTypedBefore = false;
   const SENT_TO_PROVIDER = [
     "The visitor's question the assistant could not answer.",
     "The reply your team wrote to it.",
@@ -62,6 +63,20 @@
     return `Confirmed${by ? ` by ${by}` : ""}${record.confirmed_at ? ` on ${when(record.confirmed_at)}` : ""}.`;
   };
 
+  // The reader key field shows only while the server holds none; a draft that turns suggestions on
+  // keeps it so a publish refused for the key can be fixed in place.
+  function readerKeyField() {
+    if (S.chatwoot && S.chatwoot.reader_key) return null;
+    return D.secretField("CHATWOOT_HISTORY_TOKEN", "Reader key",
+      "This server holds no reader key, so a publish that turns this on is refused without it." + (D.chatwootReady() ? "" : " Typing it needs the host's step broker."));
+  }
+
+  // Back to what the running version has, so the draft stops differing from it.
+  function restoreRunning() {
+    const running = S.live.settings.suggestions;
+    if (running === undefined) delete S.draft.suggestions; else S.draft.suggestions = D.clone(running);
+  }
+
   function suggestCard() {
     const now = Boolean(get(["suggestions", "enabled"]));
     const live = Boolean((S.live.settings.suggestions || {}).enabled);
@@ -73,10 +88,16 @@
         h("p", { class: "hint" }, "Turning it off stops new suggestions from the publish. Answers you approved keep answering visitors."),
         h("div", { class: "row" }, h("button", { type: "button", on: { click: () => { put(["suggestions", "enabled"], ""); touched(true); } } }, "Turn off")),
       ];
+    } else if (live) {
+      body = [
+        h("p", null, "Will turn off when you publish. Until then it keeps writing suggestions. Answers you approved keep answering visitors."),
+        h("div", { class: "row" }, h("button", { type: "button", on: { click: () => { restoreRunning(); touched(true); } } }, "Keep on")),
+      ];
     } else if (now) {
       body = [
         h("p", null, "Will turn on when you publish. You confirmed the privacy wording in this draft."),
-        h("div", { class: "row" }, h("button", { type: "button", on: { click: () => { put(["suggestions", "enabled"], ""); S.suggestionsConfirmed = false; askingToTurnOn = false; delete S.secrets.CHATWOOT_HISTORY_TOKEN; touched(true); } } }, "Cancel")),
+        readerKeyField(),
+        h("div", { class: "row" }, h("button", { type: "button", on: { click: () => { restoreRunning(); S.suggestionsConfirmed = false; askingToTurnOn = false; leaveKey(); touched(true); } } }, "Cancel")),
       ];
     } else if (askingToTurnOn) {
       body = [
@@ -87,19 +108,24 @@
         h("div", { class: "field" }, h("label", { class: "choice" },
           h("input", { type: "checkbox", checked: S.suggestionsConfirmed, on: { change: (event) => { S.suggestionsConfirmed = event.target.checked; D.redraw(); } } }),
           "My published privacy wording says this.")),
-        D.secretField("CHATWOOT_HISTORY_TOKEN", "Reader key", "If this server already holds the key, leave it empty; a publish without one is refused with the reason."),
+        readerKeyField(),
         h("div", { class: "row" },
           h("button", { type: "button", class: "primary", disabled: S.suggestionsConfirmed ? undefined : true, on: { click: () => { put(["suggestions", "enabled"], true); askingToTurnOn = false; touched(true); } } }, "Turn on"),
-          h("button", { type: "button", on: { click: () => { askingToTurnOn = false; S.suggestionsConfirmed = false; delete S.secrets.CHATWOOT_HISTORY_TOKEN; D.redraw(); } } }, "Not now")),
+          h("button", { type: "button", on: { click: () => { askingToTurnOn = false; S.suggestionsConfirmed = false; leaveKey(); touched(true); } } }, "Not now")),
       ];
     } else {
       body = [
         h("p", null, "Off. Nothing from your team's replies is counted or sent to a model."),
-        h("div", { class: "row" }, h("button", { type: "button", on: { click: () => { askingToTurnOn = true; D.redraw(); } } }, "Turn on…")),
+        h("div", { class: "row" }, h("button", { type: "button", on: { click: () => { askingToTurnOn = true; keyTypedBefore = Object.prototype.hasOwnProperty.call(S.secrets, "CHATWOOT_HISTORY_TOKEN"); D.redraw(); } } }, "Turn on…")),
       ];
     }
     return D.draftCard("Writing suggested answers",
-      "The assistant turns a reply your team gave to a question it could not answer into a suggestion you review below.", body);
+      "The assistant turns a reply your team gave to a question it could not answer into a suggestion you review below.", body.filter(Boolean));
+  }
+
+  // A key typed under History reading before this card asked stays; one typed here goes with Cancel.
+  function leaveKey() {
+    if (!keyTypedBefore) delete S.secrets.CHATWOOT_HISTORY_TOKEN;
   }
 
   function renderKnowledge(data) {

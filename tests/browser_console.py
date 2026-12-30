@@ -1181,6 +1181,11 @@ def check_suggestions_switch(shots: str | None = None) -> list[str]:
                 assert line in text, (line, text)
             confirm = card.get_by_role("button", name="Turn on", exact=True)
             assert confirm.is_disabled()
+            assert card.get_by_label("Reader key").count() == 0, "the server holds a key"
+            card.get_by_role("button", name="Not now").click()
+            card.get_by_text("Off. Nothing from your team's replies").wait_for(timeout=15000)
+            assert inside.locator("#settings-bar button.primary").is_disabled()
+            card.get_by_role("button", name="Turn on").click()
             if shots:
                 card.evaluate("node => node.scrollIntoView({block: 'start'})")
                 page.screenshot(path=f"{shots}/s1-turn-on-asks.png")
@@ -1209,6 +1214,12 @@ def check_suggestions_switch(shots: str | None = None) -> list[str]:
             )
 
             card.get_by_role("button", name="Turn off").click()
+            card.get_by_text("Will turn off when you publish").wait_for(timeout=15000)
+            assert "Off. Nothing" not in card.inner_text()
+            card.get_by_role("button", name="Keep on").click()
+            card.get_by_text("Confirmed by Chatwoot user 1 on").wait_for(timeout=15000)
+            assert inside.locator("#settings-bar button.primary").is_disabled()
+            card.get_by_role("button", name="Turn off").click()
             inside.locator("#settings-bar button.primary").click()
             inside.locator("#status.ok", has_text="Version 3").wait_for(timeout=30000)
             assert not published(origin)["settings"].get("suggestions", {}).get("enabled")
@@ -1224,6 +1235,37 @@ def check_suggestions_switch(shots: str | None = None) -> list[str]:
     return seen
 
 
+def check_suggestions_key_field() -> list[str]:
+    """Where the server holds no reader key, the card asks for it, before and after Turn on.
+
+    Intent (INC-212): a server holding no key needs it typed with the publish, so the card shows
+    the field, and keeps it after Turn on so a refused publish can be fixed in place.
+    """
+    from playwright.sync_api import sync_playwright
+
+    with (
+        sync_playwright() as playwright,
+        tempfile.TemporaryDirectory() as folder,
+        running_knowledge(Path(folder), suggester=FakeSuggester(), suggestions=False) as (
+            _stack,
+            origin,
+        ),
+    ):
+        browser, _page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+        try:
+            inside.locator('[data-view="knowledge"]').click()
+            card = inside.locator("#view-knowledge [data-slot=suggest]")
+            card.get_by_role("button", name="Turn on").click()
+            card.get_by_label("Reader key").wait_for(timeout=15000)
+            card.get_by_label("My published privacy wording says this.").check()
+            card.get_by_role("button", name="Turn on", exact=True).click()
+            card.get_by_text("Will turn on when you publish").wait_for(timeout=15000)
+            card.get_by_label("Reader key").wait_for(timeout=15000)
+        finally:
+            browser.close()
+    return ["a server with no reader key shows the field before and after Turn on"]
+
+
 def main() -> int:
     shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
     for line in [
@@ -1232,6 +1274,7 @@ def main() -> int:
         *check_pages(shots),
         *check_knowledge_page(shots),
         *check_suggestions_switch(shots),
+        *check_suggestions_key_field(),
     ]:
         print(line)
     return 0

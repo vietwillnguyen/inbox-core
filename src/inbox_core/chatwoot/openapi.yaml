@@ -2631,6 +2631,10 @@ components:
       properties:
         available: {type: boolean}
         problem: {type: string}
+        reader_key:
+          type: boolean
+          default: false
+          description: Whether the server already holds the reader key, in its environment or secret store
         bot:
           allOf: [{$ref: "#/components/schemas/ChatwootBot"}]
           nullable: true

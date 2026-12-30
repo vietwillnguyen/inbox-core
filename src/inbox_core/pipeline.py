@@ -547,6 +547,7 @@ class _Parts:
     history: HistoryReader | None
     modes: DeliveryModes
     delivery: Delivery
+    suggestions: SuggestionStore | None
 
 
 class Pipeline:
@@ -637,7 +638,6 @@ class Pipeline:
         self._guards = tuple(guards) if guards is not None else default_guards()
         self._actions = handoff_actions if handoff_actions is not None else NoHandOffActions()
         self._sees_person_replies = sees_person_replies
-        self._suggestions = suggestions
         self._quick = quick_replies
         self._answer_uses = answer_uses
         if lease_ttl <= timedelta(0) or lease_wait < 0 or lease_poll <= 0:
@@ -666,6 +666,7 @@ class Pipeline:
             alerts=alerts,
             history=history,
             modes=modes,
+            suggestions=suggestions,
             delivery=Delivery(
                 sink,
                 # For a delivery with no message to choose by; each message's own
@@ -730,15 +731,6 @@ class Pipeline:
         """The settings this pipeline is running under now."""
         return self._live.config
 
-    def use_suggestions(self, suggestions: SuggestionStore | None) -> None:
-        """Count (or stop counting) people's replies toward suggested answers from now on.
-
-        Set with each settings version, because the client turns suggestions on and off in
-        its settings. ``None`` counts nothing and keeps no hand-off code, so no reply is
-        kept for a writer that does not run. A message being handled finishes as it began.
-        """
-        self._suggestions = suggestions
-
     def reload(
         self,
         *,
@@ -748,11 +740,13 @@ class Pipeline:
         notifications: Notifications | None,
         alerts: OperatorAlerts | None,
         history: HistoryReader | None,
+        suggestions: SuggestionStore | None,
     ) -> None:
         """Run under new settings from the next message on, with nothing else touched.
 
         Replaced: the settings, the classifier and its prompt, the handlers, the
-        notifications, the operator alerts and the history reader; the delivery
+        notifications, the operator alerts, the history reader and the suggestion store (``None``
+        counts nothing and keeps no hand-off code); the delivery
         modes the client sets and the languages sent without review. Kept: the
         store, the guards, the conversation leases, the send caps' counts and
         the hand-off actions. A message already being handled finishes under
@@ -782,6 +776,7 @@ class Pipeline:
             alerts=alerts,
             history=history,
             modes=modes,
+            suggestions=suggestions,
             delivery=Delivery(
                 self._sink,
                 mode=modes.resolve().mode,
@@ -1937,11 +1932,12 @@ class Pipeline:
         Best effort: a store that cannot keep it costs one future suggestion, never the
         hand-off. Only the id and the code are logged.
         """
-        if self._suggestions is None or not draft.reason_code:
+        suggestions = self._active.suggestions
+        if suggestions is None or not draft.reason_code:
             return
         try:
             record_hand_off_code(
-                self._suggestions,
+                suggestions,
                 message_id=message_id,
                 conversation_id=conversation_id,
                 code=draft.reason_code,
@@ -2042,10 +2038,11 @@ class Pipeline:
 
     def _count_person_reply(self, conversation: Conversation) -> None:
         """Count the reply toward a suggestion when it answers a gap; never fails the reply."""
-        if self._suggestions is None:
+        suggestions = self._active.suggestions
+        if suggestions is None:
             return
         try:
-            count_person_reply(self._suggestions, self._store, conversation, self._clock())
+            count_person_reply(suggestions, self._store, conversation, self._clock())
         except Exception as exc:
             logger.warning(
                 "conversation %s: reply not counted (%s)", conversation.id, type(exc).__name__

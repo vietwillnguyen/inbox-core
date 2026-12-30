@@ -207,6 +207,7 @@ class LiveSettings:
         failed: int = 0,
         host_steps: HostSteps | None = None,
         secret_layer: SecretLayer | None = None,
+        reader_key_held: Callable[[], bool] = lambda: False,
     ) -> None:
         self._versions = versions
         self._pipeline = pipeline
@@ -223,6 +224,7 @@ class LiveSettings:
         self._overrides = overrides or ModeSettings()
         self._host_steps = host_steps
         self._secret_layer = secret_layer
+        self._reader_key_held_by = reader_key_held
 
     # ---- what is running -------------------------------------------------------------
 
@@ -303,10 +305,9 @@ class LiveSettings:
             notifications=built.notifications,
             alerts=built.alerts,
             history=built.history,
+            suggestions=built.suggestions,
         )
         self._apply_to_service(config, built)
-        # After the steps that can fail, so a version that did not build leaves counting as it was.
-        self._pipeline.use_suggestions(built.suggestions)
         self._alerts = built.alerts
         self._running = version.number
         self._failed = 0
@@ -683,6 +684,10 @@ class LiveSettings:
         except StepFailed as failed:
             raise _step_refusal(failed) from None
 
+    def _reader_key_held(self) -> bool:
+        """Whether the server already holds the reader key, in its environment or secret store."""
+        return self._reader_key_held_by()
+
     def chatwoot_view(self) -> dict[str, Any]:
         """Where the assistant answers, the bot's name, and which secrets are set."""
         empty: dict[str, Any] = {
@@ -691,6 +696,7 @@ class LiveSettings:
             "bot": None,
             "inboxes": [],
             "secrets": [],
+            "reader_key": self._reader_key_held(),
         }
         if self._host_steps is None:
             empty["problem"] = (
@@ -703,6 +709,7 @@ class LiveSettings:
             return {
                 "available": True,
                 "problem": "",
+                "reader_key": empty["reader_key"],
                 "bot": seen.get("bot") or None,
                 "inboxes": [
                     {

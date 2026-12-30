@@ -520,8 +520,26 @@ def settings_candidates(
     file. A restart therefore keeps the console's newest settings that work
     instead of falling back to the file. A version skipped for not validating
     is added to ``skipped`` when it is given.
+
+    Once a saved version has suggested answers off, an older saved version with
+    them on is passed over: falling back to it after the newer one failed to
+    build would turn on a setting an administrator had turned off. The client
+    file stays the last resort.
     """
+    turned_off = False
     for version in versions.history():
+        raw = version.mapping.get("suggestions")
+        on = isinstance(raw, dict) and raw.get("enabled") is True
+        if turned_off and on:
+            logger.warning(
+                "settings version %d turns suggested answers on, but a newer version turned "
+                "them off; skipping it",
+                version.number,
+            )
+            if skipped is not None:
+                skipped.append(version.number)
+            continue
+        turned_off = turned_off or not on
         try:
             yield (
                 ClientConfig.from_mapping(version.mapping, f"settings version {version.number}"),
@@ -1014,6 +1032,9 @@ def build_service(
                 else 0,
                 host_steps=steps,
                 secret_layer=secret_layer,
+                reader_key_held=lambda: bool(
+                    secret_layer.env().get(HISTORY_TOKEN, "").strip() or settings.history_token
+                ),
             )
             live.use_alerts(built.alerts)
             settings_live.append(live)

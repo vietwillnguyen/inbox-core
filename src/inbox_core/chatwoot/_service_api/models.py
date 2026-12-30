@@ -629,6 +629,10 @@ class ChatwootBot(BaseModel):
 class ChatwootSide(BaseModel):
     available: bool
     problem: str
+    reader_key: Optional[bool] = Field(
+        False,
+        description="Whether the server already holds the reader key, in its environment or secret store",
+    )
     bot: Optional[ChatwootBot] = Field(
         None,
         description="The bot's name as Chatwoot has it; absent when the host cannot be read",

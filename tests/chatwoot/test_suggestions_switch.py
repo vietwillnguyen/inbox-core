@@ -17,7 +17,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import create_engine
 
+from inbox_core.chatwoot.app import settings_candidates
+from inbox_core.config import ClientConfig
+from inbox_core.settings_versions import SqlAlchemySettingsVersions
+from inbox_core.store.sqlalchemy import create_schema
 from tests.chatwoot.conftest import Stack, build_stack, message_payload, resolved_payload
 from tests.chatwoot.fake import ADMIN_TOKEN, AGENT_TOKEN
 from tests.chatwoot.test_chatwoot_side import (  # noqa: F401 - fixtures used by name
@@ -159,6 +164,7 @@ def test_staying_on_keeps_the_original_confirmation(held: Any) -> None:
 
 def test_a_server_that_holds_the_reader_key_needs_nothing_typed(held: Any) -> None:
     stack, _ = held
+    assert get(stack, f"{SETTINGS}/chatwoot").json()["reader_key"] is True
     assert turn_on(stack, confirmed=True).status_code == 200
 
 
@@ -166,6 +172,7 @@ def test_a_server_without_the_key_refuses_until_it_is_typed_then_stores_it(
     keyless: Any, tmp_path: Path
 ) -> None:
     stack, suggester = keyless
+    assert get(stack, f"{SETTINGS}/chatwoot").json()["reader_key"] is False
     base = versions(stack)
     refused = turn_on(stack, confirmed=True)
     assert refused.status_code == 422
@@ -177,6 +184,7 @@ def test_a_server_without_the_key_refuses_until_it_is_typed_then_stores_it(
         "CHATWOOT_HISTORY_TOKEN": KEY_TYPED
     }
     assert KEY_TYPED not in get(stack, SETTINGS).text
+    assert get(stack, f"{SETTINGS}/chatwoot").json()["reader_key"] is True
     a_team_reply_and_resolution(stack, 20)
     assert suggester.calls == 1
 
@@ -254,3 +262,27 @@ def test_a_golden_pass_for_a_draft_as_checked_holds_for_it_as_saved() -> None:
     saved = on(example(), confirmed_by="chatwoot-user:1", confirmed_at="2026-12-29T16:58:00-08:00")
     assert draft_digest(checked, []) == draft_digest(saved, [])
     assert draft_digest(checked, []) != draft_digest(example(), [])
+
+
+def test_a_failed_newer_off_version_never_falls_back_to_an_older_on_version() -> None:
+    """Start-up passes over an on version that sits behind a newer off version."""
+    engine = create_engine("sqlite://")
+    create_schema(engine)
+    saved = SqlAlchemySettingsVersions(engine)
+    base = saved.save(
+        on(example(), confirmed_by="a", confirmed_at="b"),
+        base=0,
+        author="Dana",
+        note="",
+        source="console",
+    )
+    off = example()
+    saved.save(off, base=base.number, author="Dana", note="", source="console")
+    skipped: list[int] = []
+    file_config = ClientConfig.from_mapping(example(), "file")
+
+    order = [number for _, number in settings_candidates(saved, file_config, skipped)]
+
+    assert order == [2, 0]
+    assert skipped == [1]
+    engine.dispose()
