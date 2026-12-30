@@ -328,6 +328,14 @@ A `markdown` source is a knowledge file written by a person, in the usual format
 Its entries come first in the file and win: a synced entry with the same id, or the same title ignoring case and accents, is dropped and listed in the report as replaced.
 Use it for the questions visitors actually ask, titled as the question, with keywords; raw page sections are often too broad for a short reply.
 
+An administrator can also edit or remove one of these answers in the console (Knowledge, "From your organisation's file").
+The service writes nothing to the repository and holds no credential for it, so the change is kept in the approved answers instead, as the console's version of that entry, and used in the entry's place at once; a removal hides the entry the same way.
+The file keeps its own text and the sync reads and writes it exactly as before: with no console version an answer behaves as described above, and the sync neither sees nor merges the console's versions.
+The console's version stays in use when the file's text for the entry changes later (the row says the file has a newer one), and "Use the file's version" drops it.
+If the file drops the entry, the console's version stays as an ordinary approved answer.
+The export of the approved answers carries each console version under the file entry's id, so whoever keeps the repository can copy it back; entries removed in the console are named in the export's header.
+After copying one back, drop the console's version, so the file is the one place the text lives again.
+
 ## How the sync gets the list
 
 The sync job runs in GitHub Actions, away from the service that keeps the settings versions, so it asks the service for the list.

@@ -77,3 +77,11 @@ def test_an_administrator_writes_edits_restores_and_exports_answers_in_a_browser
     from tests.browser_console import check_answers_editor
 
     assert check_answers_editor()
+
+
+def test_an_administrator_edits_and_removes_an_answer_of_the_organisations_file_in_a_browser() -> (
+    None
+):
+    from tests.browser_console import check_file_answers
+
+    assert check_file_answers()

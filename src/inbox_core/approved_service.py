@@ -16,12 +16,23 @@ worker at once; every other worker runs it with its next message
 ``hand_written_title``
     No approved answer has the title of a hand-written one, so what the client wrote down is never
     shadowed. An approved answer with another approved answer's title is refused too (``title``).
+    The one title an answer may reuse is that of the hand-written entry it is the console's
+    version of.
 ``too_large``
     For a client that answers from the whole knowledge, the knowledge with the change must fit
     ``knowledge.whole_max_tokens``.
 ``known_question``
     The client's known questions (``smoke_checks``) are asked with the change, and a save that
     makes one fail that passed before is refused.
+
+**The organisation's own file.** The hand-written answers are read from the repository and the
+service writes nothing there. An administrator may still edit or remove one in the console
+(:meth:`ApprovedAnswers.edit_file`, :meth:`ApprovedAnswers.hide_file`): that is saved as an
+approved answer that names the file's entry (:attr:`ApprovedAnswer.replaces`), passes the checks
+below, and is used in the file entry's place until :meth:`ApprovedAnswers.use_file` drops it.
+If the file's own text for the entry changes later the console's version stays in use and
+:attr:`FileAnswerRow.newer_in_file` says so; if the file drops the entry the console's version is
+an ordinary answer.
 
 **Expiry.** An answer that names a date expires after it (:attr:`ApprovedAnswer.expires`) and is
 never used from the next day on, as a synced entry's expiry is.
@@ -33,8 +44,8 @@ never used from the next day on, as a synced entry's expiry is.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -47,6 +58,8 @@ from inbox_core.approved_answers import (
     AnswersVersion,
     ApprovedAnswer,
     SqlAlchemyApprovedAnswers,
+    entry_digest,
+    overrides,
     to_markdown,
 )
 from inbox_core.config import ClientConfig, ConfigError
@@ -65,6 +78,7 @@ __all__ = [
     "AnswerRefusedError",
     "AnswerRow",
     "ApprovedAnswers",
+    "FileAnswerRow",
     "Overview",
 ]
 
@@ -94,8 +108,11 @@ _SAVE_ATTEMPTS = 5
 _USE_KEPT_DAYS = 400
 """How long use rows are kept: far more than the 90 days they are read for."""
 
-KnownQuestions = Callable[[ClientConfig, Sequence[KnowledgeEntry]], Sequence[str]]
-"""Asks the client's known questions with these approved entries; returns what each failed."""
+KnownQuestions = Callable[
+    [ClientConfig, Sequence[KnowledgeEntry], Mapping[str, str]], Sequence[str]
+]
+"""Asks the client's known questions with these approved entries and the hand-written entries
+they replace (:func:`layered`'s mapping); returns what each failed."""
 
 
 class AnswerRefusedError(SuggestionRefusedError):
@@ -116,6 +133,24 @@ class AnswerRow:
     """Sent replies that cited it in the last :data:`STALE_AFTER_DAYS` days."""
     unused_days: int
     stale: bool
+    expired: bool
+    file_entry: str | None = None
+    """The hand-written entry this is the console's version of, while the file still has it."""
+
+
+@dataclass(frozen=True)
+class FileAnswerRow:
+    """One hand-written answer of the organisation's file, and what the console did with it.
+
+    ``state`` is ``file`` (used as written), ``edited`` (``answer`` is used in its place) or
+    ``removed`` (``answer`` records the removal and the entry is not used).
+    """
+
+    entry: KnowledgeEntry
+    answer: ApprovedAnswer | None
+    state: str
+    newer_in_file: bool
+    """The file's text changed since the console took the entry over."""
     expired: bool
 
 
@@ -170,7 +205,8 @@ class ApprovedAnswers:
         found = self._versions.current() if number is None else self._versions.get(number)
         if found is None:
             return None if number is not None else to_markdown(())
-        return to_markdown(found.answers)
+        urls = {e.id: e.url for e in self._live.hand_written if e.url}
+        return to_markdown(found.answers, urls)
 
     def _today(self) -> date:
         zone = self._config().delivery.zone
@@ -185,7 +221,10 @@ class ApprovedAnswers:
         counts = self._versions.citation_counts(now - timedelta(days=STALE_AFTER_DAYS))
         today = self._today()
         rows = []
+        file_ids = {entry.id for entry in self._live.hand_written}
         for answer in found.answers if found else ():
+            if answer.hidden:
+                continue
             last = max(filter(None, (uses.get(answer.id), answer.at)))
             unused = max(0, (now - last).days)
             rows.append(
@@ -196,6 +235,7 @@ class ApprovedAnswers:
                     unused_days=unused,
                     stale=unused >= STALE_AFTER_DAYS,
                     expired=answer.expires is not None and today > answer.expires,
+                    file_entry=answer.replaces if answer.replaces in file_ids else None,
                 )
             )
         # Use rows are read for 90 days; older ones only take room.
@@ -205,6 +245,27 @@ class ApprovedAnswers:
             tuple(rows),
             self._versions.citations_since(now - timedelta(days=7)),
         )
+
+    def file_answers(self) -> tuple[FileAnswerRow, ...]:
+        """The organisation's file answers in file order, each with what the console did to it."""
+        found = self._versions.current()
+        taken = {a.replaces: a for a in found.answers if a.replaces} if found else {}
+        today = self._today()
+        rows = []
+        for entry in self._live.hand_written:
+            answer = taken.get(entry.id)
+            used = answer.expires if answer is not None and not answer.hidden else entry.expires
+            state = "file" if answer is None else "removed" if answer.hidden else "edited"
+            rows.append(
+                FileAnswerRow(
+                    entry=entry,
+                    answer=answer,
+                    state=state,
+                    newer_in_file=answer is not None and answer.file_digest != entry_digest(entry),
+                    expired=used is not None and today > used,
+                )
+            )
+        return tuple(rows)
 
     def cited_since(self, since: datetime) -> int:
         """How many sent replies cited an approved answer from ``since`` on."""
@@ -224,16 +285,22 @@ class ApprovedAnswers:
         ``checked`` names the answers this change adds or edits: only they can clash by title.
         """
         config = self._config()
-        written = {_title_key(e.title) for e in self._live.hand_written}
+        entries, replaced = overrides(answers)
+        titles = {e.id: _title_key(e.title) for e in self._live.hand_written}
         owners: dict[str, list[str]] = {}
         for answer in answers:
+            if answer.hidden:
+                continue
             key = _title_key(answer.title)
-            if answer.id in checked and key in written:
+            # The one hand-written title an answer may hold is that of the entry it is the
+            # console's version of.
+            if answer.id in checked and any(
+                key == other and file_id != answer.replaces for file_id, other in titles.items()
+            ):
                 raise AnswerRefusedError("hand_written_title")
             owners.setdefault(key, []).append(answer.id)
         if any(len(ids) > 1 and not set(ids).isdisjoint(checked) for ids in owners.values()):
             raise AnswerRefusedError("title")
-        entries = [answer.entry() for answer in answers]
         try:
             findings = gate_check(entries, {e.id: "approved" for e in entries}, config.knowledge)
         except GateError:
@@ -241,14 +308,16 @@ class ApprovedAnswers:
         if findings:
             raise AnswerRefusedError("secret")
         if config.knowledge.answering == "whole":
-            whole = WholeKnowledge(layered(self._live.hand_written, entries, self._live.synced))
+            whole = WholeKnowledge(
+                layered(self._live.hand_written, entries, self._live.synced, replaced)
+            )
             try:
                 config.knowledge.check_whole_knowledge(whole.tokens)
             except ConfigError:
                 raise AnswerRefusedError("too_large") from None
         if self._known is not None and config.smoke_checks:
-            failed = set(self._known(config, entries))
-            if failed and not failed <= set(self._known(config, [a.entry() for a in before])):
+            failed = set(self._known(config, entries, replaced))
+            if failed and not failed <= set(self._known(config, *overrides(before))):
                 raise AnswerRefusedError("known_question")
 
     def _apply(
@@ -322,11 +391,28 @@ class ApprovedAnswers:
         self._apply(change, source="approve", by=by, note=f"approved suggestion {suggestion.id}")
 
     def _cleaned(
-        self, title: str, keywords: Sequence[str], text: str, expires: date | None
+        self,
+        title: str,
+        keywords: Sequence[str],
+        text: str,
+        expires: date | None,
+        *,
+        file_entry: KnowledgeEntry | None = None,
     ) -> tuple[str, tuple[str, ...], str, date | None]:
-        """The text after the suggestion checks; an expiry the administrator gave wins."""
+        """The text after the suggestion checks; an expiry the administrator gave wins.
+
+        A title or keywords left as the file entry has them are not checked for names again: they
+        are live already, and the name check, made for questions a person asked, refuses a title
+        such as "Opening hours" that a file may hold.
+        """
+        title_kept = file_entry is not None and title == file_entry.title
+        keywords_kept = file_entry is not None and tuple(keywords) == file_entry.keywords
         draft = SuggestionDraft(
-            one_off=False, title=title, keywords=tuple(keywords), answer=text, language=""
+            one_off=False,
+            title="Do you have a placeholder?" if title_kept else title,
+            keywords=("placeholder",) if keywords_kept else tuple(keywords),
+            answer=text,
+            language="",
         )
         try:
             checked = check_entry(
@@ -340,7 +426,12 @@ class ApprovedAnswers:
             )
         except Failed as failed:
             raise AnswerRefusedError(failed.rule) from None
-        return checked.title, checked.keywords, checked.answer, expires or checked.expires_on
+        return (
+            title if title_kept else checked.title,
+            tuple(keywords) if keywords_kept else checked.keywords,
+            checked.answer,
+            expires or checked.expires_on,
+        )
 
     def add(
         self,
@@ -387,16 +478,15 @@ class ApprovedAnswers:
             answers: list[ApprovedAnswer], next_id: int
         ) -> tuple[list[ApprovedAnswer], int, list[str]]:
             for index, answer in enumerate(answers):
-                if answer.id == answer_id:
-                    answers[index] = ApprovedAnswer(
-                        answer.id,
-                        clean[0],
-                        clean[1],
-                        clean[2],
-                        clean[3],
-                        by,
-                        now,
-                        answer.suggestion,
+                if answer.id == answer_id and not answer.hidden:
+                    answers[index] = replace(
+                        answer,
+                        title=clean[0],
+                        keywords=clean[1],
+                        text=clean[2],
+                        expires=clean[3],
+                        by=by,
+                        at=now,
                     )
                     return answers, next_id, [answer_id]
             raise AnswerNotFoundError(answer_id)
@@ -416,6 +506,120 @@ class ApprovedAnswers:
             return kept, next_id, []
 
         self._apply(change, source="manual", by=by, note=f"removed {answer_id}", check=False)
+
+    def file_entry(self, file_id: str) -> KnowledgeEntry:
+        """The file's entry with this id; raises :class:`AnswerNotFoundError` when it has none."""
+        for entry in self._live.hand_written:
+            if entry.id == file_id:
+                return entry
+        raise AnswerNotFoundError(file_id)
+
+    def edit_file(
+        self,
+        file_id: str,
+        *,
+        title: str,
+        keywords: Sequence[str],
+        text: str,
+        expires: date | None,
+        by: str,
+    ) -> ApprovedAnswer:
+        """Save the console's version of a hand-written answer, used in the file entry's place.
+
+        The text passes the checks of any answer. Saving again changes the console's version and
+        counts the file's text as read now.
+        """
+        entry = self.file_entry(file_id)
+        clean = self._cleaned(title, keywords, text, expires, file_entry=entry)
+        now = self._clock()
+        digest = entry_digest(entry)
+        made: list[ApprovedAnswer] = []
+
+        def change(
+            answers: list[ApprovedAnswer], next_id: int
+        ) -> tuple[list[ApprovedAnswer], int, list[str]]:
+            made.clear()
+            for index, answer in enumerate(answers):
+                if answer.replaces == file_id:
+                    made.append(
+                        ApprovedAnswer(
+                            answer.id, *clean[:3], clean[3], by, now, None, file_id, False, digest
+                        )
+                    )
+                    answers[index] = made[-1]
+                    return answers, next_id, [answer.id]
+            made.append(
+                ApprovedAnswer(
+                    f"{ID_PREFIX}{next_id}",
+                    *clean[:3],
+                    clean[3],
+                    by,
+                    now,
+                    None,
+                    file_id,
+                    False,
+                    digest,
+                )
+            )
+            return [*answers, made[-1]], next_id + 1, [made[-1].id]
+
+        self._apply(change, source="manual", by=by, note=f"edited {file_id} from the file")
+        return made[-1]
+
+    def hide_file(self, file_id: str, *, by: str) -> ApprovedAnswer:
+        """Leave a hand-written answer out of what the assistant reads, keeping a record of it.
+
+        It passes the whole-knowledge size limit and the known questions like any change.
+        """
+        entry = self.file_entry(file_id)
+        now = self._clock()
+        digest = entry_digest(entry)
+        made: list[ApprovedAnswer] = []
+
+        def change(
+            answers: list[ApprovedAnswer], next_id: int
+        ) -> tuple[list[ApprovedAnswer], int, list[str]]:
+            made.clear()
+            for index, answer in enumerate(answers):
+                if answer.replaces == file_id:
+                    if answer.hidden:
+                        made.append(answer)
+                        return answers, next_id, []
+                    answers[index] = self._tombstone(answer.id, entry, by, now, digest)
+                    made.append(answers[index])
+                    return answers, next_id, [answer.id]
+            made.append(self._tombstone(f"{ID_PREFIX}{next_id}", entry, by, now, digest))
+            return [*answers, made[-1]], next_id + 1, [made[-1].id]
+
+        self._apply(change, source="manual", by=by, note=f"removed {file_id} from the file")
+        return made[-1]
+
+    @staticmethod
+    def _tombstone(
+        answer_id: str, entry: KnowledgeEntry, by: str, at: datetime, digest: str
+    ) -> ApprovedAnswer:
+        return ApprovedAnswer(
+            answer_id, entry.title, entry.keywords, entry.text, entry.expires, by, at, None,
+            entry.id, True, digest,
+        )  # fmt: skip
+
+    def use_file(self, file_id: str, *, by: str) -> None:
+        """Drop the console's version of a hand-written answer, so the file's is used again.
+
+        Raises :class:`AnswerNotFoundError` when the file no longer has the entry: the console's
+        version is then an ordinary answer and stays.
+        """
+        self.file_entry(file_id)
+
+        def change(
+            answers: list[ApprovedAnswer], next_id: int
+        ) -> tuple[list[ApprovedAnswer], int, list[str]]:
+            kept = [a for a in answers if a.replaces != file_id]
+            if len(kept) == len(answers):
+                raise AnswerNotFoundError(file_id)
+            return kept, next_id, []
+
+        self._apply(change, source="manual", by=by, note=f"used the file's {file_id}", check=False)
 
     def keep(self, answer_id: str, *, by: str) -> None:
         """Say an unused answer stays: the 90 days start again. Saves no version."""
@@ -467,5 +671,28 @@ class ApprovedAnswers:
             "cited": row.cited,
             "unused_days": row.unused_days,
             "stale": row.stale,
+            "expired": row.expired,
+            "file_entry": row.file_entry,
+        }
+
+    def file_data(self, row: FileAnswerRow) -> dict[str, Any]:
+        """One file answer as plain data: the file's own text, and the console's version if any."""
+        entry, answer = row.entry, row.answer
+        shown = answer if answer is not None and not answer.hidden else None
+        expires = shown.expires if shown else entry.expires
+        return {
+            "id": entry.id,
+            "state": row.state,
+            "title": shown.title if shown else entry.title,
+            "keywords": list(shown.keywords if shown else entry.keywords),
+            "answer": shown.text if shown else entry.text,
+            "expires_on": expires.isoformat() if expires else None,
+            "file_title": entry.title,
+            "file_answer": entry.text,
+            "edited_by": answer.by if answer else None,
+            "edited_at": as_naive_utc(answer.at).replace(tzinfo=UTC).isoformat()
+            if answer
+            else None,
+            "newer_in_file": row.newer_in_file,
             "expired": row.expired,
         }

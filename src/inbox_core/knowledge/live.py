@@ -8,7 +8,10 @@ The layers are, in this order:
 3. the **synced entries** a sync built from a website, a Drive folder or Instagram.
 
 The order is the corpus order, which settles a tie in the ranking, and it is why a person's
-approved correction of a synced page wins over it. A hand-written answer wins over both.
+approved correction of a synced page wins over it. A hand-written answer wins over both, except
+one the console took over: an administrator's edit of a hand-written entry is used in that
+entry's place, and a removal hides it, until the console's version is dropped. Nothing is
+written to the repository; the file's entry is only left out of what the assistant reads.
 
 :class:`LiveKnowledge` catches up to the newest version of the approved answers the way
 :class:`inbox_core.chatwoot.live.LiveSettings` catches up to the newest settings: one cheap read
@@ -26,10 +29,10 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from inbox_core.approved_answers import SqlAlchemyApprovedAnswers
+from inbox_core.approved_answers import SqlAlchemyApprovedAnswers, overrides
 from inbox_core.config import KnowledgeSource
 from inbox_core.knowledge import (
     DEFAULT_STOPWORDS,
@@ -83,15 +86,32 @@ def layered(
     hand_written: Sequence[KnowledgeEntry],
     approved: Sequence[KnowledgeEntry],
     synced: Sequence[KnowledgeEntry],
+    replaced: Mapping[str, str] | None = None,
 ) -> tuple[KnowledgeEntry, ...]:
     """The three layers in order, leaving out an approved entry whose id another layer uses.
 
     A hand-written or synced entry always wins: a duplicate id would stop the retriever being
-    built, and an approved answer is saved only under an id the file does not use.
+    built, and an approved answer is saved only under an id the file does not use. The one
+    exception is ``replaced``, which maps a hand-written entry's id to the approved entry used
+    in its place (at its position, so a tie in the ranking breaks as before) or to ``""`` for
+    an entry left out. The console's version keeps the file entry's id and URL, so whatever names
+    that entry (a quick reply, a cited source) still finds it.
     """
+    replaced = replaced or {}
+    by_id = {entry.id: entry for entry in approved}
+    used: set[str] = set()
+    hand: list[KnowledgeEntry] = []
+    for entry in hand_written:
+        if entry.id not in replaced:
+            hand.append(entry)
+            continue
+        wanted = by_id.get(replaced[entry.id])
+        if wanted is not None:
+            hand.append(replace(wanted, id=entry.id, url=entry.url))
+            used.add(wanted.id)
     taken = {entry.id for entry in (*hand_written, *synced)}
-    kept = [entry for entry in approved if entry.id not in taken]
-    return (*hand_written, *kept, *synced)
+    kept = [entry for entry in approved if entry.id not in taken and entry.id not in used]
+    return (*hand, *kept, *synced)
 
 
 @dataclass(frozen=True)
@@ -101,6 +121,7 @@ class KnowledgeView:
     entries: tuple[KnowledgeEntry, ...]
     approved: tuple[KnowledgeEntry, ...]
     number: int
+    replaced: Mapping[str, str]
     ranked: InMemoryRetriever
     whole: WholeKnowledge
 
@@ -145,16 +166,20 @@ class LiveKnowledge:
         self._answers = answers
         self._lock = threading.Lock()
         self._failed = 0
-        self._view = self._build((), 0)
+        self._view = self._build((), 0, {})
         self.catch_up()
 
-    def _build(self, approved: Sequence[KnowledgeEntry], number: int) -> KnowledgeView:
-        entries = layered(self._hand, approved, self._synced)
-        kept = tuple(entry for entry in entries if entry in approved)
+    def _build(
+        self, approved: Sequence[KnowledgeEntry], number: int, replaced: Mapping[str, str]
+    ) -> KnowledgeView:
+        entries = layered(self._hand, approved, self._synced, replaced)
+        shadowed = {entry.id for entry in (*self._hand, *self._synced)}
+        kept = tuple(entry for entry in approved if entry.id not in shadowed)
         return KnowledgeView(
             entries,
             kept,
             number,
+            dict(replaced),
             InMemoryRetriever(entries, stopwords=self._stopwords),
             WholeKnowledge(entries),
         )
@@ -244,7 +269,8 @@ class LiveKnowledge:
                 version = self._answers.get(newest)
                 if version is None:
                     return
-                self._view = self._build([a.entry() for a in version.answers], newest)
+                entries, replaced = overrides(version.answers)
+                self._view = self._build(entries, newest, replaced)
             except Exception as exc:
                 self._failed = newest
                 logger.warning(
@@ -254,9 +280,17 @@ class LiveKnowledge:
                     self._view.number,
                 )
 
-    def preview(self, approved: Sequence[KnowledgeEntry]) -> KnowledgeView:
-        """The knowledge as it would be with ``approved`` as the middle layer. Changes nothing."""
-        return self._build(approved, self._view.number)
+    def preview(
+        self, approved: Sequence[KnowledgeEntry], replaced: Mapping[str, str] | None = None
+    ) -> KnowledgeView:
+        """The knowledge as it would be with ``approved`` as the middle layer. Changes nothing.
+
+        ``replaced`` is the console's takeovers of hand-written entries that go with ``approved``;
+        it is the running ones when not given.
+        """
+        return self._build(
+            approved, self._view.number, self._view.replaced if replaced is None else replaced
+        )
 
 
 class LiveEntries(Mapping[str, KnowledgeEntry]):

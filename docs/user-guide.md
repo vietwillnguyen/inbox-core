@@ -171,6 +171,7 @@ Only Chatwoot administrators see the list: open **inbox-core** in Chatwoot's Set
   An answer past its last day is marked expired and is no longer used.
 - **Write an answer** adds one by hand: the question, the answer, at least one keyword and an optional last day. **Edit** beside each answer opens the same form. If a rule refuses it, the page says which and keeps what you typed.
   These changes save at once and are live in seconds; they are not part of your draft and do not count in the publish bar.
+- **From your organisation's file** lists the answers kept in your organisation's own repository, each tagged that way. **Edit** and **Remove** work here too, but the file itself is not changed: your change is kept in the console and used instead of the file's answer at once. The row says "edited here" or "removed here" with the date. **Use the file's version** drops your change. If the file's own text changes later, your version stays in use and the row says the file has a newer one. To keep an edit in the repository, download the file from Earlier versions and copy its section into your answers file, then use the file's version.
 - **Earlier versions and export** lists every saved version. **Restore** asks first and saves that version again as a new one; **Download file** saves it as a Markdown file.
 - **Remove** takes an approved answer back. The page asks first; press **Remove** again to confirm, or **Cancel** to keep it. The assistant stops using it at once.
 

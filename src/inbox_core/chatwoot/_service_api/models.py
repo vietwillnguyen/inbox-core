@@ -570,6 +570,40 @@ class ApprovedAnswer(BaseModel):
     )
     stale: bool = Field(..., description="No reply cited it and nobody kept it for 90 days")
     expired: bool = Field(..., description="Its last day has passed")
+    file_entry: Optional[str] = Field(
+        None,
+        description="The organisation's file entry this is the console's version of; none for an ordinary answer, or once the file no longer has that entry",
+    )
+
+
+class FileAnswerEdit(BaseModel):
+    title: constr(min_length=1, max_length=400)
+    keywords: List[Keyword] = Field(..., max_length=100)
+    answer: constr(min_length=1, max_length=4000)
+    expires_on: Optional[date] = Field(
+        None, description="The last day the answer is true; none when it names no date"
+    )
+
+
+class FileAnswer(BaseModel):
+    id: str = Field(..., description="The entry's id in the organisation's file")
+    state: Literal["file", "edited", "removed"] = Field(
+        ...,
+        description="Used as the file has it, used as edited in the console, or left out",
+    )
+    title: str = Field(..., description="The title in use")
+    keywords: List[str]
+    answer: str = Field(..., description="The text in use")
+    expires_on: Optional[date] = None
+    file_title: str
+    file_answer: str = Field(..., description="The file's own text")
+    edited_by: Optional[str] = None
+    edited_at: Optional[AwareDatetime] = None
+    newer_in_file: bool = Field(
+        ...,
+        description="The file's text for it changed since the console's version was saved",
+    )
+    expired: bool = Field(..., description="Its last day has passed")
 
 
 class ApprovedAnswerList(BaseModel):
@@ -578,6 +612,10 @@ class ApprovedAnswerList(BaseModel):
     stale_after_days: int
     cited_7_days: int = Field(
         ..., description="Sent replies in the last 7 days that cited an approved answer"
+    )
+    file_answers: Optional[List[FileAnswer]] = Field(
+        None,
+        description="The organisation's own file answers, in file order, with what the console did to each",
     )
 
 

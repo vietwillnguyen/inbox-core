@@ -8,7 +8,7 @@ administrators may add, edit and remove answers by hand; restore an earlier vers
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -69,7 +69,12 @@ class Rig:
             clock=self.clock,
         )
 
-    def known(self, config: ClientConfig, approved: Sequence[KnowledgeEntry]) -> list[str]:
+    def known(
+        self,
+        config: ClientConfig,
+        approved: Sequence[KnowledgeEntry],
+        replaced: Mapping[str, str],
+    ) -> list[str]:
         self.asked.append(len(approved))
         return sorted(self.failing) if approved or self.failing_before else []
 

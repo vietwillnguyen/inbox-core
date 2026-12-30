@@ -156,6 +156,14 @@
       <div class="row"><button type="button" class="primary" id="answer-write">Write an answer</button></div>
       <div id="answer-write-slot"></div>
       <ul class="rows" id="answers-list"></ul>
+      <div id="answers-file" hidden>
+        <div class="draft__head after-form">
+          <h3 id="answers-file-title">From your organisation's file</h3>
+          <span class="pill pill--live" id="answers-file-count"></span>
+        </div>
+        <p class="muted">Written in your organisation's own repository, which this service only reads. Edit or Remove saves the console's version, used at once in the file's place; the file is not changed. Use the file's version drops it. The export in Earlier versions holds these edits, to copy back into the file.</p>
+        <ul class="rows" id="answers-file-list"></ul>
+      </div>
       <details id="answers-versions" class="after-form">
         <summary>Earlier versions and export</summary>
         <p class="muted">Every save is kept as a version. Restore brings an earlier list back as a new version. The export is a Markdown file of that version.</p>
@@ -317,11 +325,13 @@
         <b data-field="title"></b>
         <span class="answer__text" data-field="text"></span>
         <span class="hint" data-field="details"></span>
+        <span class="hint" data-field="file-copy" hidden></span>
       </div>
       <div class="row answer__actions">
         <span class="pill pill--warn" data-field="expired" hidden>Expired</span>
         <button type="button" class="link" data-action="edit">Edit</button>
         <button type="button" class="link" data-action="remove">Remove</button>
+        <button type="button" class="link" data-action="use-file" hidden>Use the file's version</button>
         <span class="hint" data-field="confirm-note" hidden>The assistant stops using it at once.</span>
         <button type="button" class="danger" data-action="confirm" hidden>Remove</button>
         <button type="button" data-action="cancel" hidden>Cancel</button>

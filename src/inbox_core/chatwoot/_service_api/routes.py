@@ -32,6 +32,8 @@ from .models import (
     DiscardRequest,
     DraftList,
     DraftReplyResult,
+    FileAnswer,
+    FileAnswerEdit,
     GoldenRun,
     Health,
     IdentityRequest,
@@ -140,6 +142,31 @@ class ServiceApi(Protocol):
         body: ApprovedAnswerEdit,
     ) -> Response | Any:
         """Add an approved answer by hand"""
+        ...
+
+    async def edit_file_answer(
+        self,
+        request: Request,
+        file_id: constr(pattern=r"^[^/\s]{1,100}$"),
+        body: FileAnswerEdit,
+    ) -> Response | Any:
+        """Save the console's version of an answer from the organisation's file"""
+        ...
+
+    async def remove_file_answer(
+        self,
+        request: Request,
+        file_id: constr(pattern=r"^[^/\s]{1,100}$"),
+    ) -> Response | Any:
+        """Leave an answer of the organisation's file out"""
+        ...
+
+    async def use_file_answer(
+        self,
+        request: Request,
+        file_id: constr(pattern=r"^[^/\s]{1,100}$"),
+    ) -> Response | Any:
+        """Use the file's version of an answer again"""
         ...
 
     async def answer_versions(
@@ -605,6 +632,72 @@ def build_router(api: ServiceApi) -> APIRouter:
         return await api.add_answer(
             request,
             body=body,
+        )
+
+    @router.post(
+        "/tab/assistant/answers/file/{file_id}/edit",
+        operation_id="edit_file_answer",
+        summary="Save the console's version of an answer from the organisation's file",
+        response_model=FileAnswer,
+        responses={
+            404: {"model": Problem},
+            422: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def edit_file_answer(
+        request: Request,
+        file_id: constr(pattern=r"^[^/\s]{1,100}$"),
+        body: FileAnswerEdit = ...,
+    ) -> Any:
+        return await api.edit_file_answer(
+            request,
+            file_id=file_id,
+            body=body,
+        )
+
+    @router.post(
+        "/tab/assistant/answers/file/{file_id}/remove",
+        operation_id="remove_file_answer",
+        summary="Leave an answer of the organisation's file out",
+        response_model=FileAnswer,
+        responses={
+            404: {"model": Problem},
+            422: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def remove_file_answer(
+        request: Request, file_id: constr(pattern=r"^[^/\s]{1,100}$")
+    ) -> Any:
+        return await api.remove_file_answer(
+            request,
+            file_id=file_id,
+        )
+
+    @router.post(
+        "/tab/assistant/answers/file/{file_id}/use-file",
+        operation_id="use_file_answer",
+        summary="Use the file's version of an answer again",
+        response_model=FileAnswer,
+        responses={
+            404: {"model": Problem},
+            503: {"model": Problem},
+            401: {"model": Problem},
+            403: {"model": Problem},
+        },
+        tags=["console"],
+    )
+    async def use_file_answer(request: Request, file_id: constr(pattern=r"^[^/\s]{1,100}$")) -> Any:
+        return await api.use_file_answer(
+            request,
+            file_id=file_id,
         )
 
     @router.get(

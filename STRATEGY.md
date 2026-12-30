@@ -156,7 +156,8 @@ Nothing the console does may rebuild an image or replace a server.
 - **For non-technical users:** paste a link or pick a Drive folder in the console; the sync turns it into a configuration change and a pull request that the client approves in the console.
   **For technical users:** the same sources in a TOML configuration, in their own repository.
 - **Last sync:** the time, the result, entries added, changed and removed, refused sections, and when a social token expires.
-- **Conflicting knowledge:** hand-written answers come first today.
+- **Conflicting knowledge:** hand-written answers come first today, except one an administrator edited or removed in the console: that version wins, in the file entry's place, until "Use the file's version" drops it.
+  The file in the repository is never written by the service.
   The planned sync flags an entry whose own page no longer states its amounts, links, payment methods or named services, and two entries that state different values for the same thing.
   An entry in conflict on a money topic is left out of answers until a person chooses, so that topic goes to a person meanwhile.
 - **Search, phase 2:** hybrid search (keyword plus embeddings behind the existing retriever protocol), sections sized so that a long document's rules stay apart, and citations to the page or section.

@@ -1089,6 +1089,137 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/file/{file_id}/edit:
+    post:
+      operationId: edit_file_answer
+      tags: [console]
+      summary: Save the console's version of an answer from the organisation's file
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The text passes the
+        checks of any answer, then is used in the file entry's place at once. The service
+        writes nothing to the repository.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/FileAnswerId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/FileAnswerEdit"}
+      responses:
+        "200":
+          description: The file answer, as it reads now
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FileAnswer"}
+        "404":
+          description: The organisation's file has no such answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: A check failed; the message names the rule, never the text
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/file/{file_id}/remove:
+    post:
+      operationId: remove_file_answer
+      tags: [console]
+      summary: Leave an answer of the organisation's file out
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. The file's entry is no
+        longer used; the file itself is unchanged. It passes the whole-knowledge size limit
+        and the known questions.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/FileAnswerId"}
+      responses:
+        "200":
+          description: The file answer, as it reads now
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FileAnswer"}
+        "404":
+          description: The organisation's file has no such answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: A check failed; the message names the rule, never the text
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /tab/assistant/answers/file/{file_id}/use-file:
+    post:
+      operationId: use_file_answer
+      tags: [console]
+      summary: Use the file's version of an answer again
+      description: >-
+        For Chatwoot administrators only, from the tab's own origin. Drops the console's
+        version, edited or removed, so the entry is used as the file has it.
+      security:
+        - tabSession: []
+      parameters:
+        - {$ref: "#/components/parameters/FileAnswerId"}
+      responses:
+        "200":
+          description: The file answer, as it reads now
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FileAnswer"}
+        "404":
+          description: The organisation's file has no such answer
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "503":
+          description: This service keeps no approved answers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401":
+          description: No valid session
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "403":
+          description: Not an administrator, or a cross-origin request
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
   /tab/assistant/answers/versions:
     get:
       operationId: answer_versions
@@ -1897,6 +2028,12 @@ components:
       required: true
       description: The approved answer's id, such as approved-3
       schema: {type: string, pattern: "^[a-z0-9-]{1,32}$"}
+    FileAnswerId:
+      name: file_id
+      in: path
+      required: true
+      description: The id of an entry in the organisation's own answers file
+      schema: {type: string, pattern: "^[^/\\s]{1,100}$"}
     ConversationId:
       name: conversation_id
       in: path
@@ -2706,6 +2843,53 @@ components:
           description: Days since a reply cited it, an administrator kept it, or it was saved
         stale: {type: boolean, description: No reply cited it and nobody kept it for 90 days}
         expired: {type: boolean, description: Its last day has passed, so it is no longer used}
+        file_entry:
+          type: string
+          nullable: true
+          description: >-
+            The organisation's file entry this is the console's version of; none for an
+            ordinary answer, or once the file no longer has that entry
+    FileAnswerEdit:
+      type: object
+      description: >-
+        The console's version of a file answer. A file's entry may hold more keywords than a
+        written answer may, so the list is longer here; the checks still decide what is saved.
+      required: [title, keywords, answer]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 400}
+        keywords:
+          type: array
+          maxItems: 100
+          items: {type: string, minLength: 1, maxLength: 200}
+        answer: {type: string, minLength: 1, maxLength: 4000}
+        expires_on:
+          type: string
+          format: date
+          nullable: true
+          description: The last day the answer is true; none when it names no date
+    FileAnswer:
+      type: object
+      required: [id, state, title, keywords, answer, file_title, file_answer, newer_in_file, expired]
+      properties:
+        id: {type: string, description: The entry's id in the organisation's file}
+        state:
+          type: string
+          enum: [file, edited, removed]
+          description: Used as the file has it, used as edited in the console, or left out
+        title: {type: string, description: The title in use, the file's own when state is file}
+        keywords:
+          type: array
+          items: {type: string}
+        answer: {type: string, description: The text in use, or the file's own when removed}
+        expires_on: {type: string, format: date, nullable: true}
+        file_title: {type: string}
+        file_answer: {type: string, description: The file's own text}
+        edited_by: {type: string, nullable: true}
+        edited_at: {type: string, format: date-time, nullable: true}
+        newer_in_file:
+          type: boolean
+          description: The file's text for it changed since the console's version was saved
+        expired: {type: boolean, description: Its last day has passed, so it is no longer used}
     ApprovedAnswerList:
       type: object
       required: [version, answers, stale_after_days, cited_7_days]
@@ -2718,6 +2902,10 @@ components:
         cited_7_days:
           type: integer
           description: Sent replies in the last 7 days that cited an approved answer
+        file_answers:
+          type: array
+          description: The organisation's own file answers, in file order, with what the console did to each
+          items: {$ref: "#/components/schemas/FileAnswer"}
     ApprovedAnswerVersionRow:
       type: object
       required: [version, author, at, note, source, changed, answers]

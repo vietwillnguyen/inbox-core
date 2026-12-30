@@ -3329,6 +3329,121 @@ def check_legacy_who() -> list[str]:
     return seen
 
 
+def check_file_answers(shots: str | None = None) -> list[str]:
+    """An administrator edits and removes an answer of the organisation's file in a browser.
+
+    Intent (INC-195, part file-answers): the file's answers are listed with their question and
+    text and "From your organisation's file"; Edit saves the console's version, used at once in the
+    file's place and marked "edited here" with the date; Remove hides it; "Use the file's version"
+    drops the console's version; the file is never written; none counts in the publish bar.
+    """
+    from playwright.sync_api import sync_playwright
+
+    seen: list[str] = []
+
+    def shot(page: Any, name: str) -> None:
+        if shots:
+            page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+
+    with (
+        sync_playwright() as playwright,
+        tempfile.TemporaryDirectory() as folder,
+        running_quick(Path(folder)) as (_stack, origin),
+    ):
+        browser, page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        same = {"Origin": origin}
+        signed = httpx.post(
+            f"{origin}/tab/session", json={"chatwoot_token": ADMIN_TOKEN}, headers=same
+        )
+        session = {"Authorization": f"Bearer {signed.json()['session_token']}", **same}
+        answers = f"{origin}/tab/assistant/answers"
+        try:
+            inside.locator('[data-view="knowledge"]').wait_for(timeout=15000)
+            inside.locator('[data-view="knowledge"]').click()
+            inside.locator("#answers-file-list .answer").first.wait_for(timeout=15000)
+            row = inside.locator('#answers-file-list [data-answer="TL-01"]')
+            assert "From your organisation's file" in row.inner_text()
+            assert row.locator('[data-field="text"]').inner_text().strip() != ""
+            assert row.locator('[data-action="edit"]').is_visible()
+            assert row.locator('[data-action="remove"]').is_visible()
+            assert row.locator('[data-action="use-file"]').is_hidden()
+            shot(page, "file-1-listed")
+            seen.append("a file answer shows its question, its text and where it comes from")
+
+            # Edit: the console's version is used at once, with who and when.
+            row.locator('[data-action="edit"]').click()
+            form = row.locator("form")
+            assert form.locator('[data-input="title"]').input_value() == "Opening hours"
+            form.locator('[data-input="answer"]').fill("We open Tuesday to Saturday, nine to five.")
+            form.locator('[data-action="save"]').click()
+            row.locator("text=edited here").wait_for(timeout=15000)
+            assert "edited here " in row.inner_text()
+            assert "nine to five" in row.locator('[data-field="text"]').inner_text()
+            assert row.locator('[data-action="use-file"]').is_visible()
+            listed = httpx.get(answers, headers=session).json()
+            [mine] = [a for a in listed["file_answers"] if a["state"] == "edited"]
+            assert mine["answer"].endswith("nine to five.")
+            assert mine["edited_by"]
+            assert inside.locator("#settings-count").inner_text() == "Nothing changed"
+            shot(page, "file-2-edited")
+            seen.append(
+                "Edit saves the console's version, marked edited here, outside the publish bar"
+            )
+
+            # The button that names the edited entry still finds it, so visitors keep seeing it.
+            inside.locator('[data-view="assistant"]').click()
+            inside.locator("[data-outline] > li").first.wait_for(timeout=15000)
+            inside.locator("[data-row=hours] .qr-row__title").click()
+            editor = inside.locator("[data-editor=hours]")
+            editor.wait_for(timeout=15000)
+            assert editor.locator("[data-entry-select]").input_value() == "TL-01"
+            assert inside.locator('[data-entry-state="missing"]').count() == 0
+            shot(page, "file-2b-button-on-edited-entry")
+            seen.append("a quick-reply button on the edited entry still finds it")
+            inside.locator('[data-view="knowledge"]').click()
+            row = inside.locator('#answers-file-list [data-answer="TL-01"]')
+
+            # A refused edit shows the rule and keeps what was typed.
+            row.locator('[data-action="edit"]').click()
+            form = row.locator("form")
+            form.locator('[data-input="answer"]').fill("Write to desk@example.org for row.")
+            form.locator('[data-action="save"]').click()
+            form.locator('[data-field="error"]').wait_for(state="visible", timeout=15000)
+            assert form.locator('[data-input="answer"]').input_value().startswith("Write to desk")
+            form.locator('[data-action="cancel-form"]').click()
+            seen.append("a refused edit shows the rule's sentence and keeps what was typed")
+
+            # Use the file's version drops the console's version.
+            row.locator('[data-action="use-file"]').click()
+            row.locator("text=edited here").wait_for(state="detached", timeout=15000)
+            back = httpx.get(answers, headers=session).json()
+            assert {a["state"] for a in back["file_answers"]} == {"file"}
+            seen.append("Use the file's version drops the console's version")
+
+            # Remove asks first, then hides the file's entry.
+            row = inside.locator('#answers-file-list [data-answer="TL-01"]')
+            row.locator('[data-action="remove"]').click()
+            assert "file itself is not changed" in row.inner_text()
+            row.locator('[data-action="confirm"]').click()
+            inside.locator("#answers-file-list .answer", has_text="removed here").wait_for(
+                timeout=15000
+            )
+            gone = httpx.get(answers, headers=session).json()
+            assert [a["state"] for a in gone["file_answers"] if a["id"] == "TL-01"] == ["removed"]
+            shot(page, "file-3-removed")
+            seen.append("Remove asks first and hides the file's entry, which can be brought back")
+            assert errors == [], errors
+        except Exception:
+            if shots:
+                page.screenshot(path=f"{shots}/failure.png")
+            raise
+        finally:
+            browser.close()
+    return seen
+
+
 def main() -> int:
     shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
     for line in [
@@ -3341,6 +3456,7 @@ def main() -> int:
         *check_test_page(shots),
         *check_test_run(shots),
         *check_answers_editor(shots),
+        *check_file_answers(shots),
         *check_channels(shots),
         *check_home(shots),
         *check_goes_to(shots),

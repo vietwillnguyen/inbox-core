@@ -352,11 +352,12 @@
 
   // One form writes a new answer and rewrites an existing one. A refusal shows the service's own
   // sentence beside the form and leaves what was typed, so the administrator edits it and tries again.
-  function answerForm(item, onDone, onCancel) {
+  function answerForm(item, onDone, onCancel, editPath) {
     const node = $("answer-form-template").content.firstElementChild.cloneNode(true);
     const input = (name) => node.querySelector(`[data-input="${name}"]`);
     const field = (name) => node.querySelector(`[data-field="${name}"]`);
     const key = `answer-form-${item ? item.id : "new"}`;
+    const path = editPath || (item ? `/tab/assistant/answers/${encodeURIComponent(item.id)}/edit` : "/tab/assistant/answers");
     for (const name of ["title", "answer", "keywords", "expires"]) {
       input(name).id = `${key}-${name}`;
       node.querySelector(`[data-for="${name}"]`).htmlFor = `${key}-${name}`;
@@ -381,7 +382,6 @@
         expires_on: input("expires").value || null,
       };
       try {
-        const path = item ? `/tab/assistant/answers/${encodeURIComponent(item.id)}/edit` : "/tab/assistant/answers";
         const result = await call("POST", path, body);
         if (result.status === 401) { expired(true); return; }
         if (!result.ok) {
@@ -401,26 +401,78 @@
     return node;
   }
 
+  const FILE_TAG = "From your organisation's file";
+
+  function dateText(value) {
+    const when = new Date(value);
+    return Number.isNaN(when.getTime()) ? "" : when.toLocaleDateString([], { dateStyle: "medium" });
+  }
+
+  // A row of the organisation's answers file. The service writes nothing to the repository: an edit
+  // or a removal is the console's version, used in the file entry's place until it is dropped.
+  function fileDetails(item) {
+    const details = [FILE_TAG];
+    const by = String(item.edited_by || "").replace(/^chatwoot-user:(\d+)$/, "Chatwoot user $1");
+    if (item.state === "edited") {
+      details.push(`edited here ${dateText(item.edited_at)}${by ? " by " + by : ""}`.replace(/ +/g, " "));
+      if (item.newer_in_file) details.push("The file has a newer one, and this version stays in use until you use the file's");
+    } else if (item.state === "removed") {
+      details.push(`removed here ${dateText(item.edited_at)}${by ? " by " + by : ""}, so it is not used`);
+    }
+    if (item.expired) details.push(`Its last day was ${item.expires_on}, so it is not used`);
+    else if (item.expires_on) details.push(`Used until ${item.expires_on}`);
+    return details;
+  }
+
   function renderAnswer(item, days) {
+    const fileRow = item.state !== undefined;
+    const base = fileRow ? `/tab/assistant/answers/file/${encodeURIComponent(item.id)}` : `/tab/assistant/answers/${encodeURIComponent(item.id)}`;
     const node = $("answer-template").content.firstElementChild.cloneNode(true);
     const field = (name) => node.querySelector(`[data-field="${name}"]`);
     const action = (name) => node.querySelector(`[data-action="${name}"]`);
     node.dataset.answer = item.id;
     field("title").textContent = item.title;
     field("text").textContent = item.answer;
-    const approved = new Date(item.at);
-    const saved = Number.isNaN(approved.getTime()) ? "" : ", last saved " + approved.toLocaleDateString([], { dateStyle: "medium" });
-    const details = [(item.suggestion == null ? "Written by hand" : "Approved from a suggestion") + saved];
-    if (item.expired) details.push(`Its last day was ${item.expires_on}, so it is not used`);
-    else if (item.expires_on) details.push(`Used until ${item.expires_on}`);
-    details.push(usedText(item.cited, days));
-    field("details").textContent = details.join(" · ");
-    field("expired").hidden = !item.expired;
+    if (fileRow) {
+      field("details").textContent = fileDetails(item).join(" · ");
+      field("expired").hidden = !item.expired;
+      field("file-copy").hidden = !item.newer_in_file;
+      if (item.newer_in_file) field("file-copy").textContent = `The file now says: ${item.file_answer}`;
+      action("use-file").hidden = item.state === "file";
+      action("remove").hidden = item.state === "removed";
+      action("use-file").addEventListener("click", async () => {
+        action("use-file").disabled = true;
+        status("Going back to the file's version...");
+        const result = await call("POST", `${base}/use-file`);
+        if (result.status === 401) { expired(true); return; }
+        if (!result.ok) {
+          action("use-file").disabled = false;
+          status("Not changed. " + ((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`), "error");
+          return;
+        }
+        await loadAnswers();
+        status("The assistant uses the file's version now.", "ok");
+      });
+    }
+    if (!fileRow) {
+      const approved = new Date(item.at);
+      const saved = Number.isNaN(approved.getTime()) ? "" : ", last saved " + approved.toLocaleDateString([], { dateStyle: "medium" });
+      const details = [(item.suggestion == null ? "Written by hand" : "Approved from a suggestion") + saved];
+      if (item.expired) details.push(`Its last day was ${item.expires_on}, so it is not used`);
+      else if (item.expires_on) details.push(`Used until ${item.expires_on}`);
+      details.push(usedText(item.cited, days));
+      field("details").textContent = details.join(" · ");
+      field("expired").hidden = !item.expired;
+    }
 
     const buttons = node.querySelectorAll(":scope > .answer__actions button");
     const asking = (on) => {
       action("edit").hidden = on || !field("form").hidden;
-      action("remove").hidden = on;
+      action("remove").hidden = on || (fileRow && item.state === "removed");
+      if (fileRow) action("use-file").hidden = on || item.state === "file";
+      field("confirm-note").textContent = fileRow
+        ? "The assistant stops using it at once. The file itself is not changed."
+        : "The assistant stops using it at once.";
       field("confirm-note").hidden = !on;
       action("confirm").hidden = !on;
       action("cancel").hidden = !on;
@@ -431,7 +483,7 @@
       action("edit").hidden = false;
     };
     action("edit").addEventListener("click", () => {
-      const form = answerForm(item, () => loadAnswers(item.id), () => { closeForm(); action("edit").focus(); });
+      const form = answerForm(item, () => loadAnswers(item.id), () => { closeForm(); action("edit").focus(); }, fileRow ? `${base}/edit` : undefined);
       field("form").replaceChildren(form);
       field("form").hidden = false;
       action("edit").hidden = true;
@@ -442,7 +494,7 @@
     action("confirm").addEventListener("click", async () => {
       buttons.forEach((b) => { b.disabled = true; });
       status("Removing...");
-      const result = await call("POST", `/tab/assistant/answers/${encodeURIComponent(item.id)}/remove`);
+      const result = await call("POST", `${base}/remove`);
       if (result.status === 401) { expired(true); return; }
       if (!result.ok) {
         status((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`, "error");
@@ -465,21 +517,27 @@
   // the answer just saved, whose row is redrawn from the service.
   function renderAnswers(data, fresh) {
     const open = new Map();
-    for (const node of $("answers-list").children) {
+    for (const node of [...$("answers-list").children, ...$("answers-file-list").children]) {
       if (!node.querySelector('[data-field="form"]').hidden && node.dataset.answer !== String(fresh)) {
         open.set(node.dataset.answer, node);
       }
     }
     answersVersion = data.version;
-    answerTitles = new Map(data.answers.map((item) => [item.id, item.title]));
+    // An answer that is the console's version of a file entry is listed as that file entry.
+    const own = data.answers.filter((item) => !item.file_entry);
+    const fromFile = data.file_answers || [];
+    answerTitles = new Map([...data.answers.map((item) => [item.id, item.title]), ...fromFile.map((item) => [item.id, item.title])]);
     $("answers").hidden = false;
-    $("answers-count").textContent = `${data.answers.filter((item) => !item.expired).length} live`;
-    $("answers-note").textContent = data.answers.length
+    $("answers-count").textContent = `${own.filter((item) => !item.expired).length} live`;
+    $("answers-file").hidden = !fromFile.length;
+    $("answers-file-count").textContent = `${fromFile.filter((item) => item.state !== "removed" && !item.expired).length} live`;
+    $("answers-note").textContent = own.length
       ? "Newest first. The assistant answers from the live ones now; a use is a sent reply that cited the answer."
       : "No answers are approved yet. Write one here, or approve a suggestion above; it is live at once.";
-    const newest = [...data.answers].sort((a, b) =>
+    const newest = [...own].sort((a, b) =>
       (Date.parse(b.at) - Date.parse(a.at)) || (answerNumber(b) - answerNumber(a)));
     $("answers-list").replaceChildren(...newest.map((item) => open.get(item.id) || renderAnswer(item, data.stale_after_days)));
+    $("answers-file-list").replaceChildren(...fromFile.map((item) => open.get(item.id) || renderAnswer(item, data.stale_after_days)));
     if ($("answers-versions").open) loadVersions();
   }
 
@@ -514,6 +572,15 @@
   }
 
   function versionNote(row) {
+    const fromFileNote = /^(edited|removed) (\S+) from the file$/.exec(row.note) || /^used the file's (\S+)$/.exec(row.note);
+    if (fromFileNote) {
+      const id = fromFileNote[2] || fromFileNote[1];
+      const title = answerTitles.get(id);
+      const what = title ? `"${title}"` : "an answer of your organisation's file";
+      if (row.note.startsWith("edited")) return `Edited ${what}, in place of the file's`;
+      if (row.note.startsWith("removed")) return `Removed ${what}, which the file still has`;
+      return `Went back to the file's version of ${what}`;
+    }
     const named = /^(edited|removed) (\S+)$/.exec(row.note);
     if (named) {
       const title = answerTitles.get(named[2]);

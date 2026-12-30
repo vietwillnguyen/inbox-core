@@ -170,6 +170,42 @@ def test_an_answer_that_would_break_a_known_question_is_refused_by_the_real_serv
         built.parts.store.close()
 
 
+def test_a_file_answer_edit_or_removal_is_checked_against_known_questions_by_the_real_service(
+    tmp_path: Path,
+) -> None:
+    """INC-195 file-answers: known questions are asked with the file entry replaced or left out."""
+    from inbox_core.examples.demo import EXAMPLE_DIR
+
+    client = tmp_path / "client-with-a-known-question.toml"
+    client.write_text(
+        (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+        + '\n[smoke]\nquestion = "When are you open?"\nanswer_contains = ["Wednesday"]\n',
+        encoding="utf-8",
+    )
+    built = worker(tmp_path, env={"INBOX_CORE_CONFIG": str(client)})
+    try:
+        base = "/tab/assistant/answers/file/TL-01"
+        wrong = {
+            "title": "Opening hours",
+            "keywords": ["hours"],
+            "answer": "We open when the notice board by the door says so.",
+        }
+
+        edited = post(built, f"{base}/edit", wrong)
+        removed = post(built, f"{base}/remove")
+
+        assert edited.status_code == 422, edited.text
+        assert "known question" in edited.json()["error"]
+        assert removed.status_code == 422, removed.text
+        assert "known question" in removed.json()["error"]
+        assert listed(built)["version"] == 0
+        right = post(built, f"{base}/edit", {**wrong, "answer": "Open Wednesday, ten to two."})
+        assert right.status_code == 200, right.text
+        assert right.json()["state"] == "edited"
+    finally:
+        built.parts.store.close()
+
+
 def test_an_answer_with_a_secret_in_it_is_refused(stack: Stack) -> None:
     refused = post(
         stack,
