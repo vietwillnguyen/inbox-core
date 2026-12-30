@@ -37,7 +37,13 @@ from inbox_core.examples.demo import (
 from inbox_core.handlers import ExtractiveGenerator, Handler
 from inbox_core.knowledge import KnowledgeEntry
 from inbox_core.messages import IncomingMessage
-from inbox_core.settings_checks import check_code, check_draft, check_golden, widened_by
+from inbox_core.settings_checks import (
+    answer_checks_of,
+    check_code,
+    check_draft,
+    check_golden,
+    widened_by,
+)
 from inbox_core.triage import TriageClassifier, TriageSignals
 from inbox_core.trial import Trial
 
@@ -347,7 +353,7 @@ class TestGoldenSetByRisk:
         answerable = next(c for c in runtime.cases if c.is_answerable)
         assert got[answerable.id]["answer"] == "passed"
         assert got[executive.id].get("answer") is None
-        assert result.answer_checks == ({"number": 1, "status": "passed"},)
+        assert result.answer_checks == ()
         said = " ".join(case.text for case in runtime.cases) + runtime.reply
         assert not any(
             isinstance(value, str) and value in said and len(value) > 20
@@ -372,16 +378,15 @@ class TestGoldenSetByRisk:
     ) -> None:
         runtime.outcome = "would_hand_off"
         runtime.reason = "low confidence"
-        result = self.golden(with_question(widened()), runtime)
-        assert result.answer_checks == ({"number": 1, "status": "failed"},)
+        _, report = self.run(with_question(widened()), runtime)
+        assert answer_checks_of(report) == ({"number": 1, "status": "failed"},)
 
-    def test_the_answer_checks_are_kept_even_when_there_are_no_sorting_tests(
-        self, runtime: Runtime
-    ) -> None:
-        result = self.golden(with_question(widened()), runtime, [])
-        assert result.status == "failed"
-        assert result.cases == ()
-        assert result.answer_checks == ({"number": 1, "status": "passed"},)
+    def test_a_test_run_does_not_ask_the_known_questions_again(self, runtime: Runtime) -> None:
+        _, report = self.run(with_question(widened()), runtime)
+        assert answer_checks_of(report) == ({"number": 1, "status": "passed"},)
+        assert runtime.asked == [QUESTION]
+        self.golden(with_question(widened()), runtime)
+        assert runtime.asked == [QUESTION]
 
     def test_a_category_moved_without_its_cases_does_not_fit_the_test(
         self, runtime: Runtime

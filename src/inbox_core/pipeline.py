@@ -957,9 +957,7 @@ class Pipeline:
                     ("expected_repeats_question", decision.repeats_question),
                 )
                 if on
-            )
-            if model_asked
-            else (),
+            ),
         )
         if decision.tier == "skip":
             return replace(triaged, outcome="would_skip")

@@ -368,9 +368,15 @@ def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult
         return CheckResult("known_questions", "skipped", "The client names no known questions.")
     asked = _ask_known_questions(config, runtime)
     problems = [problem for status, problem in asked if status == "failed"]
+    answers = tuple(
+        {"number": number, "status": status} for number, (status, _) in enumerate(asked, start=1)
+    )
     if all(status == "skipped" for status, _ in asked):
         return CheckResult(
-            "known_questions", "skipped", "Delivery is off, so no known question can be answered."
+            "known_questions",
+            "skipped",
+            "Delivery is off, so no known question can be answered.",
+            answer_checks=answers,
         )
     if problems:
         return CheckResult(
@@ -378,10 +384,25 @@ def _known_questions(config: ClientConfig, runtime: DraftRuntime) -> CheckResult
             "failed",
             f"{len(problems)} of {len(questions)} known questions failed.",
             tuple(problems),
+            answer_checks=answers,
         )
     return CheckResult(
-        "known_questions", "passed", f"All {len(questions)} known questions answered."
+        "known_questions",
+        "passed",
+        f"All {len(questions)} known questions answered.",
+        answer_checks=answers,
     )
+
+
+def answer_checks_of(report: CheckReport) -> tuple[Mapping[str, Any], ...]:
+    """What each known question got in a check's report, for the run that follows it.
+
+    A test run reuses these instead of asking the questions again, which would bill them twice.
+    """
+    for result in report.results:
+        if result.name == "known_questions":
+            return result.answer_checks
+    return ()
 
 
 def _quick_replies(config: ClientConfig, runtime: DraftRuntime, today: date) -> CheckResult:
@@ -447,19 +468,15 @@ def check_golden(
 ) -> CheckResult:
     """Score a draft's golden cases against it, with real model calls.
 
-    Whatever the verdict, the result carries what each case and each known question got, as
-    topics, tiers and outcomes only, so the console can show it beside the test.
+    Whatever the verdict, the result carries what each case got, as topics, tiers and outcomes
+    only, so the console can show it beside the test. The known questions are not asked here: the
+    check that starts a run has just asked them (:func:`answer_checks_of`).
     """
-    answers = tuple(
-        {"number": number, "status": status}
-        for number, (status, _) in enumerate(_ask_known_questions(config, runtime), start=1)
-    )
     if not golden:
         return CheckResult(
             "golden_set",
             "failed",
             "The draft has no golden set to test against.",
-            answer_checks=answers,
         )
     try:
         cases = golden_cases(golden, config, "the draft's golden set")
@@ -469,7 +486,6 @@ def check_golden(
             "failed",
             "The golden set does not fit the draft.",
             tuple(str(exc).splitlines()[:10]),
-            answer_checks=answers,
         )
     judge = runtime.judge(config)
     if judge is None:
@@ -477,7 +493,6 @@ def check_golden(
             "golden_set",
             "failed",
             "This service has no judge to score answers.",
-            answer_checks=answers,
         )
     got: dict[str, dict[str, Any]] = {case.id: {"id": case.id} for case in cases}
 
@@ -504,7 +519,6 @@ def check_golden(
             "golden_set",
             "failed",
             f"The golden set could not be run ({type(exc).__name__}).",
-            answer_checks=answers,
         )
     results = tuple(
         {
@@ -530,9 +544,7 @@ def check_golden(
         f"groundedness {percentage(grounded.correctness)}."
     )
     status: CheckStatus = "failed" if problems else "passed"
-    return CheckResult(
-        "golden_set", status, detail, tuple(problems), cases=results, answer_checks=answers
-    )
+    return CheckResult("golden_set", status, detail, tuple(problems), cases=results)
 
 
 def _fit_sentence(fit: GoldenFit) -> str:

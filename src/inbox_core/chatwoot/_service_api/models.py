@@ -344,7 +344,12 @@ class TrialView(BaseModel):
         description="The language code the model read; empty when no model was asked",
     )
     tier: str = Field(
-        ..., description="Who answers, decided in code; empty when no model was asked"
+        ...,
+        description="Who answers, decided in code; empty only when a guard stopped the message",
+    )
+    unsorted: str = Field(
+        ...,
+        description="Why the model did not sort the message, in plain words; empty when it did",
     )
     signals: List[str] = Field(
         ...,

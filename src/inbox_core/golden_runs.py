@@ -5,8 +5,8 @@ keeps a request open, so it runs in the background and the console polls for
 it. The record is in the database, not the process, because the next poll can
 reach another worker; and the table lets one run go at a time for the whole
 client, so a retry after a dropped request is told which run is already going
-instead of starting another billed one. Only the result summary the check
-report gives is kept, never a message.
+instead of starting another billed one. The result the check gives is kept
+with each case's topic, tier and outcome, never a message or a reply.
 
 A publish that lets the assistant answer more is saved only once a run of that
 exact draft has passed (:meth:`GoldenRuns.passed`), so a run is also the record

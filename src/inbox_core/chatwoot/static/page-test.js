@@ -64,6 +64,8 @@
   // ---- every test as one row ------------------------------------------------------------------
 
   const answerChecks = () => D.smokeQuestions();
+  // An answer check is found by its place in the list: the single-question form is rebuilt on every read.
+  const isOpen = (row) => Boolean(form && form.kind === row.kind && (row.kind === "check" ? form.number === row.number : form.at === row.entry));
 
   function rows() {
     const sorting = S.cases.map((entry) => ({ kind: "sort", entry }));
@@ -81,13 +83,32 @@
     };
   }
 
+  // Why a finished run scored no sorting test, in the run's own words.
+  function unscoredWhy(run) {
+    const said = `${run.check.detail || ""} ${(run.check.problems || []).join(" ")}`;
+    if (/no judge/.test(said)) return "this service has no judge to score answers";
+    if (/stopped|could not be run/.test(said)) return "the run stopped before it scored them";
+    if (/no golden set/.test(said)) return "there are no sorting tests to run";
+    if (/does not fit/.test(said)) return "a test does not fit the draft, so none could be scored";
+    const gap = gaps();
+    if (gap.topics.length || gap.unfinished.length) return "the tests do not cover every topic yet, or one lacks what the answer must mention";
+    return "the run scored none of them";
+  }
+
+  // Whether what the last run got is for the tests on screen: its digest is the digest of the draft
+  // as last checked, or of the running version when the draft holds no change.
+  function isStale(run) {
+    if (S.report && S.report.digest) return S.report.digest !== run.digest;
+    return D.dirty() || last.digest !== run.digest;
+  }
+
   // What the last run got for a row: { state: "none" | "ok" | "failed", words }.
   function gotOf(row) {
     if (row.kind === "check") return gotOfCheck(row);
     const run = last && last.last_run;
     const result = run && run.check && (run.check.cases || []).find((c) => c.id === row.entry.id);
     if (!run || !run.check) return { state: "none", words: "Not run yet" };
-    if (!(run.check.cases || []).length) return { state: "none", words: "Not scored: see the note above" };
+    if (!(run.check.cases || []).length) return { state: "none", words: `Not scored: ${unscoredWhy(run)}` };
     if (!result) return { state: "none", words: "Not in the last run" };
     if (result.ok) return { state: "ok", words: `Right: ${D.topicLabel(result.topic)}, ${who(result.tier).toLowerCase()}` };
     const parts = [];
@@ -142,7 +163,7 @@
       form = { kind: "sort", at: e, text: e.text || "", language: e.language, category: e.expected_category, tier: e.expected_tier, flags: Object.fromEntries(FLAGS.filter(([k]) => e[k]).map(([k]) => [k, true])), mention: (e.must_mention || []).join("\n"), forbid: (e.must_not_answer || []).join("\n"), question: "", phrases: "", every: false };
     } else {
       const e = row.entry;
-      form = { kind: "check", at: e, text: "", language: "", category: "", tier: "", flags: {}, mention: "", forbid: "", question: e.question || "", phrases: (e.answer_contains || []).join("\n"), every: true };
+      form = { kind: "check", at: e, number: row.number, text: "", language: "", category: "", tier: "", flags: {}, mention: "", forbid: "", question: e.question || "", phrases: (e.answer_contains || []).join("\n"), every: true };
     }
     D.redraw();
   }
@@ -157,7 +178,7 @@
       if (!phrases.length) { formProblem = "Add at least one phrase the answer must contain."; return D.redraw(); }
       if (!f.at && answerChecks().length >= MAX_CHECKS) { formProblem = `Only ${MAX_CHECKS} questions can be asked at every publish. Remove one first.`; return D.redraw(); }
       const entry = { question: f.question.trim(), answer_contains: phrases };
-      const list = answerChecks().map((q) => (q === f.at ? entry : q));
+      const list = answerChecks().map((q, index) => (f.at && index + 1 === f.number ? entry : q));
       if (!f.at) list.push(entry);
       D.writeQuestions(list);
     } else {
@@ -207,7 +228,7 @@
           field(`${id}-x`, "A message a visitor might send", h("textarea", { id: `${id}-x`, rows: 3, maxlength: 2000, on: { input: set("text") } }, f.text)),
           h("div", { class: "grid2" },
             field(`${id}-l`, "Language", h("select", { id: `${id}-l`, on: { change: set("language") } },
-              [...new Set([...languages(), f.language])].map((code) => h("option", { value: code, selected: code === f.language }, langName(code) === code ? code : `${langName(code)} (${code})`)))),
+              [...new Set([...languages(), "other", f.language])].map((code) => h("option", { value: code, selected: code === f.language }, langName(code) === code ? code : `${langName(code)} (${code})`)))),
             field(`${id}-t`, "It should go to the topic", h("select", { id: `${id}-t`, on: { change: (event) => { f.category = event.target.value; f.tier = defaultTier(f.category); D.redraw(); } } },
               topics.map((name) => h("option", { value: name, selected: name === f.category }, names.includes(name) ? D.topicLabel(name) : `${D.topicLabel(name)} (no longer a topic)`)))),
             field(`${id}-w`, "Who should answer", h("select", { id: `${id}-w`, on: { change: set("tier") } },
@@ -230,9 +251,9 @@
   // ---- the table ----------------------------------------------------------------------------------
 
   function remove(row) {
-    if (row.kind === "check") D.writeQuestions(answerChecks().filter((q) => q !== row.entry));
+    if (isOpen(row)) form = null;
+    if (row.kind === "check") D.writeQuestions(answerChecks().filter((_, index) => index + 1 !== row.number));
     else S.cases = S.cases.filter((c) => c !== row.entry);
-    if (form && form.at === row.entry) form = null;
     touched(true);
   }
 
@@ -246,8 +267,8 @@
     const at = `Last run, ${when(run.started_at)}`;
     if (!total) return `${at}: nothing was scored.`;
     const bad = cases.filter((c) => !c.ok).length + checks.filter((c) => c.status === "failed").length;
-    const stale = last.digest !== run.digest ? " Your tests have changed since, so run them again." : "";
-    const unscored = cases.length ? "" : " The sorting tests were not scored, because they do not cover every topic yet.";
+    const stale = isStale(run) ? " Your tests have changed since, so run them again." : "";
+    const unscored = cases.length ? "" : ` The sorting tests were not scored: ${unscoredWhy(run)}.`;
     return `${at}: ${plural(total, "test")}, ${bad ? `${bad} failed` : "all as expected"}.${unscored}${stale}`;
   }
 
@@ -257,7 +278,6 @@
     const every = all.filter((row) => row.kind === "check");
     const shown = filter === "failed" ? failed : filter === "every" ? every : all;
     const running = Boolean(S.golden && S.golden.status === "running");
-    const stale = Boolean(last && last.last_run && S.live && (!D.same(S.cases, S.live.golden_cases) || !D.same(D.smokeQuestions(), D.smokeQuestions(S.live.settings))));
     const tab = (key, text, count) => h("button", { type: "button", class: "link", "aria-pressed": String(filter === key), on: { click: () => { filter = key; D.redraw(); } } }, `${text} (${count})`);
     const empty = !all.length;
     const gap = gaps();
@@ -284,7 +304,6 @@
         }, running ? "Running the tests..." : `Run all ${plural(all.length, "test")}`),
         empty ? null : h("span", { class: "hint" }, `Calls the model for ${plural(all.length, "test")}, so it costs what they cost.`)),
       empty ? null : h("p", { class: "muted", id: "tests-last" }, lastRunLine()),
-      stale ? h("p", { class: "hint" }, "Results below are from before your changes.") : null,
       form && !form.at ? formCard() : null,
       all.length
         ? h("div", { class: "row", role: "group", "aria-label": "Show" }, tab("all", "All", all.length), tab("failed", "Failed", failed.length), tab("every", "Asked at every publish", every.length))
@@ -296,7 +315,7 @@
   }
 
   function rowView(row) {
-    if (form && form.at === row.entry) return h("tr", null, h("td", { colspan: 5 }, formCard()));
+    if (isOpen(row)) return h("tr", null, h("td", { colspan: 5 }, formCard()));
     const e = row.entry;
     const got = gotOf(row);
     const fit = row.kind === "sort" ? D.fitOf(e.id) : null;
@@ -330,13 +349,15 @@
   // ---- try a message ---------------------------------------------------------------------------------
 
   let tried = null;
+  let triedText = "";
 
   async function fillTryInboxes() {
     const select = $("try-inbox");
+    // Marked before the read: two opens of the page at once must not list each inbox twice.
     if (select.dataset.filled) return;
-    const result = await call("GET", "/tab/assistant/overview");
-    if (!result.ok) return;
     select.dataset.filled = "yes";
+    const result = await call("GET", "/tab/assistant/overview");
+    if (!result.ok) { delete select.dataset.filled; return; }
     for (const inbox of result.data.inboxes) {
       const option = el("option", "", inbox.name);
       option.value = String(inbox.inbox_id);
@@ -350,13 +371,14 @@
 
   function renderTrial(data) {
     tried = data;
+    triedText = $("try-text").value.trim();
     $("try-result").hidden = false;
     const decided = Boolean(data.topic);
     $("try-outcome").textContent = data.outcome_text;
     const used = (data.knowledge || []).filter((entry) => entry.used).map((entry) => entry.title || entry.id);
     $("try-facts").replaceChildren(
-      fact("Topic", decided ? D.topicLabel(data.topic) : "Not sorted: it was dealt with before the model was asked"),
-      fact("Who answers", decided ? who(data.tier) : "Not decided"),
+      fact("Topic", decided ? D.topicLabel(data.topic) : `Not sorted: ${data.unsorted || "the model was not asked"}`),
+      fact("Who answers", data.tier ? who(data.tier) : "No one: it is stopped before anyone is asked"),
       fact("Knowledge used", used.length ? used.join("; ") : "None"),
       fact("Mode", MODES[data.mode] || data.mode));
     C().renderSteps($("try-steps"), data.steps);
@@ -372,14 +394,19 @@
   // The tried message becomes a sorting test with the topic and the answerer it got.
   function keep() {
     if (!tried || !tried.topic) return;
-    const text = $("try-text").value.trim();
-    const language = languages().includes(tried.language) ? tried.language : (languages()[0] || "en");
-    const entry = { id: caseId(tried.topic, language), text, language, expected_category: tried.topic, expected_tier: tried.tier };
+    const language = languages().includes(tried.language) ? tried.language : "other";
+    // A test assumes full confidence. A result a person got only because the model was unsure is kept
+    // with the answerer the rules give for that topic, which is what the test can be scored against.
+    const rules = defaultTier(tried.topic);
+    const unsure = tried.tier !== rules && !(tried.signals || []).length && language !== "other" && tried.tier === "needs_admin";
+    const tier = unsure ? rules : tried.tier;
+    const entry = { id: caseId(tried.topic, language), text: triedText, language, expected_category: tried.topic, expected_tier: tier };
     for (const key of tried.signals || []) entry[key] = true;
     S.cases.push(entry);
     $("try-keep").disabled = true;
     $("try-kept").textContent = "Kept as a test. It is in your draft until you publish." +
-      (tried.tier === "auto_answer" ? " Edit it to say what the answer must mention, so it can run." : "");
+      (unsure ? ` The model was unsure, so it was handed to a person; the test expects ${who(tier).toLowerCase()}, as your rules say.` : "") +
+      (tier === "auto_answer" ? " Edit it to say what the answer must mention, so it can run." : "");
     touched(true);
   }
 

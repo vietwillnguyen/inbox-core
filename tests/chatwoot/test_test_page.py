@@ -103,4 +103,11 @@ def test_a_message_dealt_with_before_the_model_is_asked_has_no_topic_to_keep(
     live: Stack,
 ) -> None:
     body = post(live, "/tab/assistant/try", {"text": "Are you a bot?"}).json()
-    assert (body["topic"], body["tier"], body["language"]) == ("", "", "")
+    assert (body["topic"], body["language"]) == ("", "")
+    assert body["tier"] == "auto_answer"
+    assert "answered in code" in body["unsorted"]
+
+
+def test_a_message_the_model_sorted_has_no_reason_for_being_unsorted(live: Stack) -> None:
+    body = post(live, "/tab/assistant/try", {"text": "What are your opening hours?"}).json()
+    assert body["unsorted"] == ""

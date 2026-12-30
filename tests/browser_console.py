@@ -1506,6 +1506,39 @@ def check_test_page(shots: str | None = None) -> list[str]:
                 ).click()
                 assert inside.locator("#tests-table tbody tr").count() == 4
                 seen.append("Edit changes a row in place and Remove drops one")
+
+                # The single-question form of [smoke] (the demo's) is rebuilt on every read: its
+                # row must still open for Edit and leave for Remove.
+                inside.locator("body").evaluate(
+                    """() => {
+                        const D = window.InboxDraft;
+                        window.keptSmoke = D.clone(D.get(["smoke"]));
+                        D.put(["smoke"], {
+                            question: "When are you open?",
+                            answer_contains: ["x"]
+                        });
+                        D.touched(true);
+                    }"""
+                )
+                single = inside.locator("#tests-table tbody tr", has_text="When are you open?")
+                single.get_by_role("button", name=re.compile("^Edit")).click()
+                inside.locator("#test-form").get_by_label("The question", exact=True).fill(
+                    "When do you open?"
+                )
+                inside.get_by_role("button", name="Save the change").click()
+                single = inside.locator("#tests-table tbody tr", has_text="When do you open?")
+                assert single.count() == 1
+                single.get_by_role("button", name=re.compile("^Remove")).click()
+                assert inside.locator("#tests-table tbody tr", has_text="open?").count() == 0
+                inside.locator("body").evaluate(
+                    """() => {
+                        window.InboxDraft.put(["smoke"], window.keptSmoke);
+                        window.InboxDraft.touched(true);
+                    }"""
+                )
+                seen.append(
+                    "an answer check kept as the single [smoke] question can be edited and removed"
+                )
                 review = inside.locator("#settings-tests-changed").inner_text()
                 assert review == "Tests in this draft: 4 added, 0 changed, 0 removed.", review
                 seen.append(f"the publish review counts them: {review}")
@@ -1622,10 +1655,10 @@ def check_test_run(shots: str | None = None) -> list[str]:
                 page.reload()
                 inside.locator('[data-view="test"]').click()
                 inside.locator("#tests-last", has_text="Last run").wait_for(timeout=15000)
-                stale = " Your tests have changed since, so run them again."
-                assert last.endswith(stale), last
+                stale = "Your tests have changed since"
                 kept = inside.locator("#tests-last").inner_text()
-                assert kept == last.removesuffix(stale), (kept, last)
+                assert stale not in last, last
+                assert kept == last, (kept, last)
                 row = inside.locator("#tests-table tbody tr", has_text=ladder)
                 assert "Got the topic Reservation" in row.inner_text(), row.inner_text()
                 shot(page, "t5-after-reload")
@@ -1649,7 +1682,7 @@ def check_test_run(shots: str | None = None) -> list[str]:
                 ).click()
                 review = inside.locator("#settings-tests-changed").inner_text()
                 assert review == "Tests in this draft: 1 added, 1 changed, 1 removed.", review
-                assert "from before your changes" in inside.locator("#view-test").inner_text()
+                assert stale in inside.locator("#tests-last").inner_text()
                 shot(page, "t6-mixed-change")
                 seen.append(f"the review counts a mixed change: {review}")
 

@@ -1267,7 +1267,9 @@ class ChatwootService:
 
                     def started() -> Any:
                         with live.typing(typed):
-                            return live.start_golden(dict(body.settings), golden_cases=cases)
+                            return live.start_golden(
+                                dict(body.settings), golden_cases=cases, report=report
+                            )
 
                     data["golden_run"] = await run_in_threadpool(started)
                 except PublishRefused as refused:
