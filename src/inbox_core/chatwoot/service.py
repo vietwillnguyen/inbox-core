@@ -1869,6 +1869,7 @@ class ChatwootService:
         """Drop the console's version of a hand-written answer."""
 
         def act(answers: ApprovedAnswers, by: str) -> dict[str, Any]:
+            answers.file_entry(str(file_id))
             answers.use_file(str(file_id), by=by)
             return self._file_answer_data(answers, str(file_id))
 

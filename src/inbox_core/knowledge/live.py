@@ -29,7 +29,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from inbox_core.approved_answers import SqlAlchemyApprovedAnswers, overrides
@@ -94,7 +94,8 @@ def layered(
     built, and an approved answer is saved only under an id the file does not use. The one
     exception is ``replaced``, which maps a hand-written entry's id to the approved entry used
     in its place (at its position, so a tie in the ranking breaks as before) or to ``""`` for
-    an entry left out.
+    an entry left out. The console's version keeps the file entry's id and URL, so whatever names
+    that entry (a quick reply, a cited source) still finds it.
     """
     replaced = replaced or {}
     by_id = {entry.id: entry for entry in approved}
@@ -106,7 +107,7 @@ def layered(
             continue
         wanted = by_id.get(replaced[entry.id])
         if wanted is not None:
-            hand.append(wanted)
+            hand.append(replace(wanted, id=entry.id, url=entry.url))
             used.add(wanted.id)
     taken = {entry.id for entry in (*hand_written, *synced)}
     kept = [entry for entry in approved if entry.id not in taken and entry.id not in used]
@@ -172,7 +173,8 @@ class LiveKnowledge:
         self, approved: Sequence[KnowledgeEntry], number: int, replaced: Mapping[str, str]
     ) -> KnowledgeView:
         entries = layered(self._hand, approved, self._synced, replaced)
-        kept = tuple(entry for entry in entries if entry in approved)
+        shadowed = {entry.id for entry in (*self._hand, *self._synced)} - set(replaced)
+        kept = tuple(entry for entry in approved if entry.id not in shadowed)
         return KnowledgeView(
             entries,
             kept,

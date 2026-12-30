@@ -205,7 +205,8 @@ class ApprovedAnswers:
         found = self._versions.current() if number is None else self._versions.get(number)
         if found is None:
             return None if number is not None else to_markdown(())
-        return to_markdown(found.answers)
+        urls = {e.id: e.url for e in self._live.hand_written if e.url}
+        return to_markdown(found.answers, urls)
 
     def _today(self) -> date:
         zone = self._config().delivery.zone
@@ -253,6 +254,7 @@ class ApprovedAnswers:
         rows = []
         for entry in self._live.hand_written:
             answer = taken.get(entry.id)
+            used = answer.expires if answer is not None and not answer.hidden else entry.expires
             state = "file" if answer is None else "removed" if answer.hidden else "edited"
             rows.append(
                 FileAnswerRow(
@@ -260,7 +262,7 @@ class ApprovedAnswers:
                     answer=answer,
                     state=state,
                     newer_in_file=answer is not None and answer.file_digest != entry_digest(entry),
-                    expired=not entry.is_current(today),
+                    expired=used is not None and today > used,
                 )
             )
         return tuple(rows)
@@ -284,14 +286,17 @@ class ApprovedAnswers:
         """
         config = self._config()
         entries, replaced = overrides(answers)
-        # A hand-written entry the console took over no longer holds its title.
-        written = {_title_key(e.title) for e in self._live.hand_written if e.id not in replaced}
+        titles = {e.id: _title_key(e.title) for e in self._live.hand_written}
         owners: dict[str, list[str]] = {}
         for answer in answers:
             if answer.hidden:
                 continue
             key = _title_key(answer.title)
-            if answer.id in checked and key in written:
+            # The one hand-written title an answer may hold is that of the entry it is the
+            # console's version of.
+            if answer.id in checked and any(
+                key == other and file_id != answer.replaces for file_id, other in titles.items()
+            ):
                 raise AnswerRefusedError("hand_written_title")
             owners.setdefault(key, []).append(answer.id)
         if any(len(ids) > 1 and not set(ids).isdisjoint(checked) for ids in owners.values()):
@@ -502,7 +507,8 @@ class ApprovedAnswers:
 
         self._apply(change, source="manual", by=by, note=f"removed {answer_id}", check=False)
 
-    def _file_entry(self, file_id: str) -> KnowledgeEntry:
+    def file_entry(self, file_id: str) -> KnowledgeEntry:
+        """The file's entry with this id; raises :class:`AnswerNotFoundError` when it has none."""
         for entry in self._live.hand_written:
             if entry.id == file_id:
                 return entry
@@ -523,7 +529,7 @@ class ApprovedAnswers:
         The text passes the checks of any answer. Saving again changes the console's version and
         counts the file's text as read now.
         """
-        entry = self._file_entry(file_id)
+        entry = self.file_entry(file_id)
         clean = self._cleaned(title, keywords, text, expires, file_entry=entry)
         now = self._clock()
         digest = entry_digest(entry)
@@ -565,7 +571,7 @@ class ApprovedAnswers:
 
         It passes the whole-knowledge size limit and the known questions like any change.
         """
-        entry = self._file_entry(file_id)
+        entry = self.file_entry(file_id)
         now = self._clock()
         digest = entry_digest(entry)
         made: list[ApprovedAnswer] = []

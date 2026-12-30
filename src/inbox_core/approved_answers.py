@@ -206,15 +206,18 @@ def overrides(
     return entries, replaced
 
 
-def to_markdown(answers: Sequence[ApprovedAnswer]) -> str:
+def to_markdown(answers: Sequence[ApprovedAnswer], urls: Mapping[str, str] | None = None) -> str:
     """The answers as a knowledge file of ``## <id> <title>`` sections, read back to check it.
 
     The same format the hand-written answers file uses, so an answer can be moved there. A
     console version of a file entry carries that entry's id, so its section takes the file's
-    place; the file entries the console removed are named in the header, which a reader skips.
+    place, with the file entry's ``urls`` entry as its ``URL:`` line so copying it back loses
+    nothing; the file entries the console removed are named in the header, which a reader skips.
     """
     entries = [
-        replace(answer.entry(), id=answer.replaces) if answer.replaces else answer.entry()
+        replace(answer.entry(), id=answer.replaces, url=(urls or {}).get(answer.replaces))
+        if answer.replaces
+        else answer.entry()
         for answer in answers
         if not answer.hidden
     ]

@@ -412,11 +412,12 @@
   // or a removal is the console's version, used in the file entry's place until it is dropped.
   function fileDetails(item) {
     const details = [FILE_TAG];
+    const by = String(item.edited_by || "").replace(/^chatwoot-user:(\d+)$/, "Chatwoot user $1");
     if (item.state === "edited") {
-      details.push(`edited here ${dateText(item.edited_at)}${item.edited_by ? " by " + item.edited_by : ""}`.replace(/ +/g, " "));
+      details.push(`edited here ${dateText(item.edited_at)}${by ? " by " + by : ""}`.replace(/ +/g, " "));
       if (item.newer_in_file) details.push("The file has a newer one, and this version stays in use until you use the file's");
     } else if (item.state === "removed") {
-      details.push(`removed here ${dateText(item.edited_at)}${item.edited_by ? " by " + item.edited_by : ""}, so it is not used`);
+      details.push(`removed here ${dateText(item.edited_at)}${by ? " by " + by : ""}, so it is not used`);
     }
     if (item.expired) details.push(`Its last day was ${item.expires_on}, so it is not used`);
     else if (item.expires_on) details.push(`Used until ${item.expires_on}`);

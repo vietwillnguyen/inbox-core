@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
-from pathlib import Path
+from datetime import date
 
 import pytest
 
@@ -54,7 +54,7 @@ def test_an_edit_is_used_in_the_file_entrys_place_at_once_and_records_who_and_wh
 
     assert used(rig)[0] == NEW_HOURS
     assert HAND.text not in used(rig)
-    assert [e.id for e in rig.knowledge.entries] == [saved.id, "S-1"]
+    assert [e.id for e in rig.knowledge.entries] == ["H-1", "S-1"]
     [row] = rig.manager.file_answers()
     assert row.answer is not None
     assert (row.state, row.answer.by, row.answer.at) == ("edited", "Dana", rig.clock.now)
@@ -100,14 +100,15 @@ def test_an_edit_may_keep_the_file_entrys_own_title_but_not_another_file_entrys(
     assert refused.value.rule == "hand_written_title"
 
 
-def test_the_title_of_an_edited_file_entry_is_free_for_a_new_answer_once_it_is_renamed(
+def test_no_other_answer_may_take_the_title_of_a_file_entry_the_console_took_over(
     rig: Rig,
 ) -> None:
     edit(rig, title="when do you open?")
 
-    saved = rig.add(title="opening hours")
+    with pytest.raises(AnswerRefusedError) as refused:
+        rig.add(title="opening hours")
 
-    assert saved.title == "opening hours"
+    assert refused.value.rule == "hand_written_title"
 
 
 def test_an_edit_passes_the_secret_check(rig: Rig) -> None:
@@ -279,38 +280,88 @@ def test_restoring_an_earlier_version_restores_the_console_version_too(rig: Rig)
     assert used(rig)[0] == NEW_HOURS
 
 
-def test_an_old_version_saved_before_this_change_still_loads(tmp_path: Path, rig: Rig) -> None:
-    rig.add()
+def test_an_answer_saved_before_this_change_loads_as_an_ordinary_answer() -> None:
+    old = {
+        "id": "approved-1",
+        "title": "Do you lend pressure washers?",
+        "keywords": ["washer"],
+        "text": "Yes, at the front desk.",
+        "expires": None,
+        "by": "Dana",
+        "at": "2026-05-01T09:00:00",
+        "suggestion": 7,
+    }
 
-    [row] = rig.manager.overview().rows
+    loaded = ApprovedAnswer.from_json(old)
 
-    assert (row.answer.replaces, row.answer.hidden, row.file_entry) == (None, False, None)
+    assert (loaded.replaces, loaded.hidden, loaded.file_digest) == (None, False, "")
+    assert loaded.as_json() == old
 
 
-def test_a_title_and_keywords_left_as_the_file_has_them_are_not_refused_for_their_shape(
+def test_the_edited_entry_stays_findable_under_the_file_entrys_id_with_its_url(rig: Rig) -> None:
+    hand = KnowledgeEntry("H-1", "Opening hours", HAND.text, url="https://example.com/hours")
+    rig.knowledge = rig.manager._live = LiveKnowledge([hand], [], answers=rig.versions)
+    saved = edit(rig)
+
+    found = rig.knowledge.by_id()["H-1"]
+
+    assert (found.text, found.url) == (NEW_HOURS, "https://example.com/hours")
+    assert [e.id for e in rig.knowledge.approved] == [saved.id]
+    assert "approved-1" not in rig.knowledge.by_id()
+
+
+def test_a_quick_reply_button_on_an_edited_file_entry_still_passes_the_publish_check(
     rig: Rig,
 ) -> None:
-    long_keywords = tuple(f"word{n}" for n in range(12))
-    hand = KnowledgeEntry("H-1", "Opening hours", HAND.text, long_keywords)
-    rig.knowledge = rig.manager._live = LiveKnowledge([hand], [], answers=rig.versions)
+    from inbox_core.config import QuickButton, QuickRepliesPolicy
+    from inbox_core.knowledge.live import LiveEntries
+    from inbox_core.settings_checks import _quick_replies
 
+    edit(rig)
+    config = replace(
+        rig.config,
+        quick_replies=QuickRepliesPolicy(
+            buttons=(
+                QuickButton("hours", {"en": "Hours", "es": "Horas"}, entry="H-1", in_welcome=True),
+            )
+        ),
+    )
+
+    class Runtime:
+        def knowledge(self) -> LiveEntries:
+            return LiveEntries(rig.knowledge)
+
+    result = _quick_replies(config, Runtime(), date(2026, 5, 2))  # type: ignore[arg-type]
+
+    assert result.status == "passed"
+
+
+def test_the_export_keeps_the_file_entrys_url_line(rig: Rig) -> None:
+    hand = KnowledgeEntry("H-1", "Opening hours", HAND.text, url="https://example.com/hours")
+    rig.knowledge = rig.manager._live = LiveKnowledge([hand], [], answers=rig.versions)
+    edit(rig)
+
+    text = rig.manager.export()
+
+    assert text is not None
+    [entry] = parse_markdown_knowledge(text, "the export")
+    assert (entry.id, entry.url) == ("H-1", "https://example.com/hours")
+
+
+def test_an_edited_rows_expiry_follows_the_version_in_use(rig: Rig) -> None:
+    expired_file = KnowledgeEntry("H-1", "Opening hours", HAND.text, expires=date(2026, 1, 1))
+    rig.knowledge = rig.manager._live = LiveKnowledge([expired_file], [], answers=rig.versions)
+    [before] = rig.manager.file_answers()
     saved = rig.manager.edit_file(
         "H-1",
         title="Opening hours",
-        keywords=list(long_keywords),
+        keywords=["hours"],
         text=NEW_HOURS,
-        expires=None,
-        by="Dana",
+        expires=date(2030, 1, 1),
+        by="D",
     )
+    [after] = rig.manager.file_answers()
 
-    assert (saved.title, saved.keywords) == ("Opening hours", long_keywords)
-    with pytest.raises(AnswerRefusedError) as refused:
-        rig.manager.edit_file(
-            "H-1",
-            title="Opening hours",
-            keywords=[*long_keywords, "one more"],
-            text=NEW_HOURS,
-            expires=None,
-            by="Dana",
-        )
-    assert refused.value.rule == "length"
+    assert (before.expired, after.expired) == (True, False)
+    assert saved.expires == date(2030, 1, 1)
+    assert used(rig)[0] == NEW_HOURS
