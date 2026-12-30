@@ -177,10 +177,6 @@
       let result = null;
       try {
         result = token ? await createSession(token) : null;
-      } catch (_) {
-        showSignIn(false);
-        status("Could not reach inbox-core to sign you in. Paste your access token, or reload.", "error");
-        return false;
       } finally {
         token = null;
       }
@@ -189,7 +185,11 @@
         return true;
       }
       showSignIn(false);
-      if (result) status((result.data && result.data.error) || `Sign-in failed (HTTP ${result.status}).`, "error");
+      if (result && result.status === 0) {
+        status("Could not reach inbox-core to sign you in. Paste your access token, or reload.", "error");
+      } else if (result) {
+        status((result.data && result.data.error) || `Sign-in failed (HTTP ${result.status}).`, "error");
+      }
       return false;
     })().finally(() => { autoRunning = null; });
     return autoRunning;
@@ -211,21 +211,56 @@
     return result;
   }
 
+  // A request that never got an answer (offline, reset) comes back as status 0 with this sentence,
+  // so every caller's own refusal branch tells the person and frees its buttons.
+  const UNREACHABLE = "Could not reach inbox-core. Try again.";
+
   async function call(method, path, body) {
     const current = session();
     const headers = { Accept: "application/json" };
     if (current) headers.Authorization = "Bearer " + current.token;
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const response = await fetch(path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: "omit",
-      cache: "no-store",
-    });
+    let response;
+    try {
+      response = await fetch(path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: "omit",
+        cache: "no-store",
+      });
+    } catch (_) {
+      return { ok: false, status: 0, data: { error: UNREACHABLE } };
+    }
     let data = null;
     try { data = await response.json(); } catch (_) { data = null; }
     return { ok: response.ok, status: response.status, data };
+  }
+
+  // Fetches a file with the session and offers it as a download; a page never reads the token.
+  async function download(path, filename) {
+    const current = session();
+    let response;
+    try {
+      response = await fetch(path, {
+        headers: current ? { Authorization: "Bearer " + current.token } : {},
+        credentials: "omit",
+        cache: "no-store",
+      });
+    } catch (_) {
+      return { ok: false, status: 0, error: UNREACHABLE };
+    }
+    if (!response.ok) return { ok: false, status: response.status };
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    // Safari starts reading the blob after click() returns, so the link is released later.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return { ok: true, status: response.status };
   }
 
   function formatWhen(iso) {
@@ -467,7 +502,7 @@
   }
 
   // What the page files may use of the shell. A page never reads the session itself.
-  const consoleApi = { call, status, expired, el, when, loadView, renderSteps, go, refreshNav, signOut };
+  const consoleApi = { call, download, status, expired, el, when, loadView, renderSteps, go, refreshNav, signOut };
   window.InboxConsole = consoleApi;
 
   for (const button of document.querySelectorAll(".tab-button")) {

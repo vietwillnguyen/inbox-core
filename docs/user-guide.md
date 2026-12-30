@@ -166,8 +166,11 @@ Only Chatwoot administrators see the list: open **inbox-core** in Chatwoot's Set
 - **Try the question** shows what the assistant would reply with this answer added. It sends nothing and keeps nothing, but it does call the model, so it costs what one message costs.
 - **Approve** makes the answer live. It is greyed out, with the reason beside it, while an edit is unsaved; save the edit first. You can always edit, try and reject.
 - **Reject** needs a reason: wrong, one-off or already covered. That question is not suggested again for 90 days.
-- **Answers your team approved**, below the list, shows what the assistant answers from now, newest first, with how many replies used each in the last 90 days.
+- **Answers your team approved or wrote**, below the list, shows each answer's question and its text, newest first, with how many replies used it in the last 90 days. These are what the assistant answers from now.
   An answer past its last day is marked expired and is no longer used.
+- **Write an answer** adds one by hand: the question, the answer, at least one keyword and an optional last day. **Edit** beside each answer opens the same form. If a rule refuses it, the page says which and keeps what you typed.
+  These changes save at once and are live in seconds; they are not part of your draft and do not count in the publish bar.
+- **Earlier versions and export** lists every saved version. **Restore** asks first and saves that version again as a new one; **Download file** saves it as a Markdown file.
 - **Remove** takes an approved answer back. The page asks first; press **Remove** again to confirm, or **Cancel** to keep it. The assistant stops using it at once.
 
 If the list says suggestions are off, an administrator turns them on in the **Writing suggested answers** card on **Knowledge**.

@@ -350,29 +350,93 @@
     return Number(String(item.id).replace(/\D/g, "")) || 0;
   }
 
+  // One form writes a new answer and rewrites an existing one. A refusal shows the service's own
+  // sentence beside the form and leaves what was typed, so the administrator edits it and tries again.
+  function answerForm(item, onDone, onCancel) {
+    const node = $("answer-form-template").content.firstElementChild.cloneNode(true);
+    const input = (name) => node.querySelector(`[data-input="${name}"]`);
+    const field = (name) => node.querySelector(`[data-field="${name}"]`);
+    const key = `answer-form-${item ? item.id : "new"}`;
+    for (const name of ["title", "answer", "keywords", "expires"]) {
+      input(name).id = `${key}-${name}`;
+      node.querySelector(`[data-for="${name}"]`).htmlFor = `${key}-${name}`;
+    }
+    if (item) {
+      input("title").value = item.title;
+      input("answer").value = item.answer;
+      input("keywords").value = (item.keywords || []).join(", ");
+      input("expires").value = item.expires_on || "";
+    }
+    const save = node.querySelector('[data-action="save"]');
+    node.querySelector('[data-action="cancel-form"]').addEventListener("click", onCancel);
+    node.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      field("error").hidden = true;
+      save.disabled = true;
+      status("Saving...");
+      const body = {
+        title: input("title").value.trim(),
+        keywords: keywordsOf(input("keywords").value),
+        answer: input("answer").value.trim(),
+        expires_on: input("expires").value || null,
+      };
+      try {
+        const path = item ? `/tab/assistant/answers/${encodeURIComponent(item.id)}/edit` : "/tab/assistant/answers";
+        const result = await call("POST", path, body);
+        if (result.status === 401) { expired(true); return; }
+        if (!result.ok) {
+          const say = (result.data && result.data.error) || `That did not work (HTTP ${result.status}).`;
+          field("error").textContent = say;
+          field("error").hidden = false;
+          status("Not saved. " + say, "error");
+          if (result.status === 404) await loadAnswers();
+          return;
+        }
+        await onDone();
+        status(item ? "Saved. The assistant uses the new wording in seconds." : "Saved. The assistant can use this answer in seconds.", "ok");
+      } finally {
+        save.disabled = false;
+      }
+    });
+    return node;
+  }
+
   function renderAnswer(item, days) {
     const node = $("answer-template").content.firstElementChild.cloneNode(true);
     const field = (name) => node.querySelector(`[data-field="${name}"]`);
     const action = (name) => node.querySelector(`[data-action="${name}"]`);
     node.dataset.answer = item.id;
     field("title").textContent = item.title;
+    field("text").textContent = item.answer;
     const approved = new Date(item.at);
-    const details = [Number.isNaN(approved.getTime())
-      ? "Approved"
-      : "Approved " + approved.toLocaleDateString([], { dateStyle: "medium" })];
+    const saved = Number.isNaN(approved.getTime()) ? "" : ", last saved " + approved.toLocaleDateString([], { dateStyle: "medium" });
+    const details = [(item.suggestion == null ? "Written by hand" : "Approved from a suggestion") + saved];
     if (item.expired) details.push(`Its last day was ${item.expires_on}, so it is not used`);
     else if (item.expires_on) details.push(`Used until ${item.expires_on}`);
     details.push(usedText(item.cited, days));
     field("details").textContent = details.join(" · ");
     field("expired").hidden = !item.expired;
 
-    const buttons = node.querySelectorAll("button");
+    const buttons = node.querySelectorAll(":scope > .answer__actions button");
     const asking = (on) => {
+      action("edit").hidden = on || !field("form").hidden;
       action("remove").hidden = on;
       field("confirm-note").hidden = !on;
       action("confirm").hidden = !on;
       action("cancel").hidden = !on;
     };
+    const closeForm = () => {
+      field("form").replaceChildren();
+      field("form").hidden = true;
+      action("edit").hidden = false;
+    };
+    action("edit").addEventListener("click", () => {
+      const form = answerForm(item, () => loadAnswers(item.id), () => { closeForm(); action("edit").focus(); });
+      field("form").replaceChildren(form);
+      field("form").hidden = false;
+      action("edit").hidden = true;
+      form.querySelector('[data-input="title"]').focus();
+    });
     action("remove").addEventListener("click", () => { asking(true); action("cancel").focus(); });
     action("cancel").addEventListener("click", () => { asking(false); action("remove").focus(); });
     action("confirm").addEventListener("click", async () => {
@@ -392,26 +456,136 @@
     return node;
   }
 
-  function renderAnswers(data) {
+  let answersVersion = null;
+  // Titles of the answers listed now: a version's note names an answer by id, which a person
+  // does not know, so the note is written with the title where the answer is still listed.
+  let answerTitles = new Map();
+
+  // A row whose Edit form is open is kept across a reload, so nothing typed is lost; ``fresh`` is
+  // the answer just saved, whose row is redrawn from the service.
+  function renderAnswers(data, fresh) {
+    const open = new Map();
+    for (const node of $("answers-list").children) {
+      if (!node.querySelector('[data-field="form"]').hidden && node.dataset.answer !== String(fresh)) {
+        open.set(node.dataset.answer, node);
+      }
+    }
+    answersVersion = data.version;
+    answerTitles = new Map(data.answers.map((item) => [item.id, item.title]));
     $("answers").hidden = false;
     $("answers-count").textContent = `${data.answers.filter((item) => !item.expired).length} live`;
     $("answers-note").textContent = data.answers.length
       ? "Newest first. The assistant answers from the live ones now; a use is a sent reply that cited the answer."
-      : "No answers are approved yet. An answer you approve above is listed here and is live at once.";
+      : "No answers are approved yet. Write one here, or approve a suggestion above; it is live at once.";
     const newest = [...data.answers].sort((a, b) =>
       (Date.parse(b.at) - Date.parse(a.at)) || (answerNumber(b) - answerNumber(a)));
-    $("answers-list").replaceChildren(...newest.map((item) => renderAnswer(item, data.stale_after_days)));
+    $("answers-list").replaceChildren(...newest.map((item) => open.get(item.id) || renderAnswer(item, data.stale_after_days)));
+    if ($("answers-versions").open) loadVersions();
   }
 
-  async function loadAnswers() {
+  async function loadAnswers(fresh) {
     const result = await call("GET", "/tab/assistant/answers");
     if (result.status === 401) { expired(); return; }
     if (!result.ok) {
       $("answers").hidden = true;
       return;
     }
-    renderAnswers(result.data);
+    renderAnswers(result.data, fresh);
   }
+
+  function toggleWrite() {
+    const slot = $("answer-write-slot");
+    const close = () => { slot.replaceChildren(); $("answer-write").hidden = false; $("answer-write").focus(); };
+    const form = answerForm(null, async () => { close(); await loadAnswers(); }, close);
+    slot.replaceChildren(form);
+    $("answer-write").hidden = true;
+    form.querySelector('[data-input="title"]').focus();
+  }
+
+  // Earlier versions of the list: each save is one. Restore saves an old one again as a new version,
+  // so it asks first; the export is fetched with the session and saved as a file.
+
+  async function downloadExport(version) {
+    status("Preparing the file...");
+    const result = await C().download(`/tab/assistant/answers/versions/${version}/export`, `approved-answers-v${version}.md`);
+    if (result.status === 401) { expired(true); return; }
+    if (!result.ok) { status(result.error || `The file could not be made (HTTP ${result.status}).`, "error"); return; }
+    status(`Saved approved-answers-v${version}.md.`, "ok");
+  }
+
+  function versionNote(row) {
+    const named = /^(edited|removed) (\S+)$/.exec(row.note);
+    if (named) {
+      const title = answerTitles.get(named[2]);
+      return `${named[1] === "edited" ? "Edited" : "Removed"} ${title ? `"${title}"` : "an answer no longer listed"}`;
+    }
+    if (/^approved suggestion /.test(row.note)) return "Approved a suggestion";
+    return row.note ? row.note.charAt(0).toUpperCase() + row.note.slice(1) : "";
+  }
+
+  function renderVersion(row) {
+    const node = el("li", "rows__item");
+    node.dataset.version = String(row.version);
+    const main = el("span", "rows__main");
+    const current = row.version === answersVersion;
+    main.appendChild(el("b", "", `Version ${row.version}${current ? " (now)" : ""}`));
+    const at = new Date(row.at);
+    main.appendChild(el("span", "hint", [
+      versionNote(row),
+      Number.isNaN(at.getTime()) ? "" : at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }),
+      `${row.answers} ${row.answers === 1 ? "answer" : "answers"}`,
+    ].filter(Boolean).join(" · ")));
+    node.appendChild(main);
+    const actions = el("div", "row");
+    const exportButton = el("button", "link", "Download file");
+    exportButton.type = "button";
+    exportButton.addEventListener("click", () => downloadExport(row.version));
+    actions.appendChild(exportButton);
+    if (!current) {
+      const restore = el("button", "link", "Restore");
+      restore.type = "button";
+      const note = el("span", "hint", "The list becomes this version, as a new version, at once.");
+      const confirm = el("button", "danger", "Restore");
+      const cancel = el("button", "", "Cancel");
+      confirm.type = cancel.type = "button";
+      note.hidden = confirm.hidden = cancel.hidden = true;
+      const asking = (on) => { restore.hidden = on; note.hidden = confirm.hidden = cancel.hidden = !on; };
+      restore.addEventListener("click", () => { asking(true); cancel.focus(); });
+      cancel.addEventListener("click", () => { asking(false); restore.focus(); });
+      confirm.addEventListener("click", async () => {
+        confirm.disabled = cancel.disabled = true;
+        status("Restoring...");
+        const result = await call("POST", `/tab/assistant/answers/versions/${row.version}/restore`);
+        if (result.status === 401) { expired(true); return; }
+        if (!result.ok) {
+          status("Not restored. " + ((result.data && result.data.error) || `That did not work (HTTP ${result.status}).`), "error");
+          confirm.disabled = cancel.disabled = false;
+          return;
+        }
+        await loadAnswers();
+        status(`Restored version ${row.version}. The assistant uses it in seconds.`, "ok");
+      });
+      actions.append(restore, note, confirm, cancel);
+    }
+    node.appendChild(actions);
+    return node;
+  }
+
+  async function loadVersions() {
+    const result = await call("GET", "/tab/assistant/answers/versions");
+    if (result.status === 401) { expired(); return; }
+    const list = $("answers-versions-list");
+    if (!result.ok) {
+      list.replaceChildren(el("li", "muted", "The earlier versions could not be read just now."));
+      return;
+    }
+    const rows = [...result.data.versions].sort((a, b) => b.version - a.version);
+    list.replaceChildren(...(rows.length ? rows.map(renderVersion) : [el("li", "muted", "Nothing has been saved yet.")]));
+  }
+
+  $("answer-write").addEventListener("click", toggleWrite);
+  $("answers-versions").addEventListener("toggle", () => { if ($("answers-versions").open) loadVersions(); });
+
   // ---- the draft's parts: the organisation, the sources and the advanced settings ----
 
   function aboutCard() {

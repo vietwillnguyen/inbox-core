@@ -71,3 +71,9 @@ def test_an_administrator_sets_each_inbox_and_who_is_told_in_a_browser() -> None
     from tests.browser_console import check_channels
 
     assert check_channels()
+
+
+def test_an_administrator_writes_edits_restores_and_exports_answers_in_a_browser() -> None:
+    from tests.browser_console import check_answers_editor
+
+    assert check_answers_editor()

@@ -148,12 +148,19 @@
     </section>
     <section class="card card--now" id="answers" aria-labelledby="answers-title" hidden>
       <div class="draft__head">
-        <h2 id="answers-title">Answers your team approved</h2>
+        <h2 id="answers-title">Answers your team approved or wrote</h2>
         <span class="pill pill--live" id="answers-count"></span>
       </div>
-      <p class="now-note">Removing an answer takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
+      <p class="now-note">Writing, editing, removing and restoring an answer save at once and are live in seconds. They are not part of your draft and do not count in the publish bar.</p>
       <p class="muted" id="answers-note"></p>
+      <div class="row"><button type="button" class="primary" id="answer-write">Write an answer</button></div>
+      <div id="answer-write-slot"></div>
       <ul class="rows" id="answers-list"></ul>
+      <details id="answers-versions" class="after-form">
+        <summary>Earlier versions and export</summary>
+        <p class="muted">Every save is kept as a version. Restore brings an earlier list back as a new version. The export is a Markdown file of that version.</p>
+        <ul class="rows" id="answers-versions-list"></ul>
+      </details>
     </section>
     <div class="stack" data-slot="advanced"></div>
   </div>
@@ -308,16 +315,45 @@
     <li class="rows__item answer">
       <div class="rows__main">
         <b data-field="title"></b>
+        <span class="answer__text" data-field="text"></span>
         <span class="hint" data-field="details"></span>
       </div>
       <div class="row answer__actions">
         <span class="pill pill--warn" data-field="expired" hidden>Expired</span>
+        <button type="button" class="link" data-action="edit">Edit</button>
         <button type="button" class="link" data-action="remove">Remove</button>
         <span class="hint" data-field="confirm-note" hidden>The assistant stops using it at once.</span>
         <button type="button" class="danger" data-action="confirm" hidden>Remove</button>
         <button type="button" data-action="cancel" hidden>Cancel</button>
       </div>
+      <div class="answer__form" data-field="form" hidden></div>
     </li>
+  </template>
+
+  <template id="answer-form-template">
+    <form class="form answer-form" autocomplete="off">
+      <div class="field">
+        <label data-for="title">Question visitors ask</label>
+        <input data-input="title" type="text" maxlength="400" spellcheck="true" required>
+      </div>
+      <div class="field">
+        <label data-for="answer">Answer</label>
+        <textarea data-input="answer" rows="5" maxlength="4000" spellcheck="true" required></textarea>
+      </div>
+      <div class="field">
+        <label data-for="keywords">Keywords, separated by commas</label>
+        <input data-input="keywords" type="text" spellcheck="false" required>
+      </div>
+      <div class="field">
+        <label data-for="expires">Last day it is true (optional)</label>
+        <input data-input="expires" type="date">
+      </div>
+      <p class="status error" role="alert" data-field="error" hidden></p>
+      <div class="row">
+        <button type="submit" class="primary" data-action="save">Save</button>
+        <button type="button" data-action="cancel-form">Cancel</button>
+      </div>
+    </form>
   </template>
 
   <template id="suggestion-template">
