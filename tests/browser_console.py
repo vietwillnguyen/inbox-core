@@ -2587,6 +2587,10 @@ def check_channels(shots: str | None = None) -> list[str]:
                 text = told.inner_text()
                 assert "inbox-core hand-off" in text, text
                 assert "Chatwoot tells whoever" in text, text
+                assert "told only when Chatwoot gives the conversation" in text, text
+                assert "nobody is told" in text, text
+                if shots:
+                    told.screenshot(path=f"{shots}/who-is-told-rebased.png")
                 link = told.get_by_role("link", name="Open Chatwoot's Automation page")
                 assert link.get_attribute("href") == (
                     f"{CHATWOOT_ORIGIN}/app/accounts/1/settings/automation/list"
