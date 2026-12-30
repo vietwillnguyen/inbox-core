@@ -765,7 +765,7 @@ The console's Test page says which tests came from the file and when, and that w
 
 A file that is over 1 MiB, is a link or cannot be read is left out, with the reason in the journal, and the deploy goes on.
 A file that cannot be read or does not fit the settings is reported to the operator by the kind of problem, never its text, and changes nothing; the service still starts.
-A commit without the file leaves the Test page at its empty state, as before.
+A client that never had the file starts with the Test page's empty state, as before; a commit that drops a file imported earlier is not an import, so the tests the console holds, and the note naming the earlier import, stay.
 Nothing here changes a client's repository.
 
 ### Follow the client's branch

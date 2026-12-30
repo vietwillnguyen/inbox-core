@@ -280,11 +280,11 @@
     const file = S.live.golden_file;
     if (!file) return null;
     const head = file.unchanged
-      ? `These tests came from your organisation's test file, imported ${when(file.at)}.`
-      : `These tests started from your organisation's test file, imported ${when(file.at)}, and have been changed here since.`;
+      ? `The sorting tests came from your organisation's test file, imported ${when(file.at)}.`
+      : `Your organisation's test file was last imported ${when(file.at)}; the sorting tests here have changed since.`;
     return h("div", { class: "note", id: "tests-file" },
       h("p", null, head),
-      h("p", null, "When that file changes, its tests replace the ones kept here. The earlier ones stay in History, where you can restore them."));
+      h("p", null, "When that file changes, its tests replace the sorting tests kept here. The earlier ones stay in History, where you can restore them."));
   }
 
   function testsCard() {

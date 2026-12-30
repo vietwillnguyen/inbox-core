@@ -2001,8 +2001,11 @@ def check_test_run(shots: str | None = None) -> list[str]:
                 assert inside.locator("#tests-empty").count() == 0
                 assert inside.locator("#tests-gaps").count() == 0
                 origin_note = inside.locator("#tests-file").inner_text()
-                assert "came from your organisation's test file, imported " in origin_note
-                assert "replace the ones kept here" in origin_note
+                assert (
+                    "The sorting tests came from your organisation's test file, imported "
+                    in origin_note
+                )
+                assert "replace the sorting tests kept here" in origin_note
                 assert "stay in History" in origin_note
                 seen.append("a client with a test set shows its 43 sorting tests as rows")
 
@@ -2059,6 +2062,10 @@ def check_test_run(shots: str | None = None) -> list[str]:
                 row = inside.locator("#tests-table tbody tr", has_text=ladder)
                 assert "Got the topic Reservation" in row.inner_text(), row.inner_text()
                 shot(page, "t5-after-reload")
+                changed_note = inside.locator("#tests-file").inner_text()
+                assert "last imported" in changed_note, changed_note
+                assert "the sorting tests here have changed since" in changed_note, changed_note
+                assert "came from" not in changed_note, changed_note
                 seen.append(
                     "after a reload the last run's count, time and per-test results are back"
                 )

@@ -127,7 +127,7 @@ A client's files (`client.toml` and its knowledge) are read at a full commit id,
 A branch is followed only when `source.branch` or `follow-client` says so.
 
 A client's tests are a file, `golden.toml`, beside its `client.toml` in the same directory (the folder in the list, or `source.directory` of the client's own repository).
-When the commit has one, the host takes it with the other files and names it to the service as `INBOX_CORE_GOLDEN`; a commit without one leaves the Test page empty, as before.
+When the commit has one, the host takes it with the other files and names it to the service as `INBOX_CORE_GOLDEN`; a client that never had one starts with the Test page's empty state, as before, and a commit that drops a file imported earlier leaves the tests the console holds as they are.
 It is read when the service starts on the commit, so a changed file needs no rebuild: the next start imports it as a new settings version from file.
 A file over 1 MiB, a link or a file that cannot be read is left out with the reason in the host's log, and the deploy goes on; a file that cannot be read by the service or does not fit the settings is reported to the operator by its kind of problem, never its text, and changes nothing.
 

@@ -719,7 +719,8 @@ DEMO_PROJECT=my-client ./deploy/demo/demo.sh smoke
 ```
 
 `up` checks first that both files are there and that `client.toml` names the organisation and its categories, and stops with the reason if not; the service checks the rest of the configuration as it starts.
-`up` copies the two files into `deploy/demo/.local/client/` and the service reads those copies, each mounted read-only on its own, so nothing else in that directory reaches it; after rebuilding the knowledge file, run `up` again.
+`DEMO_GOLDEN` names the client's test file (a golden set such as `golden.toml`) when it has one: the service imports it at start as the tests kept with each settings version (`INBOX_CORE_GOLDEN`), a file that is not there is left out, and the bundled shop takes none. The deploy agent names it for a client whose commit has `golden.toml`. `demo.sh settings` prints it as `test file`.
+`up` copies the two files, and the test file when there is one, into `deploy/demo/.local/client/` and the service reads those copies, each mounted read-only on its own, so nothing else in that directory reaches it; after rebuilding the knowledge file, run `up` again.
 The copies are readable by the service's own user, which a synced knowledge file (written readable by its owner alone) is not, inside a directory only you can open.
 The seed takes Chatwoot's names from the configuration (the inbox and the widget's title are the organisation's name, the bot is "<name> assistant", a label for each category) and its English holding message as the text Chatwoot sends when the service is down.
 The inbox is open every day all day, in the configuration's `delivery.timezone`, so the widget shows its reply time; `demo.sh settings` prints the hours it will use.

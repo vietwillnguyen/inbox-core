@@ -129,3 +129,18 @@ def test_a_client_without_a_test_file_has_no_file_note(tmp_path: Path) -> None:
         assert get(stack, SETTINGS).json()["golden_file"] is None
     finally:
         stack.parts.store.close()
+
+
+def test_the_view_says_the_tests_changed_after_the_console_publishes_other_ones(
+    live: Stack,
+) -> None:
+    """Intent (INC-195, tests-from-file): once the console's tests differ, the page says so."""
+    view = get(live, SETTINGS).json()
+    body = {"settings": view["settings"], "golden_cases": view["golden_cases"][:-1], "base": 1}
+    assert post(live, f"{SETTINGS}/publish", body).status_code == 200
+    view = get(live, SETTINGS).json()
+    assert view["version"] == 2
+    assert view["golden_file"]["version"] == 1
+    assert view["golden_file"]["unchanged"] is False
+    assert post(live, f"{SETTINGS}/restore", {"version": 1, "base": 2}).status_code == 200
+    assert get(live, SETTINGS).json()["golden_file"]["unchanged"] is True

@@ -836,7 +836,7 @@ class SettingsLive(BaseModel):
     golden_set: bool = Field(..., description="Whether the running version has golden cases")
     golden_file: Optional[GoldenFile] = Field(
         None,
-        description="The newest import of the organisation's test file: the version that brought it in, when, and whether the running tests are still exactly that file's. Absent when no test file was ever imported.",
+        description="The newest import of the organisation's test file: the version that brought it in, when, and whether the running tests are still exactly that file's. Null when no test file was ever imported.",
     )
     overrides: Optional[Dict[str, Any]] = Field(
         None,

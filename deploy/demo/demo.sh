@@ -13,7 +13,8 @@
 # serves the certificates. DEMO_ENV_FILE names a settings
 # file other than deploy/demo/.env. DEMO_CLIENT_DIR names another client's
 # directory (its client.toml, and knowledge.md unless DEMO_KNOWLEDGE names the
-# knowledge file) to run instead of the made-up shop in client/; such a client's
+# knowledge file; DEMO_GOLDEN names its test file, imported by the service at
+# start, when it has one) to run instead of the made-up shop in client/; such a client's
 # inbox is open every day all day. The owner's dashboard carries the product's
 # name and logo, DEMO_PRODUCT_NAME (inbox-core) and DEMO_PRODUCT_LOGO
 # (brand/inbox-core.png; empty for Chatwoot's own), and the widget the client's
