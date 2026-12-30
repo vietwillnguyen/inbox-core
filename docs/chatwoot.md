@@ -365,7 +365,7 @@ In the local stack's end-to-end suite (`tests/e2e/test_6_assignment_alerts.py` a
 In the demo bundle's end-to-end suite (`tests/demo_e2e/test_7_prices_and_alerts.py`), with the rule only:
 
 - a hand-off is assigned to the owner by the rule (the assignee is a user, not the bot), and the owner has exactly one `conversation_assignment` notification for it, read back through Chatwoot's notifications API;
-- a held draft is assigned and notified the same way, and nothing reaches the visitor;
+- with the website inbox in draft mode, a held draft is assigned and notified the same way, and nothing reaches the visitor;
 - an answered question is assigned to nobody and notifies nobody;
 - an answered question is pending, in none of the "Mine", "Unassigned" and "All" tabs of open conversations, and in the owner's **With the assistant** folder, read back as the dashboard reads it (the owner's saved filters, then Chatwoot's filter API with the folder's query);
 - the inbox has the configured hours, timezone and message;

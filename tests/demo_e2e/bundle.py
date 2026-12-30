@@ -110,6 +110,54 @@ def rails(ruby: str) -> str:
     return compose("exec", "-T", "rails", "bundle", "exec", "rails", "runner", ruby, timeout=240)
 
 
+SERVICE_PYTHON = "/app/.venv/bin/python"
+"""The service image's Python, as deploy/demo/smoke.py runs it."""
+
+SETTINGS_TABLE = """
+import json, os, sys
+from sqlalchemy import create_engine
+from inbox_core.settings_versions import SqlAlchemySettingsVersions
+versions = SqlAlchemySettingsVersions(create_engine(os.environ["INBOX_CORE_DATABASE_URL"]))
+current = versions.current()
+mapping = dict(current.mapping)
+print(json.dumps(mapping.get(sys.argv[1])))
+if len(sys.argv) > 2:
+    mapping[sys.argv[1]] = json.loads(sys.argv[2])
+    versions.save(mapping, base=current.number, author="e2e", note=sys.argv[3], source="console")
+"""
+
+
+def settings_table(name: str) -> Any:
+    """One table, such as ``delivery``, of the newest settings version the service has."""
+    return json.loads(
+        compose("exec", "-T", "inbox-core", SERVICE_PYTHON, "-c", SETTINGS_TABLE, name)
+        .strip()
+        .splitlines()[-1]
+    )
+
+
+def save_settings_table(name: str, value: Any, note: str) -> Any:
+    """Save the settings with table ``name`` set to ``value`` as the newest version; the old table.
+
+    The service runs the newest version from its next message on, so a test that needs
+    other settings gives it another version and saves the old table again afterwards.
+    This saves the version as the console would, without the console's golden-set run:
+    putting back a mode that sends would otherwise wait for one.
+    """
+    out = compose(
+        "exec",
+        "-T",
+        "inbox-core",
+        SERVICE_PYTHON,
+        "-c",
+        SETTINGS_TABLE,
+        name,
+        json.dumps(value),
+        note,
+    )
+    return json.loads(out.strip().splitlines()[-1])
+
+
 def until[T](check: Callable[[], T | None], *, timeout: float = 45, every: float = 0.5) -> T:
     deadline = time.monotonic() + timeout
     while True:
