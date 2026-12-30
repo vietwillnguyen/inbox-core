@@ -758,7 +758,7 @@ It is off unless the client config has a `[notifications]` section:
 
 ```toml
 [notifications]
-urls = ["ntfy://${NTFY_TOKEN}@ntfy.example/shop-alerts", "${INBOX_CORE_NOTIFY_URL}"]
+urls = ["ntfy://${NTFY_TOKEN}@ntfy.example/shop-alerts", "${TEAM_CHAT_URL}"]
 events = ["hand_off", "draft_held", "reminder"]   # default: hand_off and draft_held
 remind_after_minutes = 60                         # needs the reminder event, and the other way round
 quiet_hours = { start = "22:00", end = "07:00" }  # in delivery.timezone; optional
@@ -767,6 +767,7 @@ link = "https://mail.example/#inbox/{thread_key}" # optional; {channel}, {thread
 
 - `urls` are [Apprise](https://github.com/caronc/apprise) URLs (BSD licence; the `notify` extra), so one line reaches any of the services Apprise supports.
   Every secret goes in a `${VARIABLE}` placeholder, filled from the environment when the notifier is built (`build_notifications`); validation refuses a URL with no placeholder at all, a password written into it, or a secret-named query value written into it, and names a URL by its position, never by what it holds.
+  Reading the settings also refuses a placeholder that names one of the service's own variables (`INBOX_CORE_*` or `CHATWOOT_*`), so whoever can edit the addresses cannot have the service's keys, database address or Chatwoot tokens sent to a host of their choosing; the operator's own `INBOX_CORE_ALERT_URL` is added in code, after the settings are read (`inbox_core.alerts.with_operator_alerts`).
   A variable that is not set stops start-up with its name.
   The filled-in URLs are kept only inside `adapters.apprise.AppriseTransport`, whose `repr` shows a count.
 - `hand_off` is sent after a hand-off is finished (holding message, notifier, pause, handled); `draft_held` after a held draft is recorded.

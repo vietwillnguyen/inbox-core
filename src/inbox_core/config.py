@@ -675,6 +675,7 @@ DEFAULT_NOTIFY_EVENTS: frozenset[str] = frozenset({"hand_off", "draft_held"})
 """The events notified when a client names URLs but no events."""
 
 _PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]{0,63})\}")
+_SERVICE_VARIABLE = re.compile(r"(?:INBOX_CORE|CHATWOOT)_")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _SECRET_QUERY = re.compile(
     r"[?&](?:token|password|pass|pwd|secret|key|apikey|api_key|webhook)=(?!&|$)", re.IGNORECASE
@@ -836,7 +837,10 @@ class NotificationPolicy:
     ``urls`` are Apprise URLs (https://github.com/caronc/apprise), each with its
     secrets in ``${VARIABLE}`` placeholders that are read from the environment
     when the notifier is built (:mod:`inbox_core.notify`), never written in the
-    file. ``events`` picks what is notified: ``hand_off``, ``draft_held``, and
+    file. Settings read by :meth:`ClientConfig.from_mapping` may not name one of
+    the service's own variables (``INBOX_CORE_*`` or ``CHATWOOT_*``) there,
+    so whoever edits the URLs cannot have the service's keys sent to their own
+    host. ``events`` picks what is notified: ``hand_off``, ``draft_held``, and
     ``reminder``, which needs ``remind_after_minutes`` and repeats a hand-off or
     held draft that is still waiting that long after. ``quiet_hours`` holds
     notifications back in a daily window. ``link`` is a URL template for the
@@ -2300,6 +2304,18 @@ class _Reader:
         if table and not urls:
             self.problems.append("notifications needs at least one url in urls")
             return None
+        # Refused here, where settings are read (a file, a stored version, a console draft), and
+        # not in NotificationPolicy: the operator's own ${INBOX_CORE_ALERT_URL} is added to a
+        # built policy in code (inbox_core.alerts.with_operator_alerts).
+        for index, url in enumerate(urls):
+            names = _PLACEHOLDER.findall(url) if isinstance(url, str) else []
+            for name in dict.fromkeys(names):
+                if _SERVICE_VARIABLE.match(name):
+                    self.problems.append(
+                        f"notifications.urls[{index}] reads {name}, one of the service's own "
+                        "variables (INBOX_CORE_* and CHATWOOT_*); name a secret of its own, "
+                        "such as ${TEAM_CHAT_URL}"
+                    )
         events = table.get("events", sorted(DEFAULT_NOTIFY_EVENTS))
         if not isinstance(events, list) or not all(isinstance(e, str) for e in events):
             self.problems.append("notifications.events must be a list of event names")

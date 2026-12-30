@@ -51,6 +51,15 @@ ENTRIES = (
 )
 HOLDING = "Thanks for writing. A person from the workshop will reply here."
 URL = "json://${NOTIFY_HOST}/hook"
+SHOP: dict[str, Any] = {
+    "organisation": {"name": "Shop", "summary": "a made-up shop"},
+    "triage": {
+        "confidence_threshold": 0.6,
+        "fallback_category": "other",
+        "languages": {"en": "English"},
+        "categories": [{"name": "other", "description": "anything"}],
+    },
+}
 
 
 def policy(**values: Any) -> NotificationPolicy:
@@ -187,7 +196,31 @@ class TestThePolicy:
         assert "abc123" not in str(caught.value)
 
     def test_a_whole_url_may_come_from_one_variable(self) -> None:
-        assert policy(urls=("${INBOX_CORE_NOTIFY_URL}",)).variables == ("INBOX_CORE_NOTIFY_URL",)
+        assert policy(urls=("${TEAM_CHAT_URL}",)).variables == ("TEAM_CHAT_URL",)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "INBOX_CORE_ENCRYPTION_KEYS",
+            "INBOX_CORE_DATABASE_URL",
+            "INBOX_CORE_TAB_SECRET",
+            "CHATWOOT_BOT_SECRET",
+            "CHATWOOT_HISTORY_TOKEN",
+        ],
+    )
+    def test_a_url_in_the_settings_never_reads_one_of_the_services_own_variables(
+        self, name: str
+    ) -> None:
+        # INC-176: an administrator who can edit the addresses could otherwise have the
+        # service's own keys sent to a host of their choosing with the next hand-off.
+        with pytest.raises(ConfigError) as caught:
+            ClientConfig.from_mapping(
+                {**SHOP, "notifications": {"urls": [URL, f"json://hooks.example/${{{name}}}"]}}
+            )
+        assert caught.value.problems == (
+            f"notifications.urls[1] reads {name}, one of the service's own variables "
+            "(INBOX_CORE_* and CHATWOOT_*); name a secret of its own, such as ${TEAM_CHAT_URL}",
+        )
 
     def test_reminders_need_a_delay_and_the_event(self) -> None:
         with pytest.raises(ConfigError, match="no remind_after_minutes"):
