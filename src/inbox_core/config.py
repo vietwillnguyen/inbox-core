@@ -1913,7 +1913,7 @@ class ClientConfig:
 
 
 def migrate_retired_settings(data: Mapping[str, Any] | object) -> dict[str, Any]:
-    """``data`` with the three retired settings rewritten as what they meant, none sending more.
+    """``data`` with the three retired settings rewritten as what they meant.
 
     Three settings held a reply for a person's approval by rule; a person now
     presses Draft a reply instead, and each one an existing client set becomes
@@ -1921,10 +1921,12 @@ def migrate_retired_settings(data: Mapping[str, Any] | object) -> dict[str, Any]
 
     - ``delivery.approval_categories``: each named topic stops being
       auto-answered, so its messages go to a person.
-    - ``triage.prices = "draft_for_approval"``: becomes ``always_hand_off``.
+    - ``triage.prices = "draft_for_approval"``: becomes ``always_hand_off``. It no longer holds a
+      reply that states a price, another case a deploy checks first.
     - ``delivery.auto_languages``: every language of ``triage.languages`` it
       does not name joins ``triage.person_languages``. A file that never had
-      the key is a current file, whose languages are all answered.
+      the key is a current file, whose languages are all answered, though
+      before it signed off none: a deploy checks for such clients first.
 
     The retired keys are removed, so the result is the form the console
     shows and saves; applied again it changes nothing. A value of the wrong

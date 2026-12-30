@@ -64,7 +64,7 @@ A new client sets up no topic: the starter settings hold the built-in rules and 
 The assistant still sends only an answer that cites a passage of the knowledge and clears the confidence check; anything else is handed off.
 The Who answers page is that short list, whose rows come first: no answer or unsure, asks for a person, refunds and disputes, prices, and any topic the administrator adds, ending in "Anything else".
 No setting holds a draft by rule any more: a person presses Draft a reply, and Draft stays a mode of each inbox as the trial before Auto.
-A client set up before this keeps sending no more than it did: what was held for approval is now a person.
+A client set up before this keeps what it held as a person, with two exceptions checked before deploy: a file that never listed signed-off languages now answers every language, and a former `draft_for_approval` price setting no longer holds a reply that states a price it cited.
 
 **One path to the public, with a person in front of it.**
 Exactly one code path can send to the public.

@@ -413,7 +413,10 @@ Approval is required only when the handler asks for it (`requires_approval=True`
 There is no setting that holds a reply by rule.
 A topic, a language or a price that a person should answer is handed off, and the person presses Draft a reply to get a draft.
 The three settings that used to hold a draft (`delivery.approval_categories`, `triage.prices = "draft_for_approval"` and `delivery.auto_languages`) are retired.
-`migrate_retired_settings` reads a file or a saved version that still has them so that it never sends more than before: a topic held for approval, or a price held for approval, becomes a person; each language not signed off joins `triage.person_languages`; the catch-all stays with a person until an administrator changes it.
+`migrate_retired_settings` reads a file or a saved version that still has them so that a held topic, a held price question and a partly signed-off language list send no more than before: a topic held for approval, or a price held for approval, becomes a person; each language not signed off joins `triage.person_languages`; the catch-all stays with a person until an administrator changes it.
+Two cases do send more than before, and a deploy checks for them first.
+A file with no `delivery.auto_languages` key used to sign off no language, so every model answer in Auto was held; it now answers every language, and `triage.person_languages` keeps a language held.
+A former `draft_for_approval` file used to hold every reply that stated a price; it now hands off price questions only, and sends another reply that states a price its cited passage states.
 Letting the assistant answer a topic, a language (taken off the person list, or newly added) or a price it did not before is a widening change that needs a passing golden-set test.
 
 **Upgrading a client.**
