@@ -453,7 +453,7 @@ All of them are for Chatwoot administrators only; the changing ones also check t
 
 ### The review list in the console
 
-The console's **Knowledge** view shows the waiting suggestions above the knowledge sources, most asked first.
+The console's **Knowledge** view shows the waiting suggestions below the knowledge sources, most asked first.
 Each one has its question, answer and keywords as editable fields, the checks it passed, any similar knowledge entry, and these buttons:
 
 - **Save changes** appears once a field is edited. The text passes the checks again; a refusal names the rule and keeps what was typed. **Approve** and **Try the question** wait until the edit is saved, so they always act on what is stored.
@@ -562,15 +562,22 @@ Everything below is read when the page asks, from files the service keeps: nothi
   Without `INBOX_CORE_AUDIT_PATH` the view says no audit record is kept.
 - **Home** (administrators only), with its inbox rows on **Channels**: one row per inbox the administrator can see, as Chatwoot listed them at sign-in, each with its own delivery mode and where it was set (an inbox's own setting from `INBOX_CORE_MODE_INBOXES` shows here); for the last seven days, the messages handled, answered, held, handed off, how many hand-offs reached a person (no hand-off step failed), how many were answered by a quick reply, the buttons most tapped, and drafts sent as written or edited (from the review queue).
   A client with suggested answers on also gets four figures for the same days: gaps found, closed, waiting and used in replies ([the review list](#the-review-list-in-the-console)).
-- **Knowledge** (administrators only; also holds *About your organisation*, the sources as draft cards, and *Advanced* for the answering settings): each source in the client's configuration with what it provides, the last sync's time and result, entries kept, sections the secret gate refused, and the Instagram token's expiry.
-  With no status file kept, a source with entries loaded shows **Live** and how many (a source with none loaded still reads "Not synced yet"), and the note says when the knowledge last changed when the host sets `INBOX_CORE_KNOWLEDGE_CHANGED`; failures and refusals are not known then.
+- **Knowledge** (administrators only; *About your organisation* first, then one list of sources, *Suggested answers*, the approved answers and *Advanced* for how answers are found): the list has a row per source, each one sentence built only from what the service knows, with no dash for a missing value; a value that does not apply is left out.
+  With no status file kept, which is every hosted client today, a row says **Live** and how many entries, or **Not read yet**, and a note says when the knowledge last changed when the host sets `INBOX_CORE_KNOWLEDGE_CHANGED`.
+  With a status file a row says **Synced** and the time, **Stopped by the secret check** (how many possible private details it found, that nothing from that sync was saved and that the assistant still answers from the knowledge saved before) or **Could not be read** (the same two reassurances); an access token's expiry shows only on a source that has one.
+  Each row has **Edit**, which holds the source editor: a website asks for its address and **Every page on this site** or **Only some parts**, with plain address starts to read and to skip (saved as patterns ending in `*`); the include and exclude patterns stay under Advanced, and a pattern of any other shape is kept there untouched.
+  The answers file's row says where the file is kept, by its path beside the organisation's settings file in its repository, and that it changes by a commit there.
+  The Instagram source keeps its model field.
+  A source added or edited here is saved with the version, but the nightly sync reads only the organisation's file, so the card says the sync reads only the organisation's file, and each row added or changed in the open draft says it does not read it until the file has it too (that row note goes once the version is published; the card note stays).
+  The *Suggested answers* card always says **On** or **Off**; when off it says why and that the team that runs inbox-core turns it on.
+  Reading earlier messages is on the Assistant page, under Limits.
   The sync writes the fields above with `--status`; `INSTAGRAM_TOKEN_EXPIRES` (`YYYY-MM-DD`) in its environment records the expiry.
   *Ask for a source* takes a link to a website, a shared Drive folder or a Google Sheet and only records it as a request, then tells the operator through `INBOX_CORE_ALERT_URL` (the request's id and type, never the link; best effort, the request is kept either way).
   The page says it is recorded for the team that runs inbox-core and is not in the knowledge yet.
   The operator adds it to the client's configuration by hand.
   Turning a request into a reviewed configuration change, and syncing from the console, are not built yet.
-  Above the sources, administrators review suggested answers ([the review list](#the-review-list-in-the-console)).
-  Nothing writes the sync status in the nightly GitHub Actions run either, so without a `--status` file written where the service can read it the Knowledge view shows only what is loaded, and says no sync result is kept.
+  Below the sources, administrators review suggested answers ([the review list](#the-review-list-in-the-console)).
+  Nothing writes the sync status in the nightly GitHub Actions run either, so without a `--status` file written where the service can read it the Knowledge view shows only what is loaded (Live and how many entries, or Not read yet).
 
 - **Who answers** (the topics, the confidence and approval rules and the price rules as draft cards) and **Assistant** (tone and fixed replies, read-only beside their editors) show what the running version does: the client's category table grouped by who answers (the assistant, coordinators, a senior person, nobody), each category with its description; the money rules (`triage.prices` and `triage.published_money_topics`); the tone (`[voice]`); the fixed replies (the holding message, the answer to "are you a bot?", the still-waiting note, and the client's own `[templates]`, built-in texts marked as such); and the AI disclosure line, with `{agent}` filled in.
   Fixed replies for visitors stay in inbox-core's configuration, not in Chatwoot automation rules, which would also fire in conversations the assistant owns and skip inbox-core's checks.

@@ -29,3 +29,9 @@ def test_an_administrator_edits_the_assistant_page_with_a_live_preview_in_a_brow
     from tests.browser_console import check_assistant_page
 
     assert check_assistant_page()
+
+
+def test_an_administrator_reads_and_edits_the_sources_on_the_knowledge_page_in_a_browser() -> None:
+    from tests.browser_console import check_knowledge_page
+
+    assert check_knowledge_page()
