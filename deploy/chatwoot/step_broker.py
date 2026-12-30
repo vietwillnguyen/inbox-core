@@ -310,7 +310,7 @@ class Broker:
                 "name": f"{RULE_PREFIX}{label}",
                 "description": (
                     f"Assign a conversation inbox-core handed off ({label}) that nobody has "
-                    f"to {chosen['name']}, so Chatwoot notifies them"
+                    f"to {chosen['name']}"
                 ),
                 "event_name": "conversation_opened",
                 "active": True,

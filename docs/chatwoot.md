@@ -288,7 +288,7 @@ What this covers and what it does not:
 - A hand-off and a held draft are both announced: the service labels a held draft `draft-pending`, opens it for review and assigns it too.
 - The rule fires when a pending conversation is opened. A conversation that is already open (a person reopened it, or resumed the bot and it later handed off again) is not reassigned; whoever has it keeps it.
 - If someone unassigns a labelled conversation, nothing reassigns it until it is next opened.
-- Notifying a whole team instead of one person is a team in Chatwoot with the rule assigning the team (`assign_team`), or `send_email_to_team`; the seed does not set that up.
+- Assigning a team (`assign_team`) does not notify the team: Chatwoot tells a person only when it hands the conversation to an online member of that team, and tells nobody when none is online. To email every member, add `send_email_to_team` to the rule; the seed does not set that up.
 
 ### Routing a hand-off by its row
 
@@ -318,7 +318,7 @@ A row with no rule behaves as before: the seeded rule or `INBOX_CORE_ASSIGNEE_ID
 A host with no step broker shows no teams and says rules are made on the Automation page, which still works with the labels.
 
 **Who is told, and in what order.**
-Exactly one assignment, and so one assignment notification, happens for a hand-off.
+Exactly one assignment happens for a hand-off, and so at most one assignment notification: an agent is told when assigned, and a team's rule tells a member only when one is online to be given the conversation.
 Chatwoot gives a conversation to an online agent as it opens (inbox auto-assignment), and then these apply in this order:
 
 1. **A rule of the hand-off's row.** The service finds the row's label among the rules (it reads them through the broker at most every 15 seconds), adds `inbox-core-routed`, and does not assign; the seeded rule skips a conversation with that label; the row's rule assigns. This wins over `INBOX_CORE_ASSIGNEE_ID`, because the row is the more specific choice.
@@ -326,11 +326,11 @@ Chatwoot gives a conversation to an online agent as it opens (inbox auto-assignm
 3. **The seeded rule.** With neither, the seeded `inbox-core hand-off` rule assigns the person on call.
 4. **Inbox auto-assignment** comes before all three. Every rule assigns only a conversation nobody has, so an agent Chatwoot picked as the conversation opened keeps it and is the only one told. Turn the inbox's auto-assignment off (Settings, Inboxes, the inbox, Collaborators) when the rules should decide. The exception stays the one above: with `INBOX_CORE_ASSIGNEE_ID` and no rule, the service reassigns and both people are told.
 
-In the console this is the first line under Channels, Who is told: Chatwoot tells whoever a hand-off is assigned to.
+In the console this is the first line under Channels, Who is told: Chatwoot tells the agent a hand-off is assigned to, and tells a team's member only when one is online to take it.
 inbox-core's own notices there go to places outside Chatwoot and are a second, separate announcement.
 When the broker cannot be reached the service keeps the labels it last read for another 15 seconds (none before any read), so one slow read never holds up every hand-off, and it falls back to rule 2 or 3 without them, and a rule deleted a moment ago leaves a hand-off unassigned for at most those 15 seconds.
 After upgrading, run the seed once more: it adds `inbox-core-routed` to the seeded rule's exclusions and the route labels to the account's labels. Until then the seeded rule, which has the lower id, still assigns first and every row's rule is shadowed.
-A rule that assigns a team puts the conversation in the team's queue; add `send_email_to_team` to the rule on the Automation page when the team's members must be emailed.
+A rule that assigns a team puts the conversation in the team's queue and tells nobody when no member is online; add `send_email_to_team` to the rule on the Automation page when the team's members must be emailed, at the cost of one email per member for every hand-off.
 
 **Out of hours: per-inbox business hours and the out-of-office message.**
 With `BUSINESS_HOURS` (for example `tue-fri 08:00-18:00, sat 09:00-16:00`; days not named are closed), `BUSINESS_TIMEZONE` (an IANA name) and `OUT_OF_OFFICE_TEXT`, the seed turns on the inbox's working hours with that message.

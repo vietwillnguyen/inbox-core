@@ -159,7 +159,8 @@
       h("datalist", { id: list },
         routes.teams.map((t) => h("option", { value: `${t.name} (team)` })),
         routes.agents.map((a) => h("option", { value: `${a.name} (agent)` }))),
-      button);
+      button,
+      h("p", { class: "hint" }, "An agent is told when assigned. A team is told only when one of its members is online to be given the conversation."));
   }
 
   // The cell for a row a person answers or sends. ``applies`` is false when the row's current choice
