@@ -2236,8 +2236,8 @@ def check_suggestions_key_field() -> list[str]:
 def running_channels(tmp_path: Path) -> Iterator[tuple[Stack, str, Any]]:
     """The service with a step-broker stand-in listing a website chat and a Messenger inbox.
 
-    The host keeps Messenger (inbox 2) on Auto; the saved version has the website chat on Auto and
-    holds a mode for an inbox (9) that Chatwoot does not list.
+    The host keeps every Messenger inbox (inbox 2) on Auto. The saved version has no mode for
+    every channel, the website chat on Auto, and a mode for an inbox (9) Chatwoot does not list.
     """
     import shutil
 
@@ -2268,13 +2268,16 @@ def running_channels(tmp_path: Path) -> Iterator[tuple[Stack, str, Any]]:
     origin = f"http://127.0.0.1:{port}"
     config = tmp_path / "client.toml"
     text = (EXAMPLE_DIR / "client.toml").read_text(encoding="utf-8")
+    # No version-wide mode, so an inbox with no mode of its own runs Off until one is picked.
+    assert '\nmode = "draft"\n' in text
+    text = text.replace('\nmode = "draft"\n', "\n", 1)
     config.write_text(text + '\n[delivery.inboxes]\n1 = "auto"\n9 = "draft"\n', encoding="utf-8")
     stack = build_stack(
         tmp_path,
         env={
             "INBOX_CORE_CONFIG": str(config),
             "INBOX_CORE_MODE": "",
-            "INBOX_CORE_MODE_INBOXES": "2=auto",
+            "INBOX_CORE_MODE_CHANNELS": "messenger=auto",
         },
         chatwoot_origin=CHATWOOT_ORIGIN,
         public_origin=origin,
@@ -2381,7 +2384,7 @@ def check_channels(shots: str | None = None) -> list[str]:
                 shot(page, "c1-channels")
 
                 held = rows["2"].inner_text()
-                assert "The host keeps this inbox on Auto" in held, held
+                assert "The host keeps every Messenger inbox on Auto" in held, held
                 assert rows["2"].locator("select, button").count() == 0, held
                 assert rows["2"].get_by_label("Assistant answers Messenger").is_checked()
                 seen.append(f"a host-kept inbox says so, its mode fixed, its switch kept: {held!r}")
