@@ -2950,7 +2950,7 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
             assert row.locator('[data-field="title"]').inner_text() == "Can I pay by card?"
             got = row.locator('[data-field="text"]').inner_text()
             assert got == "Yes, we take <b>cards</b> at the counter.\nso do coins.", repr(got)
-            assert row.locator("b b").count() == 0
+            assert row.locator('[data-field="text"] b').count() == 0
             assert "Written by hand, last saved " in row.inner_text()
             assert "Used until 2099-12-31" in row.inner_text()
             kept = httpx.get(answers, headers=session).json()["answers"]
