@@ -619,6 +619,10 @@ class SettingsPublish(BaseModel):
         None,
         description="Secrets typed with the draft, by the name a notification address's ${VARIABLE} or CHATWOOT_HISTORY_TOKEN has. They go to the secret store before the version is saved and are never part of it.",
     )
+    suggestions_confirmed: Optional[bool] = Field(
+        False,
+        description="The administrator ticked that the published privacy wording says the visitor's question, the team's reply and the draft it replaced go to the AI model provider. Turning suggested answers on from off needs it; the service then records who ticked and when in the version's suggestions settings.",
+    )
 
 
 class ChatwootSecret(BaseModel):
@@ -641,6 +645,10 @@ class ChatwootBot(BaseModel):
 class ChatwootSide(BaseModel):
     available: bool
     problem: str
+    reader_key: Optional[bool] = Field(
+        False,
+        description="Whether the server already holds the reader key, in its environment or secret store",
+    )
     bot: Optional[ChatwootBot] = Field(
         None,
         description="The bot's name as Chatwoot has it; absent when the host cannot be read",

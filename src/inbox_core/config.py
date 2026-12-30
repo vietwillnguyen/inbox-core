@@ -730,17 +730,32 @@ class HistoryPolicy:
 class SuggestionsPolicy:
     """Whether the assistant writes suggested answers from people's replies.
 
-    ``enabled`` (default off) is the client's choice. It makes the deployment create the
-    dedicated reader agent whose token the writer reads replies with, and it is what lets
-    the writer send a team member's reply to the model provider (see
-    :mod:`inbox_core.suggestions`). A history client's reader alone does not turn it on.
+    ``enabled`` (default off) is the client's choice, kept in a settings version like
+    any other setting. On, the service reads a team member's reply and sends the visitor's
+    question, that reply and any draft it replaced to the AI model provider, to write one
+    suggestion (see :mod:`inbox_core.suggestions`). It needs the dedicated reader agent's
+    token, which only an agent's may list messages with.
+
+    ``confirmed_by`` and ``confirmed_at`` record who ticked, and when, that the published
+    privacy wording says so. The service stamps them when an administrator turns the switch
+    on; a client file that sets ``enabled`` is the deployer's own choice and carries none.
     """
 
     enabled: bool = False
+    confirmed_by: str = ""
+    confirmed_at: str = ""
 
     def __post_init__(self) -> None:
-        if not isinstance(self.enabled, bool):
-            raise ConfigError(["suggestions.enabled must be true or false"])
+        problems = []
+        enabled: object = self.enabled
+        if not isinstance(enabled, bool):
+            problems.append("suggestions.enabled must be true or false")
+        for name in ("confirmed_by", "confirmed_at"):
+            value: object = getattr(self, name)
+            if not isinstance(value, str) or len(value) > 200:
+                problems.append(f"suggestions.{name} must be text of at most 200 characters")
+        if problems:
+            raise ConfigError(problems)
 
 
 @dataclass(frozen=True)
@@ -2339,7 +2354,7 @@ class _Reader:
         return self._build(lambda: HistoryPolicy(**dict(table)))
 
     def suggestions(self, data: object) -> SuggestionsPolicy | None:
-        table = self.table(data, "suggestions", ("enabled",))
+        table = self.table(data, "suggestions", ("enabled", "confirmed_by", "confirmed_at"))
         if table is None:
             return None
         return self._build(lambda: SuggestionsPolicy(**dict(table)))

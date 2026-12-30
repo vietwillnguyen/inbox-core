@@ -140,7 +140,13 @@ from inbox_core.chatwoot.console import (
     why_view,
 )
 from inbox_core.chatwoot.email import EmailMessage, read_email
-from inbox_core.chatwoot.live import LiveSettings, PublishHeld, PublishRefused, SideChanges
+from inbox_core.chatwoot.live import (
+    LiveSettings,
+    PublishHeld,
+    PublishRefused,
+    SideChanges,
+    stamp_suggestions,
+)
 from inbox_core.chatwoot.meta import ZALO_CHANNEL, read_message
 from inbox_core.chatwoot.model_console import ModelChangeError, ModelConsole
 from inbox_core.chatwoot.settings import ChatwootSettings
@@ -409,12 +415,19 @@ class ChatwootService:
         source_requests: SourceRequests | None,
         identity_requests: IdentityRequests | None,
         operator_alerts: OperatorAlerts | None,
+        suggestions: SuggestionStore | None = None,
+        suggestion_writer: SuggestionWriter | None = None,
     ) -> None:
         """Run under new settings: the fallback delivery, and the lists checked against them.
 
-        Everything else the service holds (its store, its limits, what it has
-        already told Chatwoot) is kept. Called by :class:`LiveSettings` only.
+        ``suggestions`` and ``suggestion_writer`` are what the version writes suggested answers
+        with, both ``None`` while it has them off: the switch is part of the settings, so a
+        publish turns counting and writing on or off together. Everything else the service
+        holds (its store, its limits, what it has already told Chatwoot) is kept. Called by
+        :class:`LiveSettings` only.
         """
+        self._suggestions = suggestions
+        self._suggestion_writer = suggestion_writer
         self._config = config
         self._fallback = fallback
         self._operator_alerts = operator_alerts
@@ -1320,10 +1333,19 @@ class ChatwootService:
             self._origin(request)
             session = await self._administrator(request)
             live = self._live_settings()
+            # The confirmation is stamped here, from the signed-in session and the clock: a
+            # draft cannot name another person or a time.
+            settings = stamp_suggestions(
+                body.settings,
+                live=live.config,
+                confirmed=bool(body.suggestions_confirmed),
+                by=session.reviewer,
+                at=self._now().isoformat(timespec="seconds"),
+            )
             try:
                 saved, report, running = await run_in_threadpool(
                     lambda: live.save(
-                        dict(body.settings),
+                        settings,
                         base=int(body.base),
                         author=session.reviewer,
                         note=body.note or "",
