@@ -206,15 +206,6 @@ def test_a_file_answer_edit_or_removal_is_checked_against_known_questions_by_the
         built.parts.store.close()
 
 
-def test_using_the_files_version_of_an_entry_the_file_dropped_answers_404_and_changes_nothing(
-    stack: Stack,
-) -> None:
-    refused = post(stack, "/tab/assistant/answers/file/NOT-THERE/use-file")
-
-    assert refused.status_code == 404
-    assert listed(stack)["version"] == 0
-
-
 def test_an_answer_with_a_secret_in_it_is_refused(stack: Stack) -> None:
     refused = post(
         stack,

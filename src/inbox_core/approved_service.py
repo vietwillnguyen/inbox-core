@@ -604,7 +604,12 @@ class ApprovedAnswers:
         )  # fmt: skip
 
     def use_file(self, file_id: str, *, by: str) -> None:
-        """Drop the console's version of a hand-written answer, so the file's is used again."""
+        """Drop the console's version of a hand-written answer, so the file's is used again.
+
+        Raises :class:`AnswerNotFoundError` when the file no longer has the entry: the console's
+        version is then an ordinary answer and stays.
+        """
+        self.file_entry(file_id)
 
         def change(
             answers: list[ApprovedAnswer], next_id: int

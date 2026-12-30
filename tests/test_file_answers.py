@@ -365,3 +365,40 @@ def test_an_edited_rows_expiry_follows_the_version_in_use(rig: Rig) -> None:
     assert (before.expired, after.expired) == (True, False)
     assert saved.expires == date(2030, 1, 1)
     assert used(rig)[0] == NEW_HOURS
+
+
+def test_using_the_files_version_of_an_entry_the_file_dropped_is_refused_and_keeps_the_answer(
+    rig: Rig,
+) -> None:
+    saved = edit(rig)
+    manager = reopened(rig, [])
+
+    with pytest.raises(AnswerNotFoundError):
+        manager.use_file("H-1", by="Dana")
+
+    assert [a.id for a in manager.answers()] == [saved.id]
+    assert rig.versions.latest_number() == 1
+
+
+def test_a_title_and_keywords_left_as_the_file_has_them_skip_the_shape_checks_only_then(
+    rig: Rig,
+) -> None:
+    long_keywords = tuple(f"word{n}" for n in range(12))
+    hand = KnowledgeEntry("H-1", "Opening hours", HAND.text, long_keywords)
+    rig.knowledge = rig.manager._live = LiveKnowledge([hand], [], answers=rig.versions)
+
+    saved = rig.manager.edit_file(
+        "H-1", title="Opening hours", keywords=list(long_keywords), text=NEW_HOURS,
+        expires=None, by="Dana",
+    )  # fmt: skip
+
+    assert (saved.title, saved.keywords) == ("Opening hours", long_keywords)
+    for title, keywords in (
+        ("Opening hours", [*long_keywords, "one more"]),
+        ("Opening times", list(long_keywords)),
+    ):
+        with pytest.raises(AnswerRefusedError) as refused:
+            rig.manager.edit_file(
+                "H-1", title=title, keywords=keywords, text=NEW_HOURS, expires=None, by="Dana"
+            )
+        assert refused.value.rule in ("length", "names")
