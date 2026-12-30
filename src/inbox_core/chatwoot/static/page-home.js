@@ -59,6 +59,7 @@
     }
   }
 
+  const PAGE_NAMES = { knowledge: "Knowledge", assistant: "Assistant", who: "Who answers", channels: "Channels", test: "Test", models: "Models" };
   const MILO = (pose) => `/tab/assets/milo-${pose}.png`;
 
   // Milo is decoration: empty alt text, and the words beside it say the same thing.
@@ -97,7 +98,7 @@
       main.appendChild(el("b", "", step.title));
       main.appendChild(el("span", "muted", step.fact));
       item.appendChild(main);
-      item.appendChild(opener(step.page, `${step.title}: open the ${step.page} page`));
+      item.appendChild(opener(step.page, `${step.title}: open ${PAGE_NAMES[step.page]}`));
       list.appendChild(item);
     });
   }
@@ -113,25 +114,8 @@
       const item = el("li", "rows__item");
       item.dataset.need = need.key;
       item.appendChild(el("span", "rows__main", need.text));
-      item.appendChild(opener(need.page, `${need.text}: open the ${need.page} page`));
+      item.appendChild(opener(need.page, `${need.text}: open ${PAGE_NAMES[need.page]}`));
       list.appendChild(item);
-    }
-  }
-
-  // The status cards belong to the layout that opens each page from Home; the default layout has tabs.
-  function renderHub(cards) {
-    const hub = $("home-hub");
-    hub.hidden = document.documentElement.dataset.layout !== "c-hub";
-    const grid = $("home-hub-cards");
-    grid.replaceChildren();
-    if (hub.hidden) return;
-    for (const card of cards) {
-      const node = el("div", "card hub__card");
-      node.dataset.page = card.page;
-      node.appendChild(el("h3", "", card.title));
-      node.appendChild(el("p", "", card.fact));
-      node.appendChild(opener(card.page, `${card.title}: open the ${card.page} page`));
-      grid.appendChild(node);
     }
   }
 
@@ -175,7 +159,6 @@
     });
     renderSetup(state);
     renderNeeds(state.needs);
-    renderHub(state.cards);
   }
 
   D.define("home", {

@@ -25,6 +25,28 @@
     return { total, failed };
   }
 
+  // The newest run was of a draft, or of a version that is no longer the running one: its digest is
+  // not the running version's, which the tests view returns beside it.
+  function ranDraft(tests) {
+    const run = tests && tests.last_run;
+    return Boolean(run && tests.digest && run.digest !== tests.digest);
+  }
+
+  const KIND_NAMES = { website: "Website", google_drive: "Google Drive folder", markdown: "Your organisation's answers file", instagram: "Instagram account" };
+
+  // How a source is named wherever it is shown: its kind and address, never its id or description.
+  function sourceTitle(source, humanize = (type) => type) {
+    const address = source.url || source.folder || source.path || source.account_id || "";
+    return `${KIND_NAMES[source.type] || humanize(source.type)}${address ? ` · ${address}` : ""}`;
+  }
+
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // The Knowledge view's own form of a date: 8 Jan 2027.
+  function niceDate(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+    return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : iso;
+  }
+
   function stepFacts(input) {
     const { settings, identity, voice, knowledge, tests, overview, cases } = input;
     const unread = "Could not be read just now";
@@ -50,12 +72,14 @@
       fact: !sources ? unread : sources.length ? plural(sources.length, "source", "sources") : "No sources yet",
     });
 
+    // A sign-off alone is not a tone: it sits under Greeting and sign-off, not under Tone.
+    const toned = Boolean(voice && list(voice.styles).some((st) => ["tone", "formality", "warmth", "emoji"].some((k) => text(st[k]))));
     steps.push({
       key: "voice",
       title: "Choose how it speaks",
       page: "assistant",
-      done: Boolean(voice && voice.enabled),
-      fact: !voice ? unread : voice.enabled ? "A tone is set" : "Plain default voice",
+      done: toned,
+      fact: !voice ? unread : toned ? "A tone is set" : "Plain default voice",
     });
 
     const topics = settings && settings.triage ? list(settings.triage.categories) : null;
@@ -70,13 +94,14 @@
 
     const result = scored(tests);
     const kept = list(cases).length;
+    const draftRun = ranDraft(tests);
     steps.push({
       key: "try",
       title: "Try it on real questions",
       page: "test",
       done: Boolean(result),
       fact: !tests ? unread : result
-        ? `${plural(result.total, "test", "tests")}, ${result.failed ? `${result.failed} failed` : "all as expected"}`
+        ? `${plural(result.total, "test", "tests")}, ${result.failed ? `${result.failed} failed` : "all as expected"}${draftRun ? " (a run of your unpublished draft)" : ""}`
         : kept ? `${plural(kept, "test", "tests")} kept, not run yet` : "No tests yet",
     });
 
@@ -102,55 +127,45 @@
   }
 
   function needs(input) {
-    const { knowledge, tests, suggestions, models, now } = input;
+    const { settings, knowledge, tests, suggestions, models, now } = input;
+    const configured = settings && settings.knowledge ? list(settings.knowledge.sources) : [];
+    const nameOf = (source) => {
+      const own = configured.find((c) => c.id === source.id);
+      return own ? sourceTitle(own) : "A source";
+    };
     const out = [];
     const waiting = suggestions ? list(suggestions.suggestions).length : 0;
     if (waiting) out.push({ key: "suggestions", page: "knowledge", text: `${plural(waiting, "suggested answer", "suggested answers")} waiting for you` });
 
     // A source's result is a sync result, so it is listed only where sync results reach the service.
     for (const source of knowledge && knowledge.status_kept ? list(knowledge.sources) : []) {
-      const label = text(source.provides) || "A source";
+      const label = nameOf(source);
       if (source.result === "failed") out.push({ key: `source-${source.id}`, page: "knowledge", text: `${label} could not be read` });
       else if (source.result === "gate_refused") out.push({ key: `source-${source.id}`, page: "knowledge", text: `${label} was stopped by the secret check` });
     }
 
     const run = scored(tests);
-    if (run && run.failed) out.push({ key: "tests", page: "test", text: `${plural(run.failed, "test", "tests")} failed in the last run` });
+    if (run && run.failed) out.push({ key: "tests", page: "test", text: `${plural(run.failed, "test", "tests")} failed in the last run${ranDraft(tests) ? ", of your unpublished draft" : ""}` });
 
     for (const source of knowledge ? list(knowledge.sources) : []) {
-      if (source.token_state === "expired") out.push({ key: `token-${source.id}`, page: "knowledge", text: `The access token for ${text(source.provides) || "a source"} expired ${source.token_expires}` });
-      else if (source.token_state === "soon") out.push({ key: `token-${source.id}`, page: "knowledge", text: `The access token for ${text(source.provides) || "a source"} expires ${source.token_expires}` });
+      if (source.token_state === "expired") out.push({ key: `token-${source.id}`, page: "knowledge", text: `The access token for ${nameOf(source)} expired ${niceDate(source.token_expires)}` });
+      else if (source.token_state === "soon") out.push({ key: `token-${source.id}`, page: "knowledge", text: `The access token for ${nameOf(source)} expires ${niceDate(source.token_expires)}` });
     }
     for (const route of models ? list(models.routes) : []) {
       if (!route.expires) continue;
       const left = daysLeft(route.expires, now);
       if (left === null || left > SOON_DAYS) continue;
-      out.push({ key: `key-${route.route}`, page: "models", text: left < 0 ? `The allowance for the ${route.route} model ended ${route.expires}` : `The allowance for the ${route.route} model ends ${route.expires}` });
+      out.push({ key: `key-${route.route}`, page: "models", text: left < 0 ? `The allowance for the ${route.route} model ended ${niceDate(route.expires)}` : `The allowance for the ${route.route} model ends ${niceDate(route.expires)}` });
     }
     return out;
   }
 
-  // The six pages as status cards, for the layout that opens each page from Home. The Models page
-  // has no setup step, so its card speaks for itself.
-  function cards(steps, models) {
-    const fact = (key) => steps.find((s) => s.key === key).fact;
-    const routes = models ? list(models.routes) : null;
-    return [
-      { page: "knowledge", title: "Knowledge", fact: fact("knowledge") },
-      { page: "assistant", title: "Assistant", fact: fact("voice") },
-      { page: "who", title: "Who answers", fact: fact("who") },
-      { page: "channels", title: "Channels", fact: fact("live") },
-      { page: "test", title: "Test", fact: fact("try") },
-      { page: "models", title: "Models", fact: !routes ? "Could not be read just now" : routes.length ? `${plural(routes.length, "model", "models")} in order` : "No models listed" },
-    ];
-  }
-
   function compute(input) {
     const steps = stepFacts(input);
-    return { steps, done: steps.filter((s) => s.done).length, needs: needs(input), cards: cards(steps, input.models) };
+    return { steps, done: steps.filter((s) => s.done).length, needs: needs(input) };
   }
 
-  const api = { compute };
+  const api = { compute, sourceTitle, KIND_NAMES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.InboxHomeState = api;
 })();

@@ -2319,8 +2319,8 @@ def check_home(shots: str | None = None) -> list[str]:
     Intent (INC-195, part home-setup): a new client shows 0 of 6 done and Needs you is empty;
     each step ticks only from published state and opens the page that finishes it; Needs you lists
     suggested answers waiting, a source that could not be read (only where sync results are kept),
-    a failing test and a token close to expiry; the list folds away at six of six; layout c-hub
-    adds the six status cards; Milo is decoration with empty alt text.
+    a failing test and a token close to expiry; a run of an unpublished draft ticks Try it and says
+    so; the list folds away at six of six; Milo is decoration with empty alt text.
     """
     from datetime import UTC, datetime, timedelta
     from unittest import mock
@@ -2377,7 +2377,6 @@ def check_home(shots: str | None = None) -> list[str]:
                 assert inside.locator("#home-needs-note").inner_text() == (
                     "Nothing needs you right now."
                 )
-                assert inside.locator("#home-hub").is_hidden()
                 shot(page, "h1-new-client")
                 seen.append(
                     "a new client's Home shows 0 of 6 done, one fact each, and Needs you empty"
@@ -2402,27 +2401,6 @@ def check_home(shots: str | None = None) -> list[str]:
                     inside.locator(f"#view-{view}").wait_for(state="visible", timeout=15000)
                 seen.append("each step's Open button shows the page that finishes it")
 
-                inside.locator("html").evaluate("node => { node.dataset.layout = 'c-hub'; }")
-                reopen_home(inside)
-                inside.locator("#home-hub-cards .hub__card").first.wait_for(timeout=15000)
-                cards = inside.locator("#home-hub-cards .hub__card")
-                assert [c.get_attribute("data-page") for c in cards.all()] == [
-                    "knowledge",
-                    "assistant",
-                    "who",
-                    "channels",
-                    "test",
-                    "models",
-                ]
-                shot(page, "h2-hub")
-                cards.nth(5).locator("button").click()
-                inside.locator("#view-models").wait_for(state="visible", timeout=15000)
-                inside.locator("html").evaluate("node => { delete node.dataset.layout; }")
-                reopen_home(inside)
-                assert inside.locator("#home-hub-cards .hub__card").count() == 0
-                seen.append(
-                    "layout c-hub adds six status cards that open their pages; none otherwise"
-                )
                 assert errors == [], errors
             except BaseException:
                 if shots:
@@ -2431,7 +2409,9 @@ def check_home(shots: str | None = None) -> list[str]:
             finally:
                 browser.close()
 
-        soon = (datetime.now(UTC).date() + timedelta(days=10)).isoformat()
+        due = datetime.now(UTC).date() + timedelta(days=10)
+        soon = due.isoformat()
+        nice = f"{due.day} {due:%b %Y}"
         kept = {
             "version": 1,
             "at": "2027-01-03T09:00:00+00:00",
@@ -2471,9 +2451,8 @@ def check_home(shots: str | None = None) -> list[str]:
                 needs = home_needs(inside)
                 assert needs == [
                     "2 suggested answers waiting for you",
-                    "Pages listed in the sitemap of www.example.org could not be read",
-                    "The access token for Captions of the latest 50 Instagram posts "
-                    f"expires {soon}",
+                    "Website · https://www.example.org could not be read",
+                    f"The access token for Instagram account · 17841400000000000 expires {nice}",
                 ], needs
                 assert inside.locator("#milo-needs").get_attribute("src") == (
                     "/tab/assets/milo-thinking.png"
@@ -2524,7 +2503,11 @@ def check_home(shots: str | None = None) -> list[str]:
                 reopen_home(inside)
                 assert home_steps(inside)["try"] is True
                 needs = home_needs(inside)
-                assert any(n.endswith("failed in the last run") for n in needs), needs
+                assert "2 tests failed in the last run, of your unpublished draft" in needs, needs
+                tried = (
+                    inside.locator('#home-setup-list [data-step="try"] .muted').text_content() or ""
+                )
+                assert tried.endswith("(a run of your unpublished draft)"), tried
                 assert inside.locator("#home-setup-count").inner_text() == (
                     "All six steps are done."
                 )

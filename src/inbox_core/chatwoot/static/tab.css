@@ -253,5 +253,3 @@ summary.milo-head::-webkit-details-marker { display: none; }
 .setup__step .rows__main { flex: 1; }
 .setup__mark { flex: none; min-width: 46px; height: 22px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; line-height: 20px; text-align: center; color: var(--muted); }
 .setup__mark--done { border-color: var(--ok); color: var(--ok); }
-.hub { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
-.hub__card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }

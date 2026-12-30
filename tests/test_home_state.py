@@ -141,7 +141,7 @@ def test_each_step_ticks_from_its_own_state_and_no_other(tmp_path: Path) -> None
     views["knowledge"] = {**views["knowledge"], "sources": [{"id": "site", "provides": "a site"}]}
     assert [s["done"] for s in home(views)["steps"]] == [True, True] + [False] * 4
 
-    views["voice"] = {**views["voice"], "enabled": True}
+    views["voice"] = {"enabled": True, "styles": [{"language": "", "tone": "Plain and kind"}]}
     views["settings"]["triage"]["categories"][0]["auto_answer"] = True
     views["tests"] = {"last_run": {"check": {"cases": [{"ok": True}] * 3, "answer_checks": []}}}
     views["overview"]["inboxes"][0]["mode"] = "draft"
@@ -199,9 +199,7 @@ def test_a_source_that_could_not_be_read_is_listed_only_where_sync_results_reach
     views = fresh_client_views(tmp_path)
     views["knowledge"] = knowledge_with(status_file(tmp_path, "failed"))
     needs = home(views)["needs"]
-    assert [(n["page"], n["text"]) for n in needs] == [
-        ("knowledge", "Pages listed in the sitemap of www.example.org could not be read")
-    ]
+    assert [(n["page"], n["text"]) for n in needs] == [("knowledge", "A source could not be read")]
 
     views["knowledge"] = knowledge_with(None)
     assert views["knowledge"]["status_kept"] is False
@@ -223,8 +221,8 @@ def test_a_source_that_could_not_be_read_is_listed_only_where_sync_results_reach
 @pytest.mark.parametrize(
     ("token", "text"),
     [
-        ("2027-01-20", "expires 2027-01-20"),
-        ("2027-01-01", "expired 2027-01-01"),
+        ("2027-01-20", "expires 20 Jan 2027"),
+        ("2027-01-01", "expired 1 Jan 2027"),
     ],
 )
 def test_a_source_token_close_to_expiry_or_past_it_is_listed(
@@ -273,20 +271,7 @@ def test_a_model_allowance_ending_within_thirty_days_is_listed(tmp_path: Path) -
         ]
     }
     assert [(n["page"], n["text"]) for n in home(views)["needs"]] == [
-        ("models", "The allowance for the billed model ends 2027-01-18")
-    ]
-
-
-@needs_node
-def test_the_status_cards_name_the_six_pages(tmp_path: Path) -> None:
-    result = home(fresh_client_views(tmp_path))
-    assert [c["page"] for c in result["cards"]] == [
-        "knowledge",
-        "assistant",
-        "who",
-        "channels",
-        "test",
-        "models",
+        ("models", "The allowance for the billed model ends 18 Jan 2027")
     ]
 
 
@@ -351,3 +336,49 @@ def test_milo_ships_four_poses_as_images_with_a_transparent_background(tmp_path:
     assert client.get("/tab/assets/milo-cheer.png").status_code == 422
     assert sorted(p.name for p in STATIC.glob("*.png")) == sorted(f"milo-{p}.png" for p in MILO)
     stack.parts.store.close()
+
+
+@needs_node
+def test_a_sign_off_alone_is_not_a_tone(tmp_path: Path) -> None:
+    views = fresh_client_views(tmp_path)
+    views["voice"] = {"enabled": True, "styles": [{"language": "", "sign_off": "Thanks, Mabel"}]}
+    assert home(views)["steps"][2]["done"] is False
+    views["voice"] = {"enabled": True, "styles": [{"language": "", "warmth": "warm"}]}
+    assert home(views)["steps"][2]["done"] is True
+
+
+@needs_node
+def test_a_run_of_an_unpublished_draft_ticks_the_step_and_says_so(tmp_path: Path) -> None:
+    views = fresh_client_views(tmp_path)
+    run = {"check": {"cases": [{"ok": True}, {"ok": False}], "answer_checks": []}}
+    views["tests"] = {"digest": "running", "last_run": {**run, "digest": "draft"}}
+    result = home(views)
+    assert result["steps"][4]["done"] is True
+    assert result["steps"][4]["fact"] == "2 tests, 1 failed (a run of your unpublished draft)"
+    assert [n["text"] for n in result["needs"]] == [
+        "1 test failed in the last run, of your unpublished draft"
+    ]
+
+    views["tests"] = {"digest": "running", "last_run": {**run, "digest": "running"}}
+    result = home(views)
+    assert result["steps"][4]["fact"] == "2 tests, 1 failed"
+    assert [n["text"] for n in result["needs"]] == ["1 test failed in the last run"]
+
+
+@needs_node
+def test_a_source_is_named_as_knowledge_names_it_and_dates_read_as_there(tmp_path: Path) -> None:
+    views = fresh_client_views(tmp_path)
+    views["settings"]["knowledge"] = {
+        "sources": [
+            {"id": "site", "type": "website", "url": "https://www.example.org"},
+            {"id": "other", "type": "website", "url": "https://www.example.net"},
+        ]
+    }
+    source = KnowledgeSource(id="site", type="website", url="https://www.example.org")
+    views["knowledge"] = knowledge_view(
+        [source], status_file(tmp_path, "failed", "2027-01-08"), None, now=NOW
+    )
+    assert [n["text"] for n in home(views)["needs"]] == [
+        "Website · https://www.example.org could not be read",
+        "The access token for Website · https://www.example.org expires 8 Jan 2027",
+    ]
