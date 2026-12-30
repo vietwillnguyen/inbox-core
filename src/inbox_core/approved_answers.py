@@ -23,10 +23,11 @@ encrypted, as the knowledge file is not.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
@@ -49,6 +50,8 @@ __all__ = [
     "AnswersVersion",
     "ApprovedAnswer",
     "SqlAlchemyApprovedAnswers",
+    "entry_digest",
+    "overrides",
     "to_markdown",
 ]
 
@@ -72,7 +75,8 @@ _EXPORT_HEADER = """\
 
 Exported from the assistant's approved answers, the ones an administrator approved or wrote in
 the console. To keep one in the repository's own answers file, copy its section there and remove
-it in the console.
+it in the console. An answer edited here from the organisation's file has that file entry's id,
+so its section replaces the file's.
 """
 
 
@@ -100,6 +104,13 @@ class ApprovedAnswer:
     ``suggestion`` is the id of the suggestion it was approved from, None for one written by hand;
     saving the same suggestion twice therefore adds one answer. ``expires`` is the last day the
     answer is true, in the organisation's time zone.
+
+    ``replaces`` is the id of an entry of the organisation's own answers file that this answer
+    is the console's version of: it is used in that entry's place, and while the file has no
+    such entry it is an ordinary answer. ``hidden`` says the console removed that file entry:
+    the answer then holds a copy of the file's entry for the record and is never used itself.
+    ``file_digest`` is :func:`entry_digest` of the file's entry when the console took it over,
+    so a later change of the file's text can be told.
     """
 
     id: str
@@ -110,6 +121,9 @@ class ApprovedAnswer:
     by: str
     at: datetime
     suggestion: int | None = None
+    replaces: str | None = None
+    hidden: bool = False
+    file_digest: str = ""
 
     def entry(self) -> KnowledgeEntry:
         """The knowledge entry the assistant answers from."""
@@ -117,7 +131,15 @@ class ApprovedAnswer:
 
     def as_json(self) -> dict[str, Any]:
         """Plain data, as the table keeps it."""
+        extra: dict[str, Any] = {}
+        if self.replaces is not None:
+            extra = {
+                "replaces": self.replaces,
+                "hidden": self.hidden,
+                "file_digest": self.file_digest,
+            }
         return {
+            **extra,
             "id": self.id,
             "title": self.title,
             "keywords": list(self.keywords),
@@ -141,6 +163,9 @@ class ApprovedAnswer:
             by=str(data.get("by", "")),
             at=datetime.fromisoformat(str(data["at"])).replace(tzinfo=UTC),
             suggestion=data.get("suggestion"),
+            replaces=data.get("replaces"),
+            hidden=bool(data.get("hidden", False)),
+            file_digest=str(data.get("file_digest", "")),
         )
 
 
@@ -158,12 +183,46 @@ class AnswersVersion:
     changed: tuple[str, ...]
 
 
+def entry_digest(entry: KnowledgeEntry) -> str:
+    """A fingerprint of what a file entry says, to tell that the file's text changed later."""
+    parts = (entry.title, "\x1f".join(entry.keywords), entry.text, str(entry.expires or ""))
+    return hashlib.sha256("\x1e".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def overrides(
+    answers: Sequence[ApprovedAnswer],
+) -> tuple[list[KnowledgeEntry], dict[str, str]]:
+    """The entries the approved layer holds, and which file entries they replace or hide.
+
+    The mapping is a file entry's id to the id of the console's version that is used in its
+    place, or to ``""`` when the console removed it. A hidden answer is never an entry.
+    """
+    entries = [answer.entry() for answer in answers if not answer.hidden]
+    replaced = {
+        answer.replaces: "" if answer.hidden else answer.id
+        for answer in answers
+        if answer.replaces is not None
+    }
+    return entries, replaced
+
+
 def to_markdown(answers: Sequence[ApprovedAnswer]) -> str:
     """The answers as a knowledge file of ``## <id> <title>`` sections, read back to check it.
 
-    The same format the hand-written answers file uses, so an answer can be moved there.
+    The same format the hand-written answers file uses, so an answer can be moved there. A
+    console version of a file entry carries that entry's id, so its section takes the file's
+    place; the file entries the console removed are named in the header, which a reader skips.
     """
-    return render([answer.entry() for answer in answers], header=_EXPORT_HEADER)
+    entries = [
+        replace(answer.entry(), id=answer.replaces) if answer.replaces else answer.entry()
+        for answer in answers
+        if not answer.hidden
+    ]
+    gone = [answer.replaces for answer in answers if answer.hidden and answer.replaces]
+    header = _EXPORT_HEADER
+    if gone:
+        header += "\nRemoved in the console, still in the file: " + ", ".join(sorted(gone)) + ".\n"
+    return render(entries, header=header)
 
 
 class SqlAlchemyApprovedAnswers:

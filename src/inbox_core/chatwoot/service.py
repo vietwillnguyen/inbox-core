@@ -1765,6 +1765,7 @@ class ChatwootService:
                     "answers": [answers.as_data(row) for row in found.rows],
                     "stale_after_days": STALE_AFTER_DAYS,
                     "cited_7_days": found.cited_7_days,
+                    "file_answers": [answers.file_data(row) for row in answers.file_answers()],
                 }
 
             return await run_in_threadpool(read)
@@ -1834,6 +1835,44 @@ class ChatwootService:
             return {"removed": str(answer_id)}
 
         return await self._change_answers(request, act, "removed by administrator")
+
+    def _file_answer_data(self, answers: ApprovedAnswers, file_id: str) -> dict[str, Any]:
+        row = next(r for r in answers.file_answers() if r.entry.id == file_id)
+        return answers.file_data(row)
+
+    async def edit_file_answer(self, request: Request, file_id: str, body: Any) -> Any:
+        """Save the console's version of a hand-written answer; the file is not written."""
+
+        def act(answers: ApprovedAnswers, by: str) -> dict[str, Any]:
+            answers.edit_file(
+                str(file_id),
+                title=str(body.title),
+                keywords=[str(k.root if hasattr(k, "root") else k) for k in body.keywords],
+                text=str(body.answer),
+                expires=body.expires_on,
+                by=by,
+            )
+            return self._file_answer_data(answers, str(file_id))
+
+        return await self._change_answers(request, act, "file answer edited by administrator")
+
+    async def remove_file_answer(self, request: Request, file_id: str) -> Any:
+        """Leave a hand-written answer out of what the assistant reads."""
+
+        def act(answers: ApprovedAnswers, by: str) -> dict[str, Any]:
+            answers.hide_file(str(file_id), by=by)
+            return self._file_answer_data(answers, str(file_id))
+
+        return await self._change_answers(request, act, "file answer removed by administrator")
+
+    async def use_file_answer(self, request: Request, file_id: str) -> Any:
+        """Drop the console's version of a hand-written answer."""
+
+        def act(answers: ApprovedAnswers, by: str) -> dict[str, Any]:
+            answers.use_file(str(file_id), by=by)
+            return self._file_answer_data(answers, str(file_id))
+
+        return await self._change_answers(request, act, "file answer restored by administrator")
 
     async def keep_answer(self, request: Request, answer_id: str) -> Any:
         """Say an unused answer stays: the 90 days start again."""

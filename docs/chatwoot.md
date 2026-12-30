@@ -537,7 +537,12 @@ The **Home** page adds four figures for the last seven days: gaps found (suggest
 Used in replies counts sent replies in those days that cited an approved answer; a reply that cited two answers counts once.
 They are counts only; no view shows a visitor's message text.
 
-Not built: keeping a stale answer from the console, editing the answers that come from the organisation's file, a view where the agent who replied confirms a suggestion first, and a view ranking every gap, including questions nobody answered.
+Below the approved answers, **From your organisation's file** lists the answers of the hand-written answers file in the repository, each with its question, its text and its day of last use, tagged "From your organisation's file".
+**Edit** and **Remove** work as for the answers above, but the service never writes the repository: the change is saved as the console's version of that entry (see [Console versions of file answers](#console-versions-of-file-answers)).
+A row with a console version says "edited here" or "removed here" with the date and who, and offers **Use the file's version**, which drops the console's version.
+If the file's text changed after the edit the row says so and shows the file's text; the console's version stays in use.
+
+Not built: keeping a stale answer from the console, a view where the agent who replied confirms a suggestion first, and a view ranking every gap, including questions nobody answered.
 
 ## Approved answers
 
@@ -548,10 +553,22 @@ Synced sources keep the reviewed knowledge pull request ([knowledge-sync.md](kno
 
 The retriever lists the knowledge in this order: the hand-written answers file, then the approved answers, then the synced entries.
 The order breaks ties between equal matches and is the order whole-knowledge answering reads.
-A title equal to a hand-written one is refused, and so is a title another approved answer already has.
+A title equal to a hand-written one is refused, and so is a title another approved answer already has; the one exception is the title of the hand-written entry the answer is the console's version of.
 Before every save the service runs the knowledge gate (secrets and the other gate rules), the whole-knowledge size limit and the known questions; a known question that already failed before the change does not block it.
 A removal skips these checks: it only narrows what the assistant says, so a rule that changed since, or a known question a model missed once, never keeps a wrong answer live.
 Every worker reloads when the newest version number moves, once per message; a message already being answered keeps the knowledge it started with.
+
+### Console versions of file answers
+
+The hand-written answers are read from the repository when the service starts, and the service writes nothing there.
+An administrator's edit of one is saved as an approved answer that names the file entry it replaces (`replaces`, with the file's text fingerprint at that time); a removal is saved the same way, flagged hidden.
+The retriever puts the console's version at the file entry's position, so a tie breaks as before; a hidden entry is left out.
+This changes the order above for those entries: the console's version wins until it is dropped, and its title may be the file entry's own.
+Both pass the checks of any answer (the secret gate, title clash with the other file entries and approved answers, the whole-knowledge size limit and the known questions, which are asked with the file entry replaced or left out) and are versions of the approved answers with who and when.
+A title and keywords left as the file has them are not checked again for their shape, because they are live already; the text always is.
+Dropping the console's version (`use-file`) is not checked: it only returns to what the file says.
+If the file's text for the entry changes later, the console's version stays in use and the row says the file has a newer one; if the file drops the entry the console's version is an ordinary approved answer.
+With no console version a file answer behaves exactly as before, in replies and in the nightly sync.
 
 ### Versions, restore and export
 
@@ -559,6 +576,7 @@ Each save is a numbered version in `inbox_approved_answer_versions`, like the se
 Two administrators saving at once cannot overwrite each other: the second save is retried on the newer version, or refused as busy.
 Restore saves an earlier version as a new one.
 The Markdown export holds the answers only, one entry each, in the same format as the answers file.
+A console version of a file answer is exported under the file entry's id, so its section replaces the file's when copied there; the header names the file entries removed in the console.
 
 ### Expiry and answers nobody uses
 
@@ -573,10 +591,13 @@ Administrators only; the changing ones also check the page's origin.
 
 | Endpoint | What it does |
 |---|---|
-| `GET /tab/assistant/answers` | Lists the answers with their expiry, last citation and how many sent replies cited each in the last 90 days (`cited`), and the stale ones. |
+| `GET /tab/assistant/answers` | Lists the answers with their expiry, last citation and how many sent replies cited each in the last 90 days (`cited`), and the stale ones, and the file's answers (`file_answers`) with what the console did to each. |
 | `POST /tab/assistant/answers` | Adds an answer by hand. |
 | `POST /tab/assistant/answers/{id}/edit` | Replaces an answer's title, keywords, text or expiry. |
 | `POST /tab/assistant/answers/{id}/remove` | Removes an answer. |
+| `POST /tab/assistant/answers/file/{file_id}/edit` | Saves the console's version of a file answer. |
+| `POST /tab/assistant/answers/file/{file_id}/remove` | Hides a file answer. |
+| `POST /tab/assistant/answers/file/{file_id}/use-file` | Drops the console's version, edited or removed. |
 | `POST /tab/assistant/answers/{id}/keep` | Keeps a stale answer for another 90 days. |
 | `GET /tab/assistant/answers/versions` | Lists the versions. |
 | `GET /tab/assistant/answers/versions/{version}` | Reads one version. |

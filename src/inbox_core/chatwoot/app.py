@@ -746,12 +746,14 @@ def build_service(
             cfg: ClientConfig,
             extra: Sequence[KnowledgeEntry] = (),
             approved: Sequence[KnowledgeEntry] | None = None,
+            replaced: Mapping[str, str] | None = None,
         ) -> Assembled:
             """Everything one version of the settings builds; nothing is started or sent.
 
             ``extra`` entries are added to the knowledge the default handlers answer from, for
-            a trial of a suggested answer, and ``approved`` replaces the approved answers, for
-            the known questions of a change not saved yet; handlers a caller injected are used
+            a trial of a suggested answer, and ``approved`` replaces the approved answers (with
+            ``replaced``, the hand-written entries they take over), for the known questions of a
+            change not saved yet; handlers a caller injected are used
             as they are.
             """
             generator = make_generator(cfg)
@@ -775,7 +777,8 @@ def build_service(
             answers_from: LiveKnowledge | KnowledgeView = knowledge
             if extra or approved is not None:
                 answers_from = knowledge.preview(
-                    [*(knowledge.approved if approved is None else approved), *extra]
+                    [*(knowledge.approved if approved is None else approved), *extra],
+                    replaced if approved is not None else None,
                 )
             built_handlers = injected_handlers or default_handlers(cfg, answers_from, generator)
             built_history: ChatwootHistory | None = None
@@ -956,13 +959,15 @@ def build_service(
                 cited=tuple(e.id for e in found.knowledge if e.used),
             )
 
-        def known_questions(cfg: ClientConfig, approved: Sequence[KnowledgeEntry]) -> list[str]:
+        def known_questions(
+            cfg: ClientConfig, approved: Sequence[KnowledgeEntry], replaced: Mapping[str, str]
+        ) -> list[str]:
             """The known questions asked with these approved answers: what each found wrong."""
             return list(
                 known_question_problems(
                     cfg,
                     lambda c, text: make_pipeline(
-                        c, assemble(c, approved=approved), InMemoryAuditSink()
+                        c, assemble(c, approved=approved, replaced=replaced), InMemoryAuditSink()
                     ).try_message(text),
                 )
             )
