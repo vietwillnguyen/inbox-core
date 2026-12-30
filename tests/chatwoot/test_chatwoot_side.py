@@ -984,28 +984,30 @@ class TestTheServiceKnowsWhichLabelsAreRouted:
         from inbox_core.chatwoot.host_steps import RouteLabels, StepFailed
 
         class Steps:
-            def __init__(self) -> None:
+            def __init__(self, now: list[float]) -> None:
                 self.asked = 0
                 self.broken = False
+                self.now = now
 
             def routes(self) -> dict[str, Any]:
                 self.asked += 1
                 if self.broken:
+                    self.now[0] += 60  # the socket timeout: the read ends long after it began
                     raise StepFailed("the broker is slow")
                 return {"routes": {ROW: {}}}
 
-        steps = Steps()
         now = [0.0]
+        steps = Steps(now)
         labels = RouteLabels(steps, ttl=15, clock=lambda: now[0])  # type: ignore[arg-type]
         assert labels() == {ROW}
         steps.broken = True
         now[0] = 16.0
         assert labels() == {ROW}
         assert steps.asked == 2
-        now[0] = 20.0
+        # The failing read ended 60 s later, so a hand-off queued behind it must not read again.
         assert labels() == {ROW}
         assert steps.asked == 2, "a failure is not asked again inside the ttl"
-        now[0] = 32.0
+        now[0] += 16
         labels()
         assert steps.asked == 3
 

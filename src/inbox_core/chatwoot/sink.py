@@ -159,7 +159,11 @@ def is_routing_label(label: str) -> bool:
 
     A conversation handed off twice must carry the last hand-off's alone.
     """
-    return label.startswith("route-") or label in (ROUTED_LABEL, ASSIGNS_LABEL)
+    # Only the two shapes the service and the broker make: a person's own route-... label stays.
+    return label.startswith(("route-topic-", "route-rule-")) or label in (
+        ROUTED_LABEL,
+        ASSIGNS_LABEL,
+    )
 
 
 class ChatwootHandOff:

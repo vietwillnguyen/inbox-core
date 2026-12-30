@@ -284,6 +284,7 @@ class TestARowsRuleAssignsItsHandOffs:
         fake.conversation(4)
         fake.conversations[4]["labels"] = [
             "vip",
+            "route-planning",
             "handoff",
             "faq",
             "route-topic-faq",
@@ -294,6 +295,7 @@ class TestARowsRuleAssignsItsHandOffs:
         actions.add_labels(self.request())
         assert fake.conversations[4]["labels"] == [
             "vip",
+            "route-planning",
             "handoff",
             "faq",
             "reservation",

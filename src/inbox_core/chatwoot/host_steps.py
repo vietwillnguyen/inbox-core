@@ -219,18 +219,20 @@ class RouteLabels:
     def __call__(self) -> frozenset[str]:
         """The labels, from the last read when it is recent enough."""
         with self._lock:
-            now = self._clock()
-            if self._read_at is not None and now - self._read_at < self._ttl:
+            if self._read_at is not None and self._clock() - self._read_at < self._ttl:
                 return self._labels
+            # Stamped when the read ends, not when it starts: a read that takes longer than
+            # the ttl would otherwise be stale as the lock is released and the next hand-off
+            # would read again, one after another.
             try:
                 seen = self._steps.routes().get("routes", {})
             except (StepFailed, AttributeError):
                 # A failed read is kept for the ttl too: with the broker slow, one hand-off
                 # waits for it and the rest answer from the last labels read, or none.
-                self._read_at = now
+                self._read_at = self._clock()
                 return self._labels
             self._labels = frozenset(label for label in seen if isinstance(label, str))
-            self._read_at = now
+            self._read_at = self._clock()
             return self._labels
 
 
