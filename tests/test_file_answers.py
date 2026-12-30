@@ -393,12 +393,12 @@ def test_a_title_and_keywords_left_as_the_file_has_them_skip_the_shape_checks_on
     )  # fmt: skip
 
     assert (saved.title, saved.keywords) == ("Opening hours", long_keywords)
-    for title, keywords in (
-        ("Opening hours", [*long_keywords, "one more"]),
-        ("Opening times", list(long_keywords)),
+    for title, keywords, rule in (
+        ("Opening hours", [*long_keywords, "one more"], "length"),
+        ("Opening times", list(long_keywords), "names"),
     ):
         with pytest.raises(AnswerRefusedError) as refused:
             rig.manager.edit_file(
                 "H-1", title=title, keywords=keywords, text=NEW_HOURS, expires=None, by="Dana"
             )
-        assert refused.value.rule in ("length", "names")
+        assert refused.value.rule == rule

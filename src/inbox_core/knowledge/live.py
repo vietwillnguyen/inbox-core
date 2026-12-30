@@ -173,7 +173,7 @@ class LiveKnowledge:
         self, approved: Sequence[KnowledgeEntry], number: int, replaced: Mapping[str, str]
     ) -> KnowledgeView:
         entries = layered(self._hand, approved, self._synced, replaced)
-        shadowed = {entry.id for entry in (*self._hand, *self._synced)} - set(replaced)
+        shadowed = {entry.id for entry in (*self._hand, *self._synced)}
         kept = tuple(entry for entry in approved if entry.id not in shadowed)
         return KnowledgeView(
             entries,
@@ -198,11 +198,6 @@ class LiveKnowledge:
     def approved(self) -> tuple[KnowledgeEntry, ...]:
         """The approved answers now, the second layer."""
         return self._view.approved
-
-    @property
-    def replaced(self) -> Mapping[str, str]:
-        """The hand-written entries the console replaced or hid now, as :func:`layered` takes."""
-        return self._view.replaced
 
     @property
     def number(self) -> int:
