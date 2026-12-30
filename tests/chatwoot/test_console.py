@@ -17,7 +17,13 @@ from typing import Any, ClassVar
 
 import pytest
 
-from inbox_core.chatwoot.console import jsonl_audit_reader, memory_audit_reader, why_view
+from inbox_core.chatwoot.console import (
+    jsonl_audit_reader,
+    knowledge_view,
+    memory_audit_reader,
+    why_view,
+)
+from inbox_core.config import KnowledgeSource
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.notify import RecordingTransport
 from inbox_core.pipeline import HISTORY_UNAVAILABLE, AuditRecord
@@ -428,6 +434,17 @@ class TestTheAdministratorsViews:
         assert rows["posts"]["result"] == "never_synced"
         assert rows["posts"]["entries"] is None
         assert rows["posts"]["token_expires"] == "2027-03-15"
+        # INC-195: every row is one sentence from what is known, and the token's expiry appears
+        # only on the source that has one.
+        assert rows["site"]["says"] == (
+            "Read {when}, 9 entries, not saved because the secret check stopped another source."
+        )
+        assert rows["drive-guides"]["says"] == (
+            "Stopped by the secret check {when}, 2 possible private details found, "
+            "so nothing from this sync was saved, "
+            "still answering from the knowledge saved before."
+        )
+        assert rows["posts"]["says"] == "Not read yet, access token expires 15 Mar 2027."
 
     def test_with_no_status_file_each_source_shows_its_live_entries_and_when_knowledge_changed(
         self, tmp_path: Path
@@ -450,6 +467,74 @@ class TestTheAdministratorsViews:
         assert (rows["drive-guides"]["result"], rows["drive-guides"]["entries"]) == ("live", 1)
         assert (rows["posts"]["result"], rows["posts"]["entries"]) == ("never_synced", None)
         assert rows["site"]["last_sync"] == ""
+        assert rows["site"]["says"] == "Live, 2 entries."
+        assert rows["drive-guides"]["says"] == "Live, 1 entry."
+        assert rows["posts"]["says"] == "Not read yet."
+        assert all("-" not in row["says"] for row in rows.values())
+
+    @pytest.mark.parametrize(
+        ("status", "token", "says"),
+        [
+            (
+                {"result": "ok", "entries": 12, "refused": 0},
+                "",
+                "Synced {when}, 12 entries.",
+            ),
+            (
+                {"result": "gate_refused", "entries": 5, "refused": 1},
+                "",
+                "Stopped by the secret check {when}, 1 possible private detail found, "
+                "so nothing from this sync was saved, "
+                "still answering from the knowledge saved before.",
+            ),
+            (
+                {"result": "failed", "entries": 12, "refused": 0},
+                "",
+                "Could not be read {when}, nothing from this sync was saved, "
+                "still answering from the knowledge saved before.",
+            ),
+            (
+                {"result": "ok", "entries": 4, "refused": 0},
+                "2026-12-31",
+                "Synced {when}, 4 entries, access token expired 31 Dec 2026.",
+            ),
+            (
+                {"result": "ok", "entries": 4, "refused": 0},
+                "2027-01-20",
+                "Synced {when}, 4 entries, access token expires 20 Jan 2027 (soon).",
+            ),
+            (
+                {"result": "ok", "entries": 4, "refused": 0},
+                "2027-09-01",
+                "Synced {when}, 4 entries, access token expires 1 Sep 2027.",
+            ),
+        ],
+    )
+    def test_a_synced_source_reads_as_one_sentence_with_only_what_applies(
+        self, tmp_path: Path, status: dict[str, Any], token: str, says: str
+    ) -> None:
+        # INC-195: Synced, Stopped by the secret check or Could not be read, and when;
+        # a value that does not apply is left out and the token's expiry shows only when set.
+        path = tmp_path / "status.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "at": "2027-01-03T09:00:00+00:00",
+                    "result": status["result"],
+                    "detail": "",
+                    "sources": [{"id": "posts", "left_out": 0, **status}],
+                    "token_expires": {"posts": token} if token else {},
+                }
+            )
+        )
+        view = knowledge_view(
+            [KnowledgeSource(id="posts", type="instagram", account_id="17841400000000000")],
+            path,
+            None,
+            now=datetime(2027, 1, 4, tzinfo=UTC),
+        )
+        assert view["sources"][0]["says"] == says
 
     @pytest.mark.parametrize("value", ["", "yesterday", "2026-12-23T23:45:00"])
     def test_a_missing_or_unusable_changed_time_is_left_out(

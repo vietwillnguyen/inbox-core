@@ -531,6 +531,80 @@ def _count(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
+def _plural(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def _says(
+    result: str,
+    *,
+    at: str,
+    entries: int | None,
+    refused: int | None,
+    expires: str,
+    expiry_state: str,
+) -> str:
+    """One sentence about a source, from what the service knows and nothing else.
+
+    A figure the service does not have is left out, never drawn as a dash: a source with no
+    sync result and no loaded entries is "Not read yet", and one the service holds entries
+    for with no sync result is "Live". The access token's expiry appears only when the
+    source has one.
+    """
+    # The client puts the viewer's own date and time where {when} stands.
+    day = "{when}" if at else ""
+    expiry = _date(expires)
+    counted = _plural(entries, "entry", "entries") if entries is not None else ""
+    saved_before = "still answering from the knowledge saved before"
+    if result == "live":
+        parts = ["Live", counted]
+    elif result == "ok":
+        parts = [f"Synced {day}".strip(), counted]
+    elif result == "gate_refused":
+        # The check stops the whole sync: nothing was left out, nothing was saved.
+        found = (
+            _plural(refused, "possible private detail", "possible private details") + " found"
+            if refused
+            else "a possible private detail found"
+        )
+        parts = [
+            f"Stopped by the secret check {day}".strip(),
+            found,
+            "so nothing from this sync was saved",
+            saved_before,
+        ]
+    elif result == "failed":
+        parts = [
+            f"Could not be read {day}".strip(),
+            "nothing from this sync was saved",
+            saved_before,
+        ]
+    elif result == "held_back":
+        parts = [
+            f"Read {day}".strip(),
+            counted,
+            "not saved because the secret check stopped another source",
+        ]
+    else:
+        parts = ["Not read yet"]
+    if expiry:
+        if expiry_state == "expired":
+            parts.append(f"access token expired {expiry}")
+        else:
+            soon = " (soon)" if expiry_state == "soon" else ""
+            parts.append(f"access token expires {expiry}{soon}")
+    return ", ".join(part for part in parts if part) + "."
+
+
+def _date(value: str) -> str:
+    """A date such as ``2027-03-15`` as ``15 Mar 2027``, or empty when it is not one."""
+    try:
+        moment = date.fromisoformat(value)
+    except ValueError:
+        return ""
+    return f"{moment.day} {moment:%b %Y}"
+
+
 def knowledge_view(
     sources: Sequence[KnowledgeSource],
     status_path: Path | None,
@@ -577,6 +651,13 @@ def knowledge_view(
         if item is not None and overall == "gate_refused" and not _count(item.get("refused")):
             # The gate refuses the whole sync, but only some sources tripped it.
             result = "held_back"
+        entries = (
+            _count(item.get("entries"))
+            if item is not None
+            else (loaded if result == "live" else None)
+        )
+        refused = _count(item.get("refused")) if item is not None else None
+        token_state = _token_state(expires, today)
         rows.append(
             {
                 "id": source.id,
@@ -584,15 +665,19 @@ def knowledge_view(
                 "provides": _provides(source),
                 "last_sync": at if item is not None else "",
                 "result": result,
-                "entries": (
-                    _count(item.get("entries"))
-                    if item is not None
-                    else (loaded if result == "live" else None)
-                ),
+                "entries": entries,
                 "left_out": _count(item.get("left_out")) if item is not None else None,
-                "refused": _count(item.get("refused")) if item is not None else None,
+                "refused": refused,
                 "token_expires": expires,
-                "token_state": _token_state(expires, today),
+                "token_state": token_state,
+                "says": _says(
+                    result,
+                    at=at if item is not None else "",
+                    entries=entries,
+                    refused=refused,
+                    expires=expires,
+                    expiry_state=token_state,
+                ),
             }
         )
     return {
