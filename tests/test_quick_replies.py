@@ -530,8 +530,9 @@ def test_the_trial_hands_off_a_model_answer_in_a_language_a_person_answers() -> 
 
 def test_a_fixed_reply_is_still_sent_in_a_language_a_person_answers() -> None:
     kit = Kit(person_languages=("en",))
-    kit.tap("hours")
-    assert [r.kind for r in kit.sent] != ["holding"]
+    record = kit.tap("hours")
+    assert kit.sent[0].text.startswith(HOURS_TEXT)
+    assert record.delivery == "sent"
 
 
 def test_without_a_model_an_entry_with_no_reply_hands_off() -> None:
