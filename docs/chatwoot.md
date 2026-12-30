@@ -519,6 +519,37 @@ Administrators only; the changing ones also check the page's origin.
 | `GET /tab/assistant/answers/versions/{version}/export` | Downloads it as Markdown. |
 | `POST /tab/assistant/answers/versions/{version}/restore` | Saves it again as the newest version. |
 
+## Draft a reply on request
+
+A draft exists without this only when the service wrote and held one by itself.
+**Draft a reply** in the *This conversation* view lets a person ask for one.
+The button shows only for an open conversation, which means a person is handling it, in an inbox whose delivery mode is not Off.
+A conversation in the bot's queue (pending), resolved or snoozed has no button, and the route answers 409 for it.
+
+One press runs the answering steps once on the visitor's latest message.
+It uses the same knowledge, the same rule that an answer cites a passage, and the same price and payment checks, with a stricter rule for numbers.
+It does not check dates in code: an entry past its expiry is not used, and the answer instructions and the person who reads the draft cover the rest.
+Because it makes no second triage call, it reuses the topic and language stored when the message was first handled.
+A follow-up in a conversation a person already has is never triaged, so it takes the language of the conversation's latest triaged message, and the default language when there is none.
+A message in an unsupported language gets no draft, and neither does one with no text, such as a photo.
+Every reply is held to the strict price rule: a number the cited passages do not state is refused.
+The result is a held draft with its sources, and it is listed with the controls any held draft has: edit, send, discard.
+Send goes through the same path as a held draft a person approves, at most once.
+Nothing reaches the visitor until a person sends it, and nothing is written unless a person presses the button.
+
+When the knowledge holds no answer, or a check refuses what the model wrote, the view says why in plain words and stores no draft.
+It works on every topic, money included, because the person decides what is sent.
+
+- Each press is one model call on the billed route, tagged with the spend purpose `draft` and inside the day's spend cap; when the cap is used up the view says so.
+- A press replaces whichever draft waits for that message, one the service held by itself included: the earlier one is closed as `expired` by `replaced`, which the acceptance rate does not count as a discard.
+- The draft is held because "a person asked for this draft", and it does not count toward `max_bot_replies_per_conversation`.
+- It counts for [suggested answers](#suggested-answers-from-peoples-replies) like any held draft: discarded for the person's own reply, or sent edited.
+- Only a signed-in agent who may see the conversation's inbox can press it.
+  The route is `POST /tab/conversations/{conversation_id}/draft-reply`, with the tab's own `Origin`, and is limited to twenty presses a minute for the whole service (429).
+  The list of drafts says whether the button applies in its `can_draft` field.
+- A private note says that a draft was written on request and by whom, with no message text.
+  The message text stays out of logs and audit records.
+
 ## The draft tab
 
 The seed registers a Dashboard App called `inbox-core settings` (an app seeded as `inbox-core drafts` is renamed), which Chatwoot shows as a tab beside Messages in every conversation.
@@ -557,7 +588,7 @@ It is inbox-core's own page, shown by Chatwoot's Dashboard Apps feature and by a
 Chatwoot shows a Dashboard App only inside a conversation, so every view opens from any conversation's inbox-core settings tab, and the administrator views also open from the [Settings entry](#the-settings-entry).
 Everything below is read when the page asks, from files the service keeps: nothing rebuilds an image or replaces a server, and no view shows message text a person did not open.
 
-- **This conversation** (every agent who may see it): the held draft, then *Why this reply* for the conversation's newest messages, from the audit record: the guard, the model's triage, the tier decided in code, the history read, the knowledge entries looked at and which were used, the checks run in code, the delivery mode and result, and the cost.
+- **This conversation** (every agent who may see it): the held draft, a **Draft a reply** button for an open conversation ([below](#draft-a-reply-on-request)), then *Why this reply* for the conversation's newest messages, from the audit record: the guard, the model's triage, the tier decided in code, the history read, the knowledge entries looked at and which were used, the checks run in code, the delivery mode and result, and the cost.
   History says how many earlier messages were read, or that the conversation could not be read; cost is not in the audit record yet and says so.
   Without `INBOX_CORE_AUDIT_PATH` the view says no audit record is kept.
 - **Home** (administrators only), with its inbox rows on **Channels**: one row per inbox the administrator can see, as Chatwoot listed them at sign-in, each with its own delivery mode and where it was set (an inbox's own setting from `INBOX_CORE_MODE_INBOXES` shows here); for the last seven days, the messages handled, answered, held, handed off, how many hand-offs reached a person (no hand-off step failed), how many were answered by a quick reply, the buttons most tapped, and drafts sent as written or edited (from the review queue).
@@ -579,7 +610,7 @@ Everything below is read when the page asks, from files the service keeps: nothi
   Below the sources, administrators review suggested answers ([the review list](#the-review-list-in-the-console)).
   Nothing writes the sync status in the nightly GitHub Actions run either, so without a `--status` file written where the service can read it the Knowledge view shows only what is loaded (Live and how many entries, or Not read yet).
 
-- **Who answers** (the topics, the confidence and approval rules and the price rules as draft cards) and **Assistant** (tone and fixed replies, read-only beside their editors) show what the running version does: the client's category table grouped by who answers (the assistant, coordinators, a senior person, nobody), each category with its description; the money rules (`triage.prices` and `triage.published_money_topics`); the tone (`[voice]`); the fixed replies (the holding message, the answer to "are you a bot?", the still-waiting note, and the client's own `[templates]`, built-in texts marked as such); and the AI disclosure line, with `{agent}` filled in.
+- **Who answers** is one table in the draft. A row per topic shows its words and code name, who answers it (the assistant; the assistant drafts and a person sends, which is `delivery.approval_categories`; a person; a person for sensitive matters; nobody) and its count of test cases, linking to the Test page. Under "Whatever the topic" the table holds the rules the service checks in code before a topic's own choice (a topic set to a person for sensitive matters or to nobody is settled earlier, ahead of every row but money): money matters (a person, for sensitive matters), what something costs (`triage.prices`, with `triage.published_money_topics` in the row), the visitor asks for a person or says the answer did not help, and the assistant being unsure (`triage.confidence_threshold` as a whole percentage; the row also names `triage.fallback_category`, the topic used only when the model cannot be reached). Each rule row counts the test cases that carry its flag. **Assistant** (tone and fixed replies, read-only beside their editors) shows what the running version does: the tone (`[voice]`), the fixed replies (the holding message, the answer to "are you a bot?", the still-waiting note, and the client's own `[templates]`, built-in texts marked as such) and the AI disclosure line, with `{agent}` filled in.
   Fixed replies for visitors stay in inbox-core's configuration, not in Chatwoot automation rules, which would also fire in conversations the assistant owns and skip inbox-core's checks.
   Each of these cards has its editor on the same page.
 - **One draft across pages** (administrators only): the editor for every setting in the running version, spread over the Knowledge, Assistant, Who answers, Channels and Test pages in place of the former Settings tab and its 14 sections: Organisation, Assistant, Categories, Languages, Money, Tone, Fixed replies, Delivery, Channels, Knowledge, History reading, Notifications, Known questions and Quick replies (the buttons, with a phone preview per channel; see [quick-replies.md](quick-replies.md)).

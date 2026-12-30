@@ -451,11 +451,19 @@ def running_quick(
         assert old in text, old
         text = text.replace(old, new, 1)
     config = tmp_path / "client.toml"
+    # Saved choices the page must load unchanged: two topics that draft, and a price setting.
+    text = text.replace("[triage]\n", '[triage]\nprices = "published_prices_only"\n', 1)
+    text = text.replace(
+        "[delivery]\n", '[delivery]\napproval_categories = ["faq", "membership"]\n', 1
+    )
     config.write_text(text + QUICK_REPLIES + extra, encoding="utf-8")
     stack = build_stack(
         tmp_path,
         history_token=AGENT_TOKEN,
-        env={"INBOX_CORE_CONFIG": str(config)},
+        env={
+            "INBOX_CORE_CONFIG": str(config),
+            "INBOX_CORE_GOLDEN": str(EXAMPLE_DIR / "golden.toml"),
+        },
         chatwoot_origin=CHATWOOT_ORIGIN,
         public_origin=origin,
     )
@@ -782,7 +790,7 @@ def check_pages(shots: str | None = None) -> list[str]:
                         "Limits",
                         "Quick replies",
                     ],
-                    "who": ["Topics", "When the assistant answers", "Questions about prices"],
+                    "who": ["Who answers"],
                     "channels": [
                         "Inboxes right now",
                         "Where the assistant answers",
@@ -843,13 +851,187 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert row.locator(".code-name").inner_text() == "Inbox 1"
                 shot(page, "p4-channels")
                 inside.locator('[data-view="who"]').click()
-                inside.locator("#view-who [data-slot=topics] li.category").first.wait_for(
-                    timeout=15000
-                )
-                topic = inside.locator("#view-who [data-slot=topics] li.category").first
+                inside.locator("#view-who tr.topic-row").first.wait_for(timeout=15000)
+                topic = inside.locator("#view-who tr.topic-row").first
                 assert topic.locator("b").inner_text() == "Faq", topic.inner_text()
                 assert topic.locator(".code-name").inner_text() == "faq"
                 shot(page, "p5-who-answers")
+                inside.locator("#view-who .heading-row").scroll_into_view_if_needed()
+                shot(page, "p5b-who-rules")
+                # Put the row above the unsure row at the top, so the unsure row sits whole below
+                # it and clear of the bar under the page.
+                inside.locator("#view-who tr.rule-row").nth(2).evaluate(
+                    "(row) => row.scrollIntoView({ block: 'start' })"
+                )
+                shot(page, "p5c-who-unsure")
+                # One table: no card, field or select outside it.
+                outside = inside.locator(
+                    "#view-who [data-slot=topics] :is(input, select, textarea, button):not(table *)"
+                ).count()
+                assert outside == 0, outside
+                titles = inside.locator("#view-who tr.rule-row b").all_inner_texts()
+                assert titles == [
+                    "Refunds, discounts, disputes and any other money matter",
+                    "What something costs",
+                    "The visitor asks for a person, or says the answer did not help",
+                    "The assistant is unsure",
+                ], titles
+                assert inside.locator("#view-who .heading-row").inner_text() == "Whatever the topic"
+                note = inside.locator("#view-who .note-row").inner_text()
+                assert "Draft already holds every reply" in note
+                assert "Nobody" in note, note
+                assert "sensitive matters" in note, note
+
+                def who_of(name: str) -> str:
+                    return str(
+                        inside.locator(
+                            f'#view-who select[aria-label="Who answers {name}"]'
+                        ).input_value()
+                    )
+
+                # The tool library example as saved: what each topic loads as.
+                loaded = {
+                    name: who_of(name)
+                    for name in (
+                        "Faq",
+                        "Membership",
+                        "Reservation",
+                        "Damage report",
+                        "Automated",
+                        "Other",
+                    )
+                }
+                assert loaded == {
+                    "Faq": "drafts",
+                    "Membership": "drafts",
+                    "Reservation": "person",
+                    "Damage report": "sensitive",
+                    "Automated": "nobody",
+                    "Other": "person",
+                }, loaded
+                rules = inside.locator("#view-who tr.rule-row")
+                assert rules.nth(1).locator("select").input_value() == "published_prices_only"
+                assert rules.nth(1).locator("textarea").input_value() == ""
+                assert rules.nth(3).locator('input[type="number"]').input_value() == "60"
+                assert rules.nth(3).locator("select").input_value() == "other"
+                # Counts stated from the example's own set: 14 faq cases, 3 that mention
+                # money, 2 that ask for a person.
+                row = inside.locator("#view-who tr.topic-row").first
+                assert row.locator("button[data-go=test]").inner_text() == "14"
+                counts = [
+                    rules.nth(i).locator("button[data-go=test]").inner_text() for i in range(3)
+                ]
+                assert counts == ["3", "0", "2"], counts
+                assert rules.nth(3).locator("td").nth(2).inner_text() == "No test flag"
+
+                def draft_rule(name: str) -> str:
+                    return str(
+                        inside.locator("body").evaluate(
+                            """(_, name) => JSON.stringify(
+                          window.InboxDraft.categories().find((c) => c.name === name))""",
+                            name,
+                        )
+                    )
+
+                def live_rule(name: str) -> str:
+                    return str(
+                        inside.locator("body").evaluate(
+                            """(_, name) => JSON.stringify(
+                          window.InboxDraft.get(["triage", "categories"],
+                            window.InboxDraft.S.live.settings).find((c) => c.name === name))""",
+                            name,
+                        )
+                    )
+
+                def approval() -> list[str]:
+                    return list(
+                        inside.locator("body").evaluate(
+                            """(_) => window.InboxDraft.get(["delivery", "approval_categories"])
+                          || []"""
+                        )
+                    )
+
+                # Each choice writes the settings it always wrote, and putting it back restores
+                # the saved topic exactly, including a topic saved with no escalates_to.
+                # What each pick leaves in escalates_to: reservation is saved without one.
+                tier: dict[str, dict[str, str | None]] = {
+                    "faq": {
+                        "drafts": "needs_admin",
+                        "sensitive": "needs_executive",
+                        "nobody": "skip",
+                        "assistant": "needs_admin",
+                        "person": "needs_admin",
+                    },
+                    "reservation": {
+                        "drafts": None,
+                        "sensitive": "needs_executive",
+                        "nobody": "skip",
+                        "assistant": "needs_admin",
+                        "person": None,
+                    },
+                }
+                drafting = {
+                    "faq": ["faq", "membership"],
+                    "reservation": ["faq", "membership", "reservation"],
+                }
+                for name, key in (("Faq", "faq"), ("Reservation", "reservation")):
+                    saved = loaded[name]
+                    for pick in ("drafts", "sensitive", "nobody", "assistant", "person"):
+                        inside.locator(
+                            f'#view-who select[aria-label="Who answers {name}"]'
+                        ).select_option(pick)
+                        rule = json.loads(draft_rule(key))
+                        assert who_of(name) == pick
+                        assert (key in approval()) == (pick == "drafts"), (pick, approval())
+                        assert rule.get("auto_answer", False) == (pick in ("assistant", "drafts"))
+                        assert rule.get("escalates_to") == tier[key][pick], (key, pick, rule)
+                        if pick == "drafts":
+                            assert approval() == drafting[key], (key, approval())
+                    inside.locator(
+                        f'#view-who select[aria-label="Who answers {name}"]'
+                    ).select_option(saved)
+                    assert draft_rule(key) == live_rule(key), (key, draft_rule(key))
+                    assert approval() == ["faq", "membership"], approval()
+                percent = rules.nth(3).locator('input[type="number"]')
+                percent.fill("65")
+                saved_threshold = inside.locator("body").evaluate(
+                    "(_) => window.InboxDraft.get(['triage', 'confidence_threshold'])"
+                )
+                assert saved_threshold == 0.65, saved_threshold
+                percent.fill("0.6")
+                percent.blur()
+                assert percent.input_value() == "65", percent.input_value()
+                kept = inside.locator("body").evaluate(
+                    "(_) => window.InboxDraft.get(['triage', 'confidence_threshold'])"
+                )
+                assert kept == 0.65, kept
+                percent.fill("60")
+                price = rules.nth(1).locator("select")
+                price.select_option("draft_for_approval")
+                assert (
+                    inside.locator("body").evaluate(
+                        "(_) => window.InboxDraft.get(['triage', 'prices'])"
+                    )
+                    == "draft_for_approval"
+                )
+                price.select_option("published_prices_only")
+                rules.nth(1).locator("textarea").fill("opening hours")
+                assert inside.locator("body").evaluate(
+                    "(_) => window.InboxDraft.get(['triage', 'published_money_topics'])"
+                ) == ["opening hours"]
+                rules.nth(1).locator("textarea").fill("")
+                rules.nth(3).locator("select").select_option("faq")
+                assert (
+                    inside.locator("body").evaluate(
+                        "(_) => window.InboxDraft.get(['triage', 'fallback_category'])"
+                    )
+                    == "faq"
+                )
+                rules.nth(3).locator("select").select_option("other")
+                row.locator("button[data-go=test]").click()
+                inside.locator("#view-test").wait_for(state="visible", timeout=15000)
+                seen.append("Who answers is one table; each choice writes its old setting")
+                inside.locator('[data-view="who"]').click()
                 inside.locator('[data-view="test"]').click()
                 inside.locator(
                     "#view-test [data-slot=tests] button", has_text="Show tests for"

@@ -180,6 +180,17 @@ class TestOutbound:
         store.finish_outbound(out.id, action="sent", provider_ref="r2")
         assert store.get_conversation(conversation.id).bot_reply_count == 1
 
+    def test_a_draft_a_person_asked_for_is_not_a_bot_reply(self, store: Any) -> None:
+        # Intent: a draft written on request must not use up max_bot_replies_per_conversation.
+        conversation, row = inbound(store)
+        out = store.begin_outbound(
+            conversation.id, reply_to_id=row.id, kind="faq", language="en", text="x"
+        )
+        store.finish_outbound(
+            out.id, action="held", provider_ref=None, held_because="asked", counts_as_reply=False
+        )
+        assert store.get_conversation(conversation.id).bot_reply_count == 0
+
     def test_held_counts_toward_the_reply_count_and_none_does_not(self, store: Any) -> None:
         conversation, row = inbound(store)
         for action in ("held", "none", "failed"):

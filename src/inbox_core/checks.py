@@ -59,12 +59,18 @@ class ReplyChecks:
 
 
 def check_reply(
-    text: str, sources: Sequence[Source], decision: TriageDecision, config: ClientConfig
+    text: str,
+    sources: Sequence[Source],
+    decision: TriageDecision,
+    config: ClientConfig,
+    *,
+    strict: bool = False,
 ) -> ReplyChecks:
     """Check ``text``'s payment details and prices against the passages ``sources`` cite.
 
     A reply to a published money question is held to its passages for every
-    amount it gives, bare numbers included, like a price answer.
+    amount it gives, bare numbers included, like a price answer. ``strict`` holds every
+    reply to that rule, for a draft written without the model's reading of the question.
     """
     policy = config.triage
     price_question = is_price_question(decision, policy)
@@ -73,6 +79,6 @@ def check_reply(
     prices = check_prices(
         text,
         cited,
-        price_question=price_question or is_published_money_question(decision, policy),
+        price_question=strict or price_question or is_published_money_question(decision, policy),
     )
     return ReplyChecks(payments, prices, price_question)

@@ -31,6 +31,7 @@ from .models import (
     ChatwootSide,
     DiscardRequest,
     DraftList,
+    DraftReplyResult,
     GoldenRun,
     Health,
     IdentityRequest,
@@ -385,6 +386,14 @@ class ServiceApi(Protocol):
         body: TryRequest,
     ) -> Response | Any:
         """Run a typed message through every step as a dry run"""
+        ...
+
+    async def draft_reply(
+        self,
+        request: Request,
+        conversation_id: conint(ge=1),
+    ) -> Response | Any:
+        """Write a held draft for the visitor's latest message, because a person asked"""
         ...
 
     async def list_drafts(
@@ -1191,6 +1200,25 @@ def build_router(api: ServiceApi) -> APIRouter:
         return await api.try_message(
             request,
             body=body,
+        )
+
+    @router.post(
+        "/tab/conversations/{conversation_id}/draft-reply",
+        operation_id="draft_reply",
+        summary="Write a held draft for the visitor's latest message, because a person asked",
+        response_model=DraftReplyResult,
+        responses={
+            401: {"model": Problem},
+            403: {"model": Problem},
+            409: {"model": Problem},
+            429: {"model": Problem},
+        },
+        tags=["draft-tab"],
+    )
+    async def draft_reply(request: Request, conversation_id: conint(ge=1)) -> Any:
+        return await api.draft_reply(
+            request,
+            conversation_id=conversation_id,
         )
 
     @router.get(

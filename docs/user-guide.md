@@ -14,7 +14,7 @@ How to run and deploy the stack is in [demo.md](demo.md) and [aws.md](aws.md); t
 | The owner dashboard (Chatwoot) | https://inbox-core-chat.vnlabs.dev | Read every conversation, on the website chat, Messenger, Instagram and email; take over; approve drafts |
 | Reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/overview | Count conversations, response and resolution times |
 | Bot reports | https://inbox-core-chat.vnlabs.dev/app/accounts/1/reports/bot | See how many conversations the assistant resolved or handed to a person |
-| The draft tab | The `inbox-core settings` tab inside a conversation in the dashboard (served from https://inbox-core-bot.vnlabs.dev/tab) | Send, edit or discard a reply the assistant is holding |
+| The draft tab | The `inbox-core settings` tab inside a conversation in the dashboard (served from https://inbox-core-bot.vnlabs.dev/tab) | Send, edit or discard a reply the assistant is holding, or press **Draft a reply** to have the assistant write one for the visitor's latest message |
 | The console | **inbox-core** in Chatwoot's Settings list, after Bots (administrators; the same views are in the conversation's inbox-core settings tab) | Open the Home, Knowledge (with suggested answers to review), Assistant, Who answers, Channels, Test and Models pages without opening a conversation |
 | The changelog | https://inbox-core.vnlabs.dev/changelog/ | See what changed in each deploy, in plain sentences |
 | The model in use | `sudo inbox-core-deploy models` in a shell on the server ([below](#the-model-which-one-answers-and-fallback)) | See which model answers first and which takes over when it fails |
@@ -114,7 +114,7 @@ The common ones:
 | `no knowledge entry scored at least ...` | Nothing in the knowledge base matched the question | Reply yourself, and consider adding an entry to the knowledge |
 | `the generator found the context insufficient` or `the answer cited no knowledge entry` | The knowledge base had something close, but not enough to answer | Same as above |
 | `the reply states a price that no knowledge entry it cites states`, `the reply gives payment details ...` | The drafted answer contained a price or payment detail the knowledge does not state, so it was never sent | Reply yourself; nothing wrong was sent |
-| `classifier unavailable`, `generator ... failed (...)` | No model could be reached: every route failed, or the daily cap is spent; `generator ... failed: the model provider is out of credit (...)` means a provider refused the call for money, such as OpenRouter out of credit | See [Credits ran out](#credits-ran-out-or-the-model-stopped-answering) below |
+| `classifier unavailable`, `generator ... failed (...)` | No model could be reached: every route failed, or the daily cap is spent (the Reason line then reads `the daily model budget is used up`); `generator ... failed: the model provider is out of credit (...)` means a provider refused the call for money, such as OpenRouter out of credit | See [Credits ran out](#credits-ran-out-or-the-model-stopped-answering) below |
 | `attachment with no text` | The visitor sent a photo, voice note or sticker | Look at it and reply yourself |
 | starts with `nobody replied within N hours of the hand-off` | A handed-off conversation sat unanswered and the visitor wrote again; the assistant stepped back in for that message | Reply, so the visitor is not left waiting |
 
@@ -128,6 +128,12 @@ When the assistant holds a reply (label `draft-pending`), open the conversation 
 It shows the draft with its sources and why it was held; send it as it is, edit and send, or discard it.
 A note in the conversation records who did what.
 A draft nobody approves is never sent.
+
+In a conversation you have opened, **Draft a reply** in the same tab asks the assistant to write a draft for the visitor's latest message from the knowledge, with its sources.
+It is held like any other draft: nothing is sent until you send it, and a press replaces any draft already waiting for that message.
+When the knowledge holds no answer, or the draft gave a price or number the knowledge does not state, the tab says why and keeps nothing.
+Each press is one model call and counts against the day's spend cap.
+The assistant does not check dates, so read any date in a draft before you send it.
 
 On Messenger, Instagram and WhatsApp, a reply can only go out within 24 hours of the visitor's last message.
 After that the tab refuses to send and says so; if the visitor writes again, reply in Chatwoot.
@@ -367,7 +373,7 @@ The records are kept across deploys and restarts, and are in every backup.
 
 ### Credits ran out, or the model stopped answering
 
-Signs: every visitor gets the holding message, conversations are handed off with `classifier unavailable` or a `generator ... failed` reason, and Discord says `the daily model budget is used up` or `the model cannot be reached`.
+Signs: every visitor gets the holding message, conversations are handed off with `classifier unavailable` or a `generator ... failed` reason (`the daily model budget is used up` when the cap is spent), and Discord says `the daily model budget is used up` or `the model cannot be reached`.
 
 With two routes this means both failed, or the daily cap is spent.
 A provider that refuses for money (OpenRouter out of credit answers HTTP 402) shows in the hand-off note's Reason line as `generator <name> failed: the model provider is out of credit (APIConnectionError)`.

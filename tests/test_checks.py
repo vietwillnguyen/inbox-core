@@ -47,3 +47,11 @@ def test_a_price_question_is_reported() -> None:
     )
     assert check_reply("It is $45.", (PRICES,), asked, policy_config).price_question is True
     assert check_reply("It is $45.", (PRICES,), decision(), CONFIG).price_question is False
+
+
+def test_strict_reads_a_bare_number_as_a_price_even_with_no_price_question() -> None:
+    # Intent: an on-request draft has no price-question flag, so it applies the strict rule.
+    plain = check_reply("It is 99.", (PRICES,), decision(), CONFIG)
+    strict = check_reply("It is 99.", (PRICES,), decision(), CONFIG, strict=True)
+    assert plain.prices.unstated == ()
+    assert strict.prices.unstated == ("99",)
