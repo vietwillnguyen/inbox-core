@@ -41,6 +41,13 @@ class TestTheDecidingRow:
             row_of(category="faq", money=True, asks_for_human=True, confidence=0.1) == "rule:money"
         )
 
+    def test_a_language_a_person_answers_is_filed_under_the_topic_not_unsure(self) -> None:
+        # escalation_reason names the language before confidence, so the row follows it.
+        policy = bike_config(person_languages=("es",)).triage
+        given = signals("faq", language="es", confidence=0.3)
+        assert escalation_reason(given, policy) == "language es is handled by a person"
+        assert deciding_row(given, policy) == "topic:faq"
+
     def test_asking_for_a_person_wins_over_unsure(self) -> None:
         assert row_of(category="faq", asks_for_human=True, confidence=0.1) == "rule:person"
 
@@ -118,6 +125,13 @@ class TestThePipelineLabelsTheRowThatDecided:
 
     def test_a_topic_a_person_answers_is_its_own_row(self) -> None:
         assert self.labels(category="booking")[-1] == "route-topic-booking"
+
+    def test_a_message_the_knowledge_cannot_answer_is_the_unsure_row(self) -> None:
+        actions = RecordingHandOff()
+        h = harness(handoff_actions=actions)
+        h.pipeline.process(message("Do you repair unicycles made of titanium?"))
+        (request,) = [r for step, r in actions.calls if step == "add_labels"]
+        assert request.labels == ("handoff", "faq", "route-rule-unsure")
 
     def test_a_held_draft_is_its_topics_row(self) -> None:
         actions = RecordingHandOff()

@@ -139,7 +139,14 @@ from inbox_core.delivery import (
 )
 from inbox_core.fixed_replies import identity_question
 from inbox_core.guards import Guard, SenderFloodGuard, default_guards, run_guards
-from inbox_core.handlers import Handler, HandlerRegistry, HandlerRequest, Retrieved, Source
+from inbox_core.handlers import (
+    MISSING_KNOWLEDGE_CODES,
+    Handler,
+    HandlerRegistry,
+    HandlerRequest,
+    Retrieved,
+    Source,
+)
 from inbox_core.handoff import (
     HandOffActions,
     HandOffPurpose,
@@ -1651,6 +1658,8 @@ class Pipeline:
         draft.retrieved = result.retrieved
         if result.outcome == "hand_off":
             draft.reason_code = result.code
+            if result.code in MISSING_KNOWLEDGE_CODES:
+                draft.row = "rule:unsure"  # the first Who answers row: no answer, or not sure
             return result.reason
 
         # The invented-price check runs for every client, whatever its price

@@ -282,7 +282,7 @@ def deciding_row(signals: TriageSignals, policy: TriagePolicy) -> str:
     ``topic:<name>`` for a topic's own row, or ``rule:money``, ``rule:person``
     or ``rule:unsure`` for one of the "whatever the topic" rows. It follows the
     order :func:`escalation_reason` checks, so the row named is the reason
-    given. A reason with no row of its own (an unsupported language, or the
+    given. A reason with no row of its own (a language a person answers, or the
     sender asking again) is filed under the topic, the nearest row there is.
     """
     if signals.category in policy.executive_categories:
@@ -291,7 +291,7 @@ def deciding_row(signals: TriageSignals, policy: TriagePolicy) -> str:
         return "rule:money"
     if signals.asks_for_human or signals.says_unhelpful:
         return "rule:person"
-    if signals.repeats_question or signals.language not in policy.languages:
+    if signals.repeats_question or not policy.answers_language(signals.language):
         return f"topic:{signals.category}"
     if not is_confident(signals.confidence, policy):
         return "rule:unsure"

@@ -1374,7 +1374,7 @@ def check_assistant_page(shots: str | None = None) -> list[str]:
                 for button in settings["quick_replies"]["buttons"]:
                     assert "vi" not in button.get("words", {}), button
                 assert settings["voice"]["tone"] == "Plain and kind"
-                assert "auto_languages" not in settings["delivery"], settings["delivery"]
+                assert settings["triage"]["person_languages"] == ["en", "fr"], settings["triage"]
                 assert settings["voice"]["languages"]["fr"] == {
                     "tone": "Chaleureux et simple.",
                     "formality": "formal",
@@ -2784,7 +2784,7 @@ def check_home(shots: str | None = None) -> list[str]:
                     "Your assistant has no name yet",
                     "No sources yet",
                     "Plain default voice",
-                    "No topic is answered by the assistant",
+                    "Every topic goes to a person",
                     "No tests yet",
                     "Every inbox is off",
                 ], facts
@@ -3295,12 +3295,47 @@ def check_goes_to(shots: str | None = None) -> list[str]:
     return seen
 
 
+def check_legacy_who() -> list[str]:
+    """A client saved with a retired approval list sees those topics as A person on Who answers.
+
+    Intent (INC-219): no existing client sends more. The example's own sorting tests expect those
+    topics answered, so this journey starts a client with none.
+    """
+    from playwright.sync_api import sync_playwright
+
+    seen: list[str] = []
+    held = (("[delivery]\n", '[delivery]\napproval_categories = ["faq", "membership"]\n'),)
+    with sync_playwright() as playwright, tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "admin").mkdir()
+        with running_quick(root / "admin", golden=False, replace=held) as (_stack, origin):
+            browser, _page, inside = open_console(playwright, origin, ADMIN_TOKEN)
+            try:
+                inside.locator("#view-home").wait_for(state="visible", timeout=15000)
+                inside.locator('[data-view="who"]').click()
+                inside.locator("#view-who tr.topic-row").first.wait_for(timeout=15000)
+                for name in ("Faq", "Membership"):
+                    choice = inside.locator(f'#view-who select[aria-label="Who answers {name}"]')
+                    assert choice.input_value() == "person", (name, choice.input_value())
+                retired = inside.locator("body").evaluate(
+                    """(_) => window.InboxDraft.get(["delivery", "approval_categories"])"""
+                )
+                assert retired is None, retired
+                seen.append(
+                    "topics saved as held for approval load as A person, with no retired key"
+                )
+            finally:
+                browser.close()
+    return seen
+
+
 def main() -> int:
     shots = os.environ.get("BROWSER_CONSOLE_SHOTS")
     for line in [
         *check_console(shots),
         *check_quick_reply_editor(shots),
         *check_pages(shots),
+        *check_legacy_who(),
         *check_assistant_page(shots),
         *check_knowledge_page(shots),
         *check_test_page(shots),

@@ -85,12 +85,14 @@
 
     const topics = settings && settings.triage ? list(settings.triage.categories) : null;
     const answered = topics ? topics.filter((t) => t.auto_answer).length : 0;
+    // A topic goes to a person unless the assistant answers it or Nobody does (escalates_to skip).
+    const toPerson = topics ? topics.filter((t) => !t.auto_answer && t.escalates_to !== "skip").length : 0;
     steps.push({
       key: "who",
       title: "Say what needs a person",
       page: "who",
       done: answered > 0,
-      fact: !topics ? unread : answered ? `The assistant answers ${answered} of ${plural(topics.length, "topic", "topics")}` : "No topic is answered by the assistant",
+      fact: !topics ? unread : answered ? `${toPerson} of ${plural(topics.length, "topic", "topics")} go to a person` : "Every topic goes to a person",
     });
 
     const result = scored(tests);

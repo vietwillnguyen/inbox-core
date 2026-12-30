@@ -147,7 +147,7 @@
 
   // The cell for a row a person answers. ``applies`` is false when the row's current choice never
   // brings a person in, and ``whyNot`` then says so in words. A rule that exists is always shown: a
-  // row the assistant answers still sends some hand-offs (no answer, another language, a repeat).
+  // row the assistant answers still sends some hand-offs (a language a person answers, a repeat).
   function goesTo(label, rowName, applies, whyNot) {
     const known = routes !== null && routes.available ? routes.routes[label] : undefined;
     if (!applies && !known) return h("span", { class: "muted" }, whyNot);
