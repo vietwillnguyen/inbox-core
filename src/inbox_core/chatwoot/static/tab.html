@@ -148,42 +148,41 @@
   <div id="view-assistant" class="stack" hidden>
     <div class="stack" data-slot="profile"></div>
     <section class="card">
-      <h2>Name and icon as the host has them</h2>
-      <p class="muted">Read only. The name fills {agent} in the disclosure line. The icon and the name Chatwoot's bot shows come from the host's client file when the team runs the seed.</p>
+      <h2>Name and picture as the host has them</h2>
+      <p class="muted">Read only. The name fills {agent} in the line that says it is an AI. The picture and the name Chatwoot's bot shows come from the host's client file when the team runs the seed.</p>
       <dl class="facts" id="identity-facts"></dl>
       <p class="muted" id="identity-disclosure" hidden></p>
     </section>
     <section class="card card--now" id="identity-change">
-      <h2>Ask the team for a change of name or icon</h2>
+      <h2>Ask the team for a change of name or picture</h2>
       <p class="now-note">Takes effect at once. It is not part of your draft and does not count in the publish bar.</p>
-      <p class="muted">Recorded for the team that runs inbox-core<span id="identity-alerted-note"></span>. A name changed in your draft fills {agent} in the disclosure line from the next message once it is published. The icon and Chatwoot's bot follow only once the host's client file has them and the team runs the seed.</p>
+      <p class="muted">Recorded for the team that runs inbox-core<span id="identity-alerted-note"></span>. A name changed in your draft fills {agent} in the line that says it is an AI from the next message once it is published. The picture and Chatwoot's bot follow only once the host's client file has them and the team runs the seed.</p>
       <form id="identity-form" class="form" autocomplete="off">
         <div class="field">
           <label for="identity-name">Name</label>
           <input id="identity-name" name="name" type="text" maxlength="40" spellcheck="false">
         </div>
-        <fieldset class="field" id="identity-icons"><legend>Icon</legend></fieldset>
+        <fieldset class="field" id="identity-icons"><legend>Picture</legend></fieldset>
         <div class="row"><button type="submit" class="primary" id="identity-button">Request this change</button></div>
       </form>
       <h3 class="after-form">Waiting for review</h3>
       <ul class="rows" id="identity-requests"></ul>
     </section>
     <div class="stack" data-slot="greeting"></div>
-    <div class="stack" data-slot="fixed"></div>
     <div class="stack" data-slot="languages"></div>
     <div class="stack" data-slot="tone"></div>
     <div class="stack" data-slot="limits"></div>
     <div class="stack" data-slot="quick"></div>
     <section class="card">
       <h2>What the running version says</h2>
-      <p class="muted">Read only: the tone, the fixed replies (built in ones too) and the AI disclosure line of the version that is live now. Change them in your draft above.</p>
+      <p class="muted">Read only: the tone, the fixed replies (built in ones too) and the line that says it is an AI of the version that is live now. Change them in your draft above.</p>
       <h3>Tone</h3>
       <p class="muted" id="responses-voice-note"></p>
       <dl class="facts" id="responses-voice"></dl>
       <h3>Fixed replies</h3>
       <p class="muted">Sent as written, with no model. They live here, not in Chatwoot's automation rules, so inbox-core's checks still apply.</p>
       <ul class="rows rows--text" id="responses-fixed"></ul>
-      <h3>AI disclosure line</h3>
+      <h3>Line that says it is an AI</h3>
       <p class="muted" id="responses-disclosure-note"></p>
       <ul class="rows rows--text" id="responses-disclosure"></ul>
     </section>

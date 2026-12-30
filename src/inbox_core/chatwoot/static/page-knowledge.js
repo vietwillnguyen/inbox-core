@@ -5,7 +5,7 @@
 
 (() => {
   const D = window.InboxDraft;
-  const { S, h, get, put, label, textField, numberField, selectField, checkField, listField, secretField, uid, touched } = D;
+  const { S, h, get, put, label, textField, numberField, selectField, checkField, listField, uid, touched } = D;
   const C = () => window.InboxConsole;
   const $ = (id) => document.getElementById(id);
   const call = (...args) => C().call(...args);
@@ -381,13 +381,7 @@
           numberField(["knowledge", "whole_max_tokens"], "Largest whole knowledge base, in tokens", { min: 1 })),
         listField(["knowledge", "phone_regions"], "Phone number regions", "Two-letter region codes, one per line.", true),
         listField(["knowledge", "allow"], "Allow", "Patterns an entry's answer may contain, one per line."),
-        listField(["knowledge", "deny"], "Deny", "Patterns an answer may never contain, one per line.")),
-      D.fold("history-reading", "Reading earlier messages in a conversation",
-        h("p", { class: "hint" }, "Earlier messages in a conversation go to the model provider too, so the privacy wording must say so first. Reading them needs an agent's token, because a bot's may not list messages; a publish that turns it on without one is refused."),
-        h("div", { class: "grid2" },
-          numberField(["history", "turns"], "Earlier messages read", { min: 0, max: 20, hint: "0 or empty is off." }),
-          numberField(["history", "max_chars"], "Characters of each", { min: 50, max: 2000 })),
-        secretField("CHATWOOT_HISTORY_TOKEN", "History reader's token", D.chatwootReady() ? "" : "Typing it needs the host's step broker.")));
+        listField(["knowledge", "deny"], "Deny", "Patterns an answer may never contain, one per line.")));
   }
 
   $("source-form").addEventListener("submit", async (event) => {
@@ -408,8 +402,7 @@
   });
 
   D.define("knowledge", {
-    slices: [["organisation"], ["knowledge"], ["history"]],
-    changed: () => Object.prototype.hasOwnProperty.call(S.secrets, "CHATWOOT_HISTORY_TOKEN"),
+    slices: [["organisation"], ["knowledge"]],
     async open(root) {
       D.fill(root, { about: aboutCard, sources: sourcesCard, advanced: advancedCard });
       await loadView("/tab/assistant/knowledge", renderKnowledge);

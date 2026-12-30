@@ -23,3 +23,9 @@ def test_an_administrator_edits_two_pages_as_one_draft_and_publishes_it_in_a_bro
     from tests.browser_console import check_pages
 
     assert check_pages()
+
+
+def test_an_administrator_edits_the_assistant_page_with_a_live_preview_in_a_browser() -> None:
+    from tests.browser_console import check_assistant_page
+
+    assert check_assistant_page()
