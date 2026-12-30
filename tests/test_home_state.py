@@ -133,6 +133,23 @@ def test_a_new_client_shows_nothing_done_and_nothing_that_needs_an_administrator
 
 
 @needs_node
+def test_go_live_does_not_count_an_inbox_whose_assistant_is_switched_off(tmp_path: Path) -> None:
+    """Channels' Assistant switch detaches the bot and leaves the saved mode (INC-251 review)."""
+    views = fresh_client_views(tmp_path)
+    inbox = views["overview"]["inboxes"][0]
+    inbox["mode"] = "auto"
+    on = {"available": True, "inboxes": [{"id": inbox["inbox_id"], "name": "x", "on": True}]}
+    off = {"available": True, "inboxes": [{"id": inbox["inbox_id"], "name": "x", "on": False}]}
+    assert home({**views, "chatwoot": on})["steps"][5]["done"] is True
+    detached = home({**views, "chatwoot": off})["steps"][5]
+    assert detached["done"] is False
+    assert detached["fact"] == "Every inbox is off"
+    # No step broker (hosted clients) or a failed read: the mode alone decides.
+    assert home({**views, "chatwoot": {"available": False, "inboxes": []}})["steps"][5]["done"]
+    assert home(views)["steps"][5]["done"] is True
+
+
+@needs_node
 def test_each_step_ticks_from_its_own_state_and_no_other(tmp_path: Path) -> None:
     views = fresh_client_views(tmp_path)
     views["identity"] = {**views["identity"], "name": "Mabel"}

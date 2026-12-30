@@ -155,6 +155,7 @@
       cases: live ? live.golden_cases : [],
       voice: responses ? responses.voice : null,
       identity, knowledge, tests, suggestions, overview, models,
+      chatwoot: D.S.chatwoot,
       now: Date.now(),
     });
     renderSetup(state);

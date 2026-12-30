@@ -49,7 +49,7 @@
   }
 
   function stepFacts(input) {
-    const { settings, identity, voice, knowledge, tests, overview, cases } = input;
+    const { settings, identity, voice, knowledge, tests, overview, cases, chatwoot } = input;
     const unread = "Could not be read just now";
     const steps = [];
 
@@ -107,8 +107,15 @@
     });
 
     const inboxes = overview ? list(overview.inboxes) : null;
-    const live = inboxes ? inboxes.filter((i) => i.mode === "auto") : [];
-    const drafting = inboxes ? inboxes.filter((i) => i.mode === "draft") : [];
+    // The saved mode stays Draft or Auto when the Assistant switch on Channels detaches the bot, so
+    // an inbox whose bot Chatwoot reports as detached answers nobody. Where no step broker lists
+    // inboxes (hosted clients, or a read that failed), the mode alone is all there is to go on.
+    const detached = new Set(
+      list(chatwoot && chatwoot.available ? chatwoot.inboxes : []).filter((row) => row.on === false).map((row) => String(row.id)),
+    );
+    const answering = inboxes ? inboxes.filter((i) => !detached.has(String(i.inbox_id))) : [];
+    const live = answering.filter((i) => i.mode === "auto");
+    const drafting = answering.filter((i) => i.mode === "draft");
     steps.push({
       key: "live",
       title: "Go live in one channel",
