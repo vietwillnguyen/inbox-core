@@ -2251,6 +2251,8 @@ def running_channels(tmp_path: Path) -> Iterator[tuple[Stack, str, Any]]:
     )
 
     account = Account()
+    # A third inbox, held by the host for itself alone, beside Messenger held by its channel kind.
+    account.inboxes.append({"id": 3, "name": "Shop email", "channel_type": "Channel::Email"})
     socket_folder = Path(tempfile.mkdtemp(prefix="ic-"))
     state = tmp_path / "state"
     state.mkdir()
@@ -2278,6 +2280,7 @@ def running_channels(tmp_path: Path) -> Iterator[tuple[Stack, str, Any]]:
             "INBOX_CORE_CONFIG": str(config),
             "INBOX_CORE_MODE": "",
             "INBOX_CORE_MODE_CHANNELS": "messenger=auto",
+            "INBOX_CORE_MODE_INBOXES": "3=draft",
         },
         chatwoot_origin=CHATWOOT_ORIGIN,
         public_origin=origin,
@@ -2366,7 +2369,7 @@ def check_channels(shots: str | None = None) -> list[str]:
                 inside.locator('[data-view="channels"]').click()
                 inside.locator("#view-channels table[data-list=loaded]").wait_for(timeout=15000)
                 table = inside.locator("#view-channels table")
-                rows = {n: inside.locator(f"#view-channels tr[data-inbox='{n}']") for n in "129"}
+                rows = {n: inside.locator(f"#view-channels tr[data-inbox='{n}']") for n in "1239"}
                 for row in rows.values():
                     row.wait_for(timeout=15000)
                 headings = [t.strip() for t in table.locator("th[scope=col]").all_inner_texts()]
@@ -2386,6 +2389,9 @@ def check_channels(shots: str | None = None) -> list[str]:
                 held = rows["2"].inner_text()
                 assert "The host keeps every Messenger inbox on Auto" in held, held
                 assert rows["2"].locator("select, button").count() == 0, held
+                one = rows["3"].inner_text()
+                assert "The host keeps this inbox on Draft" in one, one
+                assert rows["3"].locator("select, button").count() == 0, one
                 assert rows["2"].get_by_label("Assistant answers Messenger").is_checked()
                 seen.append(f"a host-kept inbox says so, its mode fixed, its switch kept: {held!r}")
                 assert "An inbox Chatwoot does not list" in rows["9"].inner_text()
