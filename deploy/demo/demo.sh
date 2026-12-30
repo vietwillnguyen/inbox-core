@@ -13,7 +13,8 @@
 # serves the certificates. DEMO_ENV_FILE names a settings
 # file other than deploy/demo/.env. DEMO_CLIENT_DIR names another client's
 # directory (its client.toml, and knowledge.md unless DEMO_KNOWLEDGE names the
-# knowledge file) to run instead of the made-up shop in client/; such a client's
+# knowledge file; DEMO_GOLDEN names its test file, imported by the service at
+# start, when it has one) to run instead of the made-up shop in client/; such a client's
 # inbox is open every day all day. The owner's dashboard carries the product's
 # name and logo, DEMO_PRODUCT_NAME (inbox-core) and DEMO_PRODUCT_LOGO
 # (brand/inbox-core.png; empty for Chatwoot's own), and the widget the client's
@@ -91,7 +92,7 @@
 # nothing here touches any other container, volume or network (up only counts
 # the other demo projects' running containers, to keep to DEMO_MAX_STACKS).
 set -euo pipefail
-# DEMO_CLIENT_DIR, DEMO_KNOWLEDGE, DEMO_LOGO and DEMO_PRODUCT_LOGO may be relative to where demo.sh is run from.
+# DEMO_CLIENT_DIR, DEMO_KNOWLEDGE, DEMO_LOGO, DEMO_GOLDEN and DEMO_PRODUCT_LOGO may be relative to where demo.sh is run from.
 CALLER_DIR=$PWD
 # The settings the caller named in the environment that choose the stack (its
 # settings file, project, ports, host names and client) or that the seed
@@ -103,12 +104,12 @@ CALLER_DIR=$PWD
 CALLER_SETTINGS=()
 for name in DEMO_ENV_FILE DEMO_PROJECT DEMO_HTTP_BIND DEMO_HTTPS_BIND DEMO_DOMAIN \
   DEMO_CHAT_HOST DEMO_BOT_HOST DEMO_TLS DEMO_TUNNEL DEMO_LITELLM_UI DEMO_LITELLM_UI_PORT DEMO_CLIENT_DIR \
-  DEMO_KNOWLEDGE DEMO_LOGO DEMO_PRODUCT_NAME DEMO_PRODUCT_LOGO; do
+  DEMO_KNOWLEDGE DEMO_LOGO DEMO_GOLDEN DEMO_PRODUCT_NAME DEMO_PRODUCT_LOGO; do
   value=${!name:-}
   [ -n "$value" ] || { [ "$name" = DEMO_PRODUCT_LOGO ] && [ -n "${DEMO_PRODUCT_LOGO+set}" ]; } || continue
   case "$name" in
     DEMO_ENV_FILE) case "$value" in /*) ;; *) value="$(cd "$(dirname "$0")" && pwd)/${value}" ;; esac ;;
-    DEMO_CLIENT_DIR|DEMO_KNOWLEDGE|DEMO_LOGO|DEMO_PRODUCT_LOGO)
+    DEMO_CLIENT_DIR|DEMO_KNOWLEDGE|DEMO_LOGO|DEMO_GOLDEN|DEMO_PRODUCT_LOGO)
       case "$value" in ""|/*) ;; *) value="${CALLER_DIR}/${value}" ;; esac ;;
   esac
   CALLER_SETTINGS+=("${name}=$(printf '%q' "$value")")
@@ -294,6 +295,14 @@ load_settings() {
   # names the one it fetched.
   LOGO_SETTING=""
   [ -z "${DEMO_LOGO:-}" ] || LOGO_SETTING=$(absolute "$DEMO_LOGO")
+  # The client's test set, which the service imports as the tests kept with each
+  # settings version: the file DEMO_GOLDEN names, when it is there. The deploy
+  # agent names it for every client and leaves it out when the commit has none.
+  GOLDEN_FILE=""
+  if [ -n "${DEMO_GOLDEN:-}" ]; then
+    [ -n "$CLIENT_TOML" ] || die "DEMO_GOLDEN needs DEMO_CLIENT_DIR: the bundled shop has no test file to replace"
+    [ ! -f "$(absolute "$DEMO_GOLDEN")" ] || GOLDEN_FILE=$(absolute "$DEMO_GOLDEN")
+  fi
   # The product's name and logo, which the owner's dashboard shows; an empty
   # DEMO_PRODUCT_LOGO shows Chatwoot's own (docs/demo.md, "The dashboard's brand").
   DEMO_PRODUCT_NAME=${DEMO_PRODUCT_NAME:-inbox-core}
@@ -390,6 +399,7 @@ BOT_ORIGIN=${BOT_ORIGIN}
 DEMO_PROJECT=${PROJECT}
 DEMO_CLIENT_TOML_PATH=${CLIENT_TOML:+./.local/client/client.toml}
 DEMO_KNOWLEDGE_PATH=${CLIENT_TOML:+./.local/client/knowledge.md}
+DEMO_GOLDEN_PATH=${GOLDEN_FILE:+./.local/client/golden.toml}
 DEMO_LITELLM_UI_HOST=${DEMO_LITELLM_UI_HOST}
 DEMO_LITELLM_UI_PORT=${DEMO_LITELLM_UI_PORT}
 DEMO_SETTINGS_SOCKET_DIR=${DEMO_SETTINGS_SOCKET_DIR:-./.local/settings}
@@ -430,6 +440,7 @@ copy_client() {
   (umask 077 && mkdir -p .local/client)
   install -m 644 "$CLIENT_TOML" .local/client/client.toml
   install -m 644 "$CLIENT_KNOWLEDGE" .local/client/knowledge.md
+  [ -z "$GOLDEN_FILE" ] || install -m 644 "$GOLDEN_FILE" .local/client/golden.toml
 }
 
 write_secrets() {
@@ -635,6 +646,8 @@ ENV
   if [ -n "${DEMO_SETTINGS_SOCKET_DIR:-}" ]; then
     echo "INBOX_CORE_MODEL_STORE_SOCKET=/settings/settings.sock" >> .local/service.env
   fi
+  # The client's test set, imported at start; none without a file, as before.
+  [ -z "$GOLDEN_FILE" ] || echo "INBOX_CORE_GOLDEN=/config/golden.toml" >> .local/service.env
   [ -z "$history_token" ] || echo "CHATWOOT_HISTORY_TOKEN=${history_token}" >> .local/service.env
   cat > .local/reset.env <<ENV
 CHATWOOT_ADMIN_TOKEN=${CHATWOOT_ADMIN_TOKEN}
@@ -1211,6 +1224,7 @@ case "${1:-help}" in
     echo "client:          ${CLIENT_TOML:-the bundled shop, deploy/demo/client/client.toml}"
     echo "knowledge:       ${CLIENT_KNOWLEDGE:-the bundled shop, deploy/demo/client/knowledge.md}"
     echo "logo:            ${LOGO_FILE:-none}"
+    echo "test file:       ${GOLDEN_FILE:-none}"
     if [ -n "$PRODUCT_LOGO_FILE" ]; then
       echo "dashboard:       ${DEMO_PRODUCT_NAME}, ${PRODUCT_LOGO_FILE}"
     else

@@ -249,6 +249,8 @@ jobs:
         run: ./deploy/tests/dashboard_entry_test.sh
       - name: The multi-client host's S3 backup command, against a fake aws
         run: ./deploy/tests/hosted_backup_s3_test.sh
+      - name: The multi-client host takes a client's test file from its commit
+        run: ./deploy/tests/hosted_test_file_test.sh
       - name: The CI plan's job choices, per event and changed file
         run: ./deploy/tests/ci_plan_test.sh
       - name: The multi-client host's bootstrap, in a container

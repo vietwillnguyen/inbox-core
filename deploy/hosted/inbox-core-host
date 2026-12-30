@@ -279,6 +279,24 @@ blob() {
   git -C "$1" cat-file blob "$object" > "$4"
 }
 
+# stage_test_file GITDIR COMMIT PATH DEST: the client's test file, the regular file at PATH, into
+# DEST when COMMIT has one. Best effort, as the logo is in the demo's deploy agent: a file that is
+# over a mebibyte, a link or unreadable is left out with the reason, and the deploy goes on. Its
+# content is the service's to check when it starts.
+TEST_FILE_NAME=golden.toml
+TEST_FILE_MAX_BYTES=1048576
+stage_test_file() {
+  local size
+  [ -n "$(git -C "$1" ls-tree "$2" -- "$3")" ] || return 0
+  size=$(git -C "$1" cat-file -s "${2}:${3}" 2>/dev/null) || size=""
+  if [[ ! "$size" =~ ^[0-9]+$ ]] || [ "$size" -gt "$TEST_FILE_MAX_BYTES" ]; then
+    log "no test file: ${3} is over ${TEST_FILE_MAX_BYTES} bytes or cannot be read"
+    return 0
+  fi
+  blob "$1" "$2" "$3" "$4" || { rm -f "$4"; log "no test file: ${3} is not a regular file"; }
+  return 0
+}
+
 # The client list's commit to read: the pinned one, else the followed branch's
 # newest. Failing to read it changes nothing; the commit last read stays.
 list_target() {
@@ -314,6 +332,10 @@ shared() {
 }
 client_compose() {
   local name=$1; shift
+  # A client applied before test files existed has none to mount; an empty one, so the mount is a file.
+  if [ -d "$(cdir "$name")/files" ] && [ ! -e "$(cdir "$name")/files/golden.toml" ]; then
+    install -m 644 /dev/null "$(cdir "$name")/files/golden.toml"
+  fi
   CLIENT_NAME=$name CLIENT_PROJECT=$(project_of "$name") CLIENT_DIR=$(cdir "$name") \
     CLIENT_IMAGE=$(cat "$(cdir "$name")/image") HOSTED_NETWORK=$NETWORK \
     HOSTED_STEPS_DIR=$(cd "$(hosted_dir)/../chatwoot" && pwd) \
@@ -683,6 +705,8 @@ stage_client() {
   blob "$gitdir" "$commit" "${prefix}${H_KNOWLEDGE}" "$staging/knowledge.md" || return 1
   python3 -I "$(hosted_dir)/../demo/client_info.py" check "$staging/client.toml" "$staging/knowledge.md" \
     || { log "${name}: the files at ${commit} are not a usable client"; return 1; }
+  # The client's test file, by its fixed name beside client.toml, when COMMIT has one.
+  stage_test_file "$gitdir" "$commit" "${prefix}${TEST_FILE_NAME}" "$staging/golden.toml"
   # When the knowledge last changed: COMMIT's time in UTC, shown by the console's Knowledge view.
   TZ=UTC git -C "$gitdir" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$commit" \
     > "$staging/changed" || return 1
@@ -729,6 +753,11 @@ history_token_line() {
   [ -z "$token" ] || printf 'CHATWOOT_HISTORY_TOKEN=%s' "$token"
 }
 
+# The client's test file for the service to import at start; the line is empty when the commit has none.
+golden_line() {
+  [ ! -s "$1/files/golden.toml" ] || printf 'INBOX_CORE_GOLDEN=/config/golden.toml'
+}
+
 write_client_env() {
   local name=$1 d params mode
   d=$(cdir "$name")
@@ -763,6 +792,7 @@ INBOX_CORE_MODEL_API_BASE=http://litellm:4000
 INBOX_CORE_MODEL_TIMEOUT=25
 INBOX_CORE_CONFIG=/config/client.toml
 INBOX_CORE_KNOWLEDGE=/config/knowledge.md
+$(golden_line "$d")
 INBOX_CORE_HOST_STEP_SOCKET=/run/steps/steps.sock
 INBOX_CORE_MODE=${mode}
 INBOX_CORE_MODE_CHANNELS=${channels}
@@ -1144,6 +1174,8 @@ swap_files() {
   # The service runs as its own user and reads these (not secrets).
   install -m 644 "$staging/client.toml" "$d/files/client.toml"
   install -m 644 "$staging/knowledge.md" "$d/files/knowledge.md"
+  # Always there, since the service's container mounts it; empty when the commit has no test file.
+  if [ -f "$staging/golden.toml" ]; then install -m 644 "$staging/golden.toml" "$d/files/golden.toml"; else install -m 644 /dev/null "$d/files/golden.toml"; fi
   install -m 644 "$staging/hosting.toml" "$d/files/hosting.toml"
   # Beside the files it describes, so a restore of files.prev puts it back with them.
   install -m 644 "$staging/changed" "$d/files/knowledge-changed"

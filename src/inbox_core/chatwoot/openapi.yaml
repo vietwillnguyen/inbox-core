@@ -2444,6 +2444,18 @@ components:
         golden_set:
           type: boolean
           description: Whether the running version has golden cases
+        golden_file:
+          type: object
+          nullable: true
+          description: >-
+            The newest import of the organisation's test file: the version
+            that brought it in, when, and whether the running tests are still
+            exactly that file's. Null when no test file was ever imported.
+          required: [version, at, unchanged]
+          properties:
+            version: {type: integer}
+            at: {type: string}
+            unchanged: {type: boolean}
         overrides:
           type: object
           additionalProperties: true

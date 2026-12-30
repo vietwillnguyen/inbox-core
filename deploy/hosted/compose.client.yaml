@@ -19,6 +19,7 @@ services:
       - steps_run:/run/steps
       - ${CLIENT_DIR}/files/client.toml:/config/client.toml:ro
       - ${CLIENT_DIR}/files/knowledge.md:/config/knowledge.md:ro
+      - ${CLIENT_DIR}/files/golden.toml:/config/golden.toml:ro
     depends_on: [steps]
     restart: unless-stopped
     mem_limit: 384m

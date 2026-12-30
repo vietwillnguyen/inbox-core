@@ -305,6 +305,44 @@ class TestGoldenFileImport:
         assert versions.import_file(newer, "d2", golden=golden(), golden_digest="g1") is None
 
 
+class TestGoldenFileProvenance:
+    """INC-195, part tests-from-file: the Test page says which tests came from the file and when."""
+
+    def test_no_file_import_names_nothing(self, versions: SqlAlchemySettingsVersions) -> None:
+        versions.import_file(example(), "d1")
+        assert versions.golden_file_import() is None
+
+    def test_the_first_import_is_the_files_version(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        found = versions.golden_file_import()
+        assert found is not None
+        assert found.number == 1
+
+    def test_a_client_file_change_alone_is_not_a_new_test_import(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        _, cases = moved()
+        versions.save(example(), base=1, author="Dana", note="", golden=cases, source="console")
+        newer = example()
+        newer["delivery"]["timezone"] = "UTC"
+        versions.import_file(newer, "d2", golden=golden(), golden_digest="g1")
+        found = versions.golden_file_import()
+        assert found is not None
+        assert found.number == 1
+
+    def test_a_changed_test_file_is_the_newest_import(
+        self, versions: SqlAlchemySettingsVersions
+    ) -> None:
+        versions.import_file(example(), "d1", golden=golden(), golden_digest="g1")
+        versions.import_file(example(), "d1", golden=golden()[:-1], golden_digest="g2")
+        found = versions.golden_file_import()
+        assert found is not None
+        assert found.number == 2
+
+
 class TestPublish:
     def test_a_version_records_who_when_why_and_what_changed(
         self, versions: SqlAlchemySettingsVersions

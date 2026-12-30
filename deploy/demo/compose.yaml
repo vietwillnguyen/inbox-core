@@ -192,6 +192,12 @@ services:
         source: ${DEMO_KNOWLEDGE_PATH:-./client/knowledge.md}
         target: /config/knowledge.md
         read_only: true
+      # The client's test file when its commit has one; the bundled shop's own,
+      # which the service reads only when INBOX_CORE_GOLDEN names it, otherwise.
+      - type: bind
+        source: ${DEMO_GOLDEN_PATH:-./client/golden.toml}
+        target: /config/golden.toml
+        read_only: true
     depends_on: [rails, litellm]
     restart: unless-stopped
     mem_limit: 512m

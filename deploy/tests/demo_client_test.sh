@@ -129,6 +129,15 @@ says "the logo page.toml names, beside it" "logo: $work/logo-look/../static/club
 says "DEMO_LOGO instead, from where demo.sh is run" "logo: $work/elsewhere/fetched" \
   DEMO_CLIENT_DIR=logo-look DEMO_LOGO=elsewhere/fetched
 says "DEMO_LOGO for the bundled shop" "logo: $work/elsewhere/fetched" DEMO_LOGO=elsewhere/fetched
+# The client's test file, which the service imports at start: named by the deploy
+# agent (DEMO_GOLDEN), used when it is there, and none otherwise.
+printf '[[cases]]\nid = "faq-hours"\n' > "$work/elsewhere/golden.toml"
+says "no test file by default" "test file: none" DEMO_CLIENT_DIR=other
+says "a test file the client has, from where demo.sh is run" "test file: $work/elsewhere/golden.toml" \
+  DEMO_CLIENT_DIR=other DEMO_GOLDEN=elsewhere/golden.toml
+says "a test file the commit did not have" "test file: none" \
+  DEMO_CLIENT_DIR=other DEMO_GOLDEN=elsewhere/absent.toml
+refuses "a test file for the bundled shop" "DEMO_GOLDEN needs DEMO_CLIENT_DIR" DEMO_GOLDEN=elsewhere/golden.toml
 # The product's name and logo the owner's dashboard shows: inbox-core's mark,
 # another from where demo.sh is run, or Chatwoot's own with an empty one.
 says "the dashboard shows inbox-core's mark" \

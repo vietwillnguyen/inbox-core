@@ -42,6 +42,21 @@ for name in e2ealpha e2ebravo; do
   [ "$(status "$name.$domain" /chatwoot/webhook/x)" = 404 ] || fail "$name's webhook is public"
 done
 ok "each client's tab is its own host name; health and webhook are not public"
+
+# The client whose commit has golden.toml has it mounted and named, and its service imported it at
+# start; a client without one has neither and starts with no tests.
+grep -qx 'INBOX_CORE_GOLDEN=/config/golden.toml' "$state/clients/e2ealpha/service.env" \
+  || fail "alpha's service is not told of its test file"
+grep -q INBOX_CORE_GOLDEN "$state/clients/e2ebravo/service.env" && fail "bravo, with no test file, is told of one"
+golden_cases() {
+  docker exec "ic-$1" /app/.venv/bin/python -c '
+import json, sqlite3
+rows = sqlite3.connect("/data/inbox-core.db").execute("select cases from inbox_settings_golden").fetchall()
+print(sum(len(json.loads(row[0])) for row in rows if row[0]))'
+}
+[ "$(golden_cases e2ealpha)" = 1 ] || fail "alpha's service did not import its test file: $(golden_cases e2ealpha)"
+[ "$(golden_cases e2ebravo)" = 0 ] || fail "bravo's service holds tests it was never given"
+ok "a client whose commit has golden.toml has it imported by its service; a client without one has no tests"
 [ ! -e "$state/clients/e2echarlie/enrolled" ] || fail "a client without its model key was added"
 grep -q waiting "$state/clients/e2echarlie/outcome" || fail "the waiting client has no outcome"
 ok "a client whose model key is not set yet waits, and nothing is made for it"

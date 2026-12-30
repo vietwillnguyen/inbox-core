@@ -82,7 +82,11 @@
 # and so does the logo it names (a PNG, JPEG or WebP image anywhere in the
 # client's repository, at most 1 MiB), kept as $STATE_DIR/client/logo and
 # named to demo.sh as DEMO_LOGO, for the widget's header; a
-# logo that cannot be had is left out and changes nothing else.
+# logo that cannot be had is left out and changes nothing else. So is the
+# client's test file, golden.toml in the client's directory, when the commit has
+# one (at most 1 MiB): kept as $STATE_DIR/client/golden.toml and named to demo.sh
+# as DEMO_GOLDEN, which passes it to the service (INBOX_CORE_GOLDEN) to import
+# at start; one that cannot be had is left out and the service starts without it.
 #
 # After each deploy or change of client that passes the smoke test, the
 # changelog (deploy/demo/changelog.py, from the tag now checked out) records
@@ -217,6 +221,9 @@ CHECK_LOCK_WAIT=${CHECK_LOCK_WAIT:-3600}
 # to the commit before a change, in all but a long run of commits.
 CHANGELOG_DEPTH=100
 LOGO_MAX_BYTES=1048576
+# The client's test file, found by this fixed name in the client's directory; larger is not taken.
+GOLDEN_NAME=golden.toml
+GOLDEN_MAX_BYTES=1048576
 
 log() { printf '%s inbox-core-deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 die() { log "error: $*"; exit 1; }
@@ -513,6 +520,20 @@ client_look() {
   client_blob "$commit" "$logo" "$dir/logo" || { rm -f "$dir/logo"; log "no logo: ${logo} is not a file"; }
   return 0
 }
+# The client's test file, when COMMIT has one, into DIR/golden.toml. Best effort,
+# as for the logo: one that cannot be had is left out and the deploy goes on, so
+# the service starts without it. Its content is the service's to check.
+client_golden() {
+  local commit=$1 dir=$2 size
+  client_has "$commit" "$GOLDEN_NAME" || return 0
+  size=$(client_git cat-file -s "${commit}:${CLIENT_DIRECTORY}/${GOLDEN_NAME}" 2>/dev/null) || size=""
+  if [[ ! "$size" =~ ^[0-9]+$ ]] || [ "$size" -gt "$GOLDEN_MAX_BYTES" ]; then
+    log "no test file: ${GOLDEN_NAME} is over ${GOLDEN_MAX_BYTES} bytes or cannot be read"
+    return 0
+  fi
+  client_file "$commit" "$GOLDEN_NAME" "$dir/golden.toml" || { rm -f "$dir/golden.toml"; log "no test file: ${GOLDEN_NAME} is not a regular file"; }
+  return 0
+}
 client_has_files() {
   client_file "$1" client.toml /dev/null && client_file "$1" "$CLIENT_KNOWLEDGE" /dev/null
 }
@@ -548,6 +569,7 @@ prepare_client() {
     rm -rf "$staging"
     return 1
   fi
+  client_golden "$CLIENT_COMMIT" "$staging"
   rm -rf "$CLIENT_OUT"
   mv "$staging" "$CLIENT_OUT"
 }
@@ -591,6 +613,8 @@ settings_and_secrets() {
     # Named even before the client is fetched, or when it has no logo: demo.sh
     # leaves out a logo that is not there.
     echo "DEMO_LOGO=${CLIENT_OUT}/logo"
+    # Likewise for the client's test file: demo.sh leaves out one that is not there.
+    echo "DEMO_GOLDEN=${CLIENT_OUT}/golden.toml"
     # When the knowledge last changed: the pinned commit's time, for the console's
     # Knowledge view. A commit that cannot be read fails here, as it would in
     # prepare_client, so a failed fetch leaves the settings file as it was.

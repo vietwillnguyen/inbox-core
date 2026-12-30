@@ -104,6 +104,18 @@ name = "other"
 description = "anything else"
 TOML
   printf '## Opening hours\n%s: always open.\n' "$fact" > "clients/$name/knowledge.md"
+  # One client keeps a test file beside its client.toml, as a client's repository does.
+  if [ "$name" = e2ealpha ]; then
+    cat > "clients/$name/golden.toml" <<TOML
+[[cases]]
+id = "faq-hours"
+language = "en"
+text = "What are your opening hours?"
+expected_category = "faq"
+expected_tier = "auto_answer"
+must_mention = ["always open"]
+TOML
+  fi
   cat > "clients/$name/hosting.toml" <<TOML
 [chatwoot]
 account_name = "$org"
