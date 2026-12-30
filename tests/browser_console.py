@@ -1047,9 +1047,10 @@ def check_pages(shots: str | None = None) -> list[str]:
                 assert who_of("Faq") == "person"
                 tick("Faq").uncheck()
                 assert json.loads(draft_rule("faq"))["escalates_to"] == "needs_admin"
-                inside.locator('#view-who select[aria-label="Who answers Faq"]').select_option(
-                    "person"
-                )
+                # A select left on its value fires no change, so go away and come back.
+                faq_choice = inside.locator('#view-who select[aria-label="Who answers Faq"]')
+                faq_choice.select_option("nobody")
+                faq_choice.select_option("assistant")
                 assert draft_rule("faq") == live_rule("faq")
                 # The catch-all can be handed to the assistant and back.
                 anything = inside.locator(
@@ -1060,7 +1061,11 @@ def check_pages(shots: str | None = None) -> list[str]:
                 anything.select_option("person")
                 assert draft_rule("other") == live_rule("other")
                 # With no step broker behind this console, Goes to says so in words.
-                goes = inside.locator("#view-who tr.topic-row", has_text="Reservation").locator("td").nth(2)
+                goes = (
+                    inside.locator("#view-who tr.topic-row", has_text="Reservation")
+                    .locator("td")
+                    .nth(2)
+                )
                 assert "no step broker" in goes.inner_text(), goes.inner_text()
                 percent = rules.nth(0).locator('input[type="number"]')
                 percent.fill("65")
