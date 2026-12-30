@@ -2426,6 +2426,13 @@ def check_channels(shots: str | None = None) -> list[str]:
                 live = httpx.get(f"{origin}/tab/assistant/settings", headers=head).json()
                 assert live["settings"]["delivery"]["inboxes"] == {"1": "draft"}
                 assert sorted(account.attached) == []
+                # Attaching the host-kept inbox again saves no mode for it: only its mode is fixed.
+                rows["2"].get_by_label("Assistant answers Messenger").check()
+                assert rows["2"].locator("select").count() == 0
+                saved = inside.locator("body").evaluate(
+                    "() => window.InboxDraft.S.draft.delivery.inboxes || {}"
+                )
+                assert "2" not in saved, saved
                 seen.append(
                     "Off detached the bot from the website chat and from the host-kept Messenger "
                     "inbox, with no mode saved for either; Remove dropped the stale row"
