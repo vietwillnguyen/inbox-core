@@ -409,8 +409,8 @@
     field("title").textContent = item.title;
     field("text").textContent = item.answer;
     const approved = new Date(item.at);
-    const when_ = Number.isNaN(approved.getTime()) ? "" : " " + approved.toLocaleDateString([], { dateStyle: "medium" });
-    const details = [(item.suggestion == null ? "Written by hand" : "Approved") + when_];
+    const saved = Number.isNaN(approved.getTime()) ? "" : ", last saved " + approved.toLocaleDateString([], { dateStyle: "medium" });
+    const details = [(item.suggestion == null ? "Written by hand" : "Approved from a suggestion") + saved];
     if (item.expired) details.push(`Its last day was ${item.expires_on}, so it is not used`);
     else if (item.expires_on) details.push(`Used until ${item.expires_on}`);
     details.push(usedText(item.cited, days));
@@ -419,7 +419,7 @@
 
     const buttons = node.querySelectorAll(":scope > .answer__actions button");
     const asking = (on) => {
-      action("edit").hidden = on;
+      action("edit").hidden = on || !field("form").hidden;
       action("remove").hidden = on;
       field("confirm-note").hidden = !on;
       action("confirm").hidden = !on;
@@ -431,7 +431,7 @@
       action("edit").hidden = false;
     };
     action("edit").addEventListener("click", () => {
-      const form = answerForm(item, loadAnswers, () => { closeForm(); action("edit").focus(); });
+      const form = answerForm(item, () => loadAnswers(item.id), () => { closeForm(); action("edit").focus(); });
       field("form").replaceChildren(form);
       field("form").hidden = false;
       action("edit").hidden = true;
@@ -458,7 +458,15 @@
 
   let answersVersion = null;
 
-  function renderAnswers(data) {
+  // A row whose Edit form is open is kept across a reload, so nothing typed is lost; ``fresh`` is
+  // the answer just saved, whose row is redrawn from the service.
+  function renderAnswers(data, fresh) {
+    const open = new Map();
+    for (const node of $("answers-list").children) {
+      if (!node.querySelector('[data-field="form"]').hidden && node.dataset.answer !== String(fresh)) {
+        open.set(node.dataset.answer, node);
+      }
+    }
     answersVersion = data.version;
     $("answers").hidden = false;
     $("answers-count").textContent = `${data.answers.filter((item) => !item.expired).length} live`;
@@ -467,42 +475,38 @@
       : "No answers are approved yet. Write one here, or approve a suggestion above; it is live at once.";
     const newest = [...data.answers].sort((a, b) =>
       (Date.parse(b.at) - Date.parse(a.at)) || (answerNumber(b) - answerNumber(a)));
-    $("answers-list").replaceChildren(...newest.map((item) => renderAnswer(item, data.stale_after_days)));
+    $("answers-list").replaceChildren(...newest.map((item) => open.get(item.id) || renderAnswer(item, data.stale_after_days)));
     if ($("answers-versions").open) loadVersions();
   }
 
-  async function loadAnswers() {
+  async function loadAnswers(fresh) {
     const result = await call("GET", "/tab/assistant/answers");
     if (result.status === 401) { expired(); return; }
     if (!result.ok) {
       $("answers").hidden = true;
       return;
     }
-    renderAnswers(result.data);
+    renderAnswers(result.data, fresh);
   }
 
   function toggleWrite() {
     const slot = $("answer-write-slot");
-    const open = slot.children.length > 0;
-    if (open) {
-      slot.replaceChildren();
-      $("answer-write").focus();
-      return;
-    }
-    const form = answerForm(null, async () => { slot.replaceChildren(); await loadAnswers(); }, () => { slot.replaceChildren(); $("answer-write").focus(); });
+    const close = () => { slot.replaceChildren(); $("answer-write").hidden = false; $("answer-write").focus(); };
+    const form = answerForm(null, async () => { close(); await loadAnswers(); }, close);
     slot.replaceChildren(form);
+    $("answer-write").hidden = true;
     form.querySelector('[data-input="title"]').focus();
   }
 
   // Earlier versions of the list: each save is one. Restore saves an old one again as a new version,
   // so it asks first; the export is fetched with the session and saved as a file.
-  const SOURCE_TEXT = { approve: "Approved a suggestion", manual: "Written or edited", restore: "Restored" };
+  const SOURCE_TEXT = { approve: "Approved a suggestion", manual: "Changed by hand", restore: "Restored" };
 
   async function downloadExport(version) {
     status("Preparing the file...");
     const result = await C().download(`/tab/assistant/answers/versions/${version}/export`, `approved-answers-v${version}.md`);
     if (result.status === 401) { expired(true); return; }
-    if (!result.ok) { status(`The file could not be made (HTTP ${result.status}).`, "error"); return; }
+    if (!result.ok) { status(result.status ? `The file could not be made (HTTP ${result.status}).` : "Could not reach inbox-core. Try again.", "error"); return; }
     status(`Saved approved-answers-v${version}.md.`, "ok");
   }
 

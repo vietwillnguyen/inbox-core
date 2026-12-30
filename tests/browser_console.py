@@ -280,7 +280,9 @@ def check_console(shots: str | None = None) -> list[str]:
                 inside.locator("#answers-count", has_text="1 live").wait_for(timeout=15000)
                 rows = answer_rows(inside)
                 assert len(rows) == 1, rows
-                assert rows[0].startswith("Do you rent out cargo bikes? | Approved "), rows
+                assert rows[0].startswith(
+                    "Do you rent out cargo bikes? | Approved from a suggestion, last saved "
+                ), rows
                 assert rows[0].endswith("used in 0 replies in the last 90 days"), rows
                 inside.locator("#answers").scroll_into_view_if_needed()
                 shot(page, "4-approved")
@@ -2937,9 +2939,9 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
             form = inside.locator("#answer-write-slot form")
             form.locator('[data-input="title"]').fill("Can I pay by card?")
             form.locator('[data-input="answer"]').fill(
-                "Yes, we take cards at the counter.\nso do coins."
+                "Yes, we take <b>cards</b> at the counter.\nso do coins."
             )
-            form.locator('[data-input="keywords"]').fill("card, pay, <b>coins</b>")
+            form.locator('[data-input="keywords"]').fill("card, pay")
             form.locator('[data-input="expires"]').fill("2099-12-31")
             form.locator('[data-action="save"]').click()
             row = inside.locator("#answers-list .answer", has_text="Can I pay by card?")
@@ -2947,12 +2949,13 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
             assert inside.locator("#answer-write-slot form").count() == 0
             assert row.locator('[data-field="title"]').inner_text() == "Can I pay by card?"
             got = row.locator('[data-field="text"]').inner_text()
-            assert got == "Yes, we take cards at the counter.\nso do coins.", repr(got)
-            assert "Written by hand" in row.inner_text()
+            assert got == "Yes, we take <b>cards</b> at the counter.\nso do coins.", repr(got)
+            assert row.locator("b b").count() == 0
+            assert "Written by hand, last saved " in row.inner_text()
             assert "Used until 2099-12-31" in row.inner_text()
             kept = httpx.get(answers, headers=session).json()["answers"]
             assert [(a["title"], a["keywords"], a["expires_on"]) for a in kept] == [
-                ("Can I pay by card?", ["card", "pay", "<b>coins</b>"], "2099-12-31")
+                ("Can I pay by card?", ["card", "pay"], "2099-12-31")
             ], kept
             assert inside.locator("#settings-count").inner_text() == "Nothing changed"
             shot(page, "answers-1-written")
@@ -2983,6 +2986,34 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
             # Edit rewrites it; the form starts with the saved text.
             row.locator('[data-action="edit"]').click()
             edit = row.locator("form")
+            assert row.locator('[data-action="edit"]').is_hidden()
+            # A reload of the list (another answer saved) keeps the open form and what was typed.
+            edit.locator('[data-input="title"]').fill("Can I pay by card here?")
+            inside.locator("#answer-write").click()
+            other = inside.locator("#answer-write-slot form")
+            assert inside.locator("#answer-write").is_hidden()
+            other.locator('[data-input="title"]').fill("Is there a lift?")
+            other.locator('[data-input="answer"]').fill("yes, at the side door.")
+            other.locator('[data-input="keywords"]').fill("lift")
+            other.locator('[data-action="save"]').click()
+            inside.locator("#answers-list .answer", has_text="Is there a lift?").wait_for(
+                timeout=15000
+            )
+            assert edit.locator('[data-input="title"]').input_value() == "Can I pay by card here?"
+            assert row.locator('[data-action="edit"]').is_hidden()
+            # A request that never gets an answer says so in the form and frees Save.
+            page.route("**/edit", lambda route: route.abort())
+            edit.locator('[data-action="save"]').click()
+            edit.locator('[data-field="error"]').wait_for(state="visible", timeout=15000)
+            assert "Could not reach inbox-core" in edit.locator('[data-field="error"]').inner_text()
+            assert edit.locator('[data-action="save"]').is_enabled()
+            assert edit.locator('[data-input="title"]').input_value() == "Can I pay by card here?"
+            page.unroute("**/edit")
+            seen.append(
+                "an open Edit form keeps its typed text when the list reloads, and an "
+                "unreachable service shows a sentence and frees Save"
+            )
+            edit.locator('[data-input="title"]').fill("Can I pay by card?")
             assert edit.locator('[data-input="answer"]').input_value().startswith("Yes, we take")
             assert edit.locator('[data-input="expires"]').input_value() == "2099-12-31"
             edit.locator('[data-input="answer"]').fill("Yes, cards and coins at the counter.")
@@ -2992,14 +3023,16 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
                 '#answers-list [data-field="text"]', has_text="cards and coins at the counter"
             ).wait_for(timeout=15000)
             kept = httpx.get(answers, headers=session).json()["answers"]
-            assert [a["answer"] for a in kept] == ["Yes, cards and coins at the counter."], kept
-            assert kept[0]["expires_on"] is None
+            card = next(a for a in kept if a["title"] == "Can I pay by card?")
+            assert card["answer"] == "Yes, cards and coins at the counter.", kept
+            assert card["expires_on"] is None
             assert "Used until" not in inside.locator("#answers-list").inner_text()
+            assert "<b>" not in inside.locator("#answers-list").inner_text()
             seen.append(
                 "Edit rewrites the answer and clears its last day; the list shows the new text"
             )
 
-            # Earlier versions: restore the first one, which held no answers... then the second.
+            # Earlier versions: export and Restore use the version before the last edit.
             inside.locator("#answers-versions summary").click()
             versions = inside.locator("#answers-versions-list li[data-version]")
             versions.nth(1).wait_for(timeout=15000)
@@ -3015,7 +3048,7 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
             text = Path(saved.path()).read_text(encoding="utf-8")
             assert saved.suggested_filename == f"approved-answers-v{numbers[1]}.md"
             assert "Can I pay by card?" in text, text
-            assert "Yes, we take cards at the counter." in text, text
+            assert "Yes, we take <b>cards</b> at the counter." in text, text
             seen.append(
                 f"the export of version {numbers[1]} downloads as {saved.suggested_filename}"
             )
@@ -3030,7 +3063,7 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
             older.get_by_role("button", name="Restore").click()
             older.locator("button.danger").click()
             inside.locator(
-                '#answers-list [data-field="text"]', has_text="Yes, we take cards"
+                '#answers-list [data-field="text"]', has_text="Yes, we take <b>cards</b>"
             ).wait_for(timeout=15000)
             after = httpx.get(f"{answers}/versions", headers=session).json()["versions"]
             assert len(after) == len(numbers) + 1, after
@@ -3044,8 +3077,9 @@ def check_answers_editor(shots: str | None = None) -> list[str]:
             )
 
             # An answer another administrator removed: Edit's save shows the refusal.
-            gone_id = httpx.get(answers, headers=session).json()["answers"][0]["id"]
-            inside.locator("#answers-list .answer").first.locator('[data-action="edit"]').click()
+            first = inside.locator("#answers-list .answer").first
+            gone_id = first.get_attribute("data-answer")
+            first.locator('[data-action="edit"]').click()
             assert httpx.post(f"{answers}/{gone_id}/remove", headers=session).status_code == 200
             edit = inside.locator("#answers-list .answer").first.locator("form")
             edit.locator('[data-action="save"]').click()

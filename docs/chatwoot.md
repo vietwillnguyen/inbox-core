@@ -480,8 +480,8 @@ Each one has its question, answer and keywords as editable fields, the checks it
 - **Approve** saves the answer as a new version of the approved answers and the suggestion leaves the list. It is disabled, with the reason beside it, while an edit is unsaved, or in a service with no store for approved answers (`can_approve` false); the service refuses it too.
 - **Reject** needs a reason and ends the suggestion; the question is not suggested again for 90 days.
 
-Below the review list, **Answers your team approved** lists the [approved answers](#approved-answers) newest first, with how many are live.
-Each shows its question in bold and the answer's own text beneath it, then the day it was approved or written, any last day, and how many sent replies cited it in the last 90 days.
+Below the review list, **Answers your team approved or wrote** lists the [approved answers](#approved-answers) newest first, with how many are live.
+Each shows its question in bold and the answer's own text beneath it, then the day it was last saved, any last day, and how many sent replies cited it in the last 90 days.
 An answer past its last day is marked expired and is not counted as live.
 An answer approved in the review list appears here at once.
 **Remove** asks first, saying the assistant stops using the answer at once; **Cancel** keeps it.
