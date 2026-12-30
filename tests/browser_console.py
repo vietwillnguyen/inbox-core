@@ -2451,9 +2451,9 @@ def check_channels(shots: str | None = None) -> list[str]:
                 # Letting the assistant send on its own still goes through the golden-set test.
                 rows["1"].get_by_label("Mode for Website").select_option("auto")
                 inside.locator("#settings-bar button", has_text="Check").first.click()
-                inside.locator("#settings-bar button.primary", has_text="golden-set test").wait_for(
-                    timeout=15000
-                )
+                inside.locator(
+                    "#settings-bar button.primary", has_text="Run the tests and publish"
+                ).wait_for(timeout=15000)
                 shot(page, "c2-channels-edited")
                 inside.locator("#settings-bar button", has_text="Discard changes").click()
                 inside.locator("#settings-count", has_text="Nothing changed").wait_for(
