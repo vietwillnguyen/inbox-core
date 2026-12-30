@@ -1052,6 +1052,16 @@ def check_knowledge_page(shots: str | None = None) -> list[str]:
 
             read.fill("/careers/\nabout/")
             skip.fill("")
+            held = inside.locator("body").evaluate(
+                "() => window.InboxDraft.S.draft.knowledge.sources[0].include"
+            )
+            assert held == ["/careers/*", "/about/*", "/docs/*/intro"], held
+            read.fill("https://www.example.org/careers/\nhttps://other.example.net/x/")
+            held = inside.locator("body").evaluate(
+                "() => window.InboxDraft.S.draft.knowledge.sources[0].include"
+            )
+            assert held == ["/careers/*", "/docs/*/intro"], held
+            seen.append("typed starts save as patterns, a pasted link keeps its path, others stay")
             every = rows.first.get_by_label("Every page on this site")
             every.check()
             assert rows.first.get_by_label("Read only pages whose address starts with").count() == 0

@@ -144,6 +144,7 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-we
 .category { background: var(--soft); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
 .category__head, .case__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .category__head .link, .case__head .link { margin-left: auto; }
+.category__head .link + .link { margin-left: 0; }
 .category__head .link:disabled { color: var(--muted); cursor: default; }
 .cases > summary { cursor: pointer; font-weight: 500; }
 .cases .rows { margin-top: 8px; }

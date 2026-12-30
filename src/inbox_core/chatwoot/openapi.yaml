@@ -1941,7 +1941,9 @@ components:
         token_state: {type: string}
         says:
           type: string
-          description: One sentence about the source, built only from what the service knows
+          description: >-
+            One sentence about the source, built only from what the service knows.
+            {when} stands where the console writes the time of the last sync.
     SourceRequestRecord:
       type: object
       required: [id, link, type, at]

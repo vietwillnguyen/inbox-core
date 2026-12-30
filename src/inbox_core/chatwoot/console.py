@@ -535,15 +535,6 @@ def _plural(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
 
-def _day(iso: str) -> str:
-    """``iso`` as a day such as ``19 Dec 2026``, or empty when it is not a time."""
-    try:
-        moment = datetime.fromisoformat(iso)
-    except ValueError:
-        return ""
-    return f"{moment.day} {moment:%b %Y}"
-
-
 def _says(
     result: str,
     *,
@@ -560,7 +551,8 @@ def _says(
     for with no sync result is "Live". The secret check's count and the access token's expiry
     appear only when they apply.
     """
-    day = _day(at)
+    # The client puts the viewer's own date and time where {when} stands.
+    day = "{when}" if at else ""
     expiry = _date(expires)
     counted = _plural(entries, "entry", "entries") if entries is not None else ""
     left = (
@@ -581,8 +573,11 @@ def _says(
     else:
         parts = ["Not read yet"]
     if expiry:
-        verb = "expired" if expiry_state == "expired" else "expires"
-        parts.append(f"access token {verb} {expiry}")
+        if expiry_state == "expired":
+            parts.append(f"access token expired {expiry}")
+        else:
+            soon = " (soon)" if expiry_state == "soon" else ""
+            parts.append(f"access token expires {expiry}{soon}")
     return ", ".join(part for part in parts if part) + "."
 
 

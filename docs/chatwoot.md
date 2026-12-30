@@ -453,7 +453,7 @@ All of them are for Chatwoot administrators only; the changing ones also check t
 
 ### The review list in the console
 
-The console's **Knowledge** view shows the waiting suggestions above the knowledge sources, most asked first.
+The console's **Knowledge** view shows the waiting suggestions below the knowledge sources, most asked first.
 Each one has its question, answer and keywords as editable fields, the checks it passed, any similar knowledge entry, and these buttons:
 
 - **Save changes** appears once a field is edited. The text passes the checks again; a refusal names the rule and keeps what was typed. **Approve** and **Try the question** wait until the edit is saved, so they always act on what is stored.
@@ -568,7 +568,7 @@ Everything below is read when the page asks, from files the service keeps: nothi
   Each row has **Edit**, which holds the source editor: a website asks for its address and **Every page on this site** or **Only some parts**, with plain address starts to read and to skip (saved as patterns ending in `*`); the include and exclude patterns stay under Advanced, and a pattern of any other shape is kept there untouched.
   The answers file's row says where the file is kept, by its path beside the organisation's settings file in its repository, and that it changes by a commit there.
   The Instagram source keeps its model field.
-  A source added or edited here is saved with the version, but the nightly sync reads only the organisation's file, so each such row says the sync does not read it until the file has it too.
+  A source added or edited here is saved with the version, but the nightly sync reads only the organisation's file, so the card says the sync reads only the organisation's file, and each row added or changed in the open draft says it does not read it until the file has it too (that row note goes once the version is published; the card note stays).
   The *Suggested answers* card always says **On** or **Off**; when off it says why and that the team that runs inbox-core turns it on.
   Reading earlier messages is on the Assistant page, under Limits.
   The sync writes the fields above with `--status`; `INSTAGRAM_TOKEN_EXPIRES` (`YYYY-MM-DD`) in its environment records the expiry.

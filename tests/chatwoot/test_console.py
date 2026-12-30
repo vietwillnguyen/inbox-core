@@ -437,11 +437,10 @@ class TestTheAdministratorsViews:
         # INC-195: every row is one sentence from what is known, and the token's expiry appears
         # only on the source that has one.
         assert rows["site"]["says"] == (
-            "Read 19 Dec 2026, 9 entries, "
-            "not saved because the secret check stopped another source."
+            "Read {when}, 9 entries, not saved because the secret check stopped another source."
         )
         assert rows["drive-guides"]["says"] == (
-            "Could not be read 19 Dec 2026, 2 sections left out by the secret check."
+            "Could not be read {when}, 2 sections left out by the secret check."
         )
         assert rows["posts"]["says"] == "Not read yet, access token expires 15 Mar 2027."
 
@@ -477,22 +476,32 @@ class TestTheAdministratorsViews:
             (
                 {"result": "ok", "entries": 12, "refused": 0},
                 "",
-                "Synced 3 Jan 2027, 12 entries.",
+                "Synced {when}, 12 entries.",
             ),
             (
                 {"result": "ok", "entries": 1, "refused": 3},
                 "",
-                "Synced 3 Jan 2027, 1 entry, 3 sections left out by the secret check.",
+                "Synced {when}, 1 entry, 3 sections left out by the secret check.",
             ),
             (
                 {"result": "failed", "entries": 12, "refused": 0},
                 "",
-                "Could not be read 3 Jan 2027.",
+                "Could not be read {when}.",
             ),
             (
                 {"result": "ok", "entries": 4, "refused": 0},
                 "2026-12-31",
-                "Synced 3 Jan 2027, 4 entries, access token expired 31 Dec 2026.",
+                "Synced {when}, 4 entries, access token expired 31 Dec 2026.",
+            ),
+            (
+                {"result": "ok", "entries": 4, "refused": 0},
+                "2027-01-20",
+                "Synced {when}, 4 entries, access token expires 20 Jan 2027 (soon).",
+            ),
+            (
+                {"result": "ok", "entries": 4, "refused": 0},
+                "2027-09-01",
+                "Synced {when}, 4 entries, access token expires 1 Sep 2027.",
             ),
         ],
     )

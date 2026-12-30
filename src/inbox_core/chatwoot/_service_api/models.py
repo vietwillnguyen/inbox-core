@@ -168,7 +168,7 @@ class KnowledgeSourceRow(BaseModel):
     token_state: str
     says: str = Field(
         ...,
-        description="One sentence about the source, built only from what the service knows",
+        description="One sentence about the source, built only from what the service knows. {when} stands where the console writes the time of the last sync.",
     )
 
 

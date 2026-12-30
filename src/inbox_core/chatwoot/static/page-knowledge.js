@@ -358,14 +358,26 @@
   const isStart = (pattern) => SIMPLE_PATTERN.test(pattern);
   const startOf = (pattern) => pattern.slice(0, -1);
 
-  function startsField(path, text, hint) {
+  // Only the path of an address matters to the sync, so a pasted link keeps its path when it is
+  // on the site's own host and is dropped when it is not.
+  function pathOf(line, host) {
+    if (!/^https?:\/\//i.test(line)) return line;
+    try {
+      const link = new URL(line);
+      return link.hostname === host ? link.pathname : "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function startsField(path, text, hint, host) {
     const id = uid();
     const control = h("textarea", {
       id, rows: 3, spellcheck: "false", placeholder: "/careers/",
       on: {
         input: (event) => {
           const starts = event.target.value.split("\n")
-            .map((line) => line.trim().replace(/[*?[\]]/g, ""))
+            .map((line) => pathOf(line.trim(), host()).replace(/[*?[\]]/g, ""))
             .filter(Boolean)
             .map((line) => (line.startsWith("/") ? line : `/${line}`));
           const others = (get(path) || []).filter((pattern) => !isStart(pattern));
@@ -402,6 +414,10 @@
     return keys.get(source);
   };
 
+  function siteHost(source) {
+    try { return new URL(source.url).hostname; } catch (error) { return ""; }
+  }
+
   function websiteParts(source, path) {
     const only = someParts.has(source) || (source.include || []).length > 0 || (source.exclude || []).length > 0;
     const name = uid();
@@ -423,9 +439,9 @@
         option(true, "Only some parts")),
       only ? h("div", { class: "grid2" },
         startsField([...path, "include"], "Read only pages whose address starts with",
-          "One per line, such as /about/. Leave empty to read every page."),
+          "One per line, such as /about/. Leave empty to read every page.", () => siteHost(source)),
         startsField([...path, "exclude"], "Skip pages whose address starts with",
-          "One per line, such as /careers/.")) : null,
+          "One per line, such as /careers/.", () => siteHost(source))) : null,
     ];
   }
 
@@ -457,7 +473,7 @@
     const saved = ((get(["knowledge", "sources"], S.live && S.live.settings)) || []).find((entry) => entry.id === source.id);
     const unread = !known || !saved || !D.same(saved, source);
     const open = editing.has(source);
-    const facts = [h("p", { class: "source-says" }, known ? known.says : "Not read yet.")];
+    const facts = [h("p", { class: "source-says" }, known ? known.says.replace("{when}", when(known.last_sync)) : "Not read yet.")];
     if (source.type === "markdown") {
       facts.push(h("p", { class: "hint" },
         source.path
