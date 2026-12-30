@@ -2587,6 +2587,7 @@ def check_channels(shots: str | None = None) -> list[str]:
                 text = told.inner_text()
                 assert "inbox-core hand-off" in text, text
                 assert "Chatwoot tells whoever" in text, text
+                assert "INBOX_CORE_ASSIGNEE_ID" in text, text
                 assert "told only when Chatwoot gives the conversation" in text, text
                 assert "nobody is told" in text, text
                 if shots:

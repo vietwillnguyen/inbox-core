@@ -165,7 +165,7 @@
     const events = get(["notifications", "events"]) || ["hand_off", "draft_held"];
     const places = get(["notifications", "urls"]) || [];
     return D.draftCard("Who is told", null,
-      h("p", null, "Chatwoot tells whoever its automation rules assign a hand-off or a held draft to. A row of Who answers with its own rule goes to that rule's agent or team; otherwise the rule ",
+      h("p", null, "Chatwoot tells whoever its automation rules assign a hand-off or a held draft to. A row of Who answers with its own rule goes to that rule's agent or team; otherwise the agent the deploy names (INBOX_CORE_ASSIGNEE_ID) gets it, or, with none set, the rule ",
         h("b", null, HANDOFF_RULE), " assigns one that nobody has to the person on call, and Chatwoot then notifies them. An agent is told when assigned. A team on a row is told only when Chatwoot gives the conversation to a team member who is online; with nobody online, nobody is told. Change who that is on Chatwoot's Automation page, not here."),
       h("p", null, automationLink()),
       D.fold("notify-outside", ["Also tell a place outside Chatwoot ", h("span", { class: "pill" }, places.length ? "On" : "Off")],
