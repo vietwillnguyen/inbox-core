@@ -150,7 +150,7 @@ en = "Hi, I'm {agent}, the Example Tool Library assistant, an AI."   # {agent} b
 es = "Está hablando con el bot de Example Tool Library."
 
 [notifications]                    # needs the notify extra
-urls = ["${INBOX_CORE_NOTIFY_URL}"]   # Apprise URLs; every secret in a ${VARIABLE} from the environment
+urls = ["${TEAM_CHAT_URL}"]        # Apprise URLs; every secret in a ${VARIABLE} from the environment, never an INBOX_CORE_* or CHATWOOT_* one
 events = ["hand_off", "draft_held", "reminder"]
 remind_after_minutes = 60
 quiet_hours = { start = "22:00", end = "07:00" }

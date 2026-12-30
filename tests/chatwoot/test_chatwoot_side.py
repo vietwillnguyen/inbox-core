@@ -31,6 +31,7 @@ import pytest
 
 from inbox_core.chatwoot.host_steps import BrokerHostSteps
 from inbox_core.config import read_config_mapping
+from inbox_core.crypto import generate_key_entry
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.settings_checks import CheckResult
 from tests.chatwoot.conftest import Stack, build_stack
@@ -528,6 +529,44 @@ class TestASecretIsTypedOnce:
             shown = get(stack, f"{SETTINGS}/chatwoot").json()
             assert shown["available"] is False
             assert "step broker" in shown["problem"]
+        finally:
+            stack.parts.store.close()
+
+
+class TestAnAddressNeverReadsTheServicesOwnVariables:
+    """INC-176: an address an administrator publishes reads secrets meant for it, never the keys
+    the service itself runs with, which the next hand-off would otherwise carry to their host."""
+
+    def test_the_check_and_the_publish_refuse_it_and_nothing_is_published(
+        self, tmp_path: Path, broker_socket: str
+    ) -> None:
+        key = generate_key_entry("k1")
+        stack = build_stack(
+            tmp_path,
+            env={"INBOX_CORE_ENCRYPTION_KEYS": key},
+            encryption_keys=key,
+            host_steps=steps_for(broker_socket),
+        )
+        try:
+            draft = example()
+            draft["notifications"] = {
+                "urls": ["json://hooks.example/${INBOX_CORE_ENCRYPTION_KEYS}"]
+            }
+            problem = (
+                "notifications.urls[0] reads INBOX_CORE_ENCRYPTION_KEYS, one of the service's "
+                "own variables"
+            )
+            checked = post(stack, f"{SETTINGS}/check", {"settings": draft}).json()
+            assert checked["passed"] is False
+            (code,) = [result for result in checked["checks"] if result["name"] == "code"]
+            assert code["status"] == "failed"
+            assert any(line.startswith(problem) for line in code["problems"])
+            base = versions(stack)
+            published = publish(stack, draft, base)
+            assert published.status_code == 422
+            assert problem in published.text
+            assert key.split(":", 1)[1] not in published.text
+            assert versions(stack) == base
         finally:
             stack.parts.store.close()
 

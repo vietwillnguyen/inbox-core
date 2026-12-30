@@ -68,7 +68,7 @@ The wildcard also sends any other name under the zone to the stack, which answer
 | `host/SPEND_ALERT_URL`, `host/GATEWAY_DAILY_BUDGET_USD` | the Discord webhook for spend alerts of a client with none of its own, and the gateway's own daily budget for calls made with its master key (default 5) |
 | `host/STAND_IN_ROUTES` | `on` lets a client use the `stand-in` route, which is not a model: tests only |
 | `installation/*` | Meta, Instagram, Google and mail settings for the installation seed and Chatwoot, plus the tunnel token |
-| `clients/<name>/INBOX_CORE_*` | that client's service settings; `INBOX_CORE_MODEL_API_KEY` is required before it can be added: it is the client's gateway key and must look like `sk-...` (at least 16 characters) |
+| `clients/<name>/INBOX_CORE_*` | that client's service settings; `INBOX_CORE_MODEL_API_KEY` is required before it can be added: it is the client's gateway key and must look like `sk-...` (at least 16 characters). A notification address in the client's settings cannot read these: its secret is typed in the console ([docs/chatwoot.md](chatwoot.md#chatwoot-and-the-secret-store)) |
 | `clients/<name>/GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `SPEND_ALERT_URL` | optional: this client's own provider keys (so its spend is billed to them) and the Discord webhook for its spend alerts |
 | `clients/<name>/ZALO_BOT_TOKEN` | optional: the client's Zalo Bot token, read by `zalo add NAME bot` and never given to the client's service |
 | `host/ZALO_HOST` | the Zalo relay's public name, one label under `DOMAIN`; unset, the relay does not run |
