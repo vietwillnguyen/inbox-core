@@ -1564,7 +1564,7 @@ def check_test_page(shots: str | None = None) -> list[str]:
                 )
 
                 # The words for a run that scored no sorting test, from what the service read back.
-                def last_run_says(check: dict) -> str:
+                def last_run_says(check: dict[str, Any]) -> str:
                     body = {
                         "last_run": {
                             "id": "r1",
@@ -1584,7 +1584,7 @@ def check_test_page(shots: str | None = None) -> list[str]:
                     )
                     page.wait_for_timeout(500)
                     page.unroute("**/tab/assistant/settings/tests")
-                    return inside.locator("#view-test").inner_text()
+                    return str(inside.locator("#view-test").inner_text())
 
                 base = {"name": "golden_set", "status": "failed", "cases": [], "answer_checks": []}
                 words = {
