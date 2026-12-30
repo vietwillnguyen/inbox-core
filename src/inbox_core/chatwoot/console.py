@@ -548,22 +548,37 @@ def _says(
 
     A figure the service does not have is left out, never drawn as a dash: a source with no
     sync result and no loaded entries is "Not read yet", and one the service holds entries
-    for with no sync result is "Live". The secret check's count and the access token's expiry
-    appear only when they apply.
+    for with no sync result is "Live". The access token's expiry appears only when the
+    source has one.
     """
     # The client puts the viewer's own date and time where {when} stands.
     day = "{when}" if at else ""
     expiry = _date(expires)
     counted = _plural(entries, "entry", "entries") if entries is not None else ""
-    left = (
-        _plural(refused, "section", "sections") + " left out by the secret check" if refused else ""
-    )
+    saved_before = "still answering from the knowledge saved before"
     if result == "live":
-        parts = ["Live", counted, left]
+        parts = ["Live", counted]
     elif result == "ok":
-        parts = [f"Synced {day}".strip(), counted, left]
-    elif result in ("gate_refused", "failed"):
-        parts = [f"Could not be read {day}".strip(), left]
+        parts = [f"Synced {day}".strip(), counted]
+    elif result == "gate_refused":
+        # The check stops the whole sync: nothing was left out, nothing was saved.
+        found = (
+            _plural(refused, "possible private detail", "possible private details") + " found"
+            if refused
+            else "a possible private detail found"
+        )
+        parts = [
+            f"Stopped by the secret check {day}".strip(),
+            found,
+            "so nothing from this sync was saved",
+            saved_before,
+        ]
+    elif result == "failed":
+        parts = [
+            f"Could not be read {day}".strip(),
+            "nothing from this sync was saved",
+            saved_before,
+        ]
     elif result == "held_back":
         parts = [
             f"Read {day}".strip(),

@@ -440,7 +440,9 @@ class TestTheAdministratorsViews:
             "Read {when}, 9 entries, not saved because the secret check stopped another source."
         )
         assert rows["drive-guides"]["says"] == (
-            "Could not be read {when}, 2 sections left out by the secret check."
+            "Stopped by the secret check {when}, 2 possible private details found, "
+            "so nothing from this sync was saved, "
+            "still answering from the knowledge saved before."
         )
         assert rows["posts"]["says"] == "Not read yet, access token expires 15 Mar 2027."
 
@@ -479,14 +481,17 @@ class TestTheAdministratorsViews:
                 "Synced {when}, 12 entries.",
             ),
             (
-                {"result": "ok", "entries": 1, "refused": 3},
+                {"result": "gate_refused", "entries": 5, "refused": 1},
                 "",
-                "Synced {when}, 1 entry, 3 sections left out by the secret check.",
+                "Stopped by the secret check {when}, 1 possible private detail found, "
+                "so nothing from this sync was saved, "
+                "still answering from the knowledge saved before.",
             ),
             (
                 {"result": "failed", "entries": 12, "refused": 0},
                 "",
-                "Could not be read {when}.",
+                "Could not be read {when}, nothing from this sync was saved, "
+                "still answering from the knowledge saved before.",
             ),
             (
                 {"result": "ok", "entries": 4, "refused": 0},
@@ -508,7 +513,7 @@ class TestTheAdministratorsViews:
     def test_a_synced_source_reads_as_one_sentence_with_only_what_applies(
         self, tmp_path: Path, status: dict[str, Any], token: str, says: str
     ) -> None:
-        # INC-195: Synced or Could not be read, when, and what the secret check left out;
+        # INC-195: Synced, Stopped by the secret check or Could not be read, and when;
         # a value that does not apply is left out and the token's expiry shows only when set.
         path = tmp_path / "status.json"
         path.write_text(
