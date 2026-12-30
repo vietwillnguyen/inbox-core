@@ -64,7 +64,6 @@ def client(prices: PricePolicy = "always_hand_off", **delivery: Any) -> ClientCo
     base = bike_config(prices=prices)
     values: dict[str, Any] = {
         "mode": DeliveryMode.AUTO,
-        "auto_languages": frozenset({"en"}),
         "holding": {"en": HOLDING},
     }
     values.update(delivery)
@@ -120,7 +119,7 @@ class TestTheSetting:
         assert bike_config().triage.prices == "always_hand_off"
         assert not bike_config().triage.answers_prices
 
-    @pytest.mark.parametrize("value", ["published_prices_only", "draft_for_approval"])
+    @pytest.mark.parametrize("value", ["published_prices_only"])
     def test_a_file_can_choose_a_level(self, value: str) -> None:
         loaded = ClientConfig.from_mapping(
             {
@@ -150,13 +149,13 @@ class TestTiering:
         # Even if a classifier claims it is a plain price question.
         assert derive_tier(price_signals(), bike_config().triage) == "needs_executive"
 
-    @pytest.mark.parametrize("value", ["published_prices_only", "draft_for_approval"])
+    @pytest.mark.parametrize("value", ["published_prices_only"])
     def test_a_plain_price_question_is_triaged_like_any_other(self, value: str) -> None:
         policy = bike_config(prices=value).triage
         assert derive_tier(price_signals(), policy) == "auto_answer"
         assert derive_tier(price_signals(category="booking"), policy) == "needs_admin"
 
-    @pytest.mark.parametrize("value", ["published_prices_only", "draft_for_approval"])
+    @pytest.mark.parametrize("value", ["published_prices_only"])
     def test_any_other_mention_of_money_is_still_executive(self, value: str) -> None:
         # Refunds, discounts, disputes, negotiation and custom quotes are not
         # plain price questions: the classifier answers no, and money escalates.
@@ -354,46 +353,40 @@ class TestPublishedPricesOnly:
         assert pipeline.process(message(PRICE_QUESTION)).reason == UNSTATED_PRICE
 
 
-class TestDraftForApproval:
-    def test_a_price_answer_is_held_for_a_person(self) -> None:
-        record, sink, _ = run("draft_for_approval", "A basic service costs £45.")
-        assert (record.decision, record.delivery) == ("answer_held", "held")
-        assert record.held_because == "a price needs approval"
-        assert sink.sent == []
-        assert sink.held[0].text == "A basic service costs £45."
+class TestTheRetiredDraftForApprovalSetting:
+    """A file that still holds price replies for approval must never send one."""
 
-    def test_an_invented_price_is_handed_off_not_drafted(self) -> None:
-        # Owner decision: an unstated price is handed off at every level.
-        record, sink, _ = run("draft_for_approval", "A basic service costs £40.")
+    def test_the_old_value_loads_as_a_person_handling_every_price_question(self) -> None:
+        loaded = ClientConfig.from_mapping(
+            {
+                "organisation": {"name": "Shop", "summary": "a made-up shop"},
+                "triage": {
+                    "prices": "draft_for_approval",
+                    "confidence_threshold": 0.6,
+                    "fallback_category": "other",
+                    "languages": {"en": "English"},
+                    "categories": [
+                        {"name": "faq", "description": "a question", "auto_answer": True},
+                        {"name": "other", "description": "anything else"},
+                    ],
+                },
+            }
+        )
+        assert loaded.triage.prices == "always_hand_off"
+        assert derive_tier(price_signals(), loaded.triage) == "needs_executive"
+
+    def test_a_price_question_under_the_migrated_setting_is_handed_off_not_sent(self) -> None:
+        record, sink, _ = run("always_hand_off", "A basic service costs £45.")
         assert (record.decision, record.tier) == ("handed_off", "needs_executive")
-        assert record.reason == UNSTATED_PRICE
-        assert sink.held == []
         assert [reply.kind for reply in sink.sent] == ["holding"]
-
-    def test_a_held_price_draft_is_labelled_with_the_price_row(self) -> None:
-        actions = RecordingHandOff()
-        run("draft_for_approval", "A basic service costs £45.", handoff_actions=actions)
-        (request,) = [r for step, r in actions.calls if step == "add_labels"]
-        assert request.labels == ("draft-pending", "faq", "route-rule-price")
+        assert sink.held == []
 
     def test_an_invented_price_is_labelled_with_the_money_row(self) -> None:
         actions = RecordingHandOff()
-        run("draft_for_approval", "A basic service costs £40.", handoff_actions=actions)
+        run("published_prices_only", "A basic service costs £40.", handoff_actions=actions)
         (request,) = [r for step, r in actions.calls if step == "add_labels"]
         assert request.labels == ("handoff", "faq", "route-rule-money")
 
-    def test_a_price_question_answered_without_a_price_is_still_held(self) -> None:
-        record, _, _ = run("draft_for_approval", "Please ask at the counter.")
-        assert record.held_because == "a price needs approval"
-
     def test_an_ordinary_answer_without_a_price_is_sent(self) -> None:
-        record, _, _ = run("draft_for_approval", "We open at 9am.", triage=signals("faq"))
+        record, _, _ = run("published_prices_only", "We open at 9am.", triage=signals("faq"))
         assert record.decision == "answered"
-
-    def test_a_category_that_needs_approval_keeps_its_reason(self) -> None:
-        record, _, _ = run(
-            "draft_for_approval",
-            "A basic service costs £45.",
-            approval_categories=frozenset({"faq"}),
-        )
-        assert record.held_because == "category faq needs approval"

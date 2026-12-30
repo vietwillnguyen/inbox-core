@@ -109,11 +109,11 @@ class TestReload:
             name = "swapping"
 
             def classify(self, message: IncomingMessage) -> TriageSignals:
-                # English stops being sent without review while this message is classified.
+                # Delivery moves to draft while this message is classified.
                 reload(
                     h,
                     classifier=h.classifier,
-                    config=config("auto", auto_languages=frozenset()),
+                    config=config("draft"),
                 )
                 return signals("faq")
 

@@ -50,11 +50,12 @@ def completion_from(standin: StandInModel, calls: list[dict[str, Any]] | None = 
 
 
 class TestTheShop:
-    def test_the_config_loads_with_an_approval_category(self) -> None:
+    def test_the_config_loads_and_hands_repair_advice_to_a_person(self) -> None:
         loaded = config()
         assert loaded.organisation.name == "Quillmoor Cycle Works"
         assert loaded.delivery.mode.value == "auto"
-        assert loaded.delivery.approval_categories == frozenset({"repair_advice"})
+        assert loaded.triage.auto_answer_categories == frozenset({"faq"})
+        assert loaded.triage.person_languages == ()
 
     def test_thirty_three_knowledge_entries(self) -> None:
         assert len(load_markdown_knowledge(CLIENT / "knowledge.md")) == 33

@@ -72,7 +72,6 @@ es = "Gracias por su interés en hacerse socio de la Brambleford Tool Library. P
 
 [delivery]
 mode = "draft"
-auto_languages = ["en"]
 daily_send_cap = 40
 per_sender_daily_cap = 2
 max_bot_replies_per_conversation = 3

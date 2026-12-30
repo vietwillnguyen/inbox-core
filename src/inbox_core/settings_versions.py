@@ -46,6 +46,7 @@ from typing import Any, Literal, cast
 from sqlalchemy import Engine, func, insert, select
 from sqlalchemy.exc import IntegrityError
 
+from inbox_core.config import migrate_retired_settings
 from inbox_core.store import as_naive_utc
 from inbox_core.store.sqlalchemy import settings_golden, settings_versions
 
@@ -256,7 +257,9 @@ def normalise_mapping(mapping: object) -> dict[str, Any]:
 
     Settings are text, numbers, booleans, lists and tables; a date, a NaN or a
     key that is not text is refused rather than saved in a form the next read
-    would change.
+    would change. A retired setting is saved as what it meant
+    (:func:`inbox_core.config.migrate_retired_settings`), so a version holds
+    only settings the console shows.
     """
     if not isinstance(mapping, Mapping):
         raise SettingsRejected(["the settings must be a table"])
@@ -268,7 +271,7 @@ def normalise_mapping(mapping: object) -> dict[str, Any]:
         ) from None
     if len(text.encode("utf-8")) > MAX_MAPPING_BYTES:
         raise SettingsRejected([f"the settings are larger than {MAX_MAPPING_BYTES} bytes"])
-    return cast("dict[str, Any]", json.loads(text))
+    return migrate_retired_settings(json.loads(text))
 
 
 def normalise_golden(cases: object) -> list[dict[str, Any]]:

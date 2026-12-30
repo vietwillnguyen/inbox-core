@@ -118,7 +118,6 @@ description = "a person writing about anything else"
 
 [delivery]
 mode = "draft"
-auto_languages = ["en"]
 
 [delivery.holding]
 en = "Thanks for writing. A person from the library will reply here."
@@ -129,7 +128,7 @@ Optional settings, all off by default so nothing changes for a client that does 
 
 ```toml
 [triage]
-prices = "published_prices_only"   # or "always_hand_off" (the default), or "draft_for_approval"
+prices = "published_prices_only"   # or "always_hand_off" (the default)
 # At every level, a reply stating a price no cited entry states goes to a person.
 published_money_topics = ["how to give money, from inside or outside the country"]
 # General money questions on these topics may be answered from the knowledge base.

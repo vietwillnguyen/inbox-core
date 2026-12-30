@@ -107,14 +107,14 @@ class TestTheDemoCommand:
         assert record["sources"] == ["TL-01"]
         assert "held for review" in printed
 
-    def test_auto_mode_sends_english_and_holds_spanish(self) -> None:
+    def test_auto_mode_answers_in_english_and_in_spanish(self) -> None:
+        # Nothing is signed off per language: the assistant answers whatever the knowledge covers.
         code, printed = run("--mode", "auto", "What are your opening hours?")
         assert code == 0
         assert '"decision": "answered"' in printed
         code, printed = run("--mode", "auto", "Hola, ¿qué horario tienen los sábados?")
         assert code == 0
-        assert '"decision": "answer_held"' in printed
-        assert "language es is not signed off" in printed
+        assert '"decision": "answered"' in printed
 
     def test_membership_uses_the_template(self) -> None:
         code, printed = run("--mode", "auto", "How do I become a member?")

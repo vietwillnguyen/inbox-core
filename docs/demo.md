@@ -51,8 +51,8 @@ To run another client's configuration and knowledge in the bundle instead, on yo
   The demo turns `delivery.show_sources` on to show the feature: when an entry the answer used names a public page in a `URL:` line, the answer ends with a link to it, such as `More: https://quillmoor-cycles.example/visit`, which the widget shows as a link.
   Seven entries name one (opening hours and where the shop is share a page, rentals, the free class, gear advice, and the two price lists, which share a page); the pages are on the reserved `.example` domain and do not exist, so the links lead nowhere.
   An answer from an entry without a page has no line; see "Sources" in [design.md](design.md).
-- Repair advice (`repair_advice`) is drafted and held: the owner sends, edits or discards it from the `inbox-core settings` tab in the dashboard, and the visitor sees nothing until then (`delivery.approval_categories`).
-  The held draft already ends with its link line, so the owner reviews exactly what the visitor will get.
+- Repair advice (`repair_advice`) goes to a person: the topic is not answered by the assistant, so the visitor gets the holding message and the owner presses Draft a reply on the conversation in the `inbox-core settings` tab in the dashboard to get a draft to send, edit or discard.
+  A draft ends with its link line, so the owner reviews exactly what the visitor will get.
 - A question about a listed price is answered: the shop sets `triage.prices = "published_prices_only"`, and its knowledge base lists made-up prices (a basic service £45, a full service £120, a puncture repair £12, a fitting £60, and day and week rental rates).
   "How much does a basic service cost?" gets the price list entry and a link to its page (`More: https://quillmoor-cycles.example/prices`).
   The core checks in code that every price in the answer is written in the entry it cites; an answer with any other price (a model that rounds, works one out or invents one) goes to a person instead, as `needs_executive`.

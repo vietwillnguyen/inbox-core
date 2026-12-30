@@ -160,7 +160,7 @@ from inbox_core.chatwoot.tab_auth import (
     same_origin,
 )
 from inbox_core.chatwoot.webhook import DeliveryLog, WebhookEvent, check_webhook, classify_event
-from inbox_core.config import PERSON_WORDS, ClientConfig
+from inbox_core.config import PERSON_WORDS, ClientConfig, migrate_retired_settings
 from inbox_core.delivery import Delivery, DeliveryMode, ModeChoice, ReleaseRefusedError
 from inbox_core.handoff import (
     HANDOFF_LABEL,
@@ -1275,7 +1275,7 @@ class ChatwootService:
                 raise _Refused(404, "There is no such version", "no such version")
             return {
                 "version": found.number,
-                "settings": dict(found.mapping),
+                "settings": migrate_retired_settings(found.mapping),
                 "golden_cases": [dict(case) for case in found.golden],
                 "author": found.author,
                 "at": found.created_at.isoformat(),

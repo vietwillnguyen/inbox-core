@@ -156,7 +156,6 @@ def test_the_mode_of_the_chosen_inbox_decides_what_would_happen() -> None:
         base,
         delivery=DeliveryPolicy(
             mode=DeliveryMode.AUTO,
-            auto_languages=frozenset({"en"}),
             holding={"en": HOLDING},
             inboxes={"7": DeliveryMode.DRAFT},
         ),

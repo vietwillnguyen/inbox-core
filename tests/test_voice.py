@@ -350,7 +350,6 @@ def run(
         config,
         delivery=DeliveryPolicy(
             mode=mode,
-            auto_languages=frozenset({"en", "es"}),
             show_sources=show_sources,
         ),
         knowledge=KnowledgePolicy(answering="whole" if whole else "retrieval"),

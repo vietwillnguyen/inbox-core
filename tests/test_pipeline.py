@@ -52,7 +52,6 @@ def config(mode: str = "auto", **delivery: Any) -> ClientConfig:
     base = bike_config()
     values: dict[str, Any] = {
         "mode": DeliveryMode(mode),
-        "auto_languages": frozenset({"en"}),
         "holding": {"en": HOLDING},
     }
     values.update(delivery)
@@ -206,8 +205,8 @@ class TestPublicLinks:
             classifier=FakeClassifier(default=signals("faq", language="es")),
         )
         h.pipeline.process(message("Cual es el horario de apertura? opening hours"))
-        (held,) = h.sink.held
-        assert held.text.endswith(f"\n\nMás información: {HOURS_URL}")
+        (sent,) = h.sink.sent
+        assert sent.text.endswith(f"\n\nMás información: {HOURS_URL}")
 
     def test_a_held_draft_shows_the_reviewer_the_line_and_approval_sends_what_they_saw(
         self,
@@ -271,12 +270,6 @@ class TestAnswering:
         assert h.sink.sent == []
         assert len(h.sink.held) == 1
 
-    def test_a_language_not_signed_off_is_held(self) -> None:
-        h = harness(classifier=FakeClassifier(default=signals("faq", language="es")))
-        record = h.pipeline.process(message("Cual es el horario de apertura? opening hours"))
-        assert record.decision == "answer_held"
-        assert "language es" in record.held_because
-
     def test_a_reached_cap_holds(self) -> None:
         class Full:
             def allows(self, sender_key: str, thread_key: str) -> CapDecision:
@@ -322,35 +315,23 @@ class TestAnswering:
         assert record.tags == ("tool:refund_proposal",)
         assert h.sink.sent == []
 
-    def test_a_category_configured_for_approval_is_held_even_in_auto(self) -> None:
-        h = harness(client=config(approval_categories=frozenset({"faq"})))
+    def test_a_topic_the_assistant_answers_is_sent_in_auto_with_nothing_set_up(self) -> None:
+        # Answer by default: no topic, language or price setting holds a draft for approval.
+        h = harness(client=config())
         record = h.pipeline.process(message(QUESTION))
-        assert record.decision == "answer_held"
-        assert record.held_because == "category faq needs approval"
-        assert record.sources == ("KB-01",)
-        assert h.sink.sent == []
-        assert [r.text for r in h.sink.held] == [ENTRIES[0].text]
+        assert (record.decision, record.delivery) == ("answered", "sent")
+        assert h.sink.held == []
 
-    def test_a_held_approval_category_reply_is_sent_once_a_person_approves(self) -> None:
-        h = harness(client=config(approval_categories=frozenset({"faq"})))
-        record = h.pipeline.process(message(QUESTION))
-        assert record.conversation_id is not None
-        [draft] = h.pipeline.drafts.pending(record.conversation_id)
-        h.pipeline.drafts.send(draft.id, reviewer="staff:1")
-        assert [r.text for r in h.sink.sent] == [ENTRIES[0].text]
-
-    def test_categories_not_listed_for_approval_still_send(self) -> None:
+    def test_a_person_language_goes_to_a_person_not_to_a_held_draft(self) -> None:
         base = config()
-        rules = tuple(
-            dataclasses.replace(rule, auto_answer=True) if rule.name == "booking" else rule
-            for rule in base.triage.categories
-        )
         client = dataclasses.replace(
-            base,
-            triage=dataclasses.replace(base.triage, categories=rules),
-            delivery=dataclasses.replace(base.delivery, approval_categories=frozenset({"booking"})),
+            base, triage=dataclasses.replace(base.triage, person_languages=("es",))
         )
-        assert h_decision(client) == "answered"
+        h = harness(client=client, classifier=FakeClassifier(default=signals("faq", language="es")))
+        record = h.pipeline.process(message("¿A qué hora abren?"))
+        assert (record.decision, record.tier) == ("handed_off", "needs_admin")
+        assert record.reason == "language es is handled by a person"
+        assert h.sink.held == []
 
     def test_the_mode_can_be_overridden_at_runtime(self) -> None:
         h = harness(mode="auto", mode_override=DeliveryMode.DRAFT)
@@ -385,8 +366,7 @@ class TestHandingOff:
     @pytest.mark.parametrize("language", ["en", "es"])
     def test_draft_mode_still_sends_the_holding_message_at_once(self, language: str) -> None:
         # The holding message is the client's fixed text, not the model's, so
-        # the visitor is told a person will reply even while answers are drafts,
-        # in a language not signed off for answers too.
+        # the visitor is told a person will reply even while answers are drafts.
         h = harness(
             mode="draft",
             classifier=FakeClassifier(default=signals("refund", language=language)),
@@ -510,6 +490,30 @@ class TestClassifierFailure:
         assert record.tier == "needs_admin"
         assert record.reason == "classifier unavailable"
         assert h.sink.sent[0].text == HOLDING
+
+    def test_an_answered_catch_all_still_hands_off_when_the_classifier_is_down(self) -> None:
+        # A new client's catch-all is a topic the assistant answers; with no classifier there
+        # is nothing to answer from, so the outage hand-off must not read the topic's setting.
+        base = config()
+        triage = dataclasses.replace(
+            base.triage,
+            categories=tuple(
+                dataclasses.replace(c, auto_answer=True, escalates_to="needs_admin")
+                if c.name == base.triage.fallback_category
+                else c
+                for c in base.triage.categories
+            ),
+        )
+        catch_all = triage.category(triage.fallback_category)
+        assert catch_all is not None
+        assert catch_all.auto_answer
+        client = dataclasses.replace(base, triage=triage)
+        down = FakeClassifier(fail_with=TriageUnavailable("down"))
+        h = harness(classifier=down, client=client)
+        record = h.pipeline.process(message(QUESTION))
+        assert record.decision == "handed_off"
+        assert record.tier == "needs_admin"
+        assert [r.text for r in h.sink.sent] == [HOLDING]
 
     def test_a_buggy_classifier_fails_closed_too(self) -> None:
         h = harness(classifier=FakeClassifier(fail_with=KeyError("category")))

@@ -63,7 +63,6 @@ def client(*, mode: str = "auto", **notifications: Any) -> ClientConfig:
         base,
         delivery=DeliveryPolicy(
             mode=DeliveryMode(mode),
-            auto_languages=frozenset({"en"}),
             holding={"en": HOLDING},
             timezone="Europe/London",
         ),

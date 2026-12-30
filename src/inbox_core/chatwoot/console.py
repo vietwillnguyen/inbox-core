@@ -840,9 +840,6 @@ _PRICES = {
         "A question about a usual price is answered from the published prices only. "
         "A price the cited knowledge does not state goes to a senior person."
     ),
-    "draft_for_approval": (
-        "A question about a usual price is answered, but the reply waits for approval."
-    ),
 }
 
 

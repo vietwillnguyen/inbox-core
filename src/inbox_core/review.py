@@ -1,6 +1,6 @@
 """Held drafts: what a person does with them, and how often the assistant was right.
 
-A reply that delivery held (draft mode, a language not signed off, a reached
+A reply that delivery held (draft mode, a reached
 cap, a handler asking for approval) is a draft waiting for a person. Its text
 is in the store, encrypted, on the outbound row. :class:`DraftReview` is what
 a review screen calls:

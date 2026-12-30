@@ -29,8 +29,8 @@ Every message takes the same steps, in this order:
    ``delivery.max_bot_replies_per_conversation`` then only stops loops.
 5. **Handle and deliver.** Only an ``auto_answer`` message reaches a handler,
    and only within the per-conversation reply cap. Its reply goes through
-   :class:`inbox_core.delivery.Delivery`, which applies the mode, the language
-   gate and the caps. The reply never names the knowledge entries it was
+   :class:`inbox_core.delivery.Delivery`, which applies the mode and the
+   caps. The reply never names the knowledge entries it was
    written from: they go into the audit record's ``sources``, the held draft,
    and, once an answer is sent, a staff-only note through the channel's
    hand-off actions. A client that sets ``delivery.show_sources`` gets one
@@ -41,9 +41,7 @@ Every message takes the same steps, in this order:
    cited passage states hands the message to ``needs_executive``. So are its
    payment details (:mod:`inbox_core.payments`): an account number, payment
    handle, payment link or payment code no cited passage states hands the
-   message to ``needs_executive`` too. Under
-   ``triage.prices = "draft_for_approval"`` a reply to a price question, or
-   one that states a price, is held for approval.
+   message to ``needs_executive`` too.
 6. **Hand off.** Everything else - an escalating tier, a handler that declined
    or failed, a failed delivery, delivery being off - is handed to a person: a
    holding message, a notification, and the conversation paused. The holding
@@ -227,7 +225,6 @@ SENT_BY_A_PERSON = frozenset({"sent_as_written", "sent_edited"})
 
 UNSTATED_PRICE = "the reply states a price that no knowledge entry it cites states"
 """Why a reply was handed off under ``published_prices_only``."""
-PRICE_APPROVAL = "a price needs approval"
 UNSTATED_PAYMENT = "the reply gives payment details that no knowledge entry it cites states"
 """Why a reply with an account number, handle, link or code no cited entry states was handed off."""
 
@@ -677,7 +674,6 @@ class Pipeline:
                 # For a delivery with no message to choose by; each message's own
                 # mode is given to every delivery made for it.
                 mode=modes.resolve().mode,
-                auto_languages=policy.auto_languages,
                 caps=caps if caps is not None else self._store_caps(policy),
             ),
         )
@@ -785,7 +781,6 @@ class Pipeline:
             delivery=Delivery(
                 self._sink,
                 mode=modes.resolve().mode,
-                auto_languages=policy.auto_languages,
                 caps=caps,
             ),
         )
@@ -895,12 +890,7 @@ class Pipeline:
 
         asked = identity_question(message.text)
         if asked is not None:
-            route, why = choose_route(
-                choice.mode,
-                asked,
-                self._config.delivery.auto_languages,
-                fixed_text=True,
-            )
+            route, why = choose_route(choice.mode, fixed_text=True)
             return Trial(
                 outcome="would_send" if route is Route.SEND else "would_hand_off",
                 mode=choice.mode.value,
@@ -1003,13 +993,8 @@ class Pipeline:
         if plan.hand_off:
             return replace(base, reason="the visitor chose to talk to a person")
         # The entry's own reply is fixed text; the model's answer from the entry is held in
-        # draft mode and in a language not signed off, like any other model answer.
-        route, why = choose_route(
-            choice.mode,
-            plan.language,
-            config.delivery.auto_languages,
-            fixed_text=plan.text is not None,
-        )
+        # draft mode, like any other model answer.
+        route, why = choose_route(choice.mode, fixed_text=plan.text is not None)
         if route is Route.NONE:
             return replace(base, reason=why)
         text, _, shown = quick.compose(plan, plan.text or "", config, channel_kind)
@@ -1074,27 +1059,13 @@ class Pipeline:
                 tags=(*result.tags, "price:unstated"),
                 reason=UNSTATED_PRICE,
             )
-        requires_approval = result.requires_approval
-        approval_reason = HANDLER_APPROVAL
-        if not requires_approval and decision.category in config.delivery.approval_categories:
-            requires_approval = True
-            approval_reason = f"category {decision.category} needs approval"
-        if (
-            config.triage.prices == "draft_for_approval"
-            and (checks.price_question or checks.prices.states_prices)
-            and not requires_approval
-        ):
-            requires_approval = True
-            approval_reason = PRICE_APPROVAL
         text = result.signed_text
         if config.delivery.show_sources:
             text = with_public_links(text, result.sources, config.links_label(decision.language))
         route, why = choose_route(
             choice.mode,
-            decision.language,
-            config.delivery.auto_languages,
-            requires_approval=requires_approval,
-            approval_reason=approval_reason,
+            requires_approval=result.requires_approval,
+            approval_reason=HANDLER_APPROVAL,
         )
         # Only a sent reply carries the disclosure line, and whether it opens
         # that reply depends on the conversation, which a trial does not have;
@@ -1676,14 +1647,8 @@ class Pipeline:
             draft.reason_code = result.code
             return result.reason
 
-        approval_reason = HANDLER_APPROVAL
-        requires_approval = result.requires_approval
-        if not requires_approval and decision.category in self._config.delivery.approval_categories:
-            requires_approval = True
-            approval_reason = f"category {decision.category} needs approval"
         # The invented-price check runs for every client, whatever its price
         # setting (an owner decision; see docs/design.md, "Prices").
-        policy = self._config.triage
         # The sign-off is part of what the sender reads, so it is checked with the reply.
         text = result.signed_text
         checks = check_reply(text, result.sources, decision, self._config)
@@ -1706,15 +1671,6 @@ class Pipeline:
         if checks.payments.gives_payment_details:
             tags.append("payment:stated")
         draft.tags = tuple(tags)
-        if (
-            policy.prices == "draft_for_approval"
-            and (checks.price_question or checks.prices.states_prices)
-            and not requires_approval
-        ):
-            requires_approval = True
-            approval_reason = PRICE_APPROVAL
-            draft.row = "rule:price"
-
         if self._config.delivery.show_sources:
             text = with_public_links(
                 text, result.sources, self._config.links_label(decision.language)
@@ -1743,8 +1699,8 @@ class Pipeline:
                 row,
                 reply,
                 draft,
-                requires_approval=requires_approval,
-                approval_reason=approval_reason,
+                requires_approval=result.requires_approval,
+                approval_reason=HANDLER_APPROVAL,
             )
         except _Unfinished:
             return "an earlier delivery attempt did not finish"

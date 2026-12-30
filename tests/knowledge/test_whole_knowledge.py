@@ -265,7 +265,6 @@ def run(text: str) -> tuple[Any, RecordingSink]:
         whole_config(),
         delivery=DeliveryPolicy(
             mode=DeliveryMode.AUTO,
-            auto_languages=frozenset({"en"}),
             holding={"en": "A person will reply here."},
         ),
     )

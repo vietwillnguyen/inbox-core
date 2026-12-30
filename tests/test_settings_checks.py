@@ -195,22 +195,40 @@ class TestWhatWidens:
         mapping = example()
         mapping["triage"]["confidence_threshold"] = 0.4
         mapping["delivery"]["mode"] = "auto"
-        mapping["delivery"]["auto_languages"] = ["en", "es"]
         mapping["delivery"]["daily_send_cap"] = 80
         mapping["delivery"]["max_bot_replies_per_conversation"] = 5
         assert widened_by(config_of(example()), config_of(mapping)) == (
             "triage.confidence_threshold",
-            "delivery.auto_languages[es]",
             "delivery.mode sends more on its own",
             "delivery.daily_send_cap",
             "delivery.max_bot_replies_per_conversation",
         )
 
-    def test_a_category_no_longer_held_for_approval(self) -> None:
+    def test_a_language_handed_back_from_a_person_to_the_assistant(self) -> None:
+        before = example()
+        before["triage"]["person_languages"] = ["es"]
+        assert widened_by(config_of(before), config_of(example())) == (
+            "triage.person_languages[es]",
+        )
+        assert widened_by(config_of(example()), config_of(before)) == ()
+
+    def test_the_catch_all_topic_going_from_a_person_to_the_assistant(self) -> None:
+        # The plan: an existing client's catch-all stays with a person until an administrator
+        # changes it, and that change is a widening one the golden test gates.
+        after = example()
+        for category in after["triage"]["categories"]:
+            if category["name"] == after["triage"]["fallback_category"]:
+                category["auto_answer"] = True
+        assert widened_by(config_of(example()), config_of(after)) == (
+            "triage.categories[other].auto_answer",
+        )
+
+    def test_a_topic_that_was_held_for_approval_and_is_now_answered_widens(self) -> None:
+        # A file that held "faq" for approval loads it as a person; answering it again is wider.
         before = example()
         before["delivery"]["approval_categories"] = ["faq"]
         assert widened_by(config_of(before), config_of(example())) == (
-            "delivery.approval_categories[faq]",
+            "triage.categories[faq].auto_answer",
         )
 
     def test_a_second_money_topic_when_one_already_exists(self) -> None:
@@ -228,10 +246,10 @@ class TestWhatWidens:
             return config_of(mapping)
 
         both = ("triage.prices",)
-        assert widened_by(priced("always_hand_off"), priced("draft_for_approval")) == both
+        assert widened_by(priced("always_hand_off"), priced("published_prices_only")) == both
+        assert widened_by(priced("published_prices_only"), priced("always_hand_off")) == ()
+        # The retired setting is read as a person, so going from it to published prices widens.
         assert widened_by(priced("draft_for_approval"), priced("published_prices_only")) == both
-        assert widened_by(priced("published_prices_only"), priced("draft_for_approval")) == ()
-        assert widened_by(priced("draft_for_approval"), priced("always_hand_off")) == ()
 
     def test_a_lower_minimum_score_against_the_services_own_default_when_unset(self) -> None:
         def scored(value: float | None) -> ClientConfig:

@@ -14,6 +14,7 @@ fallback category that would not reach a person.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import math
 import re
@@ -96,6 +97,7 @@ __all__ = [
     "fold_words",
     "load_config",
     "load_voice",
+    "migrate_retired_settings",
     "read_config_mapping",
 ]
 
@@ -104,14 +106,10 @@ EscalationTier = Literal["needs_admin", "needs_executive", "skip"]
 
 ESCALATION_TIERS: tuple[EscalationTier, ...] = ("needs_admin", "needs_executive", "skip")
 
-PricePolicy = Literal["always_hand_off", "published_prices_only", "draft_for_approval"]
+PricePolicy = Literal["always_hand_off", "published_prices_only"]
 """What happens to a message that asks what something costs. See :class:`TriagePolicy`."""
 
-PRICE_POLICIES: tuple[PricePolicy, ...] = (
-    "always_hand_off",
-    "published_prices_only",
-    "draft_for_approval",
-)
+PRICE_POLICIES: tuple[PricePolicy, ...] = ("always_hand_off", "published_prices_only")
 
 MAX_HISTORY_TURNS = 20
 """The most earlier messages ``history.turns`` may ask for."""
@@ -273,8 +271,14 @@ class TriagePolicy:
 
     ``languages`` maps a language code to its English name, in order; the
     first is the default, used for a holding message when the language is
-    unknown. ``fallback_category`` is what the audit records when the
-    classifier is unavailable, and must be a category a person handles.
+    unknown. ``person_languages`` names the languages in that table whose
+    messages always go to a person; every other language is answered by the
+    assistant, and none is held for a person's approval.
+    ``fallback_category`` is the client's catch-all topic: what the audit
+    records when the classifier is unavailable, and the topic a message that
+    fits no other topic belongs to. A client that answers by default lists
+    it as a topic the assistant answers; the hand-off when the classifier is
+    unavailable does not depend on it.
 
     ``prices`` says what happens to a message whose only mention of money is
     a question about what something normally costs:
@@ -285,9 +289,6 @@ class TriagePolicy:
       may be auto-answered, and the reply is checked in code
       (:mod:`inbox_core.prices`): a price the reply states that no passage it
       cites states sends the message to ``needs_executive`` instead.
-    - ``draft_for_approval``: the same, except that the reply to a price
-      question, and any reply that states a price, is held for a person to
-      approve rather than sent.
 
     Refunds, discounts, disputes, negotiation and custom quotes are not price
     questions, so they go to a person under every setting.
@@ -312,11 +313,15 @@ class TriagePolicy:
     confidence_threshold: float | None
     fallback_category: str
     prices: PricePolicy = "always_hand_off"
+    person_languages: tuple[str, ...] = ()
     published_money_topics: tuple[str, ...] = ()
     _by_name: Mapping[str, CategoryRule] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "categories", tuple(self.categories))
+        people: object = self.person_languages
+        if isinstance(people, list):
+            object.__setattr__(self, "person_languages", tuple(people))
         topics: object = self.published_money_topics
         if isinstance(topics, list):
             object.__setattr__(self, "published_money_topics", tuple(topics))
@@ -357,6 +362,9 @@ class TriagePolicy:
             if not isinstance(name, str) or not name.strip():
                 yield f"language {code!r} needs a name"
 
+        for code in self.person_languages:
+            if code not in self.languages:
+                yield f"triage.person_languages names unconfigured language {code!r}"
         if self.prices not in PRICE_POLICIES:
             yield f"triage.prices must be one of {', '.join(PRICE_POLICIES)}"
         yield from _topic_problems(self.published_money_topics)
@@ -364,11 +372,8 @@ class TriagePolicy:
         fallback = next((r for r in self.categories if r.name == self.fallback_category), None)
         if fallback is None:
             yield f"fallback_category {self.fallback_category!r} is not a listed category"
-        elif fallback.auto_answer or fallback.escalates_to == "skip":
-            yield (
-                f"fallback_category {self.fallback_category!r} must be a category a "
-                "person handles (not auto-answered and not skipped)"
-            )
+        elif fallback.escalates_to == "skip":
+            yield f"fallback_category {self.fallback_category!r} must not be a skipped category"
 
     def category(self, name: str) -> CategoryRule | None:
         """The rule for ``name``, or None if the table does not list it."""
@@ -423,6 +428,10 @@ class TriagePolicy:
     def answers_published_money(self) -> bool:
         """Whether a general question about a published money topic may be answered at all."""
         return bool(self.published_money_topics)
+
+    def answers_language(self, code: str) -> bool:
+        """Whether a message in ``code`` may be answered by the assistant at all."""
+        return code in self.languages and code not in self.person_languages
 
     def with_threshold(self, threshold: float) -> TriagePolicy:
         """A copy at another confidence threshold, validated like any other."""
@@ -508,14 +517,10 @@ def _positive_int_problem(name: str, value: object) -> str | None:
 class DeliveryPolicy:
     """How replies are delivered, and the bounds on them.
 
-    The defaults are the safe ones: ``off``, no language signed off for
-    automatic sending, one bot reply per conversation. ``holding`` is the
+    The defaults are the safe ones: ``off``, one bot reply per conversation. ``holding`` is the
     message sent (or held) when a conversation is handed to a person, by
     language; :meth:`ClientConfig.holding_text` falls back to the default
     language. ``timezone`` is the organisation's, for when a day starts.
-    ``approval_categories`` lists auto-answered categories whose replies are
-    always held for a person to approve, whatever the mode: the assistant
-    drafts, a person sends.
     ``show_sources`` adds one short line to a grounded reply, linking to the
     public pages (:attr:`inbox_core.knowledge.KnowledgeEntry.url`) of the
     entries it was written from, such as "More: https://example.com/returns".
@@ -556,8 +561,6 @@ class DeliveryPolicy:
     """
 
     mode: DeliveryMode = DeliveryMode.OFF
-    auto_languages: frozenset[str] = frozenset()
-    approval_categories: frozenset[str] = frozenset()
     daily_send_cap: int = 30
     per_sender_daily_cap: int = 2
     max_bot_replies_per_conversation: int = 1
@@ -621,7 +624,6 @@ class DeliveryPolicy:
         if not isinstance(show_sources, bool):
             problems.append("delivery.show_sources must be true or false")
         mode: object = self.mode
-        auto_languages: object = self.auto_languages
         if not isinstance(mode, DeliveryMode):
             problems.append("delivery.mode must be one of off, draft, auto")
         else:
@@ -629,11 +631,6 @@ class DeliveryPolicy:
                 ModeSettings(mode, self.channels, self.inboxes, where="delivery")
             except ValueError as exc:
                 problems.extend(str(exc).split("; "))
-        if not isinstance(auto_languages, frozenset):
-            problems.append("delivery.auto_languages must be a set of language codes")
-        approval: object = self.approval_categories
-        if not isinstance(approval, frozenset):
-            problems.append("delivery.approval_categories must be a set of category names")
         for name in ("daily_send_cap", "per_sender_daily_cap", "max_bot_replies_per_conversation"):
             problem = _positive_int_problem(f"delivery.{name}", getattr(self, name))
             if problem:
@@ -1777,8 +1774,6 @@ class ClientConfig:
         object.__setattr__(self, "templates", MappingProxyType(frozen))
         problems = _template_problems(self.templates, self.triage)
         languages = self.triage.languages
-        for code in sorted(self.delivery.auto_languages - set(languages)):
-            problems.append(f"delivery.auto_languages names unconfigured language {code!r}")
         for code in sorted(set(self.delivery.holding) - set(languages)):
             problems.append(f"delivery.holding has text for unconfigured language {code!r}")
         for code in sorted(set(self.delivery.still_waiting) - set(languages)):
@@ -1798,17 +1793,6 @@ class ClientConfig:
                 f"delivery.disclosure needs a text for {default!r}, the default language, "
                 "so that a reply in a language without its own text still says it"
             )
-        auto = self.triage.auto_answer_categories
-        for name in sorted(self.delivery.approval_categories):
-            if self.triage.category(name) is None:
-                problems.append(
-                    f"delivery.approval_categories names {name!r}, which is not a listed category"
-                )
-            elif name not in auto:
-                problems.append(
-                    f"delivery.approval_categories names {name!r}, which is never "
-                    "auto-answered, so there is no reply to approve"
-                )
         for code in sorted(set(self.delivery.links_label) - set(languages)):
             problems.append(f"delivery.links_label has a label for unconfigured language {code!r}")
         for code in sorted(set(self.voice.languages) - set(languages)):
@@ -1922,10 +1906,63 @@ class ClientConfig:
     def from_mapping(cls, data: Mapping[str, Any], source: str = "configuration") -> ClientConfig:
         """Build and validate from parsed TOML or YAML. Raises :class:`ConfigError`."""
         reader = _Reader(source)
-        config = reader.client(data)
+        config = reader.client(migrate_retired_settings(data))
         if reader.problems or config is None:
             raise ConfigError(reader.problems, source)
         return config
+
+
+def migrate_retired_settings(data: Mapping[str, Any] | object) -> dict[str, Any]:
+    """``data`` with the three retired settings rewritten as what they meant, none sending more.
+
+    Three settings held a reply for a person's approval by rule; a person now
+    presses Draft a reply instead, and each one an existing client set becomes
+    a topic, a price rule or a language a person handles:
+
+    - ``delivery.approval_categories``: each named topic stops being
+      auto-answered, so its messages go to a person.
+    - ``triage.prices = "draft_for_approval"``: becomes ``always_hand_off``.
+    - ``delivery.auto_languages``: every language of ``triage.languages`` it
+      does not name joins ``triage.person_languages``. A file that never had
+      the key is a current file, whose languages are all answered.
+
+    The retired keys are removed, so the result is the form the console
+    shows and saves; applied again it changes nothing. A value of the wrong
+    shape is left in place, for the reader to report.
+    """
+    if not isinstance(data, Mapping):
+        # Not a table at all: the reader reports it.
+        return cast("dict[str, Any]", data)
+    out: dict[str, Any] = copy.deepcopy(dict(data))
+    delivery = out.get("delivery")
+    triage = out.get("triage")
+    if not isinstance(triage, dict):
+        triage = {}
+    if triage.get("prices") == "draft_for_approval":
+        triage["prices"] = "always_hand_off"
+    if not isinstance(delivery, dict):
+        return out
+    held = delivery.get("approval_categories")
+    if isinstance(held, list) and all(isinstance(name, str) for name in held):
+        del delivery["approval_categories"]
+        categories = triage.get("categories")
+        for rule in categories if isinstance(categories, list) else ():
+            if isinstance(rule, dict) and rule.get("name") in held:
+                rule.pop("auto_answer", None)
+    signed_off = delivery.get("auto_languages")
+    languages = triage.get("languages")
+    if (
+        isinstance(signed_off, list)
+        and all(isinstance(code, str) for code in signed_off)
+        and isinstance(languages, Mapping)
+    ):
+        del delivery["auto_languages"]
+        people = triage.get("person_languages", [])
+        if isinstance(people, list):
+            joined = [code for code in languages if code not in signed_off and code not in people]
+            if joined:
+                triage["person_languages"] = [*people, *joined]
+    return out
 
 
 def _smoke_problems(first: SmokeCheck | None, checks: tuple[SmokeCheck, ...]) -> list[str]:
@@ -2288,13 +2325,11 @@ class _Reader:
     def delivery(self, data: object) -> DeliveryPolicy | None:
         allowed = (
             "mode",
-            "auto_languages",
             "daily_send_cap",
             "per_sender_daily_cap",
             "max_bot_replies_per_conversation",
             "timezone",
             "holding",
-            "approval_categories",
             "show_sources",
             "links_label",
             "reengage_after_hours",
@@ -2319,16 +2354,6 @@ class _Reader:
             if found is None:
                 return None
             values[name] = found
-        languages = values.get("auto_languages", [])
-        if not isinstance(languages, list) or not all(isinstance(c, str) for c in languages):
-            self.problems.append("delivery.auto_languages must be a list of language codes")
-            return None
-        values["auto_languages"] = frozenset(languages)
-        approval = values.get("approval_categories", [])
-        if not isinstance(approval, list) or not all(isinstance(c, str) for c in approval):
-            self.problems.append("delivery.approval_categories must be a list of category names")
-            return None
-        values["approval_categories"] = frozenset(approval)
         if not isinstance(values.get("holding", {}), Mapping):
             self.problems.append("delivery.holding must be a table of language = text")
             return None
@@ -2387,6 +2412,7 @@ class _Reader:
             "confidence_threshold",
             "fallback_category",
             "prices",
+            "person_languages",
             "published_money_topics",
         )
         table = self.table(data, "triage", allowed)
@@ -2401,6 +2427,10 @@ class _Reader:
         if not isinstance(languages, Mapping):
             self.problems.append("triage.languages must be a table of code = name")
             return None
+        people = table.get("person_languages", [])
+        if not isinstance(people, list) or not all(isinstance(c, str) for c in people):
+            self.problems.append("triage.person_languages must be a list of language codes")
+            return None
         topics = table.get("published_money_topics", [])
         if not isinstance(topics, list):
             self.problems.append("triage.published_money_topics must be a list of strings")
@@ -2414,6 +2444,7 @@ class _Reader:
                 confidence_threshold=table.get("confidence_threshold"),
                 fallback_category=table.get("fallback_category", ""),
                 prices=table.get("prices", "always_hand_off"),
+                person_languages=tuple(people),
                 published_money_topics=tuple(topics),
             )
         )

@@ -209,7 +209,7 @@ def _mode_raised(old: DeliveryPolicy, new: DeliveryPolicy) -> list[str]:
     return reasons
 
 
-_PRICE_RANK = {"always_hand_off": 0, "draft_for_approval": 1, "published_prices_only": 2}
+_PRICE_RANK = {"always_hand_off": 0, "published_prices_only": 1}
 _SERVICE_MIN_SCORE = 2.0
 """What the service uses when ``knowledge.min_score`` is unset (see ``KnowledgePolicy``)."""
 
@@ -230,11 +230,11 @@ def widened_by(old: ClientConfig | None, new: ClientConfig) -> tuple[str, ...]:
 
     A change widens when more messages can be answered without a person, or
     when what is answered goes out with less review: a category that may be
-    answered, a lower confidence threshold, a looser price rule, a new
-    published-money topic, a lower knowledge ``min_score``, whole-knowledge
-    answering, a category no longer held for approval, a mode that sends
-    instead of drafting (including by removing an override), a language sent
-    without review, or a higher cap. With
+    answered (including the catch-all topic), a lower confidence threshold, a
+    looser price rule, a new published-money topic, a lower knowledge
+    ``min_score``, whole-knowledge answering, a mode that sends instead of
+    drafting (including by removing an override), a language no longer handed
+    to a person, or a higher cap. With
     no earlier settings, nothing is widened.
     """
     if old is None:
@@ -249,10 +249,8 @@ def widened_by(old: ClientConfig | None, new: ClientConfig) -> tuple[str, ...]:
     if set(new.triage.published_money_topics) - set(old.triage.published_money_topics):
         reasons.append("triage.published_money_topics")
     reasons.extend(_knowledge_widened(old, new))
-    for name in sorted(old.delivery.approval_categories - new.delivery.approval_categories):
-        reasons.append(f"delivery.approval_categories[{name}]")
-    for language in sorted(new.delivery.auto_languages - old.delivery.auto_languages):
-        reasons.append(f"delivery.auto_languages[{language}]")
+    for language in sorted(set(old.triage.person_languages) - set(new.triage.person_languages)):
+        reasons.append(f"triage.person_languages[{language}]")
     reasons.extend(_mode_raised(old.delivery, new.delivery))
     if new.delivery.daily_send_cap > old.delivery.daily_send_cap:
         reasons.append("delivery.daily_send_cap")
