@@ -125,7 +125,7 @@ es = "Gracias por escribir. Una persona de la biblioteca responderá aquí."
 ```
 
 **Upgrading.**
-`delivery.approval_categories`, `delivery.auto_languages` and the price level `draft_for_approval` are retired; a file that still has them loads as what it meant. A held topic or price question, and each language a file signed off in part, stay with a person. Two cases send more than before and need a check before deploy: a file with no `delivery.auto_languages` key answers every language, where before it signed off none (write `triage.person_languages` for each language a person should answer), and a former `draft_for_approval` file sends a reply that states a price its cited passage states, where before it held such a reply.
+`delivery.approval_categories`, `delivery.auto_languages` and the price level `draft_for_approval` are retired; a file that still has them loads as what it meant. A held topic or price question stays with a person, and so does each language a file did not sign off. Two cases send more than before and need a check before deploy: a file with no `delivery.auto_languages` key answers every language, where before it signed off none (write `triage.person_languages` for each language a person should answer), and a former `draft_for_approval` file sends a reply that states a price its cited passage states, where before it held such a reply.
 Golden cases written for them change: a case that expected `auto_answer` for a topic that was held, or in a language that was not signed off, now expects `needs_admin`, and one for a price question under `draft_for_approval` expects `needs_executive`.
 See "Upgrading a client" in [docs/design.md](docs/design.md).
 

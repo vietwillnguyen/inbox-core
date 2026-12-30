@@ -1922,11 +1922,11 @@ def migrate_retired_settings(data: Mapping[str, Any] | object) -> dict[str, Any]
     - ``delivery.approval_categories``: each named topic stops being
       auto-answered, so its messages go to a person.
     - ``triage.prices = "draft_for_approval"``: becomes ``always_hand_off``. It no longer holds a
-      reply that states a price, another case a deploy checks first.
+      reply that states a price, another case to check before deploying.
     - ``delivery.auto_languages``: every language of ``triage.languages`` it
       does not name joins ``triage.person_languages``. A file that never had
       the key is a current file, whose languages are all answered, though
-      before it signed off none: a deploy checks for such clients first.
+      before it signed off none: check for such clients before deploying.
 
     The retired keys are removed, so the result is the form the console
     shows and saves; applied again it changes nothing. A value of the wrong
