@@ -127,6 +127,7 @@ from inbox_core.approved_service import (
 from inbox_core.channels.email import MACHINE_MAIL_GUARDS
 from inbox_core.chatwoot._service_api.routes import build_router
 from inbox_core.chatwoot.api import ChatwootApi, ChatwootError, ConversationFacts, MessageFacts
+from inbox_core.chatwoot.check_names import CHECK_CONTACT_PREFIX, CheckNames
 from inbox_core.chatwoot.console import (
     ADMIN_ROLE,
     AuditReader,
@@ -234,15 +235,6 @@ A_PERSON_HAD_IT_LABELS = frozenset(
     {HANDOFF_LABEL, REVIEW_LABEL, UNAVAILABLE_LABEL, SERVICE_DOWN_LABEL}
 )
 """Labels that say a conversation was handed to a person, so it is never closed as machine mail."""
-CHECK_CONTACT_PREFIX = "inbox-core-check-"
-"""How the demo's channel checks name their contact (``deploy/demo/smoke.py``).
-
-The service sends no notification about their hand-offs and held drafts and
-assigns them to no one (:attr:`inbox_core.messages.IncomingMessage.check`);
-``deploy/chatwoot/check_traffic.rb`` keeps Chatwoot from assigning them. A
-visitor who gives themselves such a name only quiets the alerts about their
-own conversation.
-"""
 RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -395,6 +387,7 @@ class ChatwootService:
         self._sleep = sleep
         self._clock = clock
         self._signer = TabSigner(settings.tab_secret, clock=clock)
+        self._check_names = CheckNames(settings.tab_secret, clock=clock)
         self._limiter = AttemptLimiter()
         self._deliveries = DeliveryLog()
         self._fell_back: set[int] = set()
@@ -679,6 +672,7 @@ class ChatwootService:
                 extension=details,
                 attachments=attachments,
                 check=conversation.contact_name.startswith(CHECK_CONTACT_PREFIX),
+                own_check=self._check_names.proven(conversation.contact_name),
                 channel_kind=channel_kind(conversation.channel),
                 inbox=str(conversation.inbox_id),
                 person_replied=conversation.person_replied,

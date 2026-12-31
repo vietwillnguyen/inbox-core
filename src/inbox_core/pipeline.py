@@ -292,8 +292,9 @@ class AuditRecord:
     ``low_score``, ``context_insufficient`` and ``nothing_cited`` say the knowledge lacked the
     answer. It is empty for every other reason, and for records written before it was added.
 
-    ``check`` is true for a check's own message (:attr:`IncomingMessage.check`), which a
-    report of real traffic leaves out; records written before it was added read as false.
+    ``check`` is true for a message from a contact named like a check
+    (:attr:`IncomingMessage.check`), which a report of real traffic leaves out; records
+    written before it was added read as false.
     """
 
     at: str
@@ -1844,7 +1845,7 @@ class Pipeline:
                 fixed_text=fixed_text,
                 preface=preface,
                 mode=draft.mode,
-                check=draft.message.check,
+                own_check=draft.message.own_check,
             )
         except Exception:
             self._store.finish_outbound(outbound.id, action="failed", provider_ref=None)

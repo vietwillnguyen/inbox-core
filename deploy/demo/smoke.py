@@ -61,8 +61,14 @@ replies stay in Chatwoot, unsent. The website
 check's visitor is named with the same prefix. A check's hand-off or held
 draft sends no Apprise alert from the service, and is assigned to no one: not
 by the service, nor by Chatwoot's automation rules or the inbox's
-auto-assignment, so Chatwoot sends no assignment notification. The app secret
-comes from the environment, chosen as the seed configures Chatwoot
+auto-assignment, so Chatwoot sends no assignment notification. Each of those
+names (the visitor's, the sender id, the profile name) is made by the running
+service (``python -m inbox_core.chatwoot check-name`` in its container), which
+skips the send caps only for a name it made within the hour: a check cannot
+use up the day's sends, while a visitor who types the prefix is capped like
+anyone else.
+
+The app secret comes from the environment, chosen as the seed configures Chatwoot
 (FB_APP_SECRET for Messenger; for Instagram, INSTAGRAM_UNIFIED_APP_SECRET or
 else FB_APP_SECRET with INSTAGRAM_CONFIGURATION_ID set, INSTAGRAM_APP_SECRET
 without it; a WhatsApp inbox's own, which Chatwoot's inbox listing gives the
@@ -457,6 +463,32 @@ def service_questions(project: str, env_file: str) -> list[dict[str, Any]] | Non
     return report if isinstance(report, list) else None
 
 
+def plain_check_name() -> str:
+    """A check's contact name the service did not make, so a service that makes them caps it."""
+    return CHECK_SENDER_PREFIX + secrets.token_hex(8)
+
+
+def check_name(project: str, env_file: str) -> str:
+    """A new name for one check's contact, made by the running service so it skips the caps.
+
+    Read through ``python -m inbox_core.chatwoot check-name`` in its container.
+    A service from before that command has none, and takes any name with the
+    prefix as a check of its own, so a plain one is used when it cannot make one.
+    """
+    try:
+        done = compose_exec(
+            project, env_file, SERVICE_PYTHON, "-m", "inbox_core.chatwoot", "check-name"
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return plain_check_name()
+    lines = [line for line in done.stdout.splitlines() if line.startswith("{")]
+    said = json.loads(lines[-1]) if done.returncode == 0 and lines else {}
+    name = said.get("name") if isinstance(said, dict) else None
+    if isinstance(name, str) and name.startswith(CHECK_SENDER_PREFIX):
+        return name
+    return plain_check_name()
+
+
 def audit_records(project: str, env_file: str, conversation_id: int | None) -> list[dict[str, Any]]:
     """The service's audit records for one conversation, from its file on the data volume."""
     if conversation_id is None:
@@ -477,11 +509,16 @@ def audit_records(project: str, env_file: str, conversation_id: int | None) -> l
 
 
 class Visitor:
-    """A new visitor on the widget, through its own API."""
+    """A new visitor on the widget, through its own API.
 
-    def __init__(self, chat: str, website_token: str) -> None:
+    ``name`` names the visitor's contact; without one, a plain check name the
+    service caps like anyone's, as ``deploy/tests/backup_e2e.sh`` builds one.
+    """
+
+    def __init__(self, chat: str, website_token: str, name: str = "") -> None:
         self.chat = chat
         self.query = f"?website_token={website_token}"
+        self.name = name or plain_check_name()
         self.auth: dict[str, str] = {}
         self.refused = ""
         """Why the question was not taken, once ``ask`` has returned None."""
@@ -498,7 +535,7 @@ class Visitor:
             "POST",
             f"{self.chat}/api/v1/widget/conversations{self.query}",
             {
-                "contact": {"name": CHECK_SENDER_PREFIX + secrets.token_hex(8)},
+                "contact": {"name": self.name},
                 "message": {"content": question, "timestamp": stamp},
             },
             self.auth,
@@ -673,6 +710,8 @@ class Run:
     """The service's mode for each inbox checked, by inbox id; empty when it could not say."""
     questions: tuple[Expect, ...] = ()
     """Every question to ask on each channel, in order; empty for ``expect`` alone."""
+    contact_name: Callable[[], str] = plain_check_name
+    """A new name for each check's contact; ``main`` has the running service make each."""
 
     def each_question(self) -> Iterator[Expect]:
         """Make each question in turn the one being asked."""
@@ -824,7 +863,7 @@ def website(run: Run) -> None:
 
 def website_once(run: Run, channel: str) -> None:
     """Ask the question being asked, as one new visitor."""
-    visitor = Visitor(run.args.chat, run.args.website_token)
+    visitor = Visitor(run.args.chat, run.args.website_token, run.contact_name())
     conversation_id = visitor.ask(run.expect.question)
     run.results.append(
         check(
@@ -964,7 +1003,7 @@ def meta(run: Run, inbox: Inbox) -> None:
 
 def meta_once(run: Run, owner: Owner, inbox: Inbox, channel: str, secret: str) -> None:
     """Send ``inbox`` the question being asked, from one new sender."""
-    sender = CHECK_SENDER_PREFIX + secrets.token_hex(8)
+    sender = run.contact_name()
     if inbox.channel == "WhatsApp":
         path, body = whatsapp_webhook(
             inbox, FICTIONAL_NUMBER + f"{secrets.randbelow(100):02d}", sender, run.expect.question
@@ -1082,7 +1121,13 @@ def main() -> int:
         replace(expect, models=args.models)
         for expect in expectations(args.client_toml, args.mode, live_questions)
     ]
-    run = Run(args, questions[0], owner, questions=tuple(questions))
+    run = Run(
+        args,
+        questions[0],
+        owner,
+        questions=tuple(questions),
+        contact_name=lambda: check_name(args.compose_project, args.compose_env_file),
+    )
     inboxes = owner.inboxes() if owner is not None else []
     run.ask_modes(
         [(args.inbox_id, WEBSITE_TYPE)]

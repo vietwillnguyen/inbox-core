@@ -8,10 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from inbox_core.chatwoot.__main__ import main
 from inbox_core.chatwoot.webhook import signature_for
 from tests.chatwoot.conftest import (
     BOT_SECRET,
     PATH_TOKEN,
+    TAB_SECRET,
     Stack,
     build_stack,
     message_payload,
@@ -169,6 +171,53 @@ class TestAnswering:
         stack.visitor_says(11, 201, DAMAGE)
         for kind, _, body in stack.chatwoot.writes:
             assert "drill" not in json.dumps(body), kind
+
+
+def named_by_the_service(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """A check's contact name as deploy/demo/smoke.py gets it: from the service's own command."""
+    capsys.readouterr()
+    monkeypatch.setenv("INBOX_CORE_TAB_SECRET", TAB_SECRET)
+    assert main(["check-name"]) == 0
+    name: str = json.loads(capsys.readouterr().out.splitlines()[-1])["name"]
+    return name
+
+
+class TestTheSendCaps:
+    """A check's replies skip the send caps only when the service named its contact.
+
+    The worked example answers two conversations a day for one contact
+    (``per_sender_daily_cap = 2``). The prefix the smoke test's names start with
+    is public, and a website visitor can type it as their name in the widget.
+    """
+
+    @pytest.mark.parametrize(
+        ("named_by", "third"),
+        [
+            ("the service", ("answered", "")),
+            ("the visitor", ("answer_held", "per_sender cap reached")),
+        ],
+    )
+    def test_a_contacts_third_conversation_today_is_held_unless_the_service_named_it(
+        self,
+        stack: Stack,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+        named_by: str,
+        third: tuple[str, str],
+    ) -> None:
+        name = (
+            named_by_the_service(capsys, monkeypatch)
+            if named_by == "the service"
+            else "inbox-core-check-0123456789abcdef"
+        )
+        for conversation_id in (21, 22, 23):
+            stack.chatwoot.conversation(conversation_id, contact=60, contact_name=name)
+            stack.visitor_says(conversation_id, conversation_id * 10, QUESTION)
+        records = stack.audit.records
+        assert [r.decision for r in records[:2]] == ["answered", "answered"]
+        assert (records[2].decision, records[2].held_because) == third
 
 
 class TestAPersonReplying:

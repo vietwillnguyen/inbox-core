@@ -537,7 +537,9 @@ The same patch keeps Chatwoot from assigning such a conversation: not by an auto
 So Chatwoot sends no assignment notification about a check.
 Chatwoot's other notifications still follow each agent's own settings, such as one for every new conversation in an inbox, if an agent turned it on.
 The decision, the audit record and the reply in Chatwoot are as for anyone else, so the check still proves the real path.
-The trade-off: a website visitor who gives themselves a name starting `inbox-core-check-` quiets the alerts about their own conversation, which still waits, unassigned, in the dashboard.
+A check's replies are not counted against the client's daily and per-sender send caps, nor held by them, so the daily check never uses up the day's sends that people's messages need.
+That holds only for a name the running service made for the check (`python -m inbox_core.chatwoot check-name` in its container, which the smoke test asks for each one), valid for an hour.
+The trade-off: a website visitor who gives themselves a name starting `inbox-core-check-` quiets the alerts about their own conversation, which still waits, unassigned, in the dashboard, and is capped like anyone else.
 What the check cannot cover is Meta delivering a real person's message to Chatwoot and Chatwoot's reply to Meta: Meta has no API to send as a user, so check that by hand, from an account with a role on the Meta app, after changing anything about the app or the page.
 
 On demand, on the host:

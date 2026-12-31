@@ -236,7 +236,8 @@ A Messenger or Instagram check comes from a sender id starting `inbox-core-check
 A WhatsApp check comes from a phone number in the range reserved for fiction (+1 202 555 0100 to 0199), with a profile name starting `inbox-core-check-`; `check_traffic.rb` keeps its replies in Chatwoot, unsent, too.
 The website check's visitor is named with the same prefix.
 A check's hand-off or held draft sends no alert from the service, and is assigned to no one: not by the service, nor by Chatwoot's hand-off rule or the inbox's auto-assignment to an agent online, so Chatwoot sends no assignment notification about it.
-A visitor who names themselves that way only quiets the alerts about their own conversation, which still waits, unassigned, in the dashboard.
+A check's replies are not counted against the send caps, nor held by them, so a check never uses up the day's sends; that holds only for a name the running service made for the check (`python -m inbox_core.chatwoot check-name` in its container, which the smoke test asks for each one), valid for an hour.
+A visitor who names themselves that way only quiets the alerts about their own conversation, which still waits, unassigned, in the dashboard, and is capped like anyone else.
 With no Messenger, Instagram or WhatsApp inbox connected, as in a local bundle, those checks are skipped and say so.
 An inbox that Chatwoot needs reconnected to Meta, or whose app secret is missing (from the settings for Messenger and Instagram, from the inbox for WhatsApp), is a `warn` line that passes, since the deployed code did not cause it; `demo.sh smoke --strict` fails on it instead.
 The mode it expects is each inbox's own, as the running service says it (a check fails if the service cannot say); in `draft` or `off`, where no answer reaches the visitor, it checks instead that the visitor got a reply exactly when the audit record says one was sent, and that a held answer keeps its sources.

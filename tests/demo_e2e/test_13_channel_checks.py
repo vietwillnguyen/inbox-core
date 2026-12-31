@@ -35,12 +35,15 @@ import pytest
 from tests.demo_e2e.bundle import (
     DEPLOY,
     LOCAL,
+    Visitor,
+    audit_for,
     project,
     rails,
     read_env,
     refill_message_limit,
     run_demo,
     save_settings_table,
+    settings_table,
     until,
 )
 
@@ -450,3 +453,51 @@ def test_a_wrongly_signed_whatsapp_webhook_is_refused_and_opens_no_conversation(
         f" links: ContactInbox.where(source_id: '{sender}').count }}.to_json)"
     )
     assert kept == {"contacts": 0, "links": 0}
+
+
+@pytest.fixture
+def daily_cap_reached(bundle: dict[str, str]) -> Iterator[None]:
+    """The shop's daily send cap lowered to one, and that one sent today.
+
+    A first visitor's question takes the day's one send, or is held when an
+    earlier test already took it.
+    """
+    refill_message_limit(bundle)
+    delivery = settings_table("delivery")
+    save_settings_table("delivery", delivery | {"daily_send_cap": 1}, "daily send cap")
+    try:
+        first = Visitor(bundle["CHAT_ORIGIN"], bundle["CHATWOOT_WEBSITE_TOKEN"])
+        first.say("What are your opening hours?")
+        until(lambda: audit_for(first.conversation_id or 0), timeout=120)
+        yield
+    finally:
+        save_settings_table("delivery", delivery, "daily send cap")
+
+
+@pytest.mark.parametrize(
+    ("named_by", "outcome"),
+    [
+        ("the service", ("answered", "sent", "")),
+        ("the visitor", ("answer_held", "held", "daily cap reached")),
+    ],
+)
+def test_past_the_daily_cap_only_a_check_the_service_named_is_answered(
+    bundle: dict[str, str], daily_cap_reached: None, named_by: str, outcome: tuple[str, str, str]
+) -> None:
+    # The smoke test asks the running service for each check's name; anyone
+    # can type the prefix as their name in the widget.
+    name = (
+        smoke.check_name(project(), str(LOCAL / "bundle.env"))
+        if named_by == "the service"
+        else smoke.CHECK_SENDER_PREFIX + secrets.token_hex(8)
+    )
+    person = Visitor(bundle["CHAT_ORIGIN"], bundle["CHATWOOT_WEBSITE_TOKEN"], name=name)
+    try:
+        person.say("What are your opening hours?")
+        (record,) = until(lambda: audit_for(person.conversation_id or 0), timeout=120)
+        assert (record["decision"], record["delivery"], record["held_because"]) == outcome
+    finally:
+        rails(
+            f"Contact.where(name: '{name}').each {{ |contact| "
+            "Conversation.where(contact_id: contact.id).destroy_all; contact.destroy! }"
+        )

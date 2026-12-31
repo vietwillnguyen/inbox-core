@@ -23,6 +23,8 @@ from typing import Any
 
 import pytest
 
+from inbox_core.chatwoot.__main__ import main as service_main
+from inbox_core.chatwoot.check_names import CheckNames
 from inbox_core.pipeline import UNAVAILABLE
 from inbox_core.store import IDENTITY
 
@@ -402,7 +404,7 @@ def test_each_question_is_its_own_visitor_judged_by_its_own_phrases(
     answers = {"When do you open?": HOURS, "What events are coming up?": "Nothing planned."}
 
     class FakeVisitor:
-        def __init__(self, chat: str, token: str) -> None:
+        def __init__(self, chat: str, token: str, name: str) -> None:
             self.question = ""
             self.refused = ""
 
@@ -626,7 +628,7 @@ def test_a_failed_question_says_which_when_the_client_names_several(
 class HoldingVisitor:
     """A visitor whose question is taken and who is sent the holding message."""
 
-    def __init__(self, chat: str, token: str) -> None:
+    def __init__(self, chat: str, token: str, name: str) -> None:
         self.refused = ""
 
     def ask(self, question: str) -> int:
@@ -834,3 +836,46 @@ def test_service_questions_reads_the_json_line_the_command_prints(
     failed = subprocess.CompletedProcess([], 2, "[]\n", "usage")
     monkeypatch.setattr(smoke, "compose_exec", lambda *_: failed)
     assert smoke.service_questions("p", "f") is None
+
+
+CHECK_SECRET = "s" * 40
+"""The running service's INBOX_CORE_TAB_SECRET, which its check names are made with."""
+
+
+def test_the_website_checks_visitor_is_named_by_the_running_service(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The service skips the send caps only for a check whose contact name it made.
+    monkeypatch.setenv("INBOX_CORE_TAB_SECRET", CHECK_SECRET)
+    assert service_main(["check-name"]) == 0
+    printed = capsys.readouterr().out
+
+    def in_the_service(project: str, env_file: str, *command: str) -> Any:
+        said = printed if command[-1] == "check-name" else ""
+        return subprocess.CompletedProcess(command, 0 if said else 1, said, "")
+
+    named: list[str] = []
+
+    class NamedVisitor(HoldingVisitor):
+        def __init__(self, chat: str, token: str, name: str) -> None:
+            super().__init__(chat, token, name)
+            named.append(name)
+
+    monkeypatch.delenv("CHATWOOT_ADMIN_TOKEN", raising=False)
+    monkeypatch.setattr(smoke, "compose_exec", in_the_service)
+    monkeypatch.setattr(smoke, "Visitor", NamedVisitor)
+    monkeypatch.setattr(smoke, "audit_records", lambda *_: [HANDED_OFF])
+    run_smoke(Edge(), monkeypatch, capsys)
+    (name,) = named
+    assert CheckNames(CHECK_SECRET).proven(name)
+
+
+def test_a_service_that_makes_no_check_names_gets_a_plain_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A service from before the command, which takes any name with the prefix as a check.
+    older = subprocess.CompletedProcess(
+        [], 2, "", "python -m inbox_core.chatwoot: error: argument command: invalid choice"
+    )
+    monkeypatch.setattr(smoke, "compose_exec", lambda *_: older)
+    assert re.fullmatch(r"inbox-core-check-[0-9a-f]{16}", smoke.check_name("p", "f"))
