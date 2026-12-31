@@ -16,6 +16,13 @@ export GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1
 git config --global user.email "test@example.com"
 git config --global user.name "test"
 git config --global init.defaultBranch main
+# No background housekeeping in any repository here. From git 2.54 a commit,
+# fetch or push starts a detached commit-graph write, and a local clone that
+# hardlinks the objects folder meanwhile fails with "hardlink different from
+# source". Ubuntu 24.04's git 2.43 runs gc --auto after a push, which only
+# gc.auto 0 turns off.
+git config --global maintenance.auto false
+git config --global gc.auto 0
 
 git init --quiet --bare "$work/origin.git"
 git clone --quiet "$work/origin.git" "$work/dev" 2>/dev/null
