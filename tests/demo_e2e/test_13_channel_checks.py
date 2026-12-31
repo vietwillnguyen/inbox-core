@@ -35,12 +35,12 @@ import pytest
 from tests.demo_e2e.bundle import (
     DEPLOY,
     LOCAL,
-    compose,
     project,
     rails,
     read_env,
     refill_message_limit,
     run_demo,
+    save_settings_table,
     until,
 )
 
@@ -209,37 +209,13 @@ def run_smoke_with(
     )
 
 
-PUBLISH_SMOKE = """
-import json, sys
-from sqlalchemy import create_engine
-from inbox_core.settings_versions import SqlAlchemySettingsVersions
-import os
-versions = SqlAlchemySettingsVersions(create_engine(os.environ["INBOX_CORE_DATABASE_URL"]))
-current = versions.current()
-mapping = dict(current.mapping)
-previous = mapping.get("smoke")
-mapping["smoke"] = json.loads(sys.argv[1])
-versions.save(mapping, base=current.number, author="e2e", note="known questions", source="console")
-print(json.dumps(previous))
-"""
-
-
 def publish_smoke(smoke_table: dict[str, Any]) -> dict[str, Any]:
     """Save ``smoke_table`` as the service's newest settings version; the table it replaced.
 
     The channel check asks the questions the running service knows, so a test that
     wants other questions has to give the service another version of its settings.
     """
-    out = compose(
-        "exec",
-        "-T",
-        "inbox-core",
-        smoke.SERVICE_PYTHON,
-        "-c",
-        PUBLISH_SMOKE,
-        json.dumps(smoke_table),
-    )
-    previous: dict[str, Any] = json.loads(out.strip().splitlines()[-1])
+    previous: dict[str, Any] = save_settings_table("smoke", smoke_table, "known questions")
     return previous
 
 

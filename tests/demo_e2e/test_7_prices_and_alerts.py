@@ -7,6 +7,9 @@ is open, which makes Chatwoot notify them, a folder lists the conversations
 the assistant answered, which the dashboard's open conversations never show,
 and the inbox's business hours send an out-of-office message to a visitor who
 writes while the shop is closed.
+
+No setting holds an answer by its topic, so a held draft here is an answer in
+draft mode, the trial before auto (``website_in_draft_mode``).
 """
 
 from __future__ import annotations
@@ -18,10 +21,21 @@ from typing import Any
 
 import pytest
 
-from tests.demo_e2e.bundle import Owner, Visitor, audit_for, quiet_for, rails, until
+from tests.demo_e2e.bundle import (
+    Owner,
+    Visitor,
+    audit_for,
+    quiet_for,
+    rails,
+    save_settings_table,
+    settings_table,
+    until,
+)
 
 HOLDING = "This one needs a person"
 AWAY = "The Quillmoor Cycle Works team is away right now"
+ANSWERED = "Where is the shop exactly?"
+"""A question the assistant answers on its own, from the knowledge base."""
 
 
 def only_record(person: Visitor) -> dict[str, Any]:
@@ -58,6 +72,16 @@ def listed(owner: Owner, method: str, path: str, body: Any = None) -> set[int]:
     response.raise_for_status()
     found = response.json()
     return {int(c["id"]) for c in found.get("data", found)["payload"]}
+
+
+@pytest.fixture
+def website_in_draft_mode(bundle: dict[str, str]) -> Iterator[None]:
+    """The website inbox in draft mode, so the assistant's answer there is held for a person."""
+    delivery = settings_table("delivery")
+    inboxes = {**delivery.get("inboxes", {}), bundle["CHATWOOT_INBOX_ID"]: "draft"}
+    save_settings_table("delivery", {**delivery, "inboxes": inboxes}, "website in draft mode")
+    yield
+    save_settings_table("delivery", delivery, "website back in its own mode")
 
 
 class TestPrices:
@@ -126,13 +150,15 @@ class TestTellingAPerson:
         # The service did not assign it (no INBOX_CORE_ASSIGNEE_ID): Chatwoot's rule did.
         assert only_record(person)["handoff_failures"] == []
 
+    @pytest.mark.usefixtures("website_in_draft_mode")
     def test_a_held_draft_is_assigned_and_notified_too(
         self, visitor: Callable[[], Visitor], owner: Owner, bundle: dict[str, str]
     ) -> None:
         admin = int(bundle["CHATWOOT_ADMIN_USER_ID"])
         person = visitor()
-        person.say("How often should I oil my chain?")
+        person.say(ANSWERED)
         conversation_id = until(lambda: person.conversation_id)
+        assert only_record(person)["decision"] == "answer_held"
         until(lambda: "draft-pending" in owner.conversation(conversation_id)["labels"])
         assert until(lambda: assigned_to(owner, conversation_id) == admin, timeout=60)
         assert until(
@@ -187,7 +213,6 @@ class TestWhereTheOwnerFindsIt:
 CHECK_PREFIX = "inbox-core-check-"
 """How the smoke test names its visitors (deploy/demo/smoke.py, check_traffic.rb)."""
 HAND_OFF = "Can I book my bike in for a service next Thursday morning?"
-HELD = "How often should I oil my chain?"
 
 
 @pytest.fixture
@@ -239,20 +264,30 @@ class TestAChannelCheckTellsNobody:
             20,
         )
 
-    @pytest.mark.parametrize("question", [HAND_OFF, HELD])
-    def test_the_hand_off_rule_assigns_no_check(
-        self, bundle: dict[str, str], owner: Owner, question: str
+    def assert_rule_assigns_no_check(
+        self, bundle: dict[str, str], owner: Owner, question: str, decision: str
     ) -> None:
         person = self.check_visitor(bundle)
         person.say(question)
         conversation_id = until(lambda: person.conversation_id)
         record = only_record(person)
-        assert record["decision"] == ("handed_off" if question == HAND_OFF else "answer_held")
+        assert record["decision"] == decision
         assert record["notifications"] == []
         conversation = owner.conversation(conversation_id)
         assert conversation["meta"]["sender"]["name"].startswith(CHECK_PREFIX)
         assert until(lambda: owner.conversation(conversation_id)["status"] == "open")
         self.assert_told_nobody(owner, conversation_id)
+
+    def test_the_hand_off_rule_assigns_no_check_handed_off(
+        self, bundle: dict[str, str], owner: Owner
+    ) -> None:
+        self.assert_rule_assigns_no_check(bundle, owner, HAND_OFF, "handed_off")
+
+    @pytest.mark.usefixtures("website_in_draft_mode")
+    def test_the_hand_off_rule_assigns_no_check_held_draft(
+        self, bundle: dict[str, str], owner: Owner
+    ) -> None:
+        self.assert_rule_assigns_no_check(bundle, owner, ANSWERED, "answer_held")
 
     @pytest.mark.usefixtures("owner_online", "without_the_hand_off_rule")
     def test_auto_assignment_gives_a_check_to_no_one_online(
