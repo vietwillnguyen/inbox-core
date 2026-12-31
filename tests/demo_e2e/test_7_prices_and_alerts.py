@@ -217,11 +217,29 @@ HAND_OFF = "Can I book my bike in for a service next Thursday morning?"
 
 @pytest.fixture
 def owner_online(bundle: dict[str, str]) -> Iterator[None]:
-    """The owner online in the dashboard, so the inbox's auto-assignment can pick them."""
+    """The owner online, so the inbox's auto-assignment gives them the next conversation.
+
+    Chatwoot's auto-assignment (assignment V2, on by default) gives the website
+    inbox's open, unassigned conversations to an agent online oldest first, and
+    without an assignment policy at most five to one agent in five minutes
+    (``AutoAssignment::RateLimiter``). The ones earlier tests left open and
+    unassigned are resolved first and the owner's count is emptied, so the next
+    conversation does not wait behind them.
+    """
     account, admin = int(bundle["CHATWOOT_ACCOUNT_ID"]), int(bundle["CHATWOOT_ADMIN_USER_ID"])
+    inbox = int(bundle["CHATWOOT_INBOX_ID"])
+    # update_all runs no callbacks on purpose: resolving through the model
+    # enqueues an assignment job, and while one is queued or running Chatwoot
+    # enqueues no other for the inbox (AssignmentJob.enqueue_for_inbox), so the
+    # next conversation could open after that job's scan and never be assigned.
     # Chatwoot counts an agent online while their presence's time is recent:
     # one far ahead holds for the test, as the dashboard's heartbeat would.
     rails(
+        f"inbox = Inbox.find({inbox})\n"
+        "inbox.conversations.unassigned.open"
+        ".update_all(status: Conversation.statuses[:resolved], updated_at: Time.current)\n"
+        "::Redis::Alfred.delete("
+        f"format(Redis::RedisKeys::ASSIGNMENT_KEY, inbox_id: inbox.id, agent_id: {admin}))\n"
         f"::Redis::Alfred.zadd(OnlineStatusTracker.presence_key({account}, 'User'),"
         f" Time.now.to_i + 900, {admin})\n"
         f"OnlineStatusTracker.set_status({account}, {admin}, 'online')"
@@ -296,6 +314,7 @@ class TestAChannelCheckTellsNobody:
         admin = int(bundle["CHATWOOT_ADMIN_USER_ID"])
         anyone = visitor()
         anyone.say(HAND_OFF)
+        assert only_record(anyone)["decision"] == "handed_off"
         assert until(
             lambda: assigned_to(owner, anyone.conversation_id or 0) == admin, timeout=60
         ), "the inbox's auto-assignment gave an ordinary hand-off to no one online"
