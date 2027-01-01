@@ -6,6 +6,9 @@ Every message takes the same steps, in this order:
 2. **Record.** The conversation and the inbound row are written before any
    side effect. A conversation a person owns is ``left_for_person``.
 3. **Guard.** A guard may drop the message or send it straight to a person.
+   A quiet hand-off (:attr:`inbox_core.guards.GuardVerdict.quiet`) sends the
+   sender nothing, not even the holding message: it is machine mail a person
+   must read, such as an email security notice.
    A message that only asks whether the assistant is a bot gets the fixed,
    honest identity answer (:mod:`inbox_core.fixed_replies`) here, with no
    model call, like the holding message: sent in ``draft`` mode too, within
@@ -29,6 +32,11 @@ Every message takes the same steps, in this order:
    answer did not help or asks the same thing again, and either hands the
    message to a person: the hand-off after one answer that did not land.
    ``delivery.max_bot_replies_per_conversation`` then only stops loops.
+   An email that triage skips but whose subject is about security, a
+   vulnerability, a sign-in or an account
+   (:func:`inbox_core.channels.email.is_security_notice`) goes to a person
+   under the fallback category instead, quietly, like the guards' security
+   notices.
 5. **Handle and deliver.** Only an ``auto_answer`` message reaches a handler,
    and only within the per-conversation reply cap. Its reply goes through
    :class:`inbox_core.delivery.Delivery`, which applies the mode and the
@@ -46,10 +54,10 @@ Every message takes the same steps, in this order:
    message to ``needs_executive`` too.
 6. **Hand off.** Everything else - an escalating tier, a handler that declined
    or failed, a failed delivery, delivery being off - is handed to a person: a
-   holding message, a notification, and the conversation paused. The holding
-   message is the client's fixed text, so it goes through delivery as
-   ``fixed_text``: sent in draft mode too, in any language the client wrote
-   it in, within the caps; nothing in ``off``.
+   holding message (none for a quiet hand-off), a notification, and the
+   conversation paused. The holding message is the client's fixed text, so it
+   goes through delivery as ``fixed_text``: sent in draft mode too, in any
+   language the client wrote it in, within the caps; nothing in ``off``.
 7. **Notify.** With ``notifications`` (:mod:`inbox_core.notify`), a finished
    hand-off and a held draft are announced, best effort: a failure is recorded
    as ``notification`` in ``handoff_failures`` and changes nothing else.
@@ -122,7 +130,7 @@ from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from inbox_core.alerts import OperatorAlerts, model_failure_kind
-from inbox_core.channels.email import EmailDetails
+from inbox_core.channels.email import SECURITY_NOTICE, EmailDetails, is_security_notice
 from inbox_core.checks import check_reply
 from inbox_core.config import ClientConfig, ConfigError, DeliveryPolicy, QuickButton
 from inbox_core.delivery import (
@@ -467,6 +475,8 @@ class _Draft:
     reason_code: str = ""
     row: str = ""
     """The Who answers row that decided the hand-off, as :func:`deciding_row` names it."""
+    quiet: bool = False
+    """A hand-off that sends the sender nothing: machine mail a person must read."""
 
     @property
     def mode(self) -> DeliveryMode:
@@ -1271,6 +1281,7 @@ class Pipeline:
                 return
             unclassified = self._fallback(classifier="")
             draft.take(unclassified)
+            draft.quiet = guarded.quiet
             self._hand_off(message, conversation, row, unclassified, draft)
             return
 
@@ -1304,6 +1315,19 @@ class Pipeline:
         draft.take(decision)
 
         if decision.tier == "skip":
+            if message.channel_kind == "email" and is_security_notice(message.subject):
+                draft.reason = f"{SECURITY_NOTICE}; triaged {decision.category}"
+                # The fallback category, as for a guard's hand-off: the skipped
+                # one would label the conversation as closed machine mail.
+                notice = replace(
+                    decision,
+                    category=self._config.triage.fallback_category,
+                    tier="needs_admin",
+                )
+                draft.take(notice)
+                draft.quiet = True
+                self._hand_off(message, conversation, row, notice, draft)
+                return
             store.mark_handled(row.id, "skipped")
             draft.decision = "skipped"
             return
@@ -1923,7 +1947,10 @@ class Pipeline:
                 f"{draft.reason}"
             )
         draft.delivery = "none"
-        if text and kind == HOLDING_KIND and self._already_in_conversation(message, conversation):
+        if draft.quiet:
+            # Its sender reads no reply, and answering an automatic one could start a loop.
+            text = None
+        elif text and kind == HOLDING_KIND and self._already_in_conversation(message, conversation):
             # The sender is mid-conversation with the team: a fixed "we got
             # your message" would read as a stranger's auto-reply. The note and
             # the notification still go out below.

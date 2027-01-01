@@ -194,6 +194,39 @@ def test_what_triage_skips_is_closed(inbox: int, admin: Agent) -> None:
     assert public_replies(admin, conversation_id) == []
 
 
+def test_a_security_notice_from_a_no_reply_address_goes_to_a_person(
+    inbox: int, admin: Agent, tokens: dict[str, str]
+) -> None:
+    stored = deliver(
+        inbox,
+        subject="Critical security issues in your project",
+        body="A table in your project can be read by anyone with its public key.",
+        sender="security-noreply@platform.example",
+    )
+    conversation_id = stored["conversation"]
+    record = until(lambda: audit_for(conversation_id), timeout=30)[-1]
+    assert (record["decision"], record["guard"], record["reason"]) == (
+        "handed_off",
+        "email_automated_sender",
+        "security or account notice; no-reply sender",
+    )
+    assert (record["classifier"], record["delivery"]) == ("", "none")
+
+    def assigned() -> dict[str, Any] | None:
+        found = admin.conversation(conversation_id)
+        return found if found["meta"].get("assignee") else None
+
+    found = until(assigned, timeout=30)
+    assert found["status"] == "open"
+    assert "handoff" in found["labels"]
+    assert "automated" not in found["labels"]
+    assert int(found["meta"]["assignee"]["id"]) == int(tokens["CHATWOOT_AGENT_USER_ID"])
+    notes = [str(m.get("content") or "") for m in admin.messages(conversation_id) if m["private"]]
+    assert any("security or account notice" in note for note in notes)
+    quiet_for(lambda: bool(public_replies(admin, conversation_id)), 3)
+    assert admin.conversation(conversation_id)["status"] == "open"
+
+
 def test_a_thread_a_person_replied_in_is_never_closed(inbox: int, admin: Agent) -> None:
     sender = f"visitor-{uuid.uuid4().hex[:8]}@example.org"
     first = deliver(inbox, subject="Opening hours", body=QUESTION, sender=sender)

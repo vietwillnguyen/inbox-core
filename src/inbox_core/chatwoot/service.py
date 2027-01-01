@@ -34,7 +34,10 @@ call) or skipped by triage as the ``automated`` category gets the label
 ``automated`` and the conversation is resolved; Chatwoot puts it back in the
 bot's queue if the sender writes in it again, and any other outcome for a
 message there takes the label off, so it marks only machine mail. Any other
-skipped category keeps the rule above.
+skipped category keeps the rule above. A security notice
+(:func:`inbox_core.channels.email.is_security_notice`) is never machine mail
+here: the guards and the pipeline hand it to a person quietly, so it is
+opened, labelled and assigned as any hand-off is, and its sender gets no reply.
 Only a conversation nobody has had is closed: still ``pending`` in Chatwoot,
 no public reply by a person there (``first_reply_created_at``), none of the
 hand-off labels, and never paused, handed off, left for a person or answered

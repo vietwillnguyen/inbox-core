@@ -4,7 +4,9 @@ A guard returns a :class:`GuardVerdict` or None. A verdict either drops the
 message (``drop``: nothing to answer and nobody to tell, such as an empty
 message or a flood) or sends it straight to a person without classifying it
 (``hand_off``: something a model should not be trusted with or cannot read,
-such as an oversize message or a photo with no text).
+such as an oversize message or a photo with no text). A ``quiet`` hand-off
+tells the person and sends the sender nothing, not even the holding message:
+it is for machine mail a person must read, whose sender reads no reply.
 
 The guards here are channel-neutral. A channel adds its own by implementing
 :class:`Guard` and passing it to the pipeline with the defaults, typically
@@ -48,16 +50,23 @@ MAX_REASON = 120
 
 @dataclass(frozen=True)
 class GuardVerdict:
-    """A guard's decision about one message."""
+    """A guard's decision about one message.
+
+    ``quiet`` is for a ``hand_off`` only: the person is told as usual, and the
+    sender is sent nothing.
+    """
 
     action: GuardAction
     reason: str
+    quiet: bool = False
 
     def __post_init__(self) -> None:
         if self.action not in ("drop", "hand_off"):
             raise ValueError("action must be 'drop' or 'hand_off'")
         if not self.reason or len(self.reason) > MAX_REASON:
             raise ValueError(f"reason must be a fixed phrase of at most {MAX_REASON} characters")
+        if self.quiet and self.action != "hand_off":
+            raise ValueError("only a hand_off can be quiet")
 
 
 @dataclass(frozen=True)
@@ -67,6 +76,7 @@ class GuardResult:
     guard: str
     action: GuardAction
     reason: str
+    quiet: bool = False
 
 
 @runtime_checkable
@@ -201,5 +211,5 @@ def run_guards(guards: Iterable[Guard], message: IncomingMessage) -> GuardResult
                 guard.name, "hand_off", f"guard {guard.name} failed ({type(exc).__name__})"
             )
         if verdict is not None:
-            return GuardResult(guard.name, verdict.action, verdict.reason)
+            return GuardResult(guard.name, verdict.action, verdict.reason, verdict.quiet)
     return None
