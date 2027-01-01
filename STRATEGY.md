@@ -184,9 +184,9 @@ Each goes live when its own steps are done: for WhatsApp, a number with its Meta
   The gateway maps one name, `assistant`, to an ordered list of routes with fallback (built).
 - A daily spend cap that fails closed, and spend records that hold metadata only (built).
 - A key is written once, stored in the platform's secret store, and never shown again; only its last four characters appear.
-- Paying clients use a billed key, chosen on 2026-12-19.
-  Google's free tier stays for the demo and for trials.
-  Under its terms, Google may use prompts and responses on the free tier, and people at Google may read them, so the privacy wording for any free-tier route must say so before anything goes public.
+- Live bots use a billed key: each paying client's, chosen on 2026-12-19, and the public demo's too, since its visitors are live users.
+  Google's free tier is for evals on test cases only, never for a live bot or its visitors.
+  Under its terms, Google may use prompts and responses on the free tier, and people at Google may read them, so any privacy wording that names a free-tier route must say so before anything goes public.
 - Cost per 1,000 messages is to be measured over a real month; it is not estimated here.
 
 ## Name and icon
