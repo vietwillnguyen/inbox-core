@@ -550,7 +550,7 @@ run "a_model_key_named_in_both_maps_is_required" {
     error_message = "a key in secret_parameters is required, as an instance made before the keys were optional had it"
   }
   assert {
-    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url DEMO_SMTP_PASSWORD=/inbox-core/demo/resend-api-key GEMINI_API_KEY=/inbox-core/demo/gemini-api-key GOOGLE_OAUTH_CLIENT_ID=/inbox-core/demo/google-oauth-client-id GOOGLE_OAUTH_CLIENT_SECRET=/inbox-core/demo/google-oauth-client-secret\"")
+    condition     = strcontains(aws_instance.demo.user_data, "OPTIONAL_PARAMETERS=\"DEMO_ALERT_URL=/inbox-core/demo/alert-url DEMO_SENTRY_DSN=/inbox-core/demo/sentry-dsn DEMO_SMTP_PASSWORD=/inbox-core/demo/resend-api-key GEMINI_API_KEY=/inbox-core/demo/gemini-api-key GOOGLE_OAUTH_CLIENT_ID=/inbox-core/demo/google-oauth-client-id GOOGLE_OAUTH_CLIENT_SECRET=/inbox-core/demo/google-oauth-client-secret\"")
     error_message = "and it is not read a second time as an optional one"
   }
 }
