@@ -92,6 +92,7 @@ _FIELDS_TEXT = (
     "tier",
     "decision",
     "reason",
+    "handler",
     "mode",
     "mode_from",
     "delivery",
