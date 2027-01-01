@@ -107,6 +107,17 @@ class TestTheIdentityQuestion:
         assert record.decision == "answered"
         assert h.sink.sent[-1].kind == "identity"
 
+    def test_a_question_after_it_is_still_answered_under_a_cap_of_one(self) -> None:
+        # Intent (docs/design.md, "The identity question"): the identity answer is not
+        # counted against max_bot_replies_per_conversation, so it does not use up the one reply.
+        h = harness(client=config("auto", max_bot_replies_per_conversation=1))
+        assert h.pipeline.process(message("Are you a bot?", message_id="m1")).decision == (
+            "answered"
+        )
+        record = h.pipeline.process(message(QUESTION, message_id="m2"))
+        assert (record.decision, record.handler) == ("answered", "grounded_answer")
+        assert [r.kind for r in h.sink.sent] == ["identity", "grounded_answer"]
+
     def test_a_send_cap_holds_it_for_a_person(self) -> None:
         h = harness(client=config("auto", daily_send_cap=1, max_bot_replies_per_conversation=3))
         assert h.pipeline.process(message(QUESTION, message_id="m1")).decision == "answered"

@@ -18,10 +18,10 @@ from inbox_core.quick_replies import Offer
 from inbox_core.store import (
     BODY_CONTEXT,
     BOT_REPLY_ACTIONS,
-    QUICK_WELCOME_KIND,
     REVIEW_ACTIONS,
     SENDER_CONTEXT,
     SUBJECT_CONTEXT,
+    UNCOUNTED_KINDS,
     Conversation,
     ReviewOutcome,
     StoredMessage,
@@ -278,7 +278,7 @@ class InMemoryConversationStore:
         held_because: str = "",
         counts_as_reply: bool = True,
     ) -> None:
-        """Record the outcome; ``held`` and ``sent`` count as a bot reply, not the welcome."""
+        """Record the outcome; a held or sent reply counts, not the identity answer or welcome."""
         with self._lock:
             row = self._row(message_id)
             row.message = replace(
@@ -290,7 +290,7 @@ class InMemoryConversationStore:
             if (
                 counts_as_reply
                 and action in BOT_REPLY_ACTIONS
-                and row.message.kind != QUICK_WELCOME_KIND
+                and row.message.kind not in UNCOUNTED_KINDS
             ):
                 conversation = self._conversations[row.message.conversation_id]
                 self._conversations[conversation.id] = replace(

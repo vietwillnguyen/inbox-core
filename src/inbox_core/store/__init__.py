@@ -43,6 +43,7 @@ __all__ = [
     "QUICK_WELCOME_KIND",
     "REVIEW_OUTCOMES",
     "STILL_WAITING_KIND",
+    "UNCOUNTED_KINDS",
     "Conversation",
     "ConversationStatus",
     "ConversationStore",
@@ -69,12 +70,16 @@ IDENTITY = "identity"
 QUICK_REPLY_KIND = "quick_reply"
 """The reply kind of a quick reply sent as fixed text (:mod:`inbox_core.quick_replies`)."""
 QUICK_WELCOME_KIND = "quick_welcome"
-"""The reply kind of the welcome menu a greeting gets: it answers nothing, so it is not counted
-as one of the conversation's bot replies (``max_bot_replies_per_conversation``)."""
+"""The reply kind of the welcome menu a greeting gets (:mod:`inbox_core.quick_replies`)."""
 FIXED_KINDS = frozenset(
     {HOLDING_KIND, STILL_WAITING_KIND, IDENTITY, QUICK_REPLY_KIND, QUICK_WELCOME_KIND}
 )
 """Reply kinds that are fixed text, not a handler's answer."""
+UNCOUNTED_KINDS = frozenset({IDENTITY, QUICK_WELCOME_KIND})
+"""Reply kinds never counted as one of the conversation's bot replies
+(``max_bot_replies_per_conversation``), sent or held: the identity answer and the welcome menu
+answer nothing from the knowledge, so neither uses up the reply a visitor's question needs.
+The send caps and the flood guard still bound them."""
 
 ReviewOutcome = Literal["sent_as_written", "sent_edited", "discarded", "expired"]
 """What happened to a held draft once a person (or expiry) dealt with it."""
@@ -224,7 +229,9 @@ class ConversationStore(Protocol):
         held_because: str = "",
         counts_as_reply: bool = True,
     ) -> None:
-        """Record what delivery did; ``held`` and ``sent`` count as a bot reply, not the welcome.
+        """Record what delivery did; ``held`` and ``sent`` count as a bot reply.
+
+        A reply of a kind in :data:`UNCOUNTED_KINDS` never counts.
 
         ``counts_as_reply`` false keeps a draft a person asked for out of the
         conversation's bot reply count, which bounds what the assistant sends alone.
