@@ -197,6 +197,9 @@ What is different with email:
 - Mail no person wrote is closed for you: automatic replies such as an out-of-office message, notifications from a "no-reply" address, newsletters, receipts and the like get no answer and no hand-off, the label **automated**, and the conversation is resolved.
   Look under the **automated** label to see them; if the sender writes in the same thread again, the conversation comes back, and the label comes off once a real message arrives in it.
   A conversation you or a colleague replied in, or that was handed to you, is never closed this way.
+- Mail no person wrote whose subject is about security, a vulnerability, a sign-in or access to an account (a provider's security alert, a new sign-in, a password reset, an exposed key) is not closed: it is handed to you like any hand-off, opened, labelled **handoff** and assigned, with a private note saying it is a security or account notice.
+  The assistant sends the machine that wrote it nothing.
+  Only the subject is read, in English, so a notice whose subject says none of this is still closed as **automated**.
 - Reply in the dashboard, not in Gmail.
   A reply typed in Gmail goes out, but Chatwoot does not see it, so the assistant does not know a person answered.
 - Mail stays in Gmail as well; deleting a conversation in the dashboard does not delete the email.

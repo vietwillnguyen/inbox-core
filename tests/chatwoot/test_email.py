@@ -279,6 +279,96 @@ class TestOnlyTheAutomatedCategoryIsMachineMail:
             stack.parts.store.close()
 
 
+SECURITY_ALERT = "A table in your project can be read by anyone with its public key."
+
+
+class TestASecurityNoticeGoesToAPerson:
+    """Machine mail about security or account access is opened, labelled and assigned."""
+
+    def handed_to_a_person(self, stack: Stack, conversation_id: int) -> None:
+        found = stack.chatwoot.conversations[conversation_id]
+        assert found["status"] == "open"
+        assert "handoff" in found["labels"]
+        assert "automated" not in found["labels"]
+        assert ("assign", conversation_id, 5) in stack.chatwoot.writes
+        assert "resolved" not in statuses(stack, conversation_id)
+        assert stack.chatwoot.public_messages(conversation_id) == []
+        (note,) = stack.chatwoot.notes(conversation_id)
+        assert "security or account notice" in note
+        assert "machine mail closed" not in processed(stack)
+
+    def test_from_a_no_reply_sender_without_a_model_call(self, stack: Stack) -> None:
+        attributes = email_attributes(
+            quoted=SECURITY_ALERT,
+            full=SECURITY_ALERT,
+            subject="Critical security issues in your project",
+            sender="security-noreply@platform.example",
+        )
+        by_email(stack, 100, 1000, SECURITY_ALERT, attributes)
+        last = stack.audit.records[-1]
+        assert (last.decision, last.guard, last.reason) == (
+            "handed_off",
+            "email_automated_sender",
+            "security or account notice; no-reply sender",
+        )
+        assert (last.classifier, last.delivery) == ("", "none")
+        self.handed_to_a_person(stack, 100)
+
+    def test_an_automatic_one(self, stack: Stack) -> None:
+        text = "Someone signed in to your account from a new browser."
+        attributes = email_attributes(
+            quoted=text, full=text, subject="New sign-in to your account", auto_reply=True
+        )
+        by_email(stack, 101, 1010, text, attributes)
+        assert record(stack) == (
+            "handed_off",
+            "security or account notice; auto-submitted message",
+        )
+        self.handed_to_a_person(stack, 101)
+
+    def test_one_triage_skips(self, stack: Stack) -> None:
+        # From an ordinary address, so no header gives it away; the classifier skips it.
+        text = "Your password was changed. Unsubscribe from these alerts in your settings."
+        by_email(
+            stack,
+            102,
+            1020,
+            text,
+            email_attributes(quoted=text, full=text, subject="Password changed"),
+        )
+        last = stack.audit.records[-1]
+        assert (last.decision, last.reason) == (
+            "handed_off",
+            "security or account notice; triaged automated",
+        )
+        assert (last.category, last.tier) == ("other", "needs_admin")
+        self.handed_to_a_person(stack, 102)
+
+    def test_in_a_thread_closed_as_machine_mail_the_label_comes_off(self, stack: Stack) -> None:
+        by_email(stack, 103, 1030, AWAY, email_attributes(quoted=AWAY, full=AWAY, auto_reply=True))
+        assert closed(stack, 103)
+        stack.chatwoot.conversations[103]["status"] = "pending"
+        attributes = email_attributes(
+            quoted=SECURITY_ALERT, full=SECURITY_ALERT, subject="Security alert", auto_reply=True
+        )
+        by_email(stack, 103, 1031, SECURITY_ALERT, attributes)
+        assert record(stack)[0] == "handed_off"
+        found = stack.chatwoot.conversations[103]
+        assert found["status"] == "open"
+        assert "automated" not in found["labels"]
+
+    def test_a_person_writing_about_a_sign_in_is_answered_as_before(self, stack: Stack) -> None:
+        by_email(
+            stack,
+            104,
+            1040,
+            QUESTION,
+            email_attributes(quoted=QUESTION, full=QUESTION, subject="Before I sign in"),
+        )
+        assert record(stack)[0] == "answered"
+        assert len(stack.chatwoot.public_messages(104)) == 1
+
+
 class TestTheLabelComesOffWhenAPersonWrites:
     """A closed thread that comes back with a real message is no longer machine mail."""
 

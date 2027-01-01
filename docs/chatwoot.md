@@ -172,6 +172,7 @@ Chatwoot v4.20.3 records an email differently from a chat message, and the conne
 - **Automatic replies.** Chatwoot flags an email with `Auto-Submitted` other than `no`, or `X-Autoreply: yes`, as `auto_reply` but still passes it to the bot.
   The connection drops it (`AutoSubmittedGuard`, reason `auto-submitted message`) before any other guard: an out-of-office message needs neither an answer nor a person, and answering one could start a loop between two machines.
 - **No-reply senders and bulk mail.** Mail from an address that takes no replies (`no-reply@`, `noreply@`, `do-not-reply@`, `notifications-noreply@`, `mailer-daemon@` and the like) is dropped too (`AutomatedSenderGuard`, reason `no-reply sender`), with no model call.
+  Either guard hands a security notice to a person instead of dropping it ([below](#machine-mail-is-closed)).
   The address is the one Chatwoot keeps in `content_attributes.email.from`: `Reply-To` if the mail has one, else `From`, so mail from a no-reply address whose replies go to a person is not dropped.
   The same guard drops mail carrying `List-Unsubscribe`, or `Precedence: bulk`, `list` or `junk`, but Chatwoot v4.20.3 keeps neither header: of the mail's headers it records only `X-Original-From`, `X-Original-Sender` and `X-Forwarded-For` (`MailPresenter#headers_data`).
   The connection reads the two from `content_attributes.email.headers` should a later Chatwoot keep them; until then a newsletter from an ordinary address goes to triage, whose `automated` category skips it.
@@ -188,6 +189,13 @@ A message in any other category the client marked `skip` gets no reply and its s
 The label goes on first, so the conversation can be found under it even if resolving fails; a failure is logged and counted (`machine mail close failed` in the service's counters) and the message is not processed again.
 If the sender writes in the same thread again, Chatwoot puts the conversation back in the bot's queue (`pending`), and the new message is handled like any other.
 Once a message in that conversation is handled as anything but machine mail, the label `automated` comes off, so it marks only conversations closed as machine mail; a failure to take it off is logged and counted (`machine mail label removal failed`) and changes nothing else.
+
+Security notices are the exception.
+Machine mail whose subject is about security, a vulnerability, a sign-in or access to an account (`inbox_core.channels.email.is_security_notice`: words such as security, vulnerability, CVE, breach, sign-in, login, password, two-factor, verification code, API key or credentials) may be the one email someone must act on, such as a provider warning that a database table can be read by anyone.
+So it is handed to a person instead of closed: the guard that recognised it hands it off with no model call, its reason `security or account notice;` followed by the guard's own, such as `security or account notice; no-reply sender`, and mail that triage skips gets reason `security or account notice; triaged automated`.
+The hand-off is the usual one, under the client's fallback category: a private note, the `handoff` label, the conversation opened and assigned (to `INBOX_CORE_ASSIGNEE_ID`, or by the seed's hand-off rule), and the hand-off notification.
+It is quiet: no holding message goes to the machine that sent it, which reads no reply, and answering an automatic sender could start a loop.
+Only the subject is read, because the body of nearly every notification and newsletter mentions signing in or security somewhere; the words are English, so a notice whose subject says none of them is still closed.
 
 A conversation a person has had is never closed this way, whatever arrives in it:
 

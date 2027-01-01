@@ -11,6 +11,7 @@ from inbox_core.channels.email import (
     AutoSubmittedGuard,
     EmailDetails,
     is_no_reply_address,
+    is_security_notice,
 )
 from inbox_core.guards import (
     EmptyMessageGuard,
@@ -146,6 +147,23 @@ class TestRunGuards:
         with pytest.raises(ValueError, match="action"):
             GuardVerdict("explode", "nope")  # type: ignore[arg-type]
 
+    def test_only_a_hand_off_can_be_quiet(self) -> None:
+        with pytest.raises(ValueError, match="quiet"):
+            GuardVerdict("drop", "nothing to tell", quiet=True)
+
+    def test_the_result_says_whether_a_hand_off_is_quiet(self) -> None:
+        class Quiet:
+            name = "quiet"
+
+            def check(self, message: IncomingMessage) -> GuardVerdict | None:
+                return GuardVerdict("hand_off", "for a person only", quiet=True)
+
+        result = run_guards((Quiet(),), message("hello"))
+        assert result == GuardResult("quiet", "hand_off", "for a person only", quiet=True)
+        assert run_guards(default_guards(), message("x" * 9000)) == GuardResult(
+            "oversize", "hand_off", "message longer than 8000 characters"
+        )
+
     def test_defaults_are_the_three_channel_neutral_guards(self) -> None:
         assert [guard.name for guard in default_guards()] == [
             "empty_message",
@@ -277,3 +295,100 @@ def test_a_no_reply_address(address: str) -> None:
 )
 def test_an_address_a_person_may_read(address: str) -> None:
     assert not is_no_reply_address(address)
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "Security alert",
+        "[Action required] Critical security issues in your project",
+        "Vulnerabilities found in 2 of your dependencies",
+        "Your site is vulnerable to CVE-2026-12345",
+        "New sign-in to your account",
+        "Someone signed in from a new device",
+        "Was this you signing in?",
+        "Unusual sign in activity",
+        "Your login code is ready",
+        "New login from an unrecognised browser",
+        "Password reset request",
+        "Two-factor authentication was turned off",
+        "Your API key was exposed in a public repository",
+        "Suspicious activity on your account",
+        "Someone requested access to your account",
+        "Account access changed",
+        "RE: SECURITY NOTICE",
+        # Mail software writes hyphens in more than one way.
+        "New sign\u2011in to your account",
+    ],
+)
+def test_a_subject_about_security_or_account_access(subject: str) -> None:
+    assert is_security_notice(subject)
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "",
+        "Your receipt",
+        "You have 3 new connection requests",
+        "Automatic reply: Opening hours",
+        "Our winter newsletter",
+        "Designing a welcoming space",
+        "Catalog in stock again",
+        "Delivery status notification (failure)",
+        "Your plan is at 90% of its contact limit",
+    ],
+)
+def test_a_subject_about_something_else(subject: str) -> None:
+    assert not is_security_notice(subject)
+
+
+def notice(
+    headers: dict[str, str], subject: str = "Security alert for your project"
+) -> IncomingMessage:
+    return IncomingMessage(
+        channel="email",
+        thread_key="t",
+        provider_message_id="m",
+        sender_key="k",
+        sender_address="someone@example.com",
+        text="A table in your project can be read by anyone.",
+        subject=subject,
+        extension=EmailDetails(rfc_message_id="<a@m.example>", headers=headers),
+    )
+
+
+class TestASecurityNoticeIsNotDroppedAsMachineMail:
+    """Machine mail about security or account access goes to a person, who is sent no reply."""
+
+    @pytest.mark.parametrize(
+        ("guard", "headers", "why"),
+        [
+            (AutoSubmittedGuard(), {"auto-submitted": "auto-generated"}, "auto-submitted message"),
+            (
+                AutomatedSenderGuard(),
+                {"from": "security-noreply@platform.example"},
+                "no-reply sender",
+            ),
+            (
+                AutomatedSenderGuard(),
+                {"list-unsubscribe": "<mailto:leave@platform.example>"},
+                "bulk mail (List-Unsubscribe)",
+            ),
+            (AutomatedSenderGuard(), {"precedence": "bulk"}, "bulk mail (Precedence)"),
+        ],
+    )
+    def test_is_handed_off_quietly(self, guard: Guard, headers: dict[str, str], why: str) -> None:
+        verdict = guard.check(notice(headers))
+        assert verdict == GuardVerdict("hand_off", f"security or account notice; {why}", quiet=True)
+
+    def test_other_machine_mail_is_still_dropped(self) -> None:
+        verdict = AutomatedSenderGuard().check(
+            notice({"from": "noreply@platform.example"}, subject="Your monthly invoice")
+        )
+        assert verdict == GuardVerdict("drop", "no-reply sender")
+
+    def test_a_person_writing_about_a_sign_in_is_left_to_triage(self) -> None:
+        mail = notice({"from": "someone@example.com"}, subject="I cannot sign in")
+        assert AutoSubmittedGuard().check(mail) is None
+        assert AutomatedSenderGuard().check(mail) is None

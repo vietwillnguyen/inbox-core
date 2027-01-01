@@ -14,6 +14,7 @@ import pytest
 from inbox_core.config import ClientConfig, ConfigError, DeliveryPolicy
 from inbox_core.crypto import FieldCipher
 from inbox_core.delivery import CapDecision, DeliveryMode
+from inbox_core.guards import GuardVerdict
 from inbox_core.handlers import (
     ExtractiveGenerator,
     GroundedAnswer,
@@ -560,6 +561,64 @@ class TestSkippingAndGuards:
     def test_custom_guards_replace_the_defaults(self) -> None:
         h = harness(guards=())
         assert h.pipeline.process(message("   ")).decision != "dropped"
+
+    def test_a_quiet_hand_off_tells_a_person_and_sends_the_sender_nothing(self) -> None:
+        class Quiet:
+            name = "quiet"
+
+            def check(self, message: IncomingMessage) -> GuardVerdict | None:
+                return GuardVerdict("hand_off", "for a person only", quiet=True)
+
+        h = harness(guards=(Quiet(),))
+        record = h.pipeline.process(message("A notice from a machine"))
+        assert (record.decision, record.guard, record.reason) == (
+            "handed_off",
+            "quiet",
+            "for a person only",
+        )
+        assert (record.category, record.tier, record.delivery) == ("other", "needs_admin", "none")
+        assert h.sink.sent == []
+        assert h.sink.held == []
+        assert [e.reason for e in h.notifier.escalations] == ["for a person only"]
+        conversation = h.store.get_conversation(1)
+        assert conversation is not None
+        assert conversation.status == "paused_handoff"
+        assert h.classifier.calls == 0
+
+
+def email_message(subject: str, text: str = "An automatic notice.") -> IncomingMessage:
+    return dataclasses.replace(message(text, subject=subject), channel_kind="email")
+
+
+class TestASkippedSecurityNotice:
+    """Email triage skips is a person's when its subject is about security or account access."""
+
+    def skipping(self) -> Harness:
+        return harness(classifier=FakeClassifier(default=signals("automated")))
+
+    def test_goes_to_a_person_without_a_reply(self) -> None:
+        h = self.skipping()
+        record = h.pipeline.process(email_message("New sign-in to your account"))
+        assert record.decision == "handed_off"
+        assert record.reason == "security or account notice; triaged automated"
+        assert (record.category, record.tier, record.delivery) == ("other", "needs_admin", "none")
+        assert h.sink.sent == []
+        assert h.sink.held == []
+        assert [(e.category, e.tier) for e in h.notifier.escalations] == [("other", "needs_admin")]
+        conversation = h.store.get_conversation(1)
+        assert conversation is not None
+        assert conversation.status == "paused_handoff"
+
+    def test_other_skipped_email_is_still_skipped(self) -> None:
+        h = self.skipping()
+        assert h.pipeline.process(email_message("Your receipt")).decision == "skipped"
+        assert h.notifier.escalations == []
+
+    def test_another_channel_is_skipped_whatever_the_subject_says(self) -> None:
+        h = self.skipping()
+        record = h.pipeline.process(message("Security alert", subject="Security alert"))
+        assert record.decision == "skipped"
+        assert h.notifier.escalations == []
 
 
 class TestDedupeAndOwnership:
