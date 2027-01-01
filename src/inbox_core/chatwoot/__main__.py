@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import os
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
@@ -71,7 +70,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("questions", help="the known questions of the settings it runs, as JSON")
     commands.add_parser("check-name", help="a new contact name for a channel check, as JSON")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    from inbox_core.observability import configure_logging
+
+    configure_logging(
+        service="chatwoot", client=os.environ.get("INBOX_CORE_CLIENT", ""), env=os.environ
+    )
     if args.command == "modes":
         return _modes(args.inbox, parser)
     if args.command == "report":

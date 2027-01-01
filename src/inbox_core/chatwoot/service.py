@@ -180,6 +180,7 @@ from inbox_core.messages import (
     OutboundReply,
     make_sender_key,
 )
+from inbox_core.observability import report_bug
 from inbox_core.on_demand import DraftRefusedError
 from inbox_core.pipeline import AuditRecord, Pipeline
 from inbox_core.quick_replies import NUMBER_HINT, WELCOME, Tap
@@ -574,7 +575,10 @@ class ChatwootService:
                     conversation_id,
                     attempt + 1,
                     type(exc).__name__,
+                    extra={"conversation_id": conversation_id},
                 )
+                if delay is None:
+                    report_bug(exc, self._operator_alerts)
             else:
                 if record.decision not in ("busy", "incomplete"):
                     self._count("processed", record.decision)

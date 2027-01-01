@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from inbox_core.alerts import OperatorAlerts
 from inbox_core.config import NotificationPolicy
 from inbox_core.crypto import FieldCipher
 from inbox_core.handlers import (
@@ -107,7 +108,9 @@ class Leaky:
 
 
 def builder(
-    handlers: HandlerRegistry | None = None, notify: RecordingTransport | None = None
+    handlers: HandlerRegistry | None = None,
+    notify: RecordingTransport | None = None,
+    alerts: OperatorAlerts | None = None,
 ) -> Any:
     def build(notifier: Notifier, audit: AuditSink) -> Pipeline:
         client = config("auto")
@@ -133,6 +136,7 @@ def builder(
             ),
             notifier=notifier,
             audit=audit,
+            alerts=alerts,
             sleep=lambda _: None,
         )
 

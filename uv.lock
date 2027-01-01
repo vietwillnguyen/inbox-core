@@ -1146,6 +1146,9 @@ litellm = [
 notify = [
     { name = "apprise" },
 ]
+observability = [
+    { name = "sentry-sdk" },
+]
 sqlalchemy = [
     { name = "sqlalchemy" },
 ]
@@ -1170,6 +1173,7 @@ dev = [
     { name = "python-dateutil" },
     { name = "pyyaml" },
     { name = "ruff" },
+    { name = "sentry-sdk" },
     { name = "sqlalchemy" },
     { name = "types-python-dateutil" },
     { name = "types-pyyaml" },
@@ -1191,12 +1195,13 @@ requires-dist = [
     { name = "protego", marker = "extra == 'knowledge-sync'", specifier = ">=0.4,<1" },
     { name = "python-dateutil", marker = "extra == 'chatwoot'", specifier = ">=2.8" },
     { name = "pyyaml", marker = "extra == 'yaml'", specifier = ">=6" },
+    { name = "sentry-sdk", marker = "extra == 'observability'", specifier = ">=2,<3" },
     { name = "sqlalchemy", marker = "extra == 'chatwoot'", specifier = ">=2.0,<3" },
     { name = "sqlalchemy", marker = "extra == 'sqlalchemy'", specifier = ">=2.0,<3" },
     { name = "typesafe-sdk", marker = "extra == 'jev'", specifier = ">=0.7.2,<1" },
     { name = "uvicorn", marker = "extra == 'chatwoot'", specifier = ">=0.30" },
 ]
-provides-extras = ["litellm", "jev", "sqlalchemy", "yaml", "notify", "chatwoot", "knowledge-sync"]
+provides-extras = ["litellm", "jev", "sqlalchemy", "yaml", "notify", "chatwoot", "knowledge-sync", "observability"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1215,6 +1220,7 @@ dev = [
     { name = "python-dateutil", specifier = ">=2.8" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "ruff", specifier = ">=0.8" },
+    { name = "sentry-sdk", specifier = ">=2,<3" },
     { name = "sqlalchemy", specifier = ">=2.0,<3" },
     { name = "types-python-dateutil", specifier = ">=2.8" },
     { name = "types-pyyaml", specifier = ">=6" },
@@ -2762,6 +2768,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/49/c5/0a5ce655109cb96b8dfad36908a4e108d15f5dc2eff8fbc3146c4312e704/s3transfer-0.19.3.tar.gz", hash = "sha256:8326acc3d056d7f7b8a37110c7d2aea41f67e83f6ae79cd3b5fbcca34c726406", size = 166087, upload-time = "2026-10-19T19:19:49.751Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e2/a4/88f9e10498759121060b8050a1554753dfc04df39bbbcc7aad9ecc8d9440/s3transfer-0.19.3-py3-none-any.whl", hash = "sha256:24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553", size = 90252, upload-time = "2026-10-19T19:19:48.309Z" },
+]
+
+[[package]]
+name = "sentry-sdk"
+version = "2.78.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "certifi" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e7/e1/9c0a6e8450d3ecd14f20685d777bef7b6b4a749b0b5bdfaa2320b03fb16e/sentry_sdk-2.78.0.tar.gz", hash = "sha256:225c677475350236a42a8ba4207b9635728ced91030fb3becfdc111dfbd1db97", size = 1098847, upload-time = "2026-12-09T11:09:30.051Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d1/ce/2aab32c1f7ce3570b8ace5ae5656dc21060f55bffeaf5eba9b3d9427d777/sentry_sdk-2.78.0-py3-none-any.whl", hash = "sha256:721a5163207c012748aae4f6fd6a176f52ac4d7aab049d34847722ee339b2a37", size = 560877, upload-time = "2026-12-09T11:09:28.34Z" },
 ]
 
 [[package]]
