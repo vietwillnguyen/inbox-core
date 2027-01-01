@@ -51,10 +51,10 @@ from inbox_core.quick_replies import Offer
 from inbox_core.store import (
     BODY_CONTEXT,
     BOT_REPLY_ACTIONS,
-    QUICK_WELCOME_KIND,
     REVIEW_ACTIONS,
     SENDER_CONTEXT,
     SUBJECT_CONTEXT,
+    UNCOUNTED_KINDS,
     Conversation,
     ReviewOutcome,
     StoredMessage,
@@ -553,7 +553,7 @@ class SqlAlchemyConversationStore:
         held_because: str = "",
         counts_as_reply: bool = True,
     ) -> None:
-        """Record the outcome; ``held`` and ``sent`` count as a bot reply, not the welcome."""
+        """Record the outcome; a held or sent reply counts, not the identity answer or welcome."""
         with self._engine.begin() as connection:
             row = self._one(connection, messages, message_id)
             connection.execute(
@@ -564,7 +564,7 @@ class SqlAlchemyConversationStore:
             if (
                 counts_as_reply
                 and action in BOT_REPLY_ACTIONS
-                and row["kind"] != QUICK_WELCOME_KIND
+                and row["kind"] not in UNCOUNTED_KINDS
             ):
                 connection.execute(
                     update(conversations)

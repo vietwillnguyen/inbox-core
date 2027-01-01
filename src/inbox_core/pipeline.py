@@ -10,6 +10,8 @@ Every message takes the same steps, in this order:
    honest identity answer (:mod:`inbox_core.fixed_replies`) here, with no
    model call, like the holding message: sent in ``draft`` mode too, within
    the send caps but not the per-conversation reply cap, nothing in ``off``.
+   It is not counted against that cap either, so the visitor's next question
+   can still be answered.
    **Quick reply.** Right after that, a tap, a button's words or listed phrase,
    a bare number answering a numbered menu, or a greeting alone is answered
    from one knowledge entry (:mod:`inbox_core.quick_replies`): its fixed
@@ -1393,8 +1395,9 @@ class Pipeline:
     ) -> str | None:
         """Send the fixed identity answer, or return why a person must answer instead.
 
-        Fixed text, so not bounded by the per-conversation reply cap: the send
-        caps and the flood guard bound it, as they bound the holding message.
+        Fixed text, so neither bounded by the per-conversation reply cap nor
+        counted toward it (``UNCOUNTED_KINDS``): the send caps and the flood
+        guard bound it, as they bound the holding message.
         """
         decision = self._identity_decision(language)
         draft.take(decision)

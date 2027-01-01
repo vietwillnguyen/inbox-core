@@ -568,3 +568,21 @@ def test_the_welcome_menu_is_not_a_bot_reply_of_the_conversation(store: Any) -> 
     )
     store.finish_outbound(answer.id, action="sent", provider_ref="a")
     assert store.get_conversation(conversation.id).bot_reply_count == 1
+
+
+@pytest.mark.parametrize("action", ["sent", "held"])
+def test_the_identity_answer_is_not_a_bot_reply_of_the_conversation(
+    store: Any, action: str
+) -> None:
+    """Intent (docs/design.md, "The identity question"): sent, or held by a send cap, it is
+    not counted against max_bot_replies_per_conversation."""
+    conversation, row = inbound(store)
+    identity = store.begin_outbound(
+        conversation.id,
+        reply_to_id=row.id,
+        kind="identity",
+        language="en",
+        text="I'm an automated assistant for Example Bike Workshop.",
+    )
+    store.finish_outbound(identity.id, action=action, provider_ref=None)
+    assert store.get_conversation(conversation.id).bot_reply_count == 0
