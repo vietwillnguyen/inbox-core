@@ -257,3 +257,18 @@ class TestSentryLogs:
         self.emit("httpx", "https://host.example/bot-token-123")
         assert "bot-token-123" not in sentry.text
         assert "request to" not in sentry.text
+
+
+def test_a_call_names_its_own_client_in_the_line() -> None:
+    record = logging.getLogger("inbox_core.zalo").makeRecord(
+        "inbox_core.zalo",
+        logging.INFO,
+        __file__,
+        1,
+        "zalo oa approved client=%s",
+        ("e2ebravo",),
+        None,
+        extra={"client": "e2ebravo"},
+    )
+    fields = json.loads(JsonLogFormatter(service="zalo", client="").format(record))
+    assert (fields["client"], fields["event"]) == ("e2ebravo", "zalo oa approved client=%s")

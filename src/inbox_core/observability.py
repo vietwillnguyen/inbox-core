@@ -6,9 +6,9 @@ Two parts, both off unless asked for:
 fixed fields: ``time`` (UTC), ``level``, ``service``, ``client``, ``logger``,
 ``event``, ``conversation_id``, ``message_id`` and ``decision``. ``event`` is
 the log call's own format string, a fixed phrase, and its arguments are never
-read, so a slip that puts text in an argument cannot reach the line. The two
-ids and the decision come only from a call's ``extra``. An exception adds its
-type name, never its text or traceback.
+read, so a slip that puts text in an argument cannot reach the line. The ids, the decision and a
+per-call ``client`` (over the service's own) come only from a call's ``extra``.
+An exception adds its type name, never its text or traceback.
 
 **Error tracking.** :func:`init_error_tracking` starts the Sentry SDK when
 ``INBOX_CORE_SENTRY_DSN`` is set (the DSN is a secret the host reads from
@@ -108,7 +108,7 @@ def log_fields(record: logging.LogRecord, *, service: str, client: str) -> dict[
         "time": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
         "level": record.levelname.lower(),
         "service": service,
-        "client": client,
+        "client": _safe(getattr(record, "client", "")) or client,
         "logger": record.name,
         "event": record.msg if isinstance(record.msg, str) else type(record.msg).__name__,
     }
