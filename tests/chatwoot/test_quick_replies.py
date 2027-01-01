@@ -18,11 +18,13 @@ from typing import Any
 import pytest
 
 from inbox_core.chatwoot.api import ConversationFacts, MessageFacts
-from inbox_core.chatwoot.console import figures_between, most_tapped
+from inbox_core.chatwoot.console import jsonl_audit_reader, overview_view
+from inbox_core.chatwoot.service import channel_kind
 from inbox_core.chatwoot.sink import ChatwootReplySink
 from inbox_core.chatwoot.webhook import classify_event
 from inbox_core.examples.demo import EXAMPLE_DIR
 from inbox_core.messages import OutboundReply
+from inbox_core.pipeline import JsonlAuditSink
 from inbox_core.quick_replies import MenuOffer, item_value
 from tests.chatwoot.conftest import Stack, build_stack, message_payload
 
@@ -261,46 +263,61 @@ class TestTheMenuOnTheWire:
 
 
 # ---- Overview ---------------------------------------------------------------------------
+# A live service appends its audit record to a JSON-lines file, and the Overview reads it back
+# through ``jsonl_audit_reader``, which keeps only the fields it names. These tests read the
+# service's own records back the same way: records that skipped the reader would keep every
+# field, so a field the reader dropped would leave the live figures at zero while they passed.
 
 
-def record(at: datetime, handler: str, tags: tuple[str, ...] = (), **more: Any) -> dict[str, Any]:
-    return {
-        "at": at.replace(tzinfo=None).isoformat(),
-        "handler": handler,
-        "tags": list(tags),
-        "delivery": "sent",
-        "tier": "auto_answer",
-        "decision": "answered",
-        "check": False,
-        **more,
-    }
+def tap(stack: Stack, conversation_id: int, message_id: int, title: str) -> None:
+    """A visitor of their own greets the service, then taps the welcome button named ``title``."""
+    stack.chatwoot.conversation(conversation_id, contact=conversation_id)
+    stack.visitor_says(conversation_id, message_id, "hello")
+    posted_id = stack.chatwoot.next_id
+    items = menu_posts(stack, conversation_id)[0]["content_attributes"]["items"]
+    (value,) = [item["value"] for item in items if item["title"] == title]
+    stack.webhook(tap_payload(conversation_id, posted_id, [value]))
 
 
-def test_the_week_counts_answers_given_by_a_quick_reply_apart_from_the_rest() -> None:
-    now = datetime(2026, 6, 1, 12, tzinfo=UTC)
-    records = [
-        record(now, "quick_reply", ("quick_reply:hours",)),
-        record(
-            now, "quick_reply", ("quick_reply:where",), decision="handed_off", handoff_failures=[]
-        ),
-        record(now, "grounded_answer"),
-    ]
-    week = figures_between(records, (now - timedelta(days=7)).replace(tzinfo=None))
-    assert (week.messages, week.answered, week.by_quick_reply) == (3, 2, 1)
+def overview_from_the_audit_file(stack: Stack, tmp_path: Path) -> dict[str, Any]:
+    """The Overview as a live service draws it, from the records it wrote as JSON lines."""
+    path = tmp_path / "audit.jsonl"
+    sink = JsonlAuditSink(path)
+    for record in stack.audit.records:
+        sink.emit(record)
+    return overview_view(
+        jsonl_audit_reader(path),
+        inboxes=(),
+        mode_for=stack.parts.pipeline.drafts.mode_for,
+        kind_of=channel_kind,
+        outcomes=stack.parts.store.review_outcomes_between,
+        now=datetime.fromtimestamp(stack.clock(), UTC),
+    )
 
 
-def test_most_tapped_counts_buttons_by_tag_and_skips_the_welcome() -> None:
-    now = datetime(2026, 6, 1, 12, tzinfo=UTC)
-    week = now - timedelta(days=7)
-    records = [
-        record(now, "quick_reply", ("quick_reply:hours",)),
-        record(now, "quick_reply", ("quick_reply:hours",)),
-        record(now, "quick_reply", ("quick_reply:where",)),
-        record(now, "quick_reply", ("quick_reply:welcome",)),
-        record(now - timedelta(days=30), "quick_reply", ("quick_reply:where",)),
-        record(now, "grounded_answer"),
-    ]
-    assert most_tapped(records, week.replace(tzinfo=None)) == [
+def test_the_week_counts_answers_given_by_a_quick_reply_apart_from_the_rest(
+    tmp_path: Path,
+) -> None:
+    stack = quick_stack(tmp_path)
+    tap(stack, 10, 1, "Opening hours")
+    tap(stack, 11, 2, "Talk to a person")
+    stack.chatwoot.conversation(12, contact=12)
+    stack.visitor_says(12, 3, "What are your opening hours?")
+    week = overview_from_the_audit_file(stack, tmp_path)["week"]
+    # Five messages: two greetings, two taps and a typed question. Both welcome menus and the
+    # Opening hours answer are quick replies; the typed question's answer is not, and the
+    # tap on Talk to a person was handed off, not answered.
+    assert (week["messages"], week["answered"], week["by_quick_reply"]) == (5, 4, 3)
+
+
+def test_most_tapped_counts_buttons_by_tag_and_skips_the_welcome(tmp_path: Path) -> None:
+    stack = quick_stack(tmp_path)
+    tap(stack, 10, 1, "Where are you")
+    stack.clock.offset += timedelta(days=8).total_seconds()  # that tap is now older than the week
+    tap(stack, 11, 2, "Opening hours")
+    tap(stack, 12, 3, "Opening hours")
+    tap(stack, 13, 4, "Where are you")
+    assert overview_from_the_audit_file(stack, tmp_path)["most_tapped"] == [
         {"button": "hours", "taps": 2},
         {"button": "where", "taps": 1},
     ]
