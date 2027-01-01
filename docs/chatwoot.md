@@ -192,7 +192,7 @@ Once a message in that conversation is handled as anything but machine mail, the
 
 Security notices are the exception.
 Machine mail whose subject is about security, a vulnerability, a sign-in or access to an account (`inbox_core.channels.email.is_security_notice`: words such as security, vulnerability, CVE, breach, sign-in, login, password, two-factor, verification code, API key or credentials) may be the one email someone must act on, such as a provider warning that a database table can be read by anyone.
-So it is handed to a person instead of closed: the guard that recognised it hands it off with reason `security or account notice; no-reply sender` (or the guard's own reason) and no model call, and mail that triage skips gets reason `security or account notice; triaged automated`.
+So it is handed to a person instead of closed: the guard that recognised it hands it off with no model call, its reason `security or account notice;` followed by the guard's own, such as `security or account notice; no-reply sender`, and mail that triage skips gets reason `security or account notice; triaged automated`.
 The hand-off is the usual one, under the client's fallback category: a private note, the `handoff` label, the conversation opened and assigned (to `INBOX_CORE_ASSIGNEE_ID`, or by the seed's hand-off rule), and the hand-off notification.
 It is quiet: no holding message goes to the machine that sent it, which reads no reply, and answering an automatic sender could start a loop.
 Only the subject is read, because the body of nearly every notification and newsletter mentions signing in or security somewhere; the words are English, so a notice whose subject says none of them is still closed.

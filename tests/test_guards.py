@@ -151,7 +151,7 @@ class TestRunGuards:
         with pytest.raises(ValueError, match="quiet"):
             GuardVerdict("drop", "nothing to tell", quiet=True)
 
-    def test_a_quiet_hand_off_stays_quiet(self) -> None:
+    def test_the_result_says_whether_a_hand_off_is_quiet(self) -> None:
         class Quiet:
             name = "quiet"
 
