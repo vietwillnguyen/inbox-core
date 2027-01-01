@@ -780,7 +780,7 @@ class ChatwootService:
             return
         if self._api.get_conversation(conversation_id).status != "pending":
             return
-        self._resume(conversation_id, "back in the bot's queue")
+        self._resume(conversation_id, "requeued")
 
     def _write_suggestions(self) -> None:
         """Write every suggestion that is due. Best effort: a failure costs nothing but a retry."""
@@ -873,7 +873,10 @@ class ChatwootService:
             self._fell_back.discard(conversation_id)
         resumed = self._pipeline.resume(CHANNEL, str(conversation_id))
         if resumed:
-            logger.info("conversation %s %s: the assistant answers it again", conversation_id, why)
+            logger.info(
+                "conversation resumed: the assistant answers it again",
+                extra={"conversation_id": conversation_id, "decision": why},
+            )
         return resumed
 
     @staticmethod
