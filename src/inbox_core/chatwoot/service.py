@@ -820,6 +820,7 @@ class ChatwootService:
             logger.warning(
                 "conversation %s: not marked resolved (%s)", found and found.id, type(exc).__name__
             )
+            report_bug(exc, self._operator_alerts)
             return
         self._submit(self._write_suggestions)
 
@@ -838,6 +839,7 @@ class ChatwootService:
         except Exception as exc:
             self._count("processed", "resume failed")
             logger.error("reading conversation %s failed: %s", conversation_id, type(exc).__name__)
+            report_bug(exc, self._operator_alerts)
             return
         if not paused:
             with self._lock:
@@ -864,6 +866,7 @@ class ChatwootService:
         except Exception as exc:
             self._count("processed", "resume failed")
             logger.error("resuming conversation %s failed: %s", conversation_id, type(exc).__name__)
+            report_bug(exc, self._operator_alerts)
             return
         self._count("processed", "resumed" if resumed else "not resumed")
 
@@ -927,6 +930,7 @@ class ChatwootService:
                 )
             except Exception as exc:
                 logger.error("fallback holding message failed: %s", type(exc).__name__)
+                report_bug(exc, self._operator_alerts)
         request = HandOffRequest(
             purpose="hand_off",
             channel=CHANNEL,

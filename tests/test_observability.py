@@ -10,8 +10,9 @@ from __future__ import annotations
 import json
 import logging
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 import sentry_sdk
@@ -31,9 +32,11 @@ from inbox_core.observability import (
 )
 from inbox_core.pipeline import AuditRecord, InMemoryAuditSink
 from inbox_core.store.memory import InMemoryConversationStore
-from inbox_core.testing.fakes import RecordingNotifier
+from inbox_core.testing.fakes import FakeClassifier, RecordingNotifier, RecordingSink, signals
 from inbox_core.testing.logs import attached_caplog
 from inbox_core.testing.privacy import forbidden_strings
+from tests.helpers import message
+from tests.test_pipeline import QUESTION, harness
 from tests.test_privacy_sweep import CORPUS, Leaky, builder
 
 NOON = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
@@ -234,6 +237,68 @@ class TestInThePrivacySweep:
         everything = "\n".join([sentry.text, *lines, *(f"{t}\n{b}" for t, b in alert.sent)])
         leaks = [p for p in forbidden_strings(CORPUS) if p in everything]
         assert leaks == []
+
+
+class _Down(RecordingSink):
+    """A channel whose error carries the visitor's words, as an echoing HTTP client's can."""
+
+    def send_to_public(self, reply: Any) -> str | None:
+        raise ConnectionError(VISITOR_WORDS)
+
+
+class _Forgetful(InMemoryConversationStore):
+    def pause_manual(self, conversation_id: int) -> None:
+        raise OSError(VISITOR_WORDS)
+
+
+def _uses_lost(sources: Sequence[str]) -> None:
+    raise LookupError(VISITOR_WORDS)
+
+
+def _delivery(sent: OperatorAlerts) -> None:
+    harness(sink=_Down(), alerts=sent).pipeline.process(message(QUESTION))
+
+
+def _store(sent: OperatorAlerts) -> None:
+    h = harness(store=_Forgetful(), alerts=sent)
+    h.pipeline.person_replied("web", "conv-1", message().sender_key, message_id="staff-1")
+
+
+def _best_effort_store(sent: OperatorAlerts) -> None:
+    harness(answer_uses=_uses_lost, alerts=sent).pipeline.process(message(QUESTION))
+
+
+def _notify(sent: OperatorAlerts) -> None:
+    h = harness(
+        classifier=FakeClassifier(default=signals("refund")),
+        notifier=RecordingNotifier(fail=True),
+        alerts=sent,
+    )
+    h.pipeline.process(message("money back"))
+
+
+@pytest.mark.parametrize(
+    ("run", "exception_type"),
+    [
+        (_delivery, "ConnectionError"),
+        (_store, "OSError"),
+        (_best_effort_store, "LookupError"),
+        (_notify, "ConnectionError"),
+    ],
+    ids=["delivery", "store", "best-effort store", "notify"],
+)
+def test_a_caught_failure_reports_a_bug_without_visitor_words(
+    sentry: Capture, run: Callable[[OperatorAlerts], None], exception_type: str
+) -> None:
+    transport = RecordingTransport()
+    run(alerts(transport, [NOON]))
+    sentry_sdk.flush()
+    assert [body.rsplit("\n", 1)[-1] for _, body in transport.sent] == [
+        f"Exception type: {exception_type}"
+    ]
+    assert f'"{exception_type}"' in sentry.text, "no error event was sent"
+    everything = "\n".join([sentry.text, *(f"{t}\n{b}" for t, b in transport.sent)])
+    assert "brakes" not in everything
 
 
 class TestSentryLogs:

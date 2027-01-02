@@ -1143,6 +1143,7 @@ class Pipeline:
             logger.error(
                 "audit sink failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
+            report_bug(exc, self._alerts)
         logger.info(
             "message %s on %s: %s",
             message.provider_message_id,
@@ -1457,6 +1458,7 @@ class Pipeline:
             logger.warning(
                 "delivery failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
+            report_bug(exc, self._alerts)
             return f"delivery failed ({type(exc).__name__})"
         if delivered.action == "none":
             return delivered.held_because or "delivery is off"
@@ -1556,6 +1558,7 @@ class Pipeline:
             logger.warning(
                 "delivery failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
+            report_bug(exc, self._alerts)
             return f"delivery failed ({type(exc).__name__})"
         if delivered.action == "none":
             return delivered.held_because or "delivery is off"
@@ -1606,6 +1609,7 @@ class Pipeline:
             quick.keep(delivered.provider_ref, conversation.id, plan, offered, self._config)
         except Exception as exc:
             logger.warning("quick reply menu not kept (%s)", type(exc).__name__)
+            report_bug(exc, self._alerts)
 
     def _fallback(self, *, classifier: str) -> TriageDecision:
         policy = self._config.triage
@@ -1767,6 +1771,7 @@ class Pipeline:
             logger.warning(
                 "delivery failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
+            report_bug(exc, self._alerts)
             return f"delivery failed ({type(exc).__name__})"
 
         if plan is not None:
@@ -1910,6 +1915,7 @@ class Pipeline:
                 self._answer_uses(reply.sources)
             except Exception as exc:
                 logger.warning("answer use not kept (%s)", type(exc).__name__)
+                report_bug(exc, self._alerts)
         return result
 
     def _already_in_conversation(
@@ -1995,6 +2001,7 @@ class Pipeline:
                     message.provider_message_id,
                     type(exc).__name__,
                 )
+                report_bug(exc, self._alerts)
 
         tier: Tier = decision.tier
         self._ensure_bot_owns(conversation.id)
@@ -2002,6 +2009,7 @@ class Pipeline:
         try:
             self._notifier.notify(self._escalation(message, draft, tier))
         except Exception as exc:
+            report_bug(exc, self._alerts)
             raise _Incomplete(f"could not notify a person ({type(exc).__name__})") from None
         self._store.pause(conversation.id, f"{tier}: {draft.reason}"[:256])
         self._store.mark_handled(row.id, "handed_off")
@@ -2029,6 +2037,7 @@ class Pipeline:
             logger.warning(
                 "message %s: hand-off code not kept (%s)", message_id, type(exc).__name__
             )
+            report_bug(exc, self._alerts)
 
     def _notify(
         self,
@@ -2060,6 +2069,7 @@ class Pipeline:
                 message.provider_message_id,
                 type(exc).__name__,
             )
+            report_bug(exc, self._alerts)
             return
         if outcome != "off":
             draft.notifications.append(f"{event}:{outcome}")
@@ -2112,11 +2122,13 @@ class Pipeline:
             draft.decision = "incomplete"
             draft.reason = f"internal error ({type(exc).__name__})"
             logger.error("person reply %s: internal error %s", message_id, type(exc).__name__)
+            report_bug(exc, self._alerts)
         record = draft.freeze(self._clock())
         try:
             self._audit.emit(record)
         except Exception as exc:
             logger.error("audit sink failed for %s: %s", message_id, type(exc).__name__)
+            report_bug(exc, self._alerts)
         return record
 
     def _count_person_reply(self, conversation: Conversation) -> None:
@@ -2130,6 +2142,7 @@ class Pipeline:
             logger.warning(
                 "conversation %s: reply not counted (%s)", conversation.id, type(exc).__name__
             )
+            report_bug(exc, self._alerts)
 
     def is_paused(self, channel: str, thread_key: str) -> bool:
         """Whether a person owns this conversation, after a hand-off or a reply."""
@@ -2264,3 +2277,4 @@ class Pipeline:
                 message.provider_message_id,
                 type(exc).__name__,
             )
+            report_bug(exc, self._alerts)

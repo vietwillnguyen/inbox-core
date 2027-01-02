@@ -21,9 +21,11 @@ With it set:
   every message then goes to a person with the holding message, which is what
   the alert says.
 
-- The pipeline and the Chatwoot service call :meth:`OperatorAlerts.internal_error`
-  (through :func:`inbox_core.observability.report_bug`) when a message hits an
-  unexpected exception, a bug; once a day for each exception type.
+- The pipeline, the Chatwoot service and the reminders call
+  :meth:`OperatorAlerts.internal_error` (through
+  :func:`inbox_core.observability.report_bug`) when they catch an unexpected
+  exception, a bug: a message that cannot be handled, or a delivery, a store
+  write or a notification that fails; once a day for each exception type.
 
 An alert is sent at most once a UTC day for each kind: the day's key is
 claimed in the store (:meth:`inbox_core.store.ConversationStore.claim_reminder`)
@@ -76,7 +78,8 @@ _EFFECTS: dict[AlertKind, str] = {
         "Every message gets the holding message and goes to a person until the model answers again."
     ),
     "internal_error": (
-        "A message hit an unexpected error and went to a person with the holding message. "
+        "The service caught an unexpected error. Where it stopped a reply, the message "
+        "went to a person with the holding message. "
         "The stack trace is in error tracking, with no message text."
     ),
 }

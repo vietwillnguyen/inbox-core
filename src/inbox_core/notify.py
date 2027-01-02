@@ -22,7 +22,8 @@ has no field for anything the sender wrote or who they are, so it cannot carry
 their text, name, email address or phone number.
 
 Notifying is best effort. In the pipeline it runs after the reply or hand-off
-is finished, a failure is logged by exception type and recorded as
+is finished, a failure is logged by exception type, reported as a bug
+(:func:`inbox_core.observability.report_bug`) and recorded as
 ``notification`` in the audit record's ``handoff_failures``, and nothing about
 the reply changes. Inside ``quiet_hours`` nothing is sent; the audit record
 says ``quiet``, and a reminder (if configured) goes out once the quiet hours
@@ -44,10 +45,14 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 from inbox_core.config import ClientConfig, ConfigError, NotifyEvent, load_config
+from inbox_core.observability import report_bug
 from inbox_core.store import Conversation, ConversationStore, as_naive_utc
+
+if TYPE_CHECKING:
+    from inbox_core.alerts import OperatorAlerts
 
 __all__ = [
     "MAX_NOTIFIED_REASON",
@@ -278,6 +283,7 @@ def run_reminders(
     config: ClientConfig,
     *,
     now: datetime | None = None,
+    alerts: OperatorAlerts | None = None,
 ) -> ReminderReport:
     """Remind once about every hand-off and held draft waiting longer than configured.
 
@@ -286,7 +292,9 @@ def run_reminders(
     still ``held``. Each is reminded about once: the store records the
     reminder (:meth:`inbox_core.store.ConversationStore.claim_reminder`)
     before it is sent, so two runs never both send it, and a failed send gives
-    the claim back for the next run. Nothing is claimed inside quiet hours.
+    the claim back for the next run and is reported as a bug
+    (:func:`inbox_core.observability.report_bug`, to ``alerts`` too when given).
+    Nothing is claimed inside quiet hours.
     Run it on a schedule, for example every few minutes.
     """
     policy = config.notifications
@@ -327,6 +335,7 @@ def run_reminders(
             store.release_reminder(key)
             counts["failed"] += 1
             logger.warning("reminder %s failed: %s", key, type(exc).__name__)
+            report_bug(exc, alerts)
             return
         if outcome != "sent":
             store.release_reminder(key)

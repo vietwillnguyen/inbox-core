@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from inbox_core.adapters.apprise import AppriseTransport, NotificationFailedError
+from inbox_core.alerts import OperatorAlerts
 from inbox_core.config import (
     ClientConfig,
     ConfigError,
@@ -633,6 +634,23 @@ class TestReminders:
         assert run_reminders(w.store, w.notifications, w.config, now=clock.now).failed == 1
         w.transport.fail = False
         assert run_reminders(w.store, w.notifications, w.config, now=clock.now).sent == 1
+
+    def test_a_failed_reminder_reports_a_bug(self) -> None:
+        clock = Clock(NOON)
+        w = wired(self.config(), clock=clock, classifier=FakeClassifier(default=signals("booking")))
+        w.pipeline.process(visitor())
+        clock.now += timedelta(hours=1)
+        w.transport.fail = True
+        operator = RecordingTransport()
+        alerts = OperatorAlerts(
+            operator,
+            organisation="Example Bike Workshop",
+            claim=w.store.claim_reminder,
+            release=w.store.release_reminder,
+        )
+        run_reminders(w.store, w.notifications, w.config, now=clock.now, alerts=alerts)
+        ((_, body),) = operator.sent
+        assert body.endswith("Exception type: ConnectionError")
 
     def test_nothing_happens_without_the_reminder_event(self) -> None:
         clock = Clock(NOON)

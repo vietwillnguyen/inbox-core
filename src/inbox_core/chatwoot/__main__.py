@@ -252,6 +252,7 @@ def _remind(settings: ChatwootSettings, parser: argparse.ArgumentParser) -> int:
     from inbox_core.chatwoot.app import (
         chatwoot_notifications,
         operator_alert_env,
+        operator_alerts,
         running_config,
     )
     from inbox_core.examples.demo import EXAMPLE_DIR
@@ -270,7 +271,10 @@ def _remind(settings: ChatwootSettings, parser: argparse.ArgumentParser) -> int:
     engine = create_engine(settings.database_url)
     try:
         create_schema(engine)
-        report = run_reminders(SqlAlchemyConversationStore(engine), notifications, config)
+        store = SqlAlchemyConversationStore(engine)
+        report = run_reminders(
+            store, notifications, config, alerts=operator_alerts(config, env, store)
+        )
     finally:
         engine.dispose()
     print(json.dumps(report.to_dict(), sort_keys=True))
