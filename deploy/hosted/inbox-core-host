@@ -2606,7 +2606,7 @@ demo_account() {
 # the demo never had stays the host's, and so do the passwords of Postgres and Redis, which the
 # running gateway uses too.
 demo_as_hosted() {
-  local name=$1 opened=$2 files=$3
+  local name=$1 opened=$2 files=$3 admin password
   mv "$opened/chatwoot.dump" "$opened/storage.tar" "$opened/service.tar" "$files/" || return 1
   { cat "$STATE_DIR/shared/chatwoot.env" \
       && { grep -E '^(SECRET_KEY_BASE|ACTIVE_RECORD_ENCRYPTION_[A-Z_]+)=.' "$opened/secrets.env" || true; }; } > "$opened/chatwoot.env" || return 1
@@ -2614,12 +2614,16 @@ demo_as_hosted() {
   { cat "$(cdir "$name")/secrets.env" \
       && { grep -E '^INBOX_CORE_(WEBHOOK_PATH_TOKEN|TAB_SECRET|SYNC_READ_KEY|ENCRYPTION_KEYS)=.' "$opened/secrets.env" || true; }; } > "$opened/client.env" || return 1
   keep_last "$opened/client.env" "$files/secrets.env" || return 1
-  # The demo's administrator signs in with the demo's password, also where they are this host's super admin.
+  # The demo's administrator signs in with the demo's password, also where they are this host's super
+  # admin or the client's administrator, whose passwords these files name.
+  admin=$(env_get "$opened/people.env" CHATWOOT_ADMIN_EMAIL)
+  password=$(env_get "$opened/people.env" CHATWOOT_ADMIN_PASSWORD)
+  load_hosting "$name"
   cat "$STATE_DIR/shared/people.env" > "$opened/host-people.env" || return 1
-  if same_address "$(env_get "$opened/people.env" CHATWOOT_ADMIN_EMAIL)" "$(host_setting SUPER_ADMIN_EMAIL)"; then
-    printf 'SUPER_ADMIN_PASSWORD=%s\n' "$(env_get "$opened/people.env" CHATWOOT_ADMIN_PASSWORD)" >> "$opened/host-people.env"
-  fi
-  keep_last "$opened/host-people.env" "$files/people.env"
+  cat "$(cdir "$name")/people.env" > "$opened/client-people.env" || return 1
+  ! same_address "$admin" "$(host_setting SUPER_ADMIN_EMAIL)" || printf 'SUPER_ADMIN_PASSWORD=%s\n' "$password" >> "$opened/host-people.env" || return 1
+  ! same_address "$admin" "$H_ADMIN_EMAIL" || printf 'ACCOUNT_ADMIN_PASSWORD=%s\n' "$password" >> "$opened/client-people.env" || return 1
+  keep_last "$opened/host-people.env" "$files/people.env" && keep_last "$opened/client-people.env" "$files/client-people.env"
 }
 same_address() { [ -n "$1" ] && [ "${1,,}" = "${2,,}" ]; }
 
@@ -2633,6 +2637,7 @@ apply_demo() {
   chatwoot_swap "$staging" || return 1
   client_volume "$name" unpack-volume < "$staging/files/service.tar" || return 1
   install -m 600 "$staging/files/secrets.env" "$d/secrets.env" || return 1
+  install -m 600 "$staging/files/client-people.env" "$d/people.env" || return 1
   printf 'CHATWOOT_ACCOUNT_ID=%s\n' "$account" | write_atomic "$d/tokens.env" || return 1
   # The demo's bot, known by the webhook path the client now has, delivers here: the account seed
   # finds its bot by address, and would make a second one beside a bot named otherwise.
@@ -3075,6 +3080,9 @@ case "$cmd" in
     [ $# -eq 2 ] || usage "sign-in NAME"
     d=$(cdir "$2"); [ -f "$d/hosting.env" ] || die "${2} is not known"
     load_hosting "$2"
-    printf 'Chatwoot %s://%s: %s, password in %s/people.env\n' "$PUBLIC_SCHEME" "$(host_setting CHAT_HOST)" "$H_ADMIN_EMAIL" "$d" ;;
+    password="password in $d/people.env"
+    # The account seed found them with another: they changed it, or a demo moved here had them already.
+    [ -z "$(env_get "$d/tokens.env" SEED_ADMIN_PASSWORD)" ] || password="with a password of their own, not the one in $d/people.env"
+    printf 'Chatwoot %s://%s: %s, %s\n' "$PUBLIC_SCHEME" "$(host_setting CHAT_HOST)" "$H_ADMIN_EMAIL" "$password" ;;
   *) usage "run | install | add | seed | pause | resume | remove | backup | backups | restore | check | watch | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in | erase | zalo" ;;
 esac

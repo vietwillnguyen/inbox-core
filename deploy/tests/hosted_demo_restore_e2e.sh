@@ -121,12 +121,10 @@ for _ in 1 2; do
 done
 # And its bot is renamed in Chatwoot's settings, so the host cannot find it by the name in client.toml.
 # Its administrator, a super admin there, is the client's administrator; the host's super admin is an agent there.
-demo_inbox=$(in_rails "$demo_project" <<'RUBY' | sed -n 's/^inbox=//p'
+demo_inbox=$(cat "$src/deploy/chatwoot/seed_common.rb" - <<'RUBY' | in_rails "$demo_project" | sed -n 's/^inbox=//p'
 ActiveStorage::Blob.create_and_upload!(io: StringIO.new("a made-up attachment"), filename: "made-up.txt")
 AgentBot.sole.update!(name: "Renamed in the settings")
-agent = User.new(name: "Made-up Agent", email: "owner@example.com", password: "Agent-#{SecureRandom.hex(8)}-Aa1!")
-agent.skip_confirmation!
-agent.save!
+agent = person("owner@example.com", "#{SecureRandom.alphanumeric(40)}aA1!", "Made-up Agent")
 AccountUser.create!(account: Account.sole, user: agent, role: :agent)
 puts "inbox=#{Inbox.sole.id}"
 RUBY
@@ -209,7 +207,8 @@ host_client_archive=$store/$(cd "$store" && find clients/e2emoved -name '*.tar')
 echo "--- refusals"
 running() { for c in ic-e2emoved "$project-postgres-1" "$project-rails-1"; do docker inspect -f '{{.State.StartedAt}}' "$c"; done; }
 before_refusals=$(running)
-before_secrets=$(sha256sum "$state/clients/e2emoved/secrets.env" "$state/shared/chatwoot.env")
+secrets_digest() { sha256sum "$state/clients/e2emoved/secrets.env" "$state/clients/e2emoved/people.env" "$state/shared/chatwoot.env"; }
+before_secrets=$(secrets_digest)
 # refused REASON COMMAND...: the command fails, says why, restarts nothing, changes no secret and leaves no opened archive.
 refused() {
   local reason=$1
@@ -217,7 +216,7 @@ refused() {
   if hostcmd "$@" > "$work/refused.log" 2>&1 </dev/null; then fail "not refused: $*"; fi
   grep -qF -- "$reason" "$work/refused.log" || fail "refused for another reason than '$reason': $(tail -n 3 "$work/refused.log")"
   [ "$(running)" = "$before_refusals" ] || fail "a refused restore restarted something ($reason)"
-  [ "$(sha256sum "$state/clients/e2emoved/secrets.env" "$state/shared/chatwoot.env")" = "$before_secrets" ] || fail "a refused restore changed a secret ($reason)"
+  [ "$(secrets_digest)" = "$before_secrets" ] || fail "a refused restore changed a secret ($reason)"
   [ -z "$(find "$state" -maxdepth 1 -name 'restore.*')" ] || fail "a refused restore left its opened archive ($reason)"
 }
 refused "remove e2eother first" restore demo e2emoved "$store/demo.tar" --yes
@@ -298,7 +297,7 @@ if PATH=$work/shim:$PATH hostcmd restore demo e2emoved "$store/demo.tar" --yes; 
 [ -e "$work/shim/failed" ] || fail "setup: the restore failed before the seed"
 [ "$(chatwoot_fingerprint "$project")" = "$host_chatwoot" ] || fail "Chatwoot is not as it was after a failed restore"
 [ "$(service_fingerprint ic-e2emoved)" = "$host_service" ] || fail "the service's data is not as it was after a failed restore"
-[ "$(sha256sum "$state/clients/e2emoved/secrets.env" "$state/shared/chatwoot.env")" = "$before_secrets" ] || fail "the secrets are not as they were after a failed restore"
+[ "$(secrets_digest)" = "$before_secrets" ] || fail "the secrets are not as they were after a failed restore"
 [ "$(cat "$state/clients/e2emoved/mode-inboxes")" = "$demo_inbox=off" ] || fail "the inbox's own mode is not as it was after a failed restore"
 [ "$(status "e2emoved.$domain" /tab)" = 200 ] || fail "the client does not answer after a failed restore"
 grep -q 'client e2emoved: restore-failed\..*are as they were' "$hooks/vnlabs.log" || fail "the webhook did not hear that what was here came back: $(tail -n 2 "$hooks/vnlabs.log")"
@@ -343,7 +342,10 @@ ask "$origin" "$demo_website" || fail "a new visitor got no answer through the d
 [ ! -e "$state/clients/e2emoved/mode-inboxes" ] || fail "a mode set for an inbox of the Chatwoot before is kept for the demo's"
 hostcmd check e2emoved || fail "the client's check failed after the restore"
 ok "a new question on the demo's website chat is answered, and the client passes its gate and its channel check"
-signed_in=$(OWNER_PASSWORD=$demo_password python3 -I - "$port" "$chat" <<'PY'
+[[ "$(hostcmd sign-in e2emoved)" == *"admin@e2emoved.example.com, password in $state/clients/e2emoved/people.env" ]] || fail "sign-in names another person or file"
+client_password=$(sed -n 's/^ACCOUNT_ADMIN_PASSWORD=//p' "$state/clients/e2emoved/people.env")
+[ "$client_password" = "$demo_password" ] || fail "the file sign-in names does not hold the demo's password"
+signed_in=$(OWNER_PASSWORD=$client_password python3 -I - "$port" "$chat" <<'PY'
 import json, os, sys, urllib.error, urllib.request
 body = json.dumps({"email": "admin@e2emoved.example.com", "password": os.environ["OWNER_PASSWORD"]}).encode()
 request = urllib.request.Request(f"http://127.0.0.1:{sys.argv[1]}/auth/sign_in", body, {"Host": sys.argv[2], "Content-Type": "application/json"})
@@ -360,7 +362,7 @@ puts "administrators: #{AccountUser.administrator.map { |member| member.user.ema
 RUBY
 )
 [ "$people" = $'super admins: owner@example.com\nadministrators: admin@e2emoved.example.com' ] || fail "the people of the restored Chatwoot: $people"
-ok "the demo's administrator signs in with the demo's password, administers the client's account and is no super admin: the host's own is the only one"
+ok "the demo's administrator signs in with the demo's password, which is where sign-in says, administers the client's account and is no super admin: the host's own is the only one"
 cap=$(docker exec -i "$project-litellm-1" python - <<'PY'
 import json, os, urllib.request
 request = urllib.request.Request("http://127.0.0.1:4000/key/list?return_full_object=true", headers={"Authorization": "Bearer " + os.environ["LITELLM_MASTER_KEY"]})
@@ -378,9 +380,14 @@ hostcmd restore chatwoot latest --yes || fail "the Chatwoot restore after the mo
 [ "$(without_ids "$(chatwoot_fingerprint "$project" "$demo_ids")")" = "$(without_ids "$demo_chatwoot")" ] || fail "a later Chatwoot restore lost the demo's conversations"
 [ "$(status "e2emoved.$domain" /tab)" = 200 ] || fail "the client does not answer after a later Chatwoot restore"
 ok "a later backup and Chatwoot restore keep the moved client's account and conversations"
+# Its administrator has a sign-in here already, as a member a demo brought would.
+cat "$src/deploy/chatwoot/seed_common.rb" - <<'RUBY' | in_rails "$project" >/dev/null || fail "setup: could not make the other client's administrator"
+person("admin@e2eother.example.com", "#{SecureRandom.alphanumeric(40)}aA1!", "Made-up Person")
+RUBY
 hostcmd add e2eother || fail "the other client could not be added again"
+[[ "$(hostcmd sign-in e2eother)" == *"with a password of their own, not the one in "* ]] || fail "sign-in names a password that does not work"
 [ "$(token e2eother CHATWOOT_ACCOUNT_ID)" != "$demo_account" ] && [ "$(status "e2eother.$domain" /tab)" = 200 ] || fail "the other client is not up on an account of its own"
 [ "$(status "e2emoved.$domain" /tab)" = 200 ] || fail "adding the other client stopped the moved one"
-ok "a client removed for the move is added again beside the moved one, on an account of its own"
+ok "a client removed for the move is added again beside the moved one, on an account of its own, and sign-in says when its administrator has a password of their own"
 
 summary

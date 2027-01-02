@@ -322,8 +322,9 @@ These are refused before anything is stopped: an archive that is damaged, of ano
 What was there is first kept in the two `before-restore` files named above, and is put back when the client does not pass its gate on the demo's data; VN Labs hears either way.
 Chatwoot's queued work is dropped and the Zalo relay is held, as by a Chatwoot restore.
 
-- The demo's administrator stays an administrator of the account, with the demo's password, and may be the client's `admin_email`.
-  They are no longer a super admin, who can reach every client, unless `host/SUPER_ADMIN_EMAIL` names them: that person is the only one, and when the demo had them, their password there is the one that works.
+- The demo's administrator stays an administrator of the account, with the demo's password, and may be the client's `admin_email`; the file `sign-in NAME` names then holds that password.
+  They are no longer a super admin, who can reach every client, unless `host/SUPER_ADMIN_EMAIL` names them: that person is the only one.
+  Anyone else the demo had keeps the password they had there, which no file on the host holds.
 - The delivery mode is the host's: `hosting.toml` and `set-mode`, not the demo's `DEMO_MODE` settings.
   A mode `set-mode --inbox` set before the move is dropped, because the demo's inboxes have other numbers: set it again with the inbox's number in the demo.
 - The demo's settings on its server (model keys, alert address, mail) are not in its archive: the client's are its parameters.
