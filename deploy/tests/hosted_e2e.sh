@@ -22,6 +22,13 @@ E2E_CLIENT_SPECS=("e2ealpha:Alpine Hiking Club:ALPHA-FACT" "e2ebravo:Bravo Bike 
 # The agent's check after each change is exercised by hosted_ops_e2e.sh; it is off here so it
 # does not run beside this script's own probes.
 echo "CHECK_AFTER_CHANGE=off" >> "$work/host.conf"
+# bravo reads the conversation so far, so it also holds a history reader's token, whose
+# account separation is checked below.
+cd "$list"
+printf '\n[history]\nturns = 6\n' >> clients/e2ebravo/client.toml
+git commit --quiet -am "bravo reads the conversation so far"
+git push --quiet "$work/list.git" main
+cd "$src"
 
 # --- the stack, and the first client ---------------------------------------------
 put inbox-core/hosted/clients/e2ealpha/INBOX_CORE_MODEL_API_KEY sk-e2e-gateway-key-a-00000000000000
@@ -159,11 +166,67 @@ for pair in "e2ealpha:$a_account" "e2ebravo:$b_account"; do
     || fail "${pair%%:*}'s bot does not point at its own service"
 done
 ok "sign-up is off, the super admin is in no account, and each bot points at its own service"
-# One administrator never reaches another client's account.
-code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $chat" -H "api_access_token: $(token e2ealpha CHATWOOT_ADMIN_TOKEN)" \
-  "http://127.0.0.1:$port/api/v1/accounts/$b_account/inboxes")
-[ "$code" = 401 ] || [ "$code" = 403 ] || fail "alpha's administrator reached bravo's account ($code)"
-ok "one client's administrator is refused on another client's account"
+# Account separation: every Chatwoot token a client holds is refused on the other client's
+# account for each call it may make on its own: its administrator's, its bot's, bravo's history
+# reader's, and a person's, an agent made up here in alpha. Each refusal is paired with the same
+# call answered on the token's own account, so an outage cannot pass for a refusal.
+visitor() {  # ACCOUNT INBOX: a made-up visitor's conversation there; prints "CONTACT DISPLAY_ID"
+  rails "a = Account.find($1); i = a.inboxes.find($2); c = a.contacts.create!(name: 'Separation Visitor'); ci = ContactInbox.create!(contact: c, inbox: i, source_id: SecureRandom.uuid); v = a.conversations.create!(inbox: i, contact: c, contact_inbox: ci); puts [c.id, v.display_id].join(' ')"
+}
+# call TOKEN METHOD PATH: the status of one call to Chatwoot's API; a POST writes a private note.
+call() {
+  local data=()
+  [ "$2" = GET ] || data=(-H 'Content-Type: application/json' --data '{"content": "e2e-separation", "private": true}')
+  printf 'api_access_token: %s\n' "$1" > "$work/call-header"
+  curl -s -o "$work/call-body" -m 20 -w '%{http_code}' -X "$2" -H "Host: $chat" -H @"$work/call-header" \
+    "${data[@]}" "http://127.0.0.1:$port$3"
+}
+# The calls each kind of token may make on an account (ACCOUNT CONTACT DISPLAY_ID): a person's
+# (user), and a bot's, which Chatwoot lets read a conversation and write in it only.
+user_calls() {
+  printf '%s\n' "GET /api/v1/accounts/$1/conversations" "GET /api/v1/accounts/$1/conversations/$3" \
+    "GET /api/v1/accounts/$1/contacts" "GET /api/v1/accounts/$1/contacts/$2" \
+    "GET /api/v1/accounts/$1/inboxes" "POST /api/v1/accounts/$1/conversations/$3/messages"
+}
+bot_calls() {
+  printf '%s\n' "GET /api/v1/accounts/$1/conversations/$3" "POST /api/v1/accounts/$1/conversations/$3/messages"
+}
+# separate WHO TOKEN KIND OWN_ACCOUNT OWN_CONTACT OWN_DISPLAY_ID OTHER_ACCOUNT OTHER_CONTACT OTHER_DISPLAY_ID
+separate() {
+  local method path code
+  while read -r method path; do
+    code=$(call "$2" "$method" "$path")
+    [ "$code" = 200 ] || fail "$1: $method $path on its own account answered $code: $(cat "$work/call-body")"
+  done < <("$3_calls" "$4" "$5" "$6")
+  while read -r method path; do
+    code=$(call "$2" "$method" "$path")
+    [ "$code" = 401 ] || [ "$code" = 403 ] || fail "$1 reached the other client's account: $method $path answered $code"
+  done < <("$3_calls" "$7" "$8" "$9")
+  if [ "$3" = user ]; then
+    # Contact ids are the installation's, not the account's: the other's, asked through its own account.
+    code=$(call "$2" GET "/api/v1/accounts/$4/contacts/$8")
+    [ "$code" = 404 ] || fail "$1 read the other client's contact through its own account ($code)"
+  fi
+}
+a_inbox=$(token e2ealpha CHATWOOT_INBOX_ID); b_inbox=$(token e2ebravo CHATWOOT_INBOX_ID)
+read -r a_contact a_display <<<"$(visitor "$a_account" "$a_inbox")"
+read -r b_contact b_display <<<"$(visitor "$b_account" "$b_inbox")"
+[ -n "${a_display:-}" ] && [ -n "${b_display:-}" ] || fail "could not make the made-up visitors"
+a_agent=$(rails "u = User.new(name: 'Alpha Agent', email: 'separation-agent@e2ealpha.example.com', password: 'Aa1!made-up-pass'); u.skip_confirmation!; u.save!; AccountUser.create!(account_id: $a_account, user_id: u.id, role: :agent); InboxMember.create!(user: u, inbox_id: $a_inbox); puts u.reload.access_token.token")
+b_history=$(token e2ebravo CHATWOOT_HISTORY_TOKEN)
+[ -n "$a_agent" ] && [ -n "$b_history" ] || fail "alpha's made-up agent or bravo's history reader has no token"
+alpha=("$a_account" "$a_contact" "$a_display"); bravo=("$b_account" "$b_contact" "$b_display")
+separate "alpha's administrator" "$(token e2ealpha CHATWOOT_ADMIN_TOKEN)" user "${alpha[@]}" "${bravo[@]}"
+separate "alpha's bot" "$(token e2ealpha CHATWOOT_BOT_TOKEN)" bot "${alpha[@]}" "${bravo[@]}"
+separate "alpha's agent" "$a_agent" user "${alpha[@]}" "${bravo[@]}"
+separate "bravo's administrator" "$(token e2ebravo CHATWOOT_ADMIN_TOKEN)" user "${bravo[@]}" "${alpha[@]}"
+separate "bravo's bot" "$(token e2ebravo CHATWOOT_BOT_TOKEN)" bot "${bravo[@]}" "${alpha[@]}"
+separate "bravo's history reader" "$b_history" user "${bravo[@]}" "${alpha[@]}"
+# Each token wrote one note in its own account's conversation, and none in the other's.
+[ "$(rails "puts [Conversation.find_by(account_id: $a_account, display_id: $a_display), Conversation.find_by(account_id: $b_account, display_id: $b_display)].map { |v| v.messages.where(content: 'e2e-separation').count }.join(' ')")" = "3 3" ] \
+  || fail "a refused call wrote into the other client's conversation"
+rails "Contact.where(name: 'Separation Visitor').find_each { |c| c.conversations.destroy_all; c.destroy! }; u = User.find_by!(email: 'separation-agent@e2ealpha.example.com'); u.access_token&.destroy!; AccountUser.where(user: u).destroy_all; u.inbox_members.destroy_all; u.destroy!" > /dev/null
+ok "every Chatwoot token a client holds is refused on another client's account, and answered on its own"
 
 # Each client's retention job trims its own audit file, for its own period.
 grep -qx 'AUDIT_DAYS=90' "$state/clients/e2ebravo/retention.env" || fail "bravo's retention job does not keep its audit period"
