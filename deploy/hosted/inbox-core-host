@@ -780,6 +780,15 @@ sync_settings() {
   printf "  sync key: INBOX_CORE_SYNC_READ_KEY in %s/secrets.env (that repository's secret KNOWLEDGE_SYNC_READ_KEY)\n" "$d"
 }
 
+# embedding_line NAME PARAMS: the setting that turns hybrid search on, for a client whose gateway
+# state has the gemini route (gateway.py then serves it the group embedding-NAME); nothing otherwise.
+embedding_line() {
+  local routes=${H_ROUTES:-$(host_setting DEFAULT_ROUTES)}
+  [[ ",${routes:-gemini,openrouter}," == *,gemini,* ]] || return 0
+  [ -n "$(provider_key GEMINI_API_KEY "$2")" ] || return 0
+  printf 'INBOX_CORE_EMBEDDING_MODEL=litellm_proxy/embedding-%s' "$1"
+}
+
 write_client_env() {
   local name=$1 d params mode
   d=$(cdir "$name")
@@ -814,6 +823,7 @@ INBOX_CORE_CLASSIFIER=litellm
 INBOX_CORE_MODEL=litellm_proxy/$(model_group "$name")
 INBOX_CORE_MODEL_API_BASE=http://litellm:4000
 INBOX_CORE_MODEL_TIMEOUT=25
+$(embedding_line "$name" "$params")
 INBOX_CORE_CONFIG=/config/client.toml
 INBOX_CORE_KNOWLEDGE=/config/knowledge.md
 $(golden_line "$d")
@@ -882,6 +892,7 @@ gateway_spec() {
     GEMINI_API_KEY=$(provider_key GEMINI_API_KEY "$params") \
     OPENROUTER_API_KEY=$(provider_key OPENROUTER_API_KEY "$params") \
     ALLOW_STAND_IN=$(host_setting STAND_IN_ROUTES) \
+    EMBEDDING_MODEL=$(host_setting GEMINI_EMBEDDING_MODEL) \
     python3 -I -c '
 import json, os, sys
 routes = [r for r in (os.environ["ROUTES"] or "gemini,openrouter").split(",") if r]
@@ -902,7 +913,8 @@ if not kept:
     sys.exit("inbox-core-host: no model route can run: set a Gemini or OpenRouter key")
 print(json.dumps({"client": os.environ["CLIENT"], "cap_usd": float(os.environ["CAP"]),
     "client_key": os.environ["CLIENT_KEY"], "routes": kept, "allow_stand_in": stand_in,
-    "provider_keys": {r: keys[r] for r in kept if r in keys}}))
+    "provider_keys": {r: keys[r] for r in kept if r in keys},
+    **({"embedding_model": os.environ["EMBEDDING_MODEL"]} if os.environ["EMBEDDING_MODEL"] else {})}))
 '
 }
 # json_field JSON KEY: a value of a JSON object, as text (true and false lowercase, lists one per line).

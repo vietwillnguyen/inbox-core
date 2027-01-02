@@ -459,6 +459,7 @@ The best 3 go to the model, which still refuses when they do not answer the ques
 There is no cosine cut-off: the scores of right matches and of unanswerable questions overlap for every model measured, so a threshold would drop right answers or keep wrong ones.
 With no embedding model set, retrieval is keyword search alone, as before.
 
+- **On the multi-client host.** `inbox-core-host` sets it for a client with the `gemini` route, to that client's own group `litellm_proxy/embedding-<name>` ([hosted.md](hosted.md#the-model-gateway)); a client without one keeps keyword search.
 - **Setting.** `INBOX_CORE_EMBEDDING_MODEL` names the embedding model as a LiteLLM model, in the demo bundle the gateway route `litellm_proxy/embedding` (Gemini Embedding 2 by default, `DEMO_GEMINI_EMBEDDING_MODEL`), on the billed Gemini key.
   The setting is read when the service starts; the gateway decides which model serves the route, so the model changes with a gateway reload and no build or restart: the service notices the model the responses report (or a different vector size), answers from keyword passages meanwhile, and embeds every entry again within about a minute.
   `INBOX_CORE_EMBEDDING_TIMEOUT` (seconds, default 3) limits the call that embeds one question.

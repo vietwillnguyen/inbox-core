@@ -64,6 +64,7 @@ The wildcard also sends any other name under the zone to the stack, which answer
 | `host/LIST_BRANCH`, `host/LIST_COMMIT` | which commit of the client list to read (default: newest of `main`) |
 | `host/TUNNEL` | `off` to run without the tunnel |
 | `host/GEMINI_API_KEY`, `host/OPENROUTER_API_KEY` | the billed provider keys the gateway uses for a client that has none of its own |
+| `host/GEMINI_EMBEDDING_MODEL` | optional: the `gemini/<model>` the embedding groups serve (default `gemini/gemini-embedding-2`) |
 | `host/DEFAULT_ROUTES`, `host/DEFAULT_DAILY_CAP_USD` | the routes (default `gemini,openrouter`, first route first) and daily cap in US dollars (default 1) of a client whose `hosting.toml` sets none |
 | `host/SPEND_ALERT_URL`, `host/GATEWAY_DAILY_BUDGET_USD` | the Discord webhook for spend alerts of a client with none of its own, and the gateway's own daily budget for calls made with its master key (default 5) |
 | `host/STAND_IN_ROUTES` | `on` lets a client use the `stand-in` route, which is not a model: tests only |
@@ -165,6 +166,10 @@ The agent is the copy `bootstrap.sh` installed ([What `run` does not change](#wh
 
 One LiteLLM gateway runs beside the shared Chatwoot.
 Each client has one model group, `assistant-<name>`, whose routes are the client's `limits.routes`, and one gateway key limited to that group.
+A client whose routes include `gemini` also has an embedding group, `embedding-<name>`, on the billed Gemini key only, and its key may use both groups.
+`inbox-core-host` writes `INBOX_CORE_EMBEDDING_MODEL=litellm_proxy/embedding-<name>` into that client's `service.env`, so the client's retrieval answers use hybrid search ([knowledge-sync.md](knowledge-sync.md#hybrid-search)); a client without the `gemini` route, or with no Gemini key, keeps keyword search.
+The model is `gemini/gemini-embedding-2` unless `host/GEMINI_EMBEDDING_MODEL` names another; changing it is a new generation of the group like any route change, and the service remakes its vectors within about a minute.
+The gateway's spend cap counts embedding calls in the client's daily cap and tags them with the client, as it does chat calls; a key may still make no other kind of call.
 The key is the client's `INBOX_CORE_MODEL_API_KEY` from Parameter Store, so a client's service never holds a provider key, and a key can reach no other client's group.
 
 - **Routes and keys change at run time.** Routes are LiteLLM's stored models, kept in the gateway's database, so adding a client or changing its routes, cap or key restarts nothing but, for a new key, that client's own service.

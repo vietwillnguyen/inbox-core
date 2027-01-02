@@ -179,6 +179,36 @@ EMBEDDING_PRICE: dict[str, Any] = {"input_cost_per_token": 0.0000004}
 cap counts embeddings; an embedding has no output."""
 
 
+DEFAULT_EMBEDDING_MODEL = "gemini/gemini-embedding-2"
+"""The model an embedding group serves when nothing names another (measured best in INC-277)."""
+
+
+def stored_embedding(
+    *, group: str, deployment_id: str, order: int, api_key: str, model: str | None = None
+) -> dict[str, Any]:
+    """One embedding deployment as /model/new takes it, on the billed Gemini key.
+
+    Priced like the demo's group so a client's daily cap counts embeddings. Only a Gemini
+    model is taken: a visitor's question must not reach another provider.
+    """
+    chosen = model or DEFAULT_EMBEDDING_MODEL
+    if not chosen.startswith("gemini/"):
+        raise ValueError("the embedding model must be a gemini/<model>")
+    if not api_key:
+        raise ValueError("the embedding group needs the gemini key")
+    return {
+        "model_name": group,
+        "litellm_params": {
+            "model": chosen,
+            "api_key": api_key,
+            "timeout": ROUTE_TIMEOUT,
+            "order": order,
+            **EMBEDDING_PRICE,
+        },
+        "model_info": {"id": deployment_id},
+    }
+
+
 def embedding_deployments(order: list[str]) -> list[dict[str, Any]]:
     """The embedding group's deployment: Gemini on the billed key, if ``order`` has ``gemini``.
 

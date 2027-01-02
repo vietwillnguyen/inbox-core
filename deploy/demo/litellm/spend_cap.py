@@ -119,7 +119,7 @@ def install_log_filter() -> None:
 install_log_filter()
 
 
-CHAT_CALL_TYPES = frozenset({"completion", "acompletion"})
+CLIENT_CALL_TYPES = frozenset({"completion", "acompletion", "embedding", "aembedding"})
 
 
 def key_for(client: str) -> str:
@@ -174,10 +174,10 @@ class DailySpendCap(CustomLogger):
         # Tagged first, so a call refused below is still recorded for its client.
         if client:
             # Other call types keep LiteLLM's metadata elsewhere (litellm_metadata), where the
-            # cap and the client tag would not see them; a client key is for chat only.
-            if str(getattr(call_type, "value", call_type)) not in CHAT_CALL_TYPES:
+            # cap and the client tag would not see them; a client key is for chat and embeddings.
+            if str(getattr(call_type, "value", call_type)) not in CLIENT_CALL_TYPES:
                 raise litellm.BadRequestError(
-                    message="a client key may only make chat completion calls",
+                    message="a client key may only make chat completion and embedding calls",
                     model=str(data.get("model") or ""),
                     llm_provider="litellm_proxy",
                 )
@@ -224,7 +224,8 @@ def _tag_client(data: dict, client: str) -> None:
 def _client_from_call(kwargs: dict) -> str:
     """The client whose key made the call, from the metadata LiteLLM keeps for the call."""
     params = kwargs.get("litellm_params") or {}
-    metadata = params.get("metadata") or {}
+    # An embedding call keeps the key's metadata in litellm_metadata, as other non-chat calls do.
+    metadata = params.get("metadata") or params.get("litellm_metadata") or {}
     key_metadata = metadata.get("user_api_key_metadata") or {}
     client = str(key_metadata.get("client") or "")
     return client if CLIENT.fullmatch(client) else ""
