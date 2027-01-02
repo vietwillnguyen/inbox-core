@@ -99,6 +99,27 @@ def test_a_tab_host_outside_the_wildcard_is_refused(change: str, expected: str) 
         hosting.parse(MINIMAL.replace(change, expected), "alpine", "clients.example.com")
 
 
+def test_a_client_without_an_audit_period_keeps_the_packages_default() -> None:
+    # hosting.py imports no package, so it repeats the default; this keeps the two equal.
+    from inbox_core.retention import AUDIT_DAYS
+
+    assert hosting.parse(MINIMAL, "alpine")["AUDIT_DAYS"] == str(AUDIT_DAYS)
+
+
+def test_a_clients_own_audit_period_is_listed_for_its_retention_job() -> None:
+    text = MINIMAL + "[retention]\ndays = 14\naudit_days = 90\n"
+    values = hosting.parse(text, "alpine")
+    assert (values["RETENTION_DAYS"], values["AUDIT_DAYS"]) == ("14", "90")
+
+
+@pytest.mark.parametrize("days", ["61", "3651", "true", '"a year"'])
+def test_an_audit_period_the_retention_job_would_refuse_is_refused_here(days: str) -> None:
+    from inbox_core.retention import MIN_AUDIT_DAYS
+
+    with pytest.raises(hosting.HostingError, match=f"audit_days must be .* {MIN_AUDIT_DAYS} to"):
+        hosting.parse(MINIMAL + f"[retention]\naudit_days = {days}\n", "alpine")
+
+
 @pytest.mark.parametrize(
     ("addition", "message"),
     [

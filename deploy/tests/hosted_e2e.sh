@@ -165,6 +165,24 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $chat" -H "api_access_to
 [ "$code" = 401 ] || [ "$code" = 403 ] || fail "alpha's administrator reached bravo's account ($code)"
 ok "one client's administrator is refused on another client's account"
 
+# Each client's retention job trims its own audit file, for its own period.
+grep -qx 'AUDIT_DAYS=90' "$state/clients/e2ebravo/retention.env" || fail "bravo's retention job does not keep its audit period"
+grep -qx 'AUDIT_DAYS=400' "$state/clients/e2ealpha/retention.env" || fail "alpha's retention job does not keep the default audit period"
+# Two made-up records in bravo's audit file, one past its 90 days and one inside them.
+old_at=$(date -u -d '120 days ago' +%Y-%m-%dT%H:%M:%S+00:00)
+new_at=$(date -u -d '10 days ago' +%Y-%m-%dT%H:%M:%S+00:00)
+docker exec -e OLD="$old_at" -e NEW="$new_at" ic-e2ebravo-retention sh -c \
+  'mkdir -p /data/audit && printf "{\"at\": \"%s\", \"message_id\": \"e2e-audit-old\"}\n{\"at\": \"%s\", \"message_id\": \"e2e-audit-new\"}\n" "$OLD" "$NEW" >> /data/audit/audit.jsonl'
+out=$(docker exec ic-e2ebravo-retention sh -c '/app/.venv/bin/python -m inbox_core.chatwoot trim-audit --days "$AUDIT_DAYS"') \
+  || fail "bravo's retention job cannot trim its audit file: $out"
+grep -q '"records_removed": 1' <<<"$out" || fail "bravo's retention job did not remove the one record past 90 days: $out"
+audit_ids=$(docker exec ic-e2ebravo-retention sh -c 'grep -o "e2e-audit-[a-z]*" /data/audit/audit.jsonl || true')
+[ "$audit_ids" = e2e-audit-new ] || fail "bravo's audit file keeps the wrong records: $audit_ids"
+docker exec ic-e2ealpha-retention sh -c '[ ! -f /data/audit/audit.jsonl ] || ! grep -q e2e-audit- /data/audit/audit.jsonl' \
+  || fail "bravo's made-up records are in alpha's audit file"
+docker exec ic-e2ebravo-retention sh -c 'grep -v e2e-audit-new /data/audit/audit.jsonl > /tmp/audit.jsonl; cat /tmp/audit.jsonl > /data/audit/audit.jsonl; rm /tmp/audit.jsonl'
+ok "each client's retention job trims its own audit records, for the client's own period"
+
 # The Settings entry (seed_common.rb, DashboardEntry): one script holding each account's console address.
 entries() {
   rails "puts JSON.parse(InstallationConfig.find_by(name: 'DASHBOARD_SCRIPTS').value[%r{/\*inbox-core-entries\*/(.*?)/\*end}m, 1]).sort.map { |k, v| k + '=' + v }.join(' ')"

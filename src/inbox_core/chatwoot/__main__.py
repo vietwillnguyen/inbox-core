@@ -3,10 +3,14 @@
 ``serve`` runs the service with uvicorn. Its access log is off: a webhook's
 URL carries the unguessable path token, which must not reach a log.
 
-``retention --days N`` deletes Chatwoot conversations inactive for N days and
-their orphaned contacts (with ``CHATWOOT_ADMIN_TOKEN``, an administrator's
-token), then erases the core store's content older than N days. It prints a
-JSON report of counts.
+``retention --days N [--audit-days M]`` deletes Chatwoot conversations
+inactive for N days and their orphaned contacts (with ``CHATWOOT_ADMIN_TOKEN``,
+an administrator's token), then erases the core store's content older than N
+days, then removes the audit file's records (``INBOX_CORE_AUDIT_PATH``) older
+than M days, 400 unless given (:func:`inbox_core.retention.trim_audit`). It
+prints a JSON report of counts. ``trim-audit --days M`` does only the last
+step, for a client that keeps its conversations until they are deleted on
+request.
 
 ``remind`` sends the client's reminders (``[notifications]`` with the
 ``reminder`` event) for hand-offs and held drafts still waiting, once, with a
@@ -54,6 +58,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     serve.add_argument("--port", type=int, default=8000)
     retention = commands.add_parser("retention", help="delete old transcripts and content")
     retention.add_argument("--days", type=int, required=True)
+    retention.add_argument("--audit-days", type=int, help="keep audit records this long (400)")
+    trim = commands.add_parser("trim-audit", help="remove audit records older than N days")
+    trim.add_argument("--days", type=int, required=True)
     commands.add_parser("remind", help="remind about hand-offs and drafts still waiting")
     commands.add_parser("suggest", help="write the suggested answers that are due")
     report = commands.add_parser("report", help="message counts for a window, numbers only")
@@ -83,6 +90,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _questions(parser)
     if args.command == "check-name":
         return _check_name(parser)
+    if args.command == "trim-audit":
+        days = _audit_days_or_exit(args.days, parser)
+        print(json.dumps({"audit": _trim_audit(days)}, sort_keys=True))
+        return 0
 
     from inbox_core.chatwoot.settings import ChatwootSettings
 
@@ -90,6 +101,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "retention":
         if args.days < 1:
             parser.error("--days must be at least 1")
+        audit_days = _audit_days_or_exit(args.audit_days, parser)
         from sqlalchemy import create_engine
 
         from inbox_core.chatwoot.api import ChatwootApi
@@ -106,7 +118,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         create_schema(engine)
         core = run_retention(SqlAlchemyConversationStore(engine), days=args.days)
         engine.dispose()
-        print(json.dumps({"chatwoot": chatwoot.to_dict(), "core": core.to_dict()}, sort_keys=True))
+        done = {
+            "chatwoot": chatwoot.to_dict(),
+            "core": core.to_dict(),
+            "audit": _trim_audit(audit_days),
+        }
+        print(json.dumps(done, sort_keys=True))
         return 0
 
     if args.command == "remind":
@@ -125,6 +142,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         parts.store.close()
     return 0
+
+
+def _audit_days_or_exit(days: int | None, parser: argparse.ArgumentParser) -> int:
+    from inbox_core.retention import AUDIT_DAYS, MIN_AUDIT_DAYS
+
+    if days is None:
+        return AUDIT_DAYS
+    if days < MIN_AUDIT_DAYS:
+        parser.error(f"the audit period must be at least {MIN_AUDIT_DAYS} days")
+    return days
+
+
+def _trim_audit(days: int) -> dict[str, object] | None:
+    """Trim the service's audit file, or None when the service keeps no audit file."""
+    from inbox_core.retention import trim_audit
+
+    audit = os.environ.get("INBOX_CORE_AUDIT_PATH", "").strip()
+    return trim_audit(audit, days=days).to_dict() if audit else None
 
 
 def _modes(inboxes: Sequence[str], parser: argparse.ArgumentParser) -> int:

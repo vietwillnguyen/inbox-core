@@ -72,7 +72,8 @@
 #   metrics         inbox-core's counters by reason (numbers only)
 #   audit           the audit records, one JSON object a line (no message text)
 #   memory          each container's memory use now, and the total
-#   reset [DAYS]    delete conversations older than DAYS (default 1) right now
+#   reset [DAYS]    delete conversations older than DAYS (default 1) right now,
+#                   and audit records older than DEMO_AUDIT_DAYS
 #                   (DAYS is required when DEMO_RESET_DAYS is off)
 #   backup FILE     write one archive of everything a restore needs to FILE, mode
 #                   600: Chatwoot's database and stored files, the service's data
@@ -243,6 +244,16 @@ load_settings() {
   DEMO_RATE_CONTACTS_BURST=${DEMO_RATE_CONTACTS_BURST:-10}
   DEMO_RESET_DAYS=${DEMO_RESET_DAYS:-1}
   DEMO_RESET_EVERY_SECONDS=${DEMO_RESET_EVERY_SECONDS:-3600}
+  # The audit records' own period, whatever DEMO_RESET_DAYS says: the reports
+  # count from them, so they outlive the conversations (inbox_core.retention's
+  # AUDIT_DAYS and MIN_AUDIT_DAYS).
+  DEMO_AUDIT_DAYS=${DEMO_AUDIT_DAYS:-400}
+  case "$DEMO_AUDIT_DAYS" in
+    *[!0-9]*|'') die "DEMO_AUDIT_DAYS must be a whole number of days, 62 to 3650" ;;
+  esac
+  [ "${#DEMO_AUDIT_DAYS}" -le 5 ] && [ "$((10#$DEMO_AUDIT_DAYS))" -ge 62 ] && [ "$((10#$DEMO_AUDIT_DAYS))" -le 3650 ] \
+    || die "DEMO_AUDIT_DAYS must be a whole number of days, 62 to 3650"
+  DEMO_AUDIT_DAYS=$((10#$DEMO_AUDIT_DAYS))
   # What the visitor's page and the widget say about keeping conversations,
   # from the reset period: off keeps them until someone deletes them.
   case "$DEMO_RESET_DAYS" in
@@ -667,6 +678,7 @@ ENV
 CHATWOOT_ADMIN_TOKEN=${CHATWOOT_ADMIN_TOKEN}
 DEMO_RESET_DAYS=${DEMO_RESET_DAYS}
 DEMO_RESET_EVERY_SECONDS=${DEMO_RESET_EVERY_SECONDS}
+DEMO_AUDIT_DAYS=${DEMO_AUDIT_DAYS}
 ENV
 }
 
@@ -1258,6 +1270,7 @@ case "${1:-help}" in
       echo "reader:          off"
     fi
     echo "retention:       ${RETENTION_NOTICE}"
+    echo "audit period:    ${DEMO_AUDIT_DAYS} days"
     case "$DEMO_LITELLM_UI" in
       private) echo "litellm ui:      private: ${LLM_ORIGIN}/ui on this host's loopback only" ;;
       *) echo "litellm ui:      ${LLM_ORIGIN:-off}${LLM_ORIGIN:+/ui}" ;;
@@ -1373,8 +1386,8 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
   reset)
     days=${2:-1}
     # shellcheck disable=SC2016 # expanded by the container's shell
-    "${COMPOSE[@]}" exec -T -e DEMO_RESET_DAYS="$days" reset \
-      sh -c '/app/.venv/bin/python -m inbox_core.chatwoot retention --days "$DEMO_RESET_DAYS"'
+    "${COMPOSE[@]}" exec -T -e DEMO_RESET_DAYS="$days" -e DEMO_AUDIT_DAYS="$DEMO_AUDIT_DAYS" reset \
+      sh -c '/app/.venv/bin/python -m inbox_core.chatwoot retention --days "$DEMO_RESET_DAYS" --audit-days "$DEMO_AUDIT_DAYS"'
     ;;
   backup) shift; backup "$@" ;;
   restore) shift; restore "$@" ;;

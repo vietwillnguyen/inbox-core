@@ -113,6 +113,7 @@ email = "auto"
 
 [retention]
 days = 30
+audit_days = 400                            # audit records, 62 to 3650 days (400 unless set)
 
 [limits]
 daily_cap_usd = 5                           # this client's own daily model cap, in US dollars

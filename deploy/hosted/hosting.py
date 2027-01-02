@@ -36,7 +36,7 @@ KEYS = {
     "tab": {"host"},
     "source": {"repository", "directory", "commit", "branch", "knowledge"},
     "modes": {"default", "channels", "inboxes"},
-    "retention": {"days"},
+    "retention": {"days", "audit_days"},
     "limits": {"daily_cap_usd", "routes"},
 }
 
@@ -163,9 +163,18 @@ def parse(text: str, name: str, domain: str = "") -> dict[str, str]:
             raise HostingError("modes.inboxes takes an inbox's number = off, draft or auto")
         inbox_pairs.append(f"{inbox}={mode}")
 
-    days = _table(data, "retention").get("days", 30)
+    retention = _table(data, "retention")
+    days = retention.get("days", 30)
     if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 3650:
         raise HostingError("retention.days must be a whole number of days, 1 to 3650")
+    # inbox_core.retention's AUDIT_DAYS and MIN_AUDIT_DAYS: this file imports no package.
+    audit_days = retention.get("audit_days", 400)
+    if (
+        isinstance(audit_days, bool)
+        or not isinstance(audit_days, int)
+        or not 62 <= audit_days <= 3650
+    ):
+        raise HostingError("retention.audit_days must be a whole number of days, 62 to 3650")
     limits = _table(data, "limits")
     cap = limits.get("daily_cap_usd", "")
     if cap != "" and (
@@ -199,6 +208,7 @@ def parse(text: str, name: str, domain: str = "") -> dict[str, str]:
         "MODE_CHANNELS": ",".join(channel_pairs),
         "MODE_INBOXES": ",".join(inbox_pairs),
         "RETENTION_DAYS": str(days),
+        "AUDIT_DAYS": str(audit_days),
         "DAILY_CAP_USD": "" if cap == "" else str(cap),
         "ROUTES": ",".join(routes),
     }

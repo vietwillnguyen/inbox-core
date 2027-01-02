@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,9 +14,21 @@ from inbox_core.chatwoot.api import ChatwootApi
 from inbox_core.chatwoot.retention import run_chatwoot_retention
 from inbox_core.chatwoot.settings import ChatwootSettings, SettingsError
 from inbox_core.crypto import generate_key_entry
+from inbox_core.pipeline import JsonlAuditSink
 from tests.chatwoot.fake import ACCOUNT, ADMIN_TOKEN, BOT_TOKEN, FakeChatwoot
+from tests.helpers import message
+from tests.test_pipeline import QUESTION, harness
+from tests.test_review import Clock
 
 NOW = datetime(2023, 12, 31, tzinfo=UTC)  # the fake's conversations are from 2023-11-14
+
+
+class FrozenDatetime(datetime):
+    """``datetime`` whose ``now`` is :data:`NOW`, for the command's audit trim."""
+
+    @classmethod
+    def now(cls, tz: Any = None) -> FrozenDatetime:
+        return cls.fromtimestamp(NOW.timestamp(), tz)
 
 
 def env(tmp_path: Path, **changes: str) -> dict[str, str]:
@@ -158,24 +170,83 @@ class TestCommand:
         assert report["core"]["messages_erased"] == 0
         assert fake.conversations == {}
 
-    def test_retention_keeps_the_audit_records_on_the_data_volume(
+    def audit_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *ages: int) -> Path:
+        """The service's audit file on the data volume: a record written ``age`` days ago for each.
+
+        Each record's ``message_id`` is its age.
+        """
+        audit = tmp_path / "audit" / "audit.jsonl"
+        clock = Clock()
+        h = harness(clock=clock)
+        sink = JsonlAuditSink(audit)
+        for age in ages:
+            clock.now = NOW - timedelta(days=age)
+            sink.emit(h.pipeline.process(message(QUESTION, message_id=str(age), thread=str(age))))
+        monkeypatch.setenv("INBOX_CORE_AUDIT_PATH", str(audit))
+        return audit
+
+    def test_retention_keeps_audit_records_longer_than_the_conversations(
         self,
         fake: FakeChatwoot,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        # The demo bundle's reset job runs with the service's settings, so it
-        # is given the audit file's path; it deletes conversations, never that.
-        audit = tmp_path / "audit" / "audit.jsonl"
-        audit.parent.mkdir()
-        old = '{"at": "2020-01-01T00:00:00", "decision": "answered", "thread_key": "1"}\n'
-        audit.write_text(old)
-        monkeypatch.setenv("INBOX_CORE_AUDIT_PATH", str(audit))
+        # The demo bundle's reset job deletes conversations a day old; the
+        # reports count from the audit records, so those stay for 400 days.
+        audit = self.audit_file(tmp_path, monkeypatch, 500, 2)
+        monkeypatch.setattr("inbox_core.retention.datetime", FrozenDatetime)
         fake.conversation(1)
         assert command.main(["retention", "--days", "1"]) == 0
-        assert json.loads(capsys.readouterr().out)["chatwoot"]["conversations_deleted"] == 1
-        assert audit.read_text() == old
+        report = json.loads(capsys.readouterr().out)
+        assert report["chatwoot"]["conversations_deleted"] == 1
+        assert report["audit"]["records_removed"] == 1
+        assert [json.loads(line)["message_id"] for line in audit.read_text().splitlines()] == ["2"]
+
+    def test_retention_takes_the_clients_audit_period(
+        self,
+        fake: FakeChatwoot,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        audit = self.audit_file(tmp_path, monkeypatch, 100, 50)
+        monkeypatch.setattr("inbox_core.retention.datetime", FrozenDatetime)
+        assert command.main(["retention", "--days", "30", "--audit-days", "90"]) == 0
+        assert json.loads(capsys.readouterr().out)["audit"]["records_kept"] == 1
+        assert [json.loads(line)["message_id"] for line in audit.read_text().splitlines()] == ["50"]
+
+    def test_trim_audit_alone_leaves_the_conversations(
+        self,
+        fake: FakeChatwoot,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        # For a client that keeps conversations until asked (DEMO_RESET_DAYS=off).
+        self.audit_file(tmp_path, monkeypatch, 500, 2)
+        monkeypatch.setattr("inbox_core.retention.datetime", FrozenDatetime)
+        fake.conversation(1)
+        assert command.main(["trim-audit", "--days", "400"]) == 0
+        assert json.loads(capsys.readouterr().out)["audit"]["records_removed"] == 1
+        assert list(fake.conversations) == [1]
+
+    def test_without_an_audit_file_there_is_nothing_to_trim(
+        self, fake: FakeChatwoot, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert command.main(["trim-audit", "--days", "400"]) == 0
+        assert json.loads(capsys.readouterr().out) == {"audit": None}
+
+    @pytest.mark.parametrize(
+        "argv",
+        [["retention", "--days", "1", "--audit-days", "61"], ["trim-audit", "--days", "30"]],
+    )
+    def test_an_audit_period_under_62_days_is_refused(
+        self, fake: FakeChatwoot, argv: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit):
+            command.main(argv)
+        assert "at least 62 days" in capsys.readouterr().err
 
     def test_retention_needs_an_admin_token_and_positive_days(
         self, fake: FakeChatwoot, monkeypatch: pytest.MonkeyPatch

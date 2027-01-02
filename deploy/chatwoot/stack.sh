@@ -18,7 +18,9 @@
 #   quick on|off       restart the service with the quick replies in quick_replies.toml on or off
 #   stop-service       stop only the inbox-core service (to see Chatwoot's fallback)
 #   start-service      start it again
-#   retention DAYS     delete Chatwoot transcripts and core content older than DAYS
+#   retention DAYS [AUDIT_DAYS]
+#                      delete Chatwoot transcripts and core content older than DAYS,
+#                      and audit records older than AUDIT_DAYS (default 400)
 #   logs               every container's logs
 #   status             what is running
 #   down               stop everything, keep the volumes
@@ -304,12 +306,13 @@ case "${1:-help}" in
     wait_for "${SERVICE_ORIGIN}/healthz" "inbox-core" 60
     ;;
   retention)
-    days=${2:?usage: $0 retention DAYS}
+    days=${2:?usage: $0 retention DAYS [AUDIT_DAYS]}
+    audit_days=${3:-400}
     # The administrator's token is passed to this one run only; the service never holds it.
     require_up
     set -a; . .local/tokens.env; set +a
     "${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_TOKEN="${CHATWOOT_ADMIN_TOKEN}" inbox-core \
-      /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$days"
+      /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$days" --audit-days "$audit_days"
     ;;
   logs) "${COMPOSE[@]}" logs --no-color --timestamps ;;
   status) "${COMPOSE[@]}" ps ;;

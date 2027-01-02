@@ -525,6 +525,11 @@ Properties every implementation keeps:
 `inbox_core.retention.run_retention(store, days=N)` is the job: it first expires held drafts older than the cutoff (recorded as `expired` by reviewer `retention`), so nobody can approve a reply to a message whose text is going, and then erases the content.
 `python -m inbox_core.retention --database-url URL --days N` runs it once against a SQL store and prints a report of numbers only; erasing needs no encryption key.
 
+`inbox_core.retention.trim_audit(path, days=N)` trims the audit file to the records written in the last N days: 400 unless set, and never fewer than 62, so a month's report run early the next month still reads the whole month.
+The reports and the console count from these records, so they have a period of their own, longer than the transcripts'.
+A line it cannot date goes too.
+It writes the records it keeps to a file beside the audit file, with the same permissions, and renames it over the original, all under `audit_file_lock`, the lock `JsonlAuditSink` appends under, so a record written meanwhile is never lost.
+
 `StoreSendCaps` counts the day's sends from the store, so caps survive a restart and hold across processes.
 
 ### Encryption

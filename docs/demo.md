@@ -26,7 +26,7 @@ To run it on AWS with no inbound port at all, behind a Cloudflare Tunnel, and de
 | `litellm` | `ghcr.io/berriai/litellm:v1.108.33` | The model gateway: the one model name inbox-core asks for, `assistant`, mapped to the routes in `DEMO_MODELS` with fallback, and the daily spend cap; it records every call, metadata only ([Spend and usage](#spend-and-usage)). Never published, except its dashboard in a local run or on the host's loopback ([The LiteLLM dashboard](#the-litellm-dashboard)) |
 | `spend-watch` | the gateway's image | Every minute: keeps the gateway's records free of text, and sends the 50% and 80% budget alerts and the daily spend summary ([Spend and usage](#spend-and-usage)) |
 | `page` | `busybox:1.37` | The visitor's page with the widget, and the 404 for everything else |
-| `reset` | the inbox-core image | Deletes conversations and contacts older than a day (`DEMO_RESET_DAYS`), every hour; with `DEMO_RESET_DAYS=off`, nothing |
+| `reset` | the inbox-core image | Deletes conversations and contacts older than a day (`DEMO_RESET_DAYS`), and audit records older than 400 days (`DEMO_AUDIT_DAYS`), every hour; with `DEMO_RESET_DAYS=off`, only the audit records |
 
 Every image is published for `linux/arm64` as well as `linux/amd64`.
 
@@ -192,7 +192,7 @@ Fill in `deploy/demo/.env`:
 A route whose key is empty is skipped with a warning, and the others run; `up` refuses only when no route is left.
 `DEMO_MODEL`, which names one route, still works when `DEMO_MODELS` is not set.
 The rate limits and the reset period have sensible defaults, listed in the file.
-`DEMO_RESET_DAYS` is a whole number of days, at least 1 (the default), or `off`; see [Keeping conversations](#keeping-conversations).
+`DEMO_RESET_DAYS` is a whole number of days, at least 1 (the default), or `off`, and `DEMO_AUDIT_DAYS` a whole number of days from 62 to 3650 (400 unless set); see [Keeping conversations](#keeping-conversations).
 `deploy/demo/.env` and everything in `deploy/demo/.local/` are gitignored; never commit either.
 
 ### 4. Bring-up
@@ -417,7 +417,8 @@ To change a limit, edit `deploy/demo/.env` and run `demo.sh up` again.
 - IP lookup is off, so no address or location is stored on the contact; widget uploads are off in the widget and refused at the proxy; the transcript email and the satisfaction survey are off.
   The proxy lets a file through only to the dashboard's own account and profile APIs, which Chatwoot answers only for a signed-in person, so the owner can still send a photo in a conversation and set a profile photo.
 - The core's store keeps each message encrypted until the reset erases it (with `DEMO_RESET_DAYS=off`, until it is deleted on request), then a skeleton of ids and decisions.
-- The reset deletes every conversation untouched for a day (`DEMO_RESET_DAYS`), and then every contact left without one, every hour; with `DEMO_RESET_DAYS=off` it deletes nothing.
+- The reset deletes every conversation untouched for a day (`DEMO_RESET_DAYS`), and then every contact left without one, every hour; with `DEMO_RESET_DAYS=off` it deletes no conversation.
+- The audit records, with no message text, are kept 400 days (`DEMO_AUDIT_DAYS`), with `DEMO_RESET_DAYS=off` too.
 - The gateway's records: one row per model call, metadata only, for 90 days ([Spend and usage](#spend-and-usage)).
 - Logs: Chatwoot runs at `warn`, which leaves visitor text out of its logs; inbox-core and the gateway log ids, decisions and counts only (the gateway with `turn_off_message_logging`); the proxy keeps no access log.
   Chatwoot's Rack::Attack does log a refused request's address and user agent at `warn`.
@@ -508,11 +509,14 @@ Pass the same `DEMO_PROJECT` and ports as the stack's other commands, as `urls` 
 |---|---|---|
 | `1` (the default) | deletes conversations untouched for a day, every hour | "Conversations are deleted within a day" |
 | `N`, a whole number above 1 | deletes those untouched for `N` days, every hour | "Conversations are deleted within N days" |
-| `off` | deletes nothing; the `reset` container only waits | "Conversations are kept until deleted on request" |
+| `off` | deletes no conversation; the `reset` container trims only the audit records | "Conversations are kept until deleted on request" |
 
 Any other value is refused before anything starts; `demo.sh settings` shows the sentence a configuration gives.
 The page and the tagline are written when the seed runs, so after changing `DEMO_RESET_DAYS` run `demo.sh up` again.
 With `off`, delete a conversation someone asks about in the dashboard, or delete old ones with `demo.sh reset DAYS`, which then needs DAYS.
+
+`DEMO_AUDIT_DAYS` sets how long the audit records are kept, whatever `DEMO_RESET_DAYS` says: 400 days unless set, from 62 to 3650.
+The owner's reports and the console count from those records, so they are kept longer than the conversations; each hour the `reset` container deletes the older ones, and `demo.sh settings` shows the period.
 
 ### Backup and restore
 

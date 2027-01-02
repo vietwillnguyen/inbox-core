@@ -171,6 +171,7 @@ from inbox_core.notify import Notifications
 from inbox_core.observability import report_bug
 from inbox_core.on_demand import DraftRefusedError, OnDemandResult, draft_reply
 from inbox_core.quick_replies import QUICK_REPLY, Match, MenuOffer, Plan, QuickReplies
+from inbox_core.retention import audit_file_lock
 from inbox_core.review import DraftReview
 from inbox_core.store import (
     FIXED_KINDS,
@@ -379,10 +380,10 @@ class JsonlAuditSink:
         self.path = Path(path)
 
     def emit(self, record: AuditRecord) -> None:
-        """Append ``record`` as one line."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record.to_dict(), sort_keys=True) + "\n")
+        """Append ``record`` as one line, under :func:`audit_file_lock`."""
+        line = json.dumps(record.to_dict(), sort_keys=True) + "\n"
+        with audit_file_lock(self.path), self.path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
 
 
 class LoggingAuditSink:

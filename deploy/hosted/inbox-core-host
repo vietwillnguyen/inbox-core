@@ -614,7 +614,7 @@ load_hosting() {
     eval "H_${key}=${value}"
   done < "$(cdir "$1")/hosting.env"
 }
-unload_hosting() { unset H_ACCOUNT_NAME H_ADMIN_EMAIL H_HANDOFF_EMAIL H_SITE_ORIGIN H_SITE_RESTRICTED H_TAB_HOST H_SRC_REPOSITORY H_SRC_DIRECTORY H_SRC_COMMIT H_SRC_BRANCH H_KNOWLEDGE H_MODE H_MODE_CHANNELS H_MODE_INBOXES H_RETENTION_DAYS H_DAILY_CAP_USD H_ROUTES; }
+unload_hosting() { unset H_ACCOUNT_NAME H_ADMIN_EMAIL H_HANDOFF_EMAIL H_SITE_ORIGIN H_SITE_RESTRICTED H_TAB_HOST H_SRC_REPOSITORY H_SRC_DIRECTORY H_SRC_COMMIT H_SRC_BRANCH H_KNOWLEDGE H_MODE H_MODE_CHANNELS H_MODE_INBOXES H_RETENTION_DAYS H_AUDIT_DAYS H_DAILY_CAP_USD H_ROUTES; }
 
 # source_repo NAME: the URL its files are read from; the list itself unless hosting.toml names another.
 source_repo() { if [ -n "${H_SRC_REPOSITORY:-}" ]; then printf '%s' "$H_SRC_REPOSITORY"; else printf '%s' "$LIST_REPOSITORY"; fi; }
@@ -835,6 +835,7 @@ ENV
   {
     printf 'CHATWOOT_ADMIN_TOKEN=%s\n' "$(env_get "$d/tokens.env" CHATWOOT_ADMIN_TOKEN)"
     printf 'RETENTION_DAYS=%s\n' "$H_RETENTION_DAYS"
+    printf 'AUDIT_DAYS=%s\n' "$H_AUDIT_DAYS"
   } | write_atomic "$d/retention.env"
   # The step broker's own file (compose.client.yaml): the administrator's token and the address
   # the bot delivers to, which it finds the account's one bot by.
@@ -2214,7 +2215,7 @@ client_status() {
     [ -z "$branch" ] || printf ' (branch: %s)' "$branch"
     printf '\n'
     printf '  modes:    default=%s channels=[%s] inboxes=[%s]\n' "$mode" "$channels" "$inboxes"
-    printf '  retention: %s days\n' "$H_RETENTION_DAYS"
+    printf '  retention: %s days, audit records %s days\n' "$H_RETENTION_DAYS" "$H_AUDIT_DAYS"
     printf '  models:   %s, daily cap %s US dollars\n' "$(model_group "$name")" "$(client_cap)"
     sync_settings "$name"
     [ ! -s "$d/admin-swap-pending" ] || printf '  admin swap pending: %s\n' "$(cat "$d/admin-swap-pending")"
