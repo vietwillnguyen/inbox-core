@@ -92,7 +92,7 @@ provider=http://$(docker port "$provider_name" 8080/tcp | head -n 1)
 
 # The routes file, as demo.sh writes it, in the directory the gateway reads.
 mkdir -p "$work/routes"
-routes() { python3 -I "$demo/litellm/routes.py" "$@" > "$work/routes/assistant.yaml"; }
+routes() { python3 -I "$demo/litellm/routes.py" "$@" > "$work/routes/assistant.yaml"; python3 -I "$demo/litellm/routes.py" embedding "$@" > "$work/routes/embedding.yaml"; }
 
 # start_gateway BUDGET: the gateway as compose runs it, with both keys.
 start_gateway() {

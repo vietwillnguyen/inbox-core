@@ -160,11 +160,12 @@ database_url="postgresql://litellm:${db_password}@postgres:5432/litellm"
 # even "3s" can first run two minutes after a start.
 mkdir -p "$work/routes"
 python3 -I "$demo/litellm/routes.py" gemini openrouter > "$work/routes/assistant.yaml"
+python3 -I "$demo/litellm/routes.py" embedding gemini openrouter > "$work/routes/embedding.yaml"
 cleanup_cron=$(sed -n 's/^  maximum_spend_logs_cleanup_cron: "\(.*\)"$/\1/p' "$demo/litellm/config.yaml")
 [ -n "$cleanup_cron" ] || fail "the config has no cleanup schedule"
 grep -q '^  maximum_spend_logs_retention_period: 90d$' "$demo/litellm/config.yaml" || fail "the config does not keep 90 days"
 sed 's/^\(  maximum_spend_logs_cleanup_cron: \).*$/\1"* * * * *"/' "$demo/litellm/config.yaml" > "$work/config.yaml"
-chmod 644 "$work/config.yaml" "$work/routes/assistant.yaml"
+chmod 644 "$work/config.yaml" "$work/routes/assistant.yaml" "$work/routes/embedding.yaml"
 
 docker run -d --name "$prefix-gateway" --network "$net" -p 127.0.0.1::4000 \
   -e LITELLM_MASTER_KEY="$master_key" -e REDIS_PASSWORD="$redis_password" -e DATABASE_URL="$database_url" \

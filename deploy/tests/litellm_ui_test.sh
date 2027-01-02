@@ -157,14 +157,15 @@ fi
 # only, the master key is kept, the text stays out of LiteLLM's logs, and the
 # routes and the daily cap are config.yaml's.
 python3 -I "$here/litellm/routes.py" stand-in > "$work/assistant.yaml"
-python3 - "$here/litellm/dashboard.yaml" "$work/assistant.yaml" <<'PY' || fail "the dashboard's merged settings"
+python3 -I "$here/litellm/routes.py" embedding stand-in > "$work/embedding.yaml"
+python3 - "$here/litellm/dashboard.yaml" "$work/assistant.yaml" "$work/embedding.yaml" <<'PY' || fail "the dashboard's merged settings"
 import os, sys, yaml
-main, routes = sys.argv[1], sys.argv[2]
+main, routes, embedding = sys.argv[1:4]
 def load(path):
     with open(path) as f:
         config = yaml.safe_load(f)
     for name in config.pop("include", []):
-        included = load(routes if name == "routes/assistant.yaml" else os.path.join(os.path.dirname(path), name))
+        included = load({"routes/assistant.yaml": routes, "routes/embedding.yaml": embedding}.get(name) or os.path.join(os.path.dirname(path), name))
         for key, value in included.items():
             if isinstance(value, list) and isinstance(config.get(key), list):
                 config[key] = config[key] + value
