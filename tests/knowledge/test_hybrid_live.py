@@ -18,12 +18,14 @@ from sqlalchemy import Engine, create_engine
 from inbox_core.adapters.litellm import LiteLLMEmbedder
 from inbox_core.approved_answers import ApprovedAnswer, SqlAlchemyApprovedAnswers
 from inbox_core.chatwoot.app import default_handlers
-from inbox_core.handlers import GenerationRequest, HandlerResult
+from inbox_core.handlers import GenerationRequest, HandlerRequest, HandlerResult
+from inbox_core.knowledge.hybrid import HybridRetriever
 from inbox_core.knowledge.live import LiveKnowledge
+from inbox_core.messages import HistoryTurn
 from inbox_core.store.sqlalchemy import create_schema
-from tests.helpers import bike_config
-from tests.knowledge.test_hybrid import ENTRIES, FakeEmbedder
-from tests.test_handlers import request
+from tests.helpers import bike_config, message
+from tests.knowledge.test_hybrid import ENTRIES, FakeEmbedder, is_stale
+from tests.test_handlers import CONFIG, decision, request
 
 NEW = ApprovedAnswer(
     "approved-1",
@@ -70,17 +72,49 @@ def test_a_gateway_outage_at_start_or_save_does_not_fail_either(engine: Engine) 
     assert "approved-1" in live.by_id()
 
 
-def test_a_different_embedding_model_rebuilds_every_vector() -> None:
-    first = FakeEmbedder()
-    live = LiveKnowledge(ENTRIES, (), embedder=first)
-    second = FakeEmbedder()
-    second.model = "fake-embedding-2"
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
 
-    live.use_embedder(second)
-    live.use_embedder(second)
+    def __call__(self) -> float:
+        return self.now
 
-    assert first.calls == [3]
-    assert second.calls == [3]
+
+def test_a_gateway_that_was_down_at_start_is_tried_again_once_a_minute() -> None:
+    embedder = FakeEmbedder(fail=RuntimeError("the gateway is starting"))
+    clock = Clock()
+    live = LiveKnowledge(ENTRIES, (), embedder=embedder, clock=clock)
+    assert live.vectors is not None
+    assert len(live.vectors) == 0
+    embedder.fail = None
+
+    live.catch_up()  # under a minute after the start: no new call
+    assert embedder.calls == [3]
+
+    clock.now += 61
+    live.catch_up()
+
+    assert embedder.calls == [3, 3]
+    assert len(live.vectors) == 3
+    clock.now += 61
+    live.catch_up()
+    assert embedder.calls == [3, 3]  # nothing is missing any more
+
+
+def test_a_model_change_behind_the_route_makes_the_running_service_embed_everything_again() -> None:
+    embedder = FakeEmbedder()
+    clock = Clock()
+    live = LiveKnowledge(ENTRIES, (), embedder=embedder, clock=clock)
+    assert live.vectors is not None
+    embedder.served = "fake-embedding-2"
+
+    HybridRetriever(live, floor=0.5).search("when are you open", limit=3)
+    assert is_stale(live.vectors)
+    clock.now += 61
+    live.catch_up()
+
+    assert not is_stale(live.vectors)
+    assert embedder.calls == [3, 1, 3]
 
 
 def test_no_embedding_model_means_keyword_retrieval_as_before() -> None:
@@ -142,3 +176,22 @@ def test_the_embedder_sends_one_gateway_call_with_tags_and_no_visitor_text_in_th
     }
     assert sent[0]["timeout"] == 60.0
     assert sent[1]["timeout"] == 3.0
+
+
+def test_a_follow_up_no_keyword_backs_is_searched_again_with_the_question_it_follows() -> None:
+    import dataclasses
+
+    live = LiveKnowledge(ENTRIES, (), embedder=FakeEmbedder())
+    generator = Writes()
+    handler = default_handlers(bike_config(), live, generator, min_score=2.0).grounded("faq")
+    assert handler is not None
+    follow_up = dataclasses.replace(
+        message("and on sunday?"),
+        history=(HistoryTurn("customer", "when are you open"),),
+    )
+
+    handler.handle(HandlerRequest(message=follow_up, decision=decision(), config=CONFIG))
+
+    # "and on sunday?" alone embeds next to storage; with the earlier question in front the
+    # keyword list votes for the hours entry and the embedding list agrees.
+    assert generator.given[0] == "QCW-01"

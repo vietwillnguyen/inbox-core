@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -52,6 +53,10 @@ __all__ = [
 ]
 
 logger = logging.getLogger("inbox_core.knowledge")
+
+VECTOR_RETRY_SECONDS = 60.0
+"""How often, at most, entries without a vector are embedded again, or every vector after the
+embedding model changed: a gateway may still be starting, or an outage may not be over."""
 
 
 def split_layers(
@@ -162,7 +167,9 @@ class LiveKnowledge:
         answers: SqlAlchemyApprovedAnswers | None = None,
         stopwords: frozenset[str] = DEFAULT_STOPWORDS,
         embedder: Embedder | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._clock = clock
         self._stopwords = stopwords
         self._vectors = VectorStore(embedder) if embedder is not None else None
         self._hand = tuple(hand_written)
@@ -171,6 +178,7 @@ class LiveKnowledge:
         self._lock = threading.Lock()
         self._failed = 0
         self._view = self._build((), 0, {})
+        self._next_refresh = self._clock() + VECTOR_RETRY_SECONDS
         self.catch_up()
 
     def _build(
@@ -202,18 +210,6 @@ class LiveKnowledge:
     def vectors(self) -> VectorStore | None:
         """The entries' vectors, or None when no embedding model is set."""
         return self._vectors
-
-    def use_embedder(self, embedder: Embedder) -> None:
-        """Embed with ``embedder`` from now on; a different model rebuilds every vector.
-
-        Messages already being answered keep the view they began with.
-        """
-        with self._lock:
-            if self._vectors is None:
-                self._vectors = VectorStore(embedder)
-            elif not self._vectors.use(embedder):
-                return
-            self._view = self._build(self._view.approved, self._view.number, self._view.replaced)
 
     @property
     def hand_written(self) -> tuple[KnowledgeEntry, ...]:
@@ -282,8 +278,21 @@ class LiveKnowledge:
         """Every entry now by id."""
         return {entry.id: entry for entry in self._view.entries}
 
+    def _refresh_vectors(self) -> None:
+        """Make the vectors up again when entries lack one or the model changed. Never raises."""
+        vectors = self._vectors
+        now = self._clock()
+        if vectors is None or now < self._next_refresh:
+            return
+        self._next_refresh = now + VECTOR_RETRY_SECONDS
+        with self._lock:
+            view = self._view
+            if vectors.stale or vectors.missing(view.entries):
+                vectors.refresh(view.entries)
+
     def catch_up(self) -> None:
         """Run the newest approved answers, if this process is behind. Never raises."""
+        self._refresh_vectors()
         if self._answers is None:
             return
         try:

@@ -22,6 +22,7 @@ class ShelfEmbedder:
     """One axis per entry; a question about gutters is a question about ladders."""
 
     model = "fake-embedding-1"
+    served = "fake-embedding-1"
 
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
@@ -64,10 +65,16 @@ def test_without_an_embedding_model_the_same_question_is_not_answered(tmp_path: 
         stack.parts.store.close()
 
 
-def test_a_failing_embedding_call_leaves_keyword_retrieval_not_an_error(tmp_path: Path) -> None:
-    stack = build_stack(tmp_path, embedder=ShelfEmbedder(fail=True))
+def test_a_failing_embedding_call_leaves_a_keyword_answerable_question_answered(
+    tmp_path: Path,
+) -> None:
+    embedder = ShelfEmbedder()
+    stack = build_stack(tmp_path, embedder=embedder)
+    embedder.fail = True  # every entry was embedded at start; now each question's call times out
     try:
-        assert LADDERS not in reply_to(stack)
-        assert stack.client.get("/healthz").status_code == 200
+        stack.visitor_says(10, 200, "When are you open on Saturday?")
+        (reply,) = stack.chatwoot.public_messages(10)
+        assert reply.startswith("The library is open on Wednesdays")
+        assert [r.reason_code for r in stack.audit.records] != ["retrieval_failed"]
     finally:
         stack.parts.store.close()

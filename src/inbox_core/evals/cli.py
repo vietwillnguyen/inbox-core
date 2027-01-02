@@ -91,7 +91,7 @@ from inbox_core.knowledge import (
     WholeKnowledge,
     load_markdown_knowledge,
 )
-from inbox_core.knowledge.hybrid import HYBRID_LIMIT, HybridView, VectorStore
+from inbox_core.knowledge.hybrid import HybridView, VectorStore
 from inbox_core.triage import RetryingClassifier, TriageSignals
 
 __all__ = ["main"]
@@ -470,10 +470,9 @@ def _main(
 
         def keep_answer(outcome: GroundednessCase) -> None:
             if outcome.case.entries and not whole:
-                given = [
-                    p for p in retriever.last if p.score >= min_score or p.phrase_match or p.floored
-                ][:HYBRID_LIMIT]
-                hits.append(any(p.entry.id in outcome.case.entries for p in given))
+                # The entries the model was given: current, cleared, and within the limit.
+                given = {r.id for r in outcome.result.retrieved if r.used}
+                hits.append(bool(given & set(outcome.case.entries)))
             answer_records.append(
                 groundedness_record(outcome, retriever.last, min_score, meter.take(), config=config)
             )
@@ -498,8 +497,8 @@ def _main(
         if not whole:
             say(
                 f"top-3 hit rate {percentage(hit_rate)} "
-                f"({sum(hits)} of {len(hits)} labelled cases had a right entry in the top "
-                f"{HYBRID_LIMIT})"
+                f"({sum(hits)} of {len(hits)} labelled cases had a right entry among the "
+                "passages given to the model)"
             )
         fallbacks = vectors.fallbacks if vectors is not None else 0
         if fallbacks:

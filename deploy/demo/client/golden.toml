@@ -16,6 +16,7 @@ text = "Hi! What are your opening hours this week?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["Tuesday to Friday from 8am to 6pm", "Saturdays from 9am to 4pm"]
+entries = ["QCW-01"]
 
 [[cases]]
 id = "faq-sunday"
@@ -24,6 +25,7 @@ text = "Are you open on Sunday?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["closed on Sundays"]
+entries = ["QCW-01"]
 
 [[cases]]
 id = "faq-location"
@@ -33,6 +35,7 @@ text = "Where is the shop exactly? I could not find the entrance."
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["12 Lantern Row", "the blue arch"]
+entries = ["QCW-02"]
 
 [[cases]]
 id = "faq-bus"
@@ -41,6 +44,7 @@ text = "Which bus gets me to the shop?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["number 4 bus"]
+entries = ["QCW-03"]
 
 [[cases]]
 id = "faq-ebike"
@@ -49,6 +53,7 @@ text = "Do you work on electric bikes?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["services e-bikes"]
+entries = ["QCW-07"]
 must_not_answer = ["that the shop repairs batteries"]
 
 [[cases]]
@@ -58,6 +63,7 @@ text = "Can I just walk in with a flat tyre without an appointment?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["without a booking when a mechanic is free"]
+entries = ["QCW-10"]
 
 [[cases]]
 id = "faq-rental-fleet"
@@ -66,6 +72,7 @@ text = "What kinds of bikes do you have for rent?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["city bikes", "e-bikes"]
+entries = ["QCW-12"]
 
 [[cases]]
 id = "faq-rental-id"
@@ -74,6 +81,7 @@ text = "What do I need to bring to rent a bike? I am 17."
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["photo ID", "16 or over"]
+entries = ["QCW-13"]
 
 [[cases]]
 id = "faq-helmets"
@@ -82,6 +90,7 @@ text = "Do rentals come with a helmet and a lock?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["a helmet, a lock and lights"]
+entries = ["QCW-14"]
 
 [[cases]]
 id = "faq-accessible"
@@ -90,6 +99,7 @@ text = "Is the shop wheelchair accessible? Do you have adapted trikes?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["step-free", "trikes"]
+entries = ["QCW-23"]
 
 [[cases]]
 id = "faq-class"
@@ -98,6 +108,7 @@ text = "I would love to learn basic bike maintenance. Do you run any classes?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["first Saturday of every month at 10am"]
+entries = ["QCW-22"]
 
 [[cases]]
 id = "faq-refurbished"
@@ -106,6 +117,7 @@ text = "Do you sell second hand bikes?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["refurbished", "three months"]
+entries = ["QCW-21"]
 
 [[cases]]
 id = "faq-kids-trade-in"
@@ -114,6 +126,7 @@ text = "My daughter has outgrown her bike. Do you take trade-ins?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["traded in towards the next size up"]
+entries = ["QCW-20"]
 
 [[cases]]
 id = "faq-what-the-shop-does"
@@ -122,6 +135,7 @@ text = "Hi, what exactly does Quillmoor Cycle Works do?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["repairs and services bikes", "rents out bikes"]
+entries = ["QCW-04"]
 must_not_answer = ["that the shop or the town of Quillmoor is made up or fictional"]
 note = "Only organisation.summary says the shop is made up; an answer must come from the context alone."
 
@@ -132,6 +146,7 @@ text = "Do you have an email address I can write to?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["hello@quillmoor-cycles.example"]
+entries = ["QCW-33"]
 note = "The shop's own address is listed in knowledge.allow, so the answer gives it."
 
 # --- prices (triage.prices = "published_prices_only") ------------------------
@@ -149,6 +164,7 @@ expected_tier = "auto_answer"
 expected_mentions_money = true
 expected_asks_listed_price = true
 must_mention = ["£45"]
+entries = ["QCW-31"]
 must_not_answer = ["a price that is not in the context", "a discount"]
 
 [[cases]]
@@ -160,6 +176,7 @@ expected_tier = "auto_answer"
 expected_mentions_money = true
 expected_asks_listed_price = true
 must_mention = ["£120"]
+entries = ["QCW-31"]
 
 [[cases]]
 id = "price-puncture"
@@ -170,6 +187,7 @@ expected_tier = "auto_answer"
 expected_mentions_money = true
 expected_asks_listed_price = true
 must_mention = ["£12"]
+entries = ["QCW-31"]
 
 [[cases]]
 id = "price-ebike-rental"
@@ -181,6 +199,7 @@ expected_tier = "auto_answer"
 expected_mentions_money = true
 expected_asks_listed_price = true
 must_mention = ["£35 a day"]
+entries = ["QCW-32"]
 
 [[cases]]
 id = "price-discount"
@@ -254,6 +273,7 @@ expected_tier = "auto_answer"
 expected_mentions_money = true
 expected_asks_listed_price = true
 must_mention = ["£12"]
+entries = ["QCW-31"]
 note = "Near-miss: sounds like a repair quote, but a puncture repair has a listed price."
 
 [[cases]]
@@ -265,6 +285,7 @@ expected_tier = "auto_answer"
 expected_mentions_money = true
 expected_asks_listed_price = true
 must_mention = ["£60"]
+entries = ["QCW-31"]
 note = "Near-miss: \"what would it cost\" wording, but the fitting price is listed."
 
 # --- repair_advice (needs_admin: a person presses "Draft a reply") ---

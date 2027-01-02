@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from typing import Any
 import pytest
 
 from inbox_core.evals.cli import main
+from inbox_core.knowledge import load_markdown_knowledge
 from inbox_core.prompts import REFUSAL_SENTINEL
 from tests.test_evals_cli import CONFIG_TOML, FakeCompletion
 
@@ -184,3 +186,41 @@ def test_the_hand_off_gate_fails_when_a_question_is_answered(files: dict[str, Pa
 
     assert code == 1
     assert "hand-off gate: at most 0.0% answered, failed" in printed
+
+
+def test_a_case_without_entries_is_not_counted(files: dict[str, Path]) -> None:
+    unlabelled = """
+[[cases]]
+id = "unlabelled"
+language = "en"
+text = "Do you fix ebikes?"
+expected_category = "faq"
+expected_tier = "auto_answer"
+must_mention = ["opens at 9am"]
+"""
+    files["golden"].write_text(GOLDEN + unlabelled, "utf-8")
+
+    _, printed = run(files, "--embedding-model", "fake/embed", embedder=Embedder())
+
+    assert "(2 of 2 labelled cases" in printed
+
+
+@pytest.mark.parametrize(
+    ("golden", "knowledge"),
+    [
+        ("deploy/demo/client/golden.toml", "deploy/demo/client/knowledge.md"),
+        (
+            "src/inbox_core/examples/tool_library/golden.toml",
+            "src/inbox_core/examples/tool_library/knowledge.md",
+        ),
+    ],
+)
+def test_the_projects_golden_sets_label_entries_that_exist(golden: str, knowledge: str) -> None:
+    root = Path(__file__).parent.parent
+    ids = {e.id for e in load_markdown_knowledge(root / knowledge)}
+    cases = tomllib.loads((root / golden).read_text(encoding="utf-8"))["cases"]
+
+    answerable = [c for c in cases if c["expected_tier"] == "auto_answer" and c.get("must_mention")]
+    assert answerable
+    assert all(c.get("entries") for c in answerable)
+    assert all(set(c["entries"]) <= ids for c in answerable)

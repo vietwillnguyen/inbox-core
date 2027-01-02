@@ -100,6 +100,7 @@ Four `[knowledge]` settings are read when answering, not only when syncing:
 - `allow` lists values public on purpose; with it set, the answer rules, which otherwise forbid any email address or phone number, let a reply give the organisation's own contact details when the context states them.
   Every grounded reply is also checked against it: a reply with an email address or phone number the list does not hold goes to a person, which covers knowledge written by hand that never passed the gate.
 - `min_score` (optional, a number of at least 0) is how well a passage must match a question, in the retriever's BM25 units, before an answer may use it; below it the message goes to a person.
+  With hybrid search ([below](#hybrid-search)) it only decides which keyword passages vote: the embedding list's passages are used whatever their keyword score, and the model refuses when they do not answer the question.
   A phrase match, a question that is exactly an entry's title or one of its keywords, is used whatever its score ([`design.md`](design.md)).
   The service's `default_handlers` and `python -m inbox_core.evals groundedness` read it; unset, they keep 2.0 and 1.0 as before, and an explicit `min_score` argument or `--min-score` flag wins over it.
   The `calibrate` command's answer sweep shows what each value would have let through.
@@ -459,11 +460,11 @@ There is no cosine cut-off: the scores of right matches and of unanswerable ques
 With no embedding model set, retrieval is keyword search alone, as before.
 
 - **Setting.** `INBOX_CORE_EMBEDDING_MODEL` names the embedding model as a LiteLLM model, in the demo bundle the gateway route `litellm_proxy/embedding` (Gemini Embedding 2 by default, `DEMO_GEMINI_EMBEDDING_MODEL`), on the billed Gemini key.
-  It is read when the service starts; the gateway decides which model serves the route, so the model changes with a gateway reload and a restart, with no build.
+  The setting is read when the service starts; the gateway decides which model serves the route, so the model changes with a gateway reload and no build or restart: the service notices the model the responses report (or a different vector size), answers from keyword passages meanwhile, and embeds every entry again within about a minute.
   `INBOX_CORE_EMBEDDING_TIMEOUT` (seconds, default 3) limits the call that embeds one question.
 - **Vectors** live in memory only. They are made when the service starts, made again for every entry when the model changes, and one is added when an approved answer is saved.
-  An entry that could not be embedded is tried again at the next save or start, and is found by keywords meanwhile.
-- **When the call fails** or times out, the question is answered from keyword passages alone, as without hybrid search, and the service logs `embedding the question failed (<exception type>)` and counts it (`VectorStore.fallbacks`); nothing the visitor wrote is in the log.
+  An entry that could not be embedded (a gateway still starting, an outage) is tried again about once a minute and is found by keywords meanwhile; with no vector at all, questions are not sent to the gateway.
+- **When the call fails** or times out, the question is answered from keyword passages alone, as without hybrid search, and the service logs `embedding the question failed (<exception type>)`; nothing the visitor wrote is in the log. The groundedness eval counts these fallbacks and exits 1 when it had any.
 - **Privacy.** Embedding sends each question's text, and each entry's text, to the embedding model's provider. Publish wording that names it before a client goes live ([privacy-policy-draft.md](privacy-policy-draft.md)).
 - **Measuring.** `python -m inbox_core.evals groundedness --embedding-model litellm_proxy/embedding ...` runs the groundedness eval in hybrid mode, without the flag in keyword mode.
   Label a golden case with `entries = ["ENTRY-ID", ...]`, the entries that answer it; the run prints the top-3 hit rate, the share of labelled cases with one of them among the 3 passages given.

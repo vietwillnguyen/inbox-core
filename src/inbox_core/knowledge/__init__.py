@@ -275,13 +275,16 @@ class Passage:
 
     ``floored`` is True when the retriever already judged the passage relevant enough to use
     (hybrid search, whose score is a fused rank, not BM25 units), so an answer does not hold
-    it to ``min_score`` again.
+    it to ``min_score`` again. ``keyword`` is then True when the keyword list voted for it
+    (it cleared ``min_score`` or was a phrase match), which is what a follow-up's second
+    search looks for.
     """
 
     entry: KnowledgeEntry
     score: float
     phrase_match: bool = False
     floored: bool = False
+    keyword: bool = False
 
 
 @runtime_checkable

@@ -42,6 +42,7 @@ VECTORS = {
     # Its words are a keyword of the hours entry, but the embedding sits on repairs.
     "what time do you open": [0.0, 0.0, 1.0],
     "is the moon cheese": [0.0, 0.0, -1.0],
+    "and on sunday?": [0.0, 1.0, 0.0],
 }
 
 
@@ -49,6 +50,7 @@ class FakeEmbedder:
     """Typed vectors by the first line of a text, and a count of calls."""
 
     model = "fake-embedding-1"
+    served = "fake-embedding-1"
 
     def __init__(self, fail: Exception | None = None) -> None:
         self.fail = fail
@@ -59,6 +61,10 @@ class FakeEmbedder:
         if self.fail is not None:
             raise self.fail
         return [VECTORS[text.split("\n")[0]] for text in texts]
+
+
+def is_stale(store: VectorStore) -> bool:
+    return store.stale
 
 
 def view(embedder: FakeEmbedder, floor: float = 0.5) -> tuple[HybridView, VectorStore]:
@@ -122,8 +128,9 @@ def test_no_cosine_cut_off_an_unrelated_question_still_gets_three_passages() -> 
 def test_a_failed_or_slow_embedding_answers_from_keyword_passages_and_is_recorded(
     failure: Exception, caplog: pytest.LogCaptureFixture
 ) -> None:
-    hybrid, store = view(FakeEmbedder())
-    store.use(FakeEmbedder(fail=failure))  # same model: vectors kept, the question call fails
+    embedder = FakeEmbedder()
+    hybrid, store = view(embedder)
+    embedder.fail = failure  # the entries were embedded; now the question's call fails
     question = "when are you open"
 
     with caplog.at_level(logging.WARNING):
@@ -159,16 +166,47 @@ def test_only_entries_without_a_vector_are_embedded_again() -> None:
     assert embedder.calls == [3, 1]
 
 
-def test_a_different_model_drops_every_vector() -> None:
-    store = VectorStore(FakeEmbedder())
-    store.sync(ENTRIES)
-    other = FakeEmbedder()
-    other.model = "fake-embedding-2"
+def test_a_model_change_behind_the_route_is_answered_by_keyword_then_every_vector_is_remade() -> (
+    None
+):
+    embedder = FakeEmbedder()
+    hybrid, store = view(embedder)
+    embedder.served = "fake-embedding-2"  # the gateway now serves another model on the same route
+    question = "when are you open"
 
-    assert store.use(other)
-    assert len(store) == 0
-    assert store.sync(ENTRIES) == 0
-    assert other.calls == [3]
+    found = hybrid.search(question, limit=3)
+
+    assert found == InMemoryRetriever(ENTRIES).search(question, limit=3)
+    assert is_stale(store)
+    assert store.fallbacks == 1
+
+    assert store.refresh(ENTRIES) == 0
+    assert not is_stale(store)
+    assert embedder.calls == [3, 1, 3]
+    assert hybrid.search(question, limit=3)[0].floored
+
+
+def test_vectors_of_another_size_are_never_compared() -> None:
+    embedder = FakeEmbedder()
+    hybrid, store = view(embedder)
+    VECTORS["opening hours"] = [1.0, 0.0, 0.0, 0.0]
+
+    found = hybrid.search("opening hours", limit=3)
+
+    assert found == InMemoryRetriever(ENTRIES).search("opening hours", limit=3)
+    assert is_stale(store)
+
+
+def test_with_no_vector_at_all_the_question_is_not_sent_to_the_gateway() -> None:
+    embedder = FakeEmbedder(fail=RuntimeError("down"))
+    store = VectorStore(embedder)
+    store.sync(ENTRIES)
+    embedder.calls.clear()
+
+    found = HybridView(InMemoryRetriever(ENTRIES), store, 0.5).search("when are you open", limit=3)
+
+    assert found == InMemoryRetriever(ENTRIES).search("when are you open", limit=3)
+    assert embedder.calls == []
 
 
 def test_the_retriever_pins_a_view_of_the_source_and_needs_vectors() -> None:

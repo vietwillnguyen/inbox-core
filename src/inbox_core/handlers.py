@@ -568,7 +568,9 @@ class GroundedAnswer:
             retriever = _pinned(self._retriever)
             found, passages = self._passages(retriever, query, today)
             context = _earlier_question(message)
-            if not passages and context:
+            if context and not any(
+                p.score >= self._min_score or p.phrase_match or p.keyword for p in passages
+            ):
                 # A follow-up ("and on Sunday?") may name nothing the knowledge
                 # is about: look again with the question it follows, so the
                 # generator is given the entry that question was about.

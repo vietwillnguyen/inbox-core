@@ -563,11 +563,17 @@ class LiteLLMEmbedder:
         self._timeout = timeout
         self._batch_timeout = batch_timeout
         self._client = client_id
+        self._served = ""
 
     @property
     def model(self) -> str:
         """The route or model embedded with."""
         return self._model
+
+    @property
+    def served(self) -> str:
+        """The model the latest response says made its vectors, empty before a call."""
+        return self._served
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """One vector for each of ``texts``."""
@@ -582,7 +588,10 @@ class LiteLLMEmbedder:
             kwargs["api_key"] = self._api_key
         if self._api_base:
             kwargs["api_base"] = self._api_base
-        data = call(**kwargs)["data"]
+        response = call(**kwargs)
+        model = response.get("model") if hasattr(response, "get") else None
+        self._served = model if isinstance(model, str) else ""
+        data = response["data"]
         return [[float(x) for x in item["embedding"]] for item in data]
 
 

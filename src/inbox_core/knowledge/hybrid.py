@@ -12,13 +12,14 @@ embedding model is set. For each question it takes two lists and fuses them:
   the code checks that follow keep doing that work.
 
 Each list adds ``1 / (RRF_K + place)`` to an entry, places counted from 1, and the best
-:data:`HYBRID_LIMIT` fused entries go on. Embeddings come from an :class:`Embedder`, in
+answer's limit (3) fused entries go on. Embeddings come from an :class:`Embedder`, in
 practice one call to a LiteLLM gateway route; vectors live in memory in a :class:`VectorStore`.
 
-When the question cannot be embedded (the call fails or times out, or no entry has a vector)
-the retriever answers from the keyword passages alone, as it did before, and counts and logs
-it (:attr:`VectorStore.fallbacks`). The log line names the exception's type, never a word of
-the question.
+When the question cannot be embedded (the call fails or times out, no entry has a vector, or
+the embedding model now serving is not the one that made the vectors) the retriever answers
+from the keyword passages alone, as it did before, and logs it; the log line names the
+exception's type, never a word of the question. :attr:`VectorStore.stale` then says the vectors
+must be made again, which :meth:`VectorStore.refresh` does.
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ from inbox_core.knowledge import InMemoryRetriever, KnowledgeEntry, Passage
 
 __all__ = [
     "EMBEDDING_DEPTH",
-    "HYBRID_LIMIT",
     "KEYWORD_DEPTH",
     "RRF_K",
     "Embedder",
@@ -56,9 +56,6 @@ KEYWORD_DEPTH = 10
 EMBEDDING_DEPTH = 10
 """How many nearest entries vote."""
 
-HYBRID_LIMIT = 3
-"""How many fused entries an answer is written from."""
-
 _BATCH = 100
 """Entries embedded per call, so one call stays small whatever the knowledge's size."""
 
@@ -69,6 +66,15 @@ class Embedder(Protocol):
     @property
     def model(self) -> str:
         """The embedding model's name; vectors of two models are never compared."""
+        ...
+
+    @property
+    def served(self) -> str:
+        """The model that made the latest vectors, as the provider reported it; empty if unknown.
+
+        A gateway route keeps its name when the model behind it changes, so this is what shows
+        that vectors made earlier can no longer be compared with a question embedded now.
+        """
         ...
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
@@ -97,52 +103,63 @@ class VectorStore:
 
     A vector is kept by entry id and the digest of the text it was made from, so an entry
     changed since is embedded again and an entry saved (an approved answer) is the only one
-    embedded when knowledge grows. Changing the model drops every vector (:meth:`use`).
+    embedded when knowledge grows. When the model serving the embedding route changes, a
+    question no longer matches the vectors: :attr:`stale` is set and :meth:`refresh` makes them
+    all again.
     """
 
     def __init__(self, embedder: Embedder) -> None:
         self._lock = threading.Lock()
         self._embedder = embedder
         self._vectors: dict[tuple[str, str], tuple[float, ...]] = {}
+        self._served = ""
+        self._stale = False
         self.fallbacks = 0
         """How many questions were answered from keyword passages because they were not embedded."""
 
-    @property
-    def model(self) -> str:
-        """The embedding model vectors are made with now."""
-        return self._embedder.model
-
-    @property
-    def embedder(self) -> Embedder:
-        """The embedder in use."""
-        return self._embedder
-
-    def use(self, embedder: Embedder) -> bool:
-        """Switch to ``embedder``; True when its model differs, which drops every vector."""
-        with self._lock:
-            changed = embedder.model != self._embedder.model
-            self._embedder = embedder
-            if changed:
-                self._vectors = {}
-            return changed
-
     def __len__(self) -> int:
         return len(self._vectors)
+
+    @property
+    def stale(self) -> bool:
+        """True when the vectors were made by a model other than the one embedding questions."""
+        return self._stale
+
+    def note_fallback(self) -> None:
+        """Count one question answered from keyword passages."""
+        with self._lock:
+            self.fallbacks += 1
+
+    def missing(self, entries: Iterable[KnowledgeEntry]) -> bool:
+        """Whether some entry has no vector (or a vector of its older text)."""
+        with self._lock:
+            have = self._vectors
+            return any((e.id, _digest(embedding_text(e))) not in have for e in entries)
+
+    def refresh(self, entries: Iterable[KnowledgeEntry]) -> int:
+        """Embed what is missing, all of it again when :attr:`stale`; how many are missing after."""
+        with self._lock:
+            if self._stale:
+                self._vectors = {}
+                self._served = ""
+                self._stale = False
+        return self.sync(entries, retain=True)
 
     def sync(self, entries: Iterable[KnowledgeEntry], *, retain: bool = False) -> int:
         """Embed each entry that has no vector yet; how many are missing afterwards.
 
         Never raises: an entry that could not be embedded has no vector and leaves the
-        embedding list, and the next sync tries it again. ``retain`` also forgets the
+        embedding list, and a later sync tries it again. ``retain`` also forgets the
         vectors of entries not in ``entries``.
         """
         entries = tuple(entries)
+        embedder = self._embedder
         with self._lock:
-            embedder = self._embedder
             have = dict(self._vectors)
         keys = {(e.id, _digest(embedding_text(e))): e for e in entries}
         missing = [key for key in keys if key not in have]
         made: dict[tuple[str, str], tuple[float, ...]] = {}
+        served = ""
         failed = 0
         for start in range(0, len(missing), _BATCH):
             chunk = missing[start : start + _BATCH]
@@ -151,34 +168,43 @@ class VectorStore:
                 if len(vectors) != len(chunk):
                     raise ValueError("wrong number of embeddings")
                 made.update(zip(chunk, (_unit(v) for v in vectors), strict=True))
+                served = embedder.served or served
             except Exception as exc:
                 failed += len(chunk)
                 logger.warning(
                     "embedding %d knowledge entries failed (%s)", len(chunk), type(exc).__name__
                 )
         with self._lock:
-            if self._embedder is embedder:
-                self._vectors.update(made)
-                if retain:
-                    self._vectors = {k: v for k, v in self._vectors.items() if k in keys}
+            self._vectors.update(made)
+            self._served = self._served or served
+            if retain:
+                self._vectors = {k: v for k, v in self._vectors.items() if k in keys}
         return failed
 
     def nearest(self, entries: Sequence[KnowledgeEntry], query: str, depth: int) -> list[str]:
         """Ids of the ``depth`` entries most similar to ``query``, best first.
 
-        Raises when the question cannot be embedded. Entries without a vector are left out.
+        Raises when nothing can be compared: no entry has a vector (no call is made), the
+        question cannot be embedded, or the model now embedding is not the one that made the
+        vectors, which sets :attr:`stale`. Entries without a vector are left out.
         """
-        (raw,) = self._embedder.embed([query])
-        question = _unit(raw)
         with self._lock:
             vectors = self._vectors
+            served = self._served
+        if not vectors:
+            raise LookupError("no entry has a vector")
+        (raw,) = self._embedder.embed([query])
+        question = _unit(raw)
+        now = self._embedder.served
+        if len(next(iter(vectors.values()))) != len(question) or (served and now and now != served):
+            self._stale = True
+            raise LookupError("the embedding model changed")
         scored: list[tuple[float, int, str]] = []
         for place, entry in enumerate(entries):
             vector = vectors.get((entry.id, _digest(embedding_text(entry))))
-            if vector is not None and len(vector) == len(question):
-                scored.append(
-                    (sum(a * b for a, b in zip(vector, question, strict=True)), place, entry.id)
-                )
+            if vector is not None:
+                score = sum(a * b for a, b in zip(vector, question, strict=True))
+                scored.append((score, place, entry.id))
         scored.sort(key=lambda row: (-row[0], row[1]))
         return [entry_id for _, _, entry_id in scored[:depth]]
 
@@ -209,7 +235,9 @@ class HybridView:
 
         A fused passage's score is its reciprocal rank sum, not BM25 units, and it is marked
         :attr:`Passage.floored`: its keyword vote was floored already, and an entry only the
-        embedding list found has no BM25 score to compare.
+        embedding list found has no BM25 score to compare. :attr:`Passage.keyword` says the
+        keyword list voted for it, so a message no keyword cleared can be searched again with
+        the question it follows.
         """
         found = self.ranked.search(query, limit=len(self.ranked.entries))
         try:
@@ -217,7 +245,7 @@ class HybridView:
             if not nearest:
                 raise LookupError("no entry has a vector")
         except Exception as exc:
-            self.vectors.fallbacks += 1
+            self.vectors.note_fallback()
             logger.warning(
                 "embedding the question failed (%s); answering from keyword passages",
                 type(exc).__name__,
@@ -226,6 +254,7 @@ class HybridView:
         keyword = [p for p in found if p.score >= self.floor or p.phrase_match][:KEYWORD_DEPTH]
         by_id = {p.entry.id: p for p in found}
         entries = {e.id: e for e in self.ranked.entries}
+        voted = {p.entry.id for p in keyword}
         fused: dict[str, float] = {}
         for lst in ([p.entry.id for p in keyword], nearest):
             for place, entry_id in enumerate(lst, start=1):
@@ -238,6 +267,7 @@ class HybridView:
                 round(fused[i], 6),
                 by_id[i].phrase_match if i in by_id else False,
                 floored=True,
+                keyword=i in voted,
             )
             for i in best
         ]
