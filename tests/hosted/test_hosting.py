@@ -113,7 +113,7 @@ def test_a_clients_own_audit_period_is_listed_for_its_retention_job() -> None:
 
 
 @pytest.mark.parametrize("days", ["61", "3651", "true", '"a year"'])
-def test_an_audit_period_the_retention_job_would_refuse_is_refused_here(days: str) -> None:
+def test_an_audit_period_other_than_62_to_3650_whole_days_is_refused(days: str) -> None:
     from inbox_core.retention import MIN_AUDIT_DAYS
 
     with pytest.raises(hosting.HostingError, match=f"audit_days must be .* {MIN_AUDIT_DAYS} to"):

@@ -610,14 +610,12 @@ client_state() {
   elif paused "$1"; then echo "paused ($(cat "$(cdir "$1")/paused"))"
   else echo running; fi
 }
-# load_hosting NAME: hosting.env's variables, namespaced H_*.
-load_hosting() {
-  local line key value
-  while IFS= read -r line; do
-    key=${line%%=*}; value=${line#*=}
-    eval "H_${key}=${value}"
-  done < "$(cdir "$1")/hosting.env"
-}
+# load_hosting NAME: hosting.env's variables, namespaced H_*. The previous client's are unset
+# first: a hosting.env written by an older release lacks the newer keys, and must not inherit them.
+load_hosting() { load_hosting_file "$(cdir "$1")/hosting.env"; }
+# audit_days: the client's audit period; 400 days (inbox_core.retention's AUDIT_DAYS, as in
+# hosting.py) for a hosting.env written before it had one.
+audit_days() { printf '%s' "${H_AUDIT_DAYS:-400}"; }
 unload_hosting() { unset H_ACCOUNT_NAME H_ADMIN_EMAIL H_HANDOFF_EMAIL H_SITE_ORIGIN H_SITE_RESTRICTED H_TAB_HOST H_SRC_REPOSITORY H_SRC_DIRECTORY H_SRC_COMMIT H_SRC_BRANCH H_KNOWLEDGE H_MODE H_MODE_CHANNELS H_MODE_INBOXES H_RETENTION_DAYS H_AUDIT_DAYS H_DAILY_CAP_USD H_ROUTES; }
 
 # source_repo NAME: the URL its files are read from; the list itself unless hosting.toml names another.
@@ -839,7 +837,7 @@ ENV
   {
     printf 'CHATWOOT_ADMIN_TOKEN=%s\n' "$(env_get "$d/tokens.env" CHATWOOT_ADMIN_TOKEN)"
     printf 'RETENTION_DAYS=%s\n' "$H_RETENTION_DAYS"
-    printf 'AUDIT_DAYS=%s\n' "$H_AUDIT_DAYS"
+    printf 'AUDIT_DAYS=%s\n' "$(audit_days)"
   } | write_atomic "$d/retention.env"
   # The step broker's own file (compose.client.yaml): the administrator's token and the address
   # the bot delivers to, which it finds the account's one bot by.
@@ -2219,7 +2217,7 @@ client_status() {
     [ -z "$branch" ] || printf ' (branch: %s)' "$branch"
     printf '\n'
     printf '  modes:    default=%s channels=[%s] inboxes=[%s]\n' "$mode" "$channels" "$inboxes"
-    printf '  retention: %s days, audit records %s days\n' "$H_RETENTION_DAYS" "$H_AUDIT_DAYS"
+    printf '  retention: %s days, audit records %s days\n' "$H_RETENTION_DAYS" "$(audit_days)"
     printf '  models:   %s, daily cap %s US dollars\n' "$(model_group "$name")" "$(client_cap)"
     sync_settings "$name"
     [ ! -s "$d/admin-swap-pending" ] || printf '  admin swap pending: %s\n' "$(cat "$d/admin-swap-pending")"
