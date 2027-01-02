@@ -248,6 +248,68 @@ class TestCommand:
             command.main(argv)
         assert "at least 62 days" in capsys.readouterr().err
 
+    def test_erase_deletes_the_contact_and_prints_ids_and_counts(
+        self, fake: FakeChatwoot, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Intent: the privacy review's gap list: erasing a person in one command.
+        fake.conversation(1, contact=70)
+        fake.conversation(2, contact=71)
+        assert command.main(["erase", "--contact", "70"]) == 0
+        assert json.loads(capsys.readouterr().out) == {
+            "account": ACCOUNT,
+            "contacts": [
+                {
+                    "contact": 70,
+                    "found_in_chatwoot": True,
+                    "conversations_deleted": 1,
+                    "contact_deleted": True,
+                    "messages_erased": 0,
+                    "failures": 0,
+                }
+            ],
+        }
+        assert list(fake.conversations) == [2]
+        assert fake.contacts == {71}
+
+    def test_erase_takes_each_contact_once(
+        self, fake: FakeChatwoot, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A person who wrote on two channels is two contacts.
+        fake.conversation(1, contact=70)
+        fake.conversation(2, contact=71)
+        assert command.main(["erase", "--contact", "70", "--contact", "71", "--contact", "70"]) == 0
+        erased = json.loads(capsys.readouterr().out)["contacts"]
+        assert [c["contact"] for c in erased] == [70, 71]
+        assert fake.conversations == {}
+
+    def test_erase_of_a_contact_found_nowhere_exits_3(
+        self, fake: FakeChatwoot, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert command.main(["erase", "--contact", "99"]) == 3
+        assert "contact 99: nothing found in Chatwoot or in the store" in capsys.readouterr().err
+
+    def test_erase_that_could_not_delete_exits_1(
+        self,
+        fake: FakeChatwoot,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        # The bot's token is refused every delete.
+        monkeypatch.setenv("CHATWOOT_ADMIN_TOKEN", BOT_TOKEN)
+        fake.conversation(1, contact=70)
+        assert command.main(["erase", "--contact", "70"]) == 1
+        assert "run the same command again" in capsys.readouterr().err
+        assert 70 in fake.contacts
+
+    def test_erase_needs_an_admin_token_and_a_contact_id(
+        self, fake: FakeChatwoot, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with pytest.raises(SystemExit):
+            command.main(["erase", "--contact", "0"])
+        monkeypatch.delenv("CHATWOOT_ADMIN_TOKEN")
+        with pytest.raises(SystemExit):
+            command.main(["erase", "--contact", "70"])
+
     def test_retention_needs_an_admin_token_and_positive_days(
         self, fake: FakeChatwoot, monkeypatch: pytest.MonkeyPatch
     ) -> None:

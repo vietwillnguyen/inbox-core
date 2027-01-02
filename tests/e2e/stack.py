@@ -224,6 +224,31 @@ def audit_for(conversation_id: int) -> list[dict[str, Any]]:
     return [r for r in audit_records() if r["thread_key"] == str(conversation_id)]
 
 
+def in_service(script: str, *args: str) -> str:
+    """Run a Python script in the service's container, with ``args`` as its argv."""
+    python = "/app/.venv/bin/python"
+    return compose("exec", "-T", "inbox-core", python, "-c", script, *args)
+
+
+# Run inside the service container; the thread key is a bound parameter.
+_CONTENT = """
+import json, sqlite3, sys
+db = sqlite3.connect("/data/inbox-core.db")
+rows = db.execute(
+    "select body_encrypted is not null from inbox_messages where conversation_id ="
+    " (select id from inbox_conversations where channel = 'chatwoot' and thread_key = ?)",
+    (sys.argv[1],),
+)
+print(json.dumps([r[0] for r in rows]))
+"""
+
+
+def core_content(conversation_id: int | str) -> list[int]:
+    """For each message the core's store holds of a Chatwoot conversation: 1 if its text is kept."""
+    found: list[int] = json.loads(in_service(_CONTENT, str(conversation_id)))
+    return found
+
+
 def tab(
     method: str,
     path: str,

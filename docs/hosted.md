@@ -232,6 +232,7 @@ The relay's data is not backed up; if it is lost, each client joins again.
 | `add NAME`, `pause NAME`, `resume NAME` | one client |
 | `seed NAME` | runs the client's Chatwoot account seed again, so a Messenger, Instagram, WhatsApp or email inbox connected since gets the bot; `run` also reseeds a client whenever its files or `hosting.toml` change |
 | `remove NAME [--yes]` | deletes its service, volume, route and Chatwoot account; asks first |
+| `erase NAME CONTACT...` | erases one person on request in that client alone, by Chatwoot contact id, even while it is paused ([erase-one-person.md](erase-one-person.md)) |
 | `set-mode NAME off\|draft\|auto\|default [--channel KIND \| --inbox ID]` | delivery mode from now on |
 | `set-client NAME COMMIT` | runs its files at another full commit; stops following a branch; refused while the client is paused (resume it first) |
 | `follow-client NAME BRANCH\|off\|default` | runs the newest commit of a branch, checked on every run |

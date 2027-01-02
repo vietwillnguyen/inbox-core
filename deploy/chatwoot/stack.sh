@@ -21,6 +21,9 @@
 #   retention DAYS [AUDIT_DAYS]
 #                      delete Chatwoot transcripts and core content older than DAYS,
 #                      and audit records older than AUDIT_DAYS (default 400)
+#   erase CONTACT...   erase people on request, by Chatwoot contact id: each contact's
+#                      conversations and the contact, and the core's copy of their
+#                      messages (docs/erase-one-person.md)
 #   logs               every container's logs
 #   status             what is running
 #   down               stop everything, keep the volumes
@@ -314,6 +317,19 @@ case "${1:-help}" in
     "${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_TOKEN="${CHATWOOT_ADMIN_TOKEN}" inbox-core \
       /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$days" --audit-days "$audit_days"
     ;;
+  erase)
+    [ $# -ge 2 ] || { echo "usage: $0 erase CONTACT... (Chatwoot contact ids)" >&2; exit 2; }
+    contacts=()
+    for contact in "${@:2}"; do
+      case "$contact" in *[!0-9]*|'') echo "a contact id is a number, not ${contact}" >&2; exit 2 ;; esac
+      contacts+=(--contact "$contact")
+    done
+    # The administrator's token is passed to this one run only; the service never holds it.
+    require_up
+    set -a; . .local/tokens.env; set +a
+    "${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_TOKEN="${CHATWOOT_ADMIN_TOKEN}" inbox-core \
+      /app/.venv/bin/python -m inbox_core.chatwoot erase "${contacts[@]}"
+    ;;
   logs) "${COMPOSE[@]}" logs --no-color --timestamps ;;
   status) "${COMPOSE[@]}" ps ;;
   down) "${COMPOSE[@]}" stop ;;
@@ -324,5 +340,5 @@ case "${1:-help}" in
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,20p' "$(basename "$0")" ;;
+  *) sed -n '2,/^set -euo pipefail$/p' "$(basename "$0")" | sed '$d' ;;
 esac

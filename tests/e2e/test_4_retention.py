@@ -10,7 +10,16 @@ from collections.abc import Callable
 
 import pytest
 
-from tests.e2e.stack import Agent, Visitor, audit_for, compose, rails, stack, until
+from tests.e2e.stack import (
+    Agent,
+    Visitor,
+    audit_for,
+    core_content,
+    in_service,
+    rails,
+    stack,
+    until,
+)
 
 MODE = "auto"
 pytestmark = pytest.mark.usefixtures("mode")
@@ -26,16 +35,6 @@ db.execute(
     (sys.argv[1],),
 )
 db.commit()
-"""
-CONTENT = """
-import json, sqlite3, sys
-db = sqlite3.connect("/data/inbox-core.db")
-rows = db.execute(
-    "select body_encrypted is not null from inbox_messages where conversation_id ="
-    " (select id from inbox_conversations where channel = 'chatwoot' and thread_key = ?)",
-    (sys.argv[1],),
-)
-print(json.dumps([r[0] for r in rows]))
 """
 
 
@@ -59,18 +58,8 @@ with audit_file_lock(path):
 """
 
 
-def in_service(script: str, thread_key: str, *args: str) -> str:
-    python = "/app/.venv/bin/python"
-    return compose("exec", "-T", "inbox-core", python, "-c", script, thread_key, *args)
-
-
 def backdate_core(thread_key: str) -> None:
     in_service(BACKDATE, thread_key)
-
-
-def core_content(thread_key: str) -> list[int]:
-    found: list[int] = json.loads(in_service(CONTENT, thread_key))
-    return found
 
 
 def test_old_transcripts_are_deleted_in_chatwoot_and_erased_in_the_core(

@@ -183,6 +183,22 @@ docker exec ic-e2ealpha-retention sh -c '[ ! -f /data/audit/audit.jsonl ] || ! g
 docker exec ic-e2ebravo-retention sh -c 'grep -v e2e-audit-new /data/audit/audit.jsonl > /tmp/audit.jsonl; cat /tmp/audit.jsonl > /data/audit/audit.jsonl; rm /tmp/audit.jsonl'
 ok "each client's retention job trims its own audit records, for the client's own period"
 
+# One command erases a made-up visitor from one client's account, and never from another's.
+made=$(rails "a = Account.find($b_account); i = a.inboxes.first; c = a.contacts.create!(name: 'Erase Visitor'); ci = ContactInbox.create!(contact: c, inbox: i, source_id: SecureRandom.uuid); v = a.conversations.create!(inbox: i, contact: c, contact_inbox: ci); puts [c.id, v.display_id].join(' ')")
+read -r erase_contact erase_conversation <<<"$made"
+[ -n "${erase_conversation:-}" ] || fail "could not make bravo's made-up visitor: $made"
+if out=$(hostcmd erase e2ealpha "$erase_contact" 2>&1); then fail "alpha's erase found bravo's contact: $out"; fi
+grep -q 'nothing found in Chatwoot or in the store' <<<"$out" || fail "alpha's erase of bravo's contact said: $out"
+[ "$(rails "puts Contact.where(id: $erase_contact).count")" = 1 ] || fail "alpha's erase removed bravo's contact"
+out=$(hostcmd erase e2ebravo "$erase_contact") || fail "bravo's erase failed: $out"
+grep -q '"conversations_deleted": 1' <<<"$out" || fail "bravo's erase did not delete the conversation: $out"
+grep -q '"contact_deleted": true' <<<"$out" || fail "bravo's erase did not delete the contact: $out"
+for _ in $(seq 30); do [ "$(rails "puts Contact.where(id: $erase_contact).count")" = 0 ] && break; sleep 2; done
+[ "$(rails "puts Contact.where(id: $erase_contact).count")" = 0 ] || fail "bravo's visitor is still a contact"
+[ "$(rails "puts Conversation.where(account_id: $b_account, display_id: $erase_conversation).count")" = 0 ] \
+  || fail "bravo's visitor's conversation is still there"
+ok "one command erases a person from its own client's account, and another client's command finds nothing"
+
 # The Settings entry (seed_common.rb, DashboardEntry): one script holding each account's console address.
 entries() {
   rails "puts JSON.parse(InstallationConfig.find_by(name: 'DASHBOARD_SCRIPTS').value[%r{/\*inbox-core-entries\*/(.*?)/\*end}m, 1]).sort.map { |k, v| k + '=' + v }.join(' ')"

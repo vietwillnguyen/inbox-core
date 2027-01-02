@@ -910,7 +910,7 @@ It also trims the audit file (`INBOX_CORE_AUDIT_PATH`) to the records of the las
 `python -m inbox_core.chatwoot trim-audit --days M` trims the audit file alone and needs no token.
 Deleting is for administrators only, so the run uses an administrator's token; the service never holds one.
 Schedule it with cron or your platform's scheduler, and read its JSON report of counts.
-To erase one person on request, not by age, follow [erase-one-person.md](erase-one-person.md).
+To erase one person on request, not by age, `stack.sh erase CONTACT...` (or `python -m inbox_core.chatwoot erase --contact ID`, with the same token) deletes their conversations and contact and erases their content in the store ([erase-one-person.md](erase-one-person.md)).
 
 ## The end-to-end suite
 

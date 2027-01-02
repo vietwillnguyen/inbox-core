@@ -42,6 +42,10 @@
 #   inbox-core-host status [NAME]         the clients, their releases, files, modes, state and
 #                                         what their knowledge sync's repository sets
 #   inbox-core-host sign-in NAME          the client's Chatwoot administrator and password
+#   inbox-core-host erase NAME CONTACT... erase people on request from the client's account,
+#                                         by Chatwoot contact id: each contact's conversations
+#                                         and the contact, and the service's copy of their
+#                                         messages (docs/erase-one-person.md)
 #   inbox-core-host reload-models NAME    apply the client's model routes, daily cap and gateway
 #                                         key now, through the shared gateway's stored models:
 #                                         nothing restarts but, for a new key, this client's
@@ -2770,6 +2774,19 @@ client_cost() {
   # shellcheck disable=SC2086 # the command is split on purpose
   $SPEND_COMMAND "$1" "$2" 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+)?$' | head -n 1
 }
+# client_erase NAME CONTACT...: in a one-off container of the client's retention job, which
+# holds the account administrator's token, so it works while the client is paused too.
+client_erase() {
+  local name=$1 contact contacts=()
+  shift
+  enrolled "$name" || die "${name} is not added"
+  for contact in "$@"; do
+    case "$contact" in *[!0-9]*|'') die "a contact id is a number, not ${contact}" ;; esac
+    contacts+=(--contact "$contact")
+  done
+  client_compose "$name" run --rm --no-deps -T --entrypoint /app/.venv/bin/python retention \
+    -m inbox_core.chatwoot erase "${contacts[@]}"
+}
 client_report() { docker exec "$(project_of "$1")" /app/.venv/bin/python -m inbox_core.chatwoot report --since "$2" --until "$3"; }
 # client_watch NAME: spend alerts at 50 and 80 percent of the daily cap, the daily summary of the
 # day before and the monthly report of the month before, each once, to the client's own webhook.
@@ -2879,11 +2896,12 @@ case "$cmd" in
   reload-models) [ $# -eq 2 ] || usage "reload-models NAME"; client_reload_models "$2" ;;
   spend) [ $# -ge 2 ] || usage "spend NAME | spend --monthly [YYYY-MM]"; client_spend "${@:2}" ;;
   status) do_status "${2:-}" ;;
+  erase) [ $# -ge 3 ] || usage "erase NAME CONTACT..."; client_erase "$2" "${@:3}" ;;
   zalo) do_zalo "${@:2}" ;;
   sign-in)
     [ $# -eq 2 ] || usage "sign-in NAME"
     d=$(cdir "$2"); [ -f "$d/hosting.env" ] || die "${2} is not known"
     load_hosting "$2"
     printf 'Chatwoot %s://%s: %s, password in %s/people.env\n' "$PUBLIC_SCHEME" "$(host_setting CHAT_HOST)" "$H_ADMIN_EMAIL" "$d" ;;
-  *) usage "run | install | add | seed | pause | resume | remove | backup | backups | restore | check | watch | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in | zalo" ;;
+  *) usage "run | install | add | seed | pause | resume | remove | backup | backups | restore | check | watch | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in | erase | zalo" ;;
 esac

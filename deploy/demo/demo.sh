@@ -75,6 +75,10 @@
 #   reset [DAYS]    delete conversations older than DAYS (default 1) right now,
 #                   and audit records older than DEMO_AUDIT_DAYS
 #                   (DAYS is required when DEMO_RESET_DAYS is off)
+#   erase CONTACT...
+#                   erase people on request, by Chatwoot contact id: each contact's
+#                   conversations and the contact, and the service's copy of their
+#                   messages (docs/erase-one-person.md)
 #   backup FILE     write one archive of everything a restore needs to FILE, mode
 #                   600: Chatwoot's database and stored files, the service's data
 #                   (its database and audit records) and the generated secrets and
@@ -1190,7 +1194,7 @@ load_settings
 if [ "${1:-help}" = reset ] && [ "$DEMO_RESET_DAYS" = off ] && [ -z "${2:-}" ]; then
   die "DEMO_RESET_DAYS is off, so conversations are kept: name DAYS to delete those untouched for that long"
 fi
-case "${1:-help}" in status|spend|metrics|audit|memory|reset|logs|down|destroy|backup) complete_local ;; esac
+case "${1:-help}" in status|spend|metrics|audit|memory|reset|erase|logs|down|destroy|backup) complete_local ;; esac
 
 case "${1:-help}" in
   up)
@@ -1388,6 +1392,16 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
     # shellcheck disable=SC2016 # expanded by the container's shell
     "${COMPOSE[@]}" exec -T -e DEMO_RESET_DAYS="$days" -e DEMO_AUDIT_DAYS="$DEMO_AUDIT_DAYS" reset \
       sh -c '/app/.venv/bin/python -m inbox_core.chatwoot retention --days "$DEMO_RESET_DAYS" --audit-days "$DEMO_AUDIT_DAYS"'
+    ;;
+  erase)
+    [ $# -ge 2 ] || die "usage: demo.sh erase CONTACT... (Chatwoot contact ids)"
+    contacts=()
+    for contact in "${@:2}"; do
+      case "$contact" in *[!0-9]*|'') die "a contact id is a number, not ${contact}" ;; esac
+      contacts+=(--contact "$contact")
+    done
+    # The reset container holds the administrator's token; the service never does.
+    "${COMPOSE[@]}" exec -T reset /app/.venv/bin/python -m inbox_core.chatwoot erase "${contacts[@]}"
     ;;
   backup) shift; backup "$@" ;;
   restore) shift; restore "$@" ;;

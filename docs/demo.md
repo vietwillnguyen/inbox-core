@@ -513,7 +513,7 @@ Pass the same `DEMO_PROJECT` and ports as the stack's other commands, as `urls` 
 
 Any other value is refused before anything starts; `demo.sh settings` shows the sentence a configuration gives.
 The page and the tagline are written when the seed runs, so after changing `DEMO_RESET_DAYS` run `demo.sh up` again.
-With `off`, delete a conversation someone asks about in the dashboard, or delete old ones with `demo.sh reset DAYS`, which then needs DAYS.
+With `off`, erase a person who asks with `demo.sh erase CONTACT...` ([erase-one-person.md](erase-one-person.md)), or delete old conversations with `demo.sh reset DAYS`, which then needs DAYS.
 
 `DEMO_AUDIT_DAYS` sets how long the audit records are kept, whatever `DEMO_RESET_DAYS` says: 400 days unless set, from 62 to 3650.
 The owner's reports and the console count from those records, so they are kept longer than the conversations; each hour the `reset` container deletes the older ones, and `demo.sh settings` shows the period.
@@ -541,6 +541,7 @@ An archive holds visitors' conversations and every generated secret: keep it whe
 
 ```sh
 ./deploy/demo/demo.sh reset        # delete conversations untouched for a day, now (reset DAYS for another period)
+./deploy/demo/demo.sh erase 42     # erase one person on request, by Chatwoot contact id (erase-one-person.md)
 ./deploy/demo/demo.sh status
 ./deploy/demo/demo.sh logs
 ./deploy/demo/demo.sh memory

@@ -1271,7 +1271,7 @@ A run missed while the instance was stopped happens when it starts again.
 
 ### Replace the instance, keeping its data
 
-A restore brings back anyone erased since that backup was taken; after it, repeat the erasure for each request still inside the backups' lifetime ([erase-one-person.md](erase-one-person.md#4-tell-them-and-record-that-you-did)).
+A restore brings back anyone erased since that backup was taken; after it, run `demo.sh erase` again for each request still inside the backups' lifetime ([erase-one-person.md](erase-one-person.md#3-tell-them-and-record-that-you-did)).
 
 Any change that replaces the instance ([Settings and secrets](#settings-and-secrets)) keeps the conversations this way:
 
