@@ -683,6 +683,9 @@ Now, when the visitor writes again and nobody has replied for `delivery.reengage
   Hand-off reminders keep tracking the hand-off nobody answered, and the visitor's next message is stepped into the same way.
 - Anything else is handed off again, with the still-waiting note ("We have not forgotten you. A person from ... will reply here as soon as they can.") instead of the holding message, and the person is notified again.
   The new hand-off pauses the conversation afresh, so the still-waiting note goes out at most once per quiet period, however often the visitor writes.
+- The holding message and the still-waiting note are fixed text, not answers, so neither counts toward `max_bot_replies_per_conversation`.
+  Under the default cap of 1, the first question stepped into is answered, and the next is handed off again for the cap.
+  A conversation the assistant answered in before the hand-off has already used that one reply, so there a stepped-in question is handed off again too.
 
 The audit record is tagged `reengaged`, its reason starts "nobody replied within N hours of the hand-off", and the staff note says the assistant stepped back in.
 The built-in note is in English and Vietnamese; `[delivery.still_waiting]` replaces it by language, and a language with neither falls back to the client's holding message.

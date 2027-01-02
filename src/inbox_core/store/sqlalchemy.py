@@ -553,7 +553,7 @@ class SqlAlchemyConversationStore:
         held_because: str = "",
         counts_as_reply: bool = True,
     ) -> None:
-        """Record the outcome; a held or sent reply counts, not the identity answer or welcome."""
+        """Record the outcome; a held or sent reply counts, not a kind in ``UNCOUNTED_KINDS``."""
         with self._engine.begin() as connection:
             row = self._one(connection, messages, message_id)
             connection.execute(

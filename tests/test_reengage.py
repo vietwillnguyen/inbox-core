@@ -162,6 +162,43 @@ class TestSteppingBackIn:
         again = h.pipeline.process(message(QUESTION, message_id="m3"))
         assert (again.decision, again.tags[-1]) == ("answered", "reengaged")
 
+    def test_under_the_default_reply_cap_a_stepped_in_question_is_answered_once(self) -> None:
+        # Intent (docs/design.md, "Stepping back in after an unanswered hand-off"): what the
+        # assistant's rules can answer is answered, under the default cap of one reply too. The
+        # holding message is fixed text, not an answer, so the stepped-in answer is that reply.
+        clock = Clock()
+        h = stepping(clock, client=config("auto"))
+        hand_off(h)
+        clock.later(13)
+        record = h.pipeline.process(message(QUESTION, message_id="m2"))
+        assert (record.decision, record.handler, record.tags[-1]) == (
+            "answered",
+            "grounded_answer",
+            "reengaged",
+        )
+        assert h.pipeline.is_paused("web", "conv-1")
+        clock.later(0.1)
+        capped = h.pipeline.process(message(QUESTION, message_id="m3"))
+        assert (capped.decision, capped.reason) == (
+            "handed_off",
+            "nobody replied within 12 hours of the hand-off; "
+            "bot reply cap reached (1 per conversation)",
+        )
+        assert [r.kind for r in h.sink.sent] == ["holding", "grounded_answer", "still_waiting"]
+
+    def test_under_the_default_reply_cap_the_still_waiting_note_leaves_the_reply(self) -> None:
+        # Intent (docs/design.md, "Stepping back in after an unanswered hand-off"): the
+        # still-waiting note is fixed text too, so a question in the next quiet period is answered.
+        clock = Clock()
+        h = stepping(clock, client=config("auto"))
+        hand_off(h)
+        clock.later(13)
+        assert h.pipeline.process(message(REFUND, message_id="refund-2")).decision == "handed_off"
+        clock.later(13)
+        record = h.pipeline.process(message(QUESTION, message_id="m3"))
+        assert (record.decision, record.handler) == ("answered", "grounded_answer")
+        assert [r.kind for r in h.sink.sent] == ["holding", "still_waiting", "grounded_answer"]
+
     def test_a_stepped_in_answer_leaves_the_hand_off_for_reminders(self) -> None:
         clock = Clock()
         h = stepping(clock)

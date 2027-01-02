@@ -571,18 +571,23 @@ def test_the_welcome_menu_is_not_a_bot_reply_of_the_conversation(store: Any) -> 
 
 
 @pytest.mark.parametrize("action", ["sent", "held"])
-def test_the_identity_answer_is_not_a_bot_reply_of_the_conversation(
-    store: Any, action: str
+@pytest.mark.parametrize(
+    ("reply_kind", "text"),
+    [
+        ("identity", "I'm an automated assistant for Example Bike Workshop."),
+        ("holding", "Thanks for writing. A person from the workshop will reply here."),
+        ("still_waiting", "We have not forgotten you. A person will reply here soon."),
+    ],
+)
+def test_a_fixed_text_that_answers_nothing_is_not_a_bot_reply_of_the_conversation(
+    store: Any, action: str, reply_kind: str, text: str
 ) -> None:
-    """Intent (docs/design.md, "The identity question"): sent, or held by a send cap, it is
-    not counted against max_bot_replies_per_conversation."""
+    """Intent (docs/design.md, "The identity question" and "Stepping back in after an
+    unanswered hand-off"): the identity answer, the holding message and the still-waiting note,
+    sent or held by a send cap, are not counted against max_bot_replies_per_conversation."""
     conversation, row = inbound(store)
-    identity = store.begin_outbound(
-        conversation.id,
-        reply_to_id=row.id,
-        kind="identity",
-        language="en",
-        text="I'm an automated assistant for Example Bike Workshop.",
+    fixed = store.begin_outbound(
+        conversation.id, reply_to_id=row.id, kind=reply_kind, language="en", text=text
     )
-    store.finish_outbound(identity.id, action=action, provider_ref=None)
+    store.finish_outbound(fixed.id, action=action, provider_ref=None)
     assert store.get_conversation(conversation.id).bot_reply_count == 0

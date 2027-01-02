@@ -57,7 +57,8 @@ Every message takes the same steps, in this order:
    holding message (none for a quiet hand-off), a notification, and the
    conversation paused. The holding message is the client's fixed text, so it
    goes through delivery as ``fixed_text``: sent in draft mode too, in any
-   language the client wrote it in, within the caps; nothing in ``off``.
+   language the client wrote it in, within the caps; nothing in ``off``. It is
+   not counted against the per-conversation reply cap, which bounds answers.
 7. **Notify.** With ``notifications`` (:mod:`inbox_core.notify`), a finished
    hand-off and a held draft are announced, best effort: a failure is recorded
    as ``notification`` in ``handoff_failures`` and changes nothing else.
@@ -74,7 +75,9 @@ reminders keep tracking the hand-off nobody answered and the visitor's next
 message is stepped into the same way; anything that would be handed off is
 handed off again with the still-waiting note instead of the holding message,
 which pauses the conversation afresh, so that note goes out at most once per
-quiet period. A retry of the same message reaches
+quiet period. Neither the holding message nor that note counts against the
+per-conversation reply cap, so under the default cap of one the first
+question stepped into can still be answered. A retry of the same message reaches
 the same decision from the same rows. The audit record is tagged
 ``reengaged`` and staff see a note saying it stepped back in. ``0`` hours
 turns it off, and a person's reply (``paused_manual``) always keeps it off.
