@@ -117,6 +117,7 @@ from inbox_core.knowledge import (
     KnowledgeEntry,
     load_markdown_knowledge,
 )
+from inbox_core.knowledge.hybrid import Embedder, HybridRetriever
 from inbox_core.knowledge.live import (
     KnowledgeView,
     LiveEntries,
@@ -371,6 +372,13 @@ def default_handlers(
                 generator,
                 live=retriever.whole() if isinstance(retriever, LiveKnowledge) else None,
             )
+        elif isinstance(retriever, LiveKnowledge | KnowledgeView) and retriever.vectors is not None:
+            handlers[name] = GroundedAnswer(
+                HybridRetriever(retriever, floor=min_score),
+                generator,
+                min_score=min_score,
+                limit=limit,
+            )
         else:
             handlers[name] = GroundedAnswer(retriever, generator, min_score=min_score, limit=limit)
     return HandlerRegistry(handlers)
@@ -619,6 +627,7 @@ def build_service(
     parameter_store: ParameterStore | None = None,
     host_steps: HostSteps | None = None,
     suggester: Suggester | None = None,
+    embedder: Embedder | None = None,
 ) -> ServiceParts:
     """Every part of the service, from settings and the ``INBOX_CORE_*`` environment."""
     source = operator_alert_env(os.environ if env is None else env)
@@ -671,8 +680,24 @@ def build_service(
         if config is None:  # pragma: no cover - a config is loaded above when none is given
             raise SettingsError("no client configuration")
         # The knowledge in three layers, the middle one read from the database on every worker.
+        embedding_model = source.get("INBOX_CORE_EMBEDDING_MODEL", "").strip()
+        if embedder is None and embedding_model:
+            from inbox_core.adapters.litellm import (
+                EMBEDDING_TIMEOUT,
+                LiteLLMEmbedder,
+                client_id,
+            )
+
+            embedder = LiteLLMEmbedder(
+                model=embedding_model,
+                api_base=source.get("INBOX_CORE_MODEL_API_BASE", "").strip() or None,
+                api_key=source.get("INBOX_CORE_MODEL_API_KEY", "").strip() or None,
+                timeout=model_timeout(source.get("INBOX_CORE_EMBEDDING_TIMEOUT", ""))
+                or EMBEDDING_TIMEOUT,
+                client_id=client_id(config),
+            )
         knowledge = LiveKnowledge(
-            hand_written, synced, answers=answer_versions, stopwords=stopwords
+            hand_written, synced, answers=answer_versions, stopwords=stopwords, embedder=embedder
         )
         kind = source.get("INBOX_CORE_CLASSIFIER", "litellm").strip()
         if kind not in ("litellm", "example-keywords"):

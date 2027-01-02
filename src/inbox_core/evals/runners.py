@@ -43,6 +43,7 @@ __all__ = [
     "groundedness_summary",
     "sweep_answer_threshold",
     "sweep_triage_threshold",
+    "top3_hit_rate",
     "triage_summary",
 ]
 
@@ -318,6 +319,11 @@ def triage_summary(
             if expected != actual
         ],
     }
+
+
+def top3_hit_rate(hits: Sequence[bool]) -> float | None:
+    """The share of labelled cases with a right entry among the passages given, None for none."""
+    return sum(hits) / len(hits) if hits else None
 
 
 def groundedness_summary(

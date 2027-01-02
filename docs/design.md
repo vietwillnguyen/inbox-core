@@ -337,6 +337,7 @@ Turning the option on or off affects replies written after the change; a draft a
 The groundedness evaluation judges the handler's text against the knowledge entries named in its `sources`, so it does not depend on the text naming them.
 
 `InMemoryRetriever` is BM25 over titles, keywords and text, with no embeddings and no network, for tests, demos and small knowledge bases.
+`HybridRetriever` (`knowledge/hybrid.py`) fuses its floored top 10 with the embedding top 10 by reciprocal rank when an embedding model is set ([knowledge-sync.md](knowledge-sync.md#hybrid-search)).
 It marks phrase matches and ranks them first, then the rest, each by score; a phrase match never changes a score.
 It ignores case and accents, so "lop hoc" finds "Lớp học" and "cafe" finds "café"; the trade-off is that words differing only in their accents, such as Spanish "si" and "sí", are the same search term.
   The default stop list holds English, Spanish and Vietnamese function words ("các", "bạn", "của", "cho", "mình"), folded the same way, so "bạn" also drops "bàn" and "bán"; question words such as "đâu" and "khi nào" stay search terms.

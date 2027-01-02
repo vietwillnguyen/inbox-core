@@ -15,6 +15,8 @@
 #               with OPENROUTER_API_KEY. Every call asks OpenRouter to skip
 #               providers that store data non-transiently and may train on it,
 #               and to use only endpoints with a zero data retention policy.
+# "embedding" is a second model group, for hybrid search: Gemini's embedding model
+# (DEMO_GEMINI_EMBEDDING_MODEL) on the billed key, present only when the gemini route is.
 # To change the routes or their order, change DEMO_MODELS and run
 # `demo.sh reload-models`, which restarts this gateway alone (docs/demo.md).
 #
@@ -32,6 +34,7 @@
 # and usage").
 include:
   - routes/assistant.yaml
+  - routes/embedding.yaml
 
 litellm_settings:
   custom_provider_map:

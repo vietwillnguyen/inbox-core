@@ -546,7 +546,8 @@ class GroundedAnswer:
         used = tuple(
             p
             for p in found
-            if (p.score >= self._min_score or p.phrase_match) and p.entry.is_current(today)
+            if (p.score >= self._min_score or p.phrase_match or p.floored)
+            and p.entry.is_current(today)
         )[: self._limit]
         return found, used
 

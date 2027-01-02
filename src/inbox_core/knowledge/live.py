@@ -42,6 +42,7 @@ from inbox_core.knowledge import (
     Retriever,
     WholeKnowledge,
 )
+from inbox_core.knowledge.hybrid import Embedder, VectorStore
 from inbox_core.knowledge.sync import GENERATED_MARK
 
 __all__ = [
@@ -124,6 +125,7 @@ class KnowledgeView:
     replaced: Mapping[str, str]
     ranked: InMemoryRetriever
     whole: WholeKnowledge
+    vectors: VectorStore | None = None
 
     def search(self, query: str, *, limit: int) -> list[Passage]:
         return self.ranked.search(query, limit=limit)
@@ -159,8 +161,10 @@ class LiveKnowledge:
         *,
         answers: SqlAlchemyApprovedAnswers | None = None,
         stopwords: frozenset[str] = DEFAULT_STOPWORDS,
+        embedder: Embedder | None = None,
     ) -> None:
         self._stopwords = stopwords
+        self._vectors = VectorStore(embedder) if embedder is not None else None
         self._hand = tuple(hand_written)
         self._synced = tuple(synced)
         self._answers = answers
@@ -170,9 +174,18 @@ class LiveKnowledge:
         self.catch_up()
 
     def _build(
-        self, approved: Sequence[KnowledgeEntry], number: int, replaced: Mapping[str, str]
+        self,
+        approved: Sequence[KnowledgeEntry],
+        number: int,
+        replaced: Mapping[str, str],
+        *,
+        live: bool = True,
     ) -> KnowledgeView:
         entries = layered(self._hand, approved, self._synced, replaced)
+        if self._vectors is not None:
+            # Only entries without a vector are embedded: at start, all; at an approved-answer
+            # save, the new one. Never raises, so a gateway outage cannot fail a save.
+            self._vectors.sync(entries, retain=live)
         shadowed = {entry.id for entry in (*self._hand, *self._synced)}
         kept = tuple(entry for entry in approved if entry.id not in shadowed)
         return KnowledgeView(
@@ -182,7 +195,25 @@ class LiveKnowledge:
             dict(replaced),
             InMemoryRetriever(entries, stopwords=self._stopwords),
             WholeKnowledge(entries),
+            self._vectors,
         )
+
+    @property
+    def vectors(self) -> VectorStore | None:
+        """The entries' vectors, or None when no embedding model is set."""
+        return self._vectors
+
+    def use_embedder(self, embedder: Embedder) -> None:
+        """Embed with ``embedder`` from now on; a different model rebuilds every vector.
+
+        Messages already being answered keep the view they began with.
+        """
+        with self._lock:
+            if self._vectors is None:
+                self._vectors = VectorStore(embedder)
+            elif not self._vectors.use(embedder):
+                return
+            self._view = self._build(self._view.approved, self._view.number, self._view.replaced)
 
     @property
     def hand_written(self) -> tuple[KnowledgeEntry, ...]:
@@ -235,7 +266,7 @@ class LiveKnowledge:
         """The knowledge as it is now, fixed: later versions never change it."""
         return self._view
 
-    def pinned(self) -> Retriever:
+    def pinned(self) -> KnowledgeView:
         """A fixed view to search for one message."""
         return self._view
 
@@ -289,7 +320,10 @@ class LiveKnowledge:
         it is the running ones when not given.
         """
         return self._build(
-            approved, self._view.number, self._view.replaced if replaced is None else replaced
+            approved,
+            self._view.number,
+            self._view.replaced if replaced is None else replaced,
+            live=False,
         )
 
 

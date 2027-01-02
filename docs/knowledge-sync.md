@@ -450,9 +450,30 @@ A pull request puts the knowledge diff in git.
 That is right for public website content; for a client whose configuration repository is public, keep the client's files in a private repository.
 Instagram captions are de-identified before they reach the file, but they are still about the organisation's activities, often with children: keep a client with an Instagram source in a private repository.
 
+## Hybrid search
+
+With `knowledge.answering = "retrieval"` (the default) and an embedding model set, an answer is written from hybrid search rather than keyword search alone.
+Two lists are fused by reciprocal rank, each adding `1 / (60 + place)` to an entry: the keyword (BM25) top 10, limited to passages over `knowledge.min_score` or a phrase match, and the top 10 entries by cosine similarity of their embeddings.
+The best 3 go to the model, which still refuses when they do not answer the question, and the code checks still hold the reply.
+There is no cosine cut-off: the scores of right matches and of unanswerable questions overlap for every model measured, so a threshold would drop right answers or keep wrong ones.
+With no embedding model set, retrieval is keyword search alone, as before.
+
+- **Setting.** `INBOX_CORE_EMBEDDING_MODEL` names the embedding model as a LiteLLM model, in the demo bundle the gateway route `litellm_proxy/embedding` (Gemini Embedding 2 by default, `DEMO_GEMINI_EMBEDDING_MODEL`), on the billed Gemini key.
+  It is read when the service starts; the gateway decides which model serves the route, so the model changes with a gateway reload and a restart, with no build.
+  `INBOX_CORE_EMBEDDING_TIMEOUT` (seconds, default 3) limits the call that embeds one question.
+- **Vectors** live in memory only. They are made when the service starts, made again for every entry when the model changes, and one is added when an approved answer is saved.
+  An entry that could not be embedded is tried again at the next save or start, and is found by keywords meanwhile.
+- **When the call fails** or times out, the question is answered from keyword passages alone, as without hybrid search, and the service logs `embedding the question failed (<exception type>)` and counts it (`VectorStore.fallbacks`); nothing the visitor wrote is in the log.
+- **Privacy.** Embedding sends each question's text, and each entry's text, to the embedding model's provider. Publish wording that names it before a client goes live ([privacy-policy-draft.md](privacy-policy-draft.md)).
+- **Measuring.** `python -m inbox_core.evals groundedness --embedding-model litellm_proxy/embedding ...` runs the groundedness eval in hybrid mode, without the flag in keyword mode.
+  Label a golden case with `entries = ["ENTRY-ID", ...]`, the entries that answer it; the run prints the top-3 hit rate, the share of labelled cases with one of them among the 3 passages given.
+  `--max-answer-rate 0` turns a set of questions the knowledge cannot answer into a hand-off gate: it fails when any is answered.
+  A run that fell back to keyword search for any question exits 1, because it did not measure hybrid.
+
 ## Not built
 
-- Embeddings, or a hosted index such as Amazon Bedrock Knowledge Bases behind the `Retriever` protocol, for questions worded differently from the page.
-  The BM25 retriever now matches words typed without accents; hand-written answers with keywords come before any of these.
+- A hosted index such as Amazon Bedrock Knowledge Bases behind the `Retriever` protocol.
+  Embeddings are built: see [Hybrid search](#hybrid-search).
+  The BM25 retriever matches words typed without accents; hand-written answers with keywords come before any of these.
 - Other source types (Notion, Confluence, PDFs and Office files in a folder, a folder's subfolders, JavaScript-rendered pages) and connector platforms such as Airbyte.
 - Drive resource keys, for files shared by link before 2021 that still need one.

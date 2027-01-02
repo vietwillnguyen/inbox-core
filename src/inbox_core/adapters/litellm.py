@@ -21,7 +21,7 @@ import importlib
 import json
 import re
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from inbox_core.config import ClientConfig
@@ -44,10 +44,13 @@ from inbox_core.triage import TriageSignals, TriageUnavailable, signals_from_pay
 __all__ = [
     "CLASSIFIER_TIMEOUT",
     "DEFAULT_MODEL",
+    "EMBEDDING_BATCH_TIMEOUT",
+    "EMBEDDING_TIMEOUT",
     "GATEWAY_PREFIX",
     "GENERATOR_TIMEOUT",
     "PURPOSES",
     "LiteLLMClassifier",
+    "LiteLLMEmbedder",
     "LiteLLMGenerator",
     "LiteLLMSuggester",
     "client_id",
@@ -57,6 +60,7 @@ __all__ = [
     "gateway_tags",
     "is_billing_error",
     "load_completion",
+    "load_embedding",
     "model_supports_temperature",
     "provider_error_body",
 ]
@@ -72,12 +76,19 @@ GENERATOR_TIMEOUT = 15.0
 
 Completion = Callable[..., Any]
 
+EMBEDDING_TIMEOUT = 3.0
+"""Seconds embedding one question may take by default; past it the answer uses keyword passages."""
+
+EMBEDDING_BATCH_TIMEOUT = 60.0
+"""Seconds embedding a batch of knowledge entries may take by default."""
+
 GATEWAY_PREFIX = "litellm_proxy/"
 """The prefix of a model reached through a LiteLLM gateway, which keeps spend records."""
 
-PURPOSES = ("triage", "answer", "judge", "suggestion", "draft")
+PURPOSES = ("triage", "answer", "judge", "suggestion", "draft", "embedding")
 """What a call is for: classifying a message, answering it, judging an answer (evals), writing a
-suggested entry from a person's reply, or drafting a reply a person asked for."""
+suggested entry from a person's reply, drafting a reply a person asked for, or embedding a question
+or a knowledge entry for hybrid search."""
 
 _INBOX_ID = re.compile(r"[1-9][0-9]{0,17}")
 
@@ -510,6 +521,69 @@ class LiteLLMGenerator:
         if self._api_base:
             kwargs["api_base"] = self._api_base
         return first_content(self._completion(**kwargs)).strip() or REFUSAL_SENTINEL
+
+
+def load_embedding() -> Completion:
+    """``litellm.embedding``, or an ImportError that names the extra to install."""
+    try:
+        module: Any = importlib.import_module("litellm")
+    except ImportError:
+        raise ImportError("the LiteLLM adapter needs: pip install 'inbox-core[litellm]'") from None
+    module.suppress_debug_info = True
+    embedding: Completion = module.embedding
+    return embedding
+
+
+class LiteLLMEmbedder:
+    """An :class:`inbox_core.knowledge.hybrid.Embedder` over ``litellm.embedding``.
+
+    ``model`` is a gateway route such as ``litellm_proxy/embedding`` (the gateway decides which
+    embedding model serves it, so the model changes at run time without a build) or a provider's
+    model. One text is a question and waits ``timeout``; several are knowledge entries and
+    wait ``batch_timeout``. Errors propagate: the caller falls back to keyword passages.
+    The texts sent are a question or an entry of the client's own knowledge; the gateway tags
+    carry ids and fixed words only.
+    """
+
+    def __init__(
+        self,
+        *,
+        model: str,
+        embedding: Completion | None = None,
+        api_key: str | None = None,
+        api_base: str | None = None,
+        timeout: float = EMBEDDING_TIMEOUT,
+        batch_timeout: float = EMBEDDING_BATCH_TIMEOUT,
+        client_id: str = "",
+    ) -> None:
+        self._model = model
+        self._embedding = embedding
+        self._api_key = api_key
+        self._api_base = api_base
+        self._timeout = timeout
+        self._batch_timeout = batch_timeout
+        self._client = client_id
+
+    @property
+    def model(self) -> str:
+        """The route or model embedded with."""
+        return self._model
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """One vector for each of ``texts``."""
+        call = self._embedding if self._embedding is not None else load_embedding()
+        kwargs: dict[str, Any] = {
+            "model": self._model,
+            "input": list(texts),
+            "timeout": self._timeout if len(texts) == 1 else self._batch_timeout,
+            **gateway_metadata(self._model, gateway_tags(client=self._client, purpose="embedding")),
+        }
+        if self._api_key:
+            kwargs["api_key"] = self._api_key
+        if self._api_base:
+            kwargs["api_base"] = self._api_base
+        data = call(**kwargs)["data"]
+        return [[float(x) for x in item["embedding"]] for item in data]
 
 
 SUGGESTER_TIMEOUT = 30.0

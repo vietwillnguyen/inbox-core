@@ -171,3 +171,25 @@ class TestStoredDeployment:
         assert routes.routes_for_live(["gemini", "openrouter"]) == ["gemini", "openrouter"]
         with pytest.raises(ValueError, match="not a route for live bots"):
             routes.routes_for_live(["gemini", "stand-in"])
+
+
+def test_the_embedding_group_is_the_billed_gemini_key_and_only_with_the_gemini_route() -> None:
+    (embedding,) = routes.embedding_deployments(["stand-in", "gemini", "openrouter"])
+
+    params = embedding["litellm_params"]
+    assert embedding["model_name"] == "embedding"
+    assert params["api_key"] == "os.environ/GEMINI_API_KEY"
+    assert params["model"] == "os.environ/DEMO_GEMINI_EMBEDDING_MODEL"
+    assert params["input_cost_per_token"] >= 0.0000002  # Gemini Embedding 2: 0.20 USD per million
+    assert routes.embedding_deployments(["openrouter", "stand-in"]) == []
+
+
+def test_the_command_line_prints_the_embedding_file() -> None:
+    done = subprocess.run(  # noqa: S603 - our own script
+        [sys.executable, "-I", str(SCRIPT), "embedding", "gemini"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert [d["model_info"]["id"] for d in _body(done.stdout)["model_list"]] == ["embedding-gemini"]

@@ -698,6 +698,11 @@ The gateway can also call Gemini straight from Google, with `GEMINI_API_KEY=...`
 
 The key is handled like OpenRouter's, and must be able to call `DEMO_GEMINI_MODEL` (`gemini/gemini-3.5-flash-lite` by default) within its project's quota or billing; if it cannot, the demo fails closed in the same way.
 
+With the `gemini` route, the gateway also serves an `embedding` model group (`DEMO_GEMINI_EMBEDDING_MODEL`, `gemini/gemini-embedding-2` by default) on the same key, and the service sets `INBOX_CORE_EMBEDDING_MODEL=litellm_proxy/embedding`, so retrieval answers are hybrid search ([knowledge-sync.md](knowledge-sync.md#hybrid-search)).
+Each question's text then goes to Google's embedding model as well as the answer model, so use it with the billed key only, and publish wording that names it first ([privacy-policy-draft.md](privacy-policy-draft.md)).
+Without the `gemini` route there is no embedding group and retrieval is keyword search alone.
+To change the embedding model, change `DEMO_GEMINI_EMBEDDING_MODEL` and run `./deploy/demo/demo.sh reload-models`, then restart inbox-core so it embeds the knowledge again.
+
 ### With a free OpenRouter model
 
 To try the real-model path at no cost, name a free model, with the same OpenRouter key:
