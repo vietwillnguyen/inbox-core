@@ -272,6 +272,11 @@ load_settings() {
     DEMO_KNOWLEDGE_CHANGED=
   fi
   DEMO_ALERT_URL=${DEMO_ALERT_URL:-}
+  DEMO_SENTRY_DSN=${DEMO_SENTRY_DSN:-}
+  if [ -n "$DEMO_SENTRY_DSN" ] && ! [[ "$DEMO_SENTRY_DSN" =~ ^https://[A-Za-z0-9@._:/-]+$ ]]; then
+    echo "demo.sh: DEMO_SENTRY_DSN is not a Sentry address, such as https://<key>@<host>/<project>; error tracking is off" >&2
+    DEMO_SENTRY_DSN=
+  fi
   # One plain URL: it is written into the service's settings file as it is.
   local plain_url='^[a-z][a-z0-9+.-]*://[^[:space:]"'"'"'$]+$'
   if [ -n "$DEMO_ALERT_URL" ] && ! [[ "$DEMO_ALERT_URL" =~ $plain_url ]]; then
@@ -643,6 +648,7 @@ INBOX_CORE_MODE=${DEMO_MODE}
 INBOX_CORE_MODE_CHANNELS=${DEMO_MODE_CHANNELS}
 INBOX_CORE_MODE_INBOXES=${DEMO_MODE_INBOXES}
 INBOX_CORE_ALERT_URL=${DEMO_ALERT_URL}
+INBOX_CORE_SENTRY_DSN=${DEMO_SENTRY_DSN}
 INBOX_CORE_KNOWLEDGE_CHANGED=${DEMO_KNOWLEDGE_CHANGED}
 INBOX_CORE_AUDIT_PATH=${AUDIT_PATH}
 INBOX_CORE_SPEND_SNAPSHOT=/spend/spend.json

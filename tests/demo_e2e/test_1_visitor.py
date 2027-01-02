@@ -115,7 +115,10 @@ def test_a_visitor_who_ends_the_chat_and_writes_again_is_answered(
     # "End conversation" in the widget resolves it as the visitor; the
     # service then gives the conversation back to the bot.
     person.end_conversation()
-    resumed = f"conversation {person.conversation_id} resolved: the assistant answers it again"
+    resumed = (
+        f'"event": "conversation resumed: the assistant answers it again", '
+        f'"conversation_id": "{person.conversation_id}", "message_id": "", "decision": "resolved"'
+    )
     until(lambda: any(resumed in line for line in service_log()) or None)
     person.say("What are your opening hours?")
     answer = until(lambda: person.replies()[1:] or None)[-1]

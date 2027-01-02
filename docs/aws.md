@@ -320,6 +320,19 @@ gh secret set UPTIME_DISCORD_WEBHOOK_URL   # paste the URL at the prompt
 
 Set it once the first deploy is up: before that the addresses answer Cloudflare's error 1033, and the check would report them down.
 
+### 9. Bug reports to Sentry (optional, any time)
+
+A bug, an unexpected exception that the service catches and hands to a person, is sent to Sentry's free plan with its stack trace, and the Discord channel of step 8 gets an `internal_error` alert once a UTC day for each exception type.
+Sentry's free plan alerts by email only, which is why the Discord alert is the service's own.
+Create a Sentry project for Python, copy its DSN (the address errors are sent to), and put it in Parameter Store at `/inbox-core/demo/sentry-dsn` with `put_secret` from step 6, which keeps it off the command line.
+The service reads it from `INBOX_CORE_SENTRY_DSN` when it starts (a hosted client sets the same name as a client parameter); without it nothing is sent.
+
+What leaves the service is fixed by `inbox_core.observability`, and the privacy sweep (`tests/test_observability.py`) fails if any visitor text is in it.
+The SDK's four defaults that would carry visitor words are off: request bodies, stack-frame local variables, AI prompts and replies, and exception message text (an event keeps the exception's type and stack trace only).
+Each service also writes its log as one JSON object a line with the fixed fields `time` (UTC), `level`, `service`, `client`, `logger`, `event`, `conversation_id`, `message_id` and `decision`, and the `inbox_core` loggers send the same fields to Sentry Logs.
+Chatwoot's own logs stay on the server at warn, and Chatwoot's own `SENTRY_DSN` stays unset, because Chatwoot writes visitor text at info level and sends request data.
+The host's alerts (deploys, spend, uptime) stay on Discord.
+
 ## Bring it up
 
 ### 1. The state bucket (once)
@@ -1138,6 +1151,7 @@ With the webhook in Parameter Store ([step 8](#8-alerts-to-discord-optional-any-
 | Alert | From | When |
 |---|---|---|
 | A conversation was handed to a person; a drafted reply is waiting for approval | The service (Apprise), with a link to the conversation in the dashboard | Every hand-off and every held draft, except the smoke test's own |
+| The service hit a bug (an unexpected exception): the exception type only | The service | The first time of the UTC day for each exception type |
 | The daily model budget is used up, or no model route can be reached | The service | The first message of the UTC day that the gateway refuses (the cap) or that every route fails; until a route answers again every visitor gets the holding message. One route failing while the next answers sends nothing: the visitor is answered |
 | 50% or 80% of the daily model budget is spent | The spend watch, beside the gateway ([Model spend](#model-spend)) | Once per window of the spend cap for each, with the window's spend and when it renews |
 | The model spend of the day before: calls, failures, fallbacks and cost by route, channel and purpose | The spend watch | Once a UTC day |

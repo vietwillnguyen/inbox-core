@@ -37,7 +37,9 @@ def test_the_reset_job_runs_on_its_own(bundle: dict[str, str]) -> None:
     # on its way when this test starts: wait for it rather than read once.
     def reports() -> list[dict[str, object]]:
         logs = compose("logs", "--no-color", "--no-log-prefix", "reset")
-        return [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
+        # The job's JSON log lines (logger, event, ...) share the stream with its report.
+        found = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
+        return [item for item in found if "logger" not in item]
 
     first = until(reports, timeout=120)[0]
     assert {"chatwoot", "core"} <= set(first)

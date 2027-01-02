@@ -367,7 +367,11 @@ def serve() -> None:  # pragma: no cover - process entry point
 
     # The package gives its logger only a NullHandler, which drops every record until the
     # application says where they go; here the relay is the application, and stderr is its log.
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    from inbox_core.observability import configure_logging
+
+    configure_logging(
+        service="zalo", client=os.environ.get("INBOX_CORE_CLIENT", ""), env=os.environ
+    )
     settings = ZaloSettings.from_env()
     relay = settings.build(httpx.Client())
     uvicorn.run(

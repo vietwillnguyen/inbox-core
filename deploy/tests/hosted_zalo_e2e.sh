@@ -251,7 +251,7 @@ until_sent oa e2e-oa-user-1 BRAVO-FACT || fail "bravo's assistant's answer did n
 ok "an Official Account customer's question is answered by that client's assistant on Zalo"
 docker logs "$relay" > "$work/relay.log" 2>&1
 # The relay's own line for bravo's approval: without it, an empty log would pass the checks below.
-grep -qF "zalo oa approved client=e2ebravo" "$work/relay.log" || fail "the relay's own log lines do not reach its container's log"
+grep -F '"event": "zalo oa approved client=%s"' "$work/relay.log" | grep -qF '"client": "e2ebravo"' || fail "the relay's own log lines do not reach its container's log"
 for words in "opening hours" ALPHA-FACT BRAVO-FACT "Alpine Hiking Club" "$bot_token" "${fake[1]}"; do
   ! grep -qF -- "$words" "$work/relay.log" || fail "the relay's log holds a message's text or a secret"
 done

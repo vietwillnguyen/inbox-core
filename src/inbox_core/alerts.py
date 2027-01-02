@@ -21,6 +21,10 @@ With it set:
   every message then goes to a person with the holding message, which is what
   the alert says.
 
+- The pipeline and the Chatwoot service call :meth:`OperatorAlerts.internal_error`
+  (through :func:`inbox_core.observability.report_bug`) when a message hits an
+  unexpected exception, a bug; once a day for each exception type.
+
 An alert is sent at most once a UTC day for each kind: the day's key is
 claimed in the store (:meth:`inbox_core.store.ConversationStore.claim_reminder`)
 before sending, so a restart or a second worker does not repeat it, and a
@@ -51,7 +55,7 @@ __all__ = [
 ALERT_URL_SETTING = "INBOX_CORE_ALERT_URL"
 """The environment variable holding the operator's Apprise URL."""
 
-AlertKind = Literal["model_budget", "model_unavailable"]
+AlertKind = Literal["model_budget", "model_unavailable", "internal_error"]
 """What an operator alert is about."""
 
 AlertOutcome = Literal["sent", "already"]
@@ -60,6 +64,7 @@ AlertOutcome = Literal["sent", "already"]
 _HEADLINES: dict[AlertKind, str] = {
     "model_budget": "the daily model budget is used up",
     "model_unavailable": "the model cannot be reached",
+    "internal_error": "the service hit a bug",
 }
 
 _EFFECTS: dict[AlertKind, str] = {
@@ -69,6 +74,10 @@ _EFFECTS: dict[AlertKind, str] = {
     ),
     "model_unavailable": (
         "Every message gets the holding message and goes to a person until the model answers again."
+    ),
+    "internal_error": (
+        "A message hit an unexpected error and went to a person with the holding message. "
+        "The stack trace is in error tracking, with no message text."
     ),
 }
 
@@ -129,6 +138,26 @@ class OperatorAlerts:
             return "already"
         title = f"{self._organisation}: {_HEADLINES[kind]}"
         body = f"Alert: {kind}\n{_EFFECTS[kind]}"
+        try:
+            self._transport.notify_staff(title, body)
+        except BaseException:
+            self._release(key)
+            raise
+        return "sent"
+
+    def internal_error(self, exception_type: str) -> AlertOutcome:
+        """Alert that the service hit a bug, once a UTC day for each exception type.
+
+        It names the exception's type only, never its text, which can echo a
+        message. The type is reduced to identifier characters. Raises on failure.
+        """
+        name = "".join(c for c in exception_type if c.isalnum() or c in "_.")[:80] or "Exception"
+        day = self._clock().astimezone(UTC).date().isoformat()
+        key = f"alert:internal_error:{name}:{day}"
+        if not self._claim(key):
+            return "already"
+        title = f"{self._organisation}: {_HEADLINES['internal_error']}"
+        body = f"Alert: internal_error\n{_EFFECTS['internal_error']}\nException type: {name}"
         try:
             self._transport.notify_staff(title, body)
         except BaseException:

@@ -168,6 +168,7 @@ from inbox_core.handoff import (
 from inbox_core.history import HistoryReader, bound_turns
 from inbox_core.messages import IncomingMessage, OutboundReply
 from inbox_core.notify import Notifications
+from inbox_core.observability import report_bug
 from inbox_core.on_demand import DraftRefusedError, OnDemandResult, draft_reply
 from inbox_core.quick_replies import QUICK_REPLY, Match, MenuOffer, Plan, QuickReplies
 from inbox_core.review import DraftReview
@@ -1124,8 +1125,12 @@ class Pipeline:
             draft.decision = "incomplete"
             draft.reason = f"internal error ({type(exc).__name__})"
             logger.error(
-                "message %s: internal error %s", message.provider_message_id, type(exc).__name__
+                "message %s: internal error %s",
+                message.provider_message_id,
+                type(exc).__name__,
+                extra={"message_id": message.provider_message_id, "decision": "incomplete"},
             )
+            report_bug(exc, self._alerts)
             self._try_notify(message, draft)
 
         record = draft.freeze(self._clock())
@@ -1136,7 +1141,11 @@ class Pipeline:
                 "audit sink failed for %s: %s", message.provider_message_id, type(exc).__name__
             )
         logger.info(
-            "message %s on %s: %s", message.provider_message_id, message.channel, record.decision
+            "message %s on %s: %s",
+            message.provider_message_id,
+            message.channel,
+            record.decision,
+            extra={"message_id": message.provider_message_id, "decision": record.decision},
         )
         return record
 
@@ -1680,7 +1689,9 @@ class Pipeline:
                 handler.name,
                 message.provider_message_id,
                 type(exc).__name__,
+                extra={"message_id": message.provider_message_id},
             )
+            report_bug(exc, self._alerts)
             return f"handler {handler.name} failed ({type(exc).__name__})"
         draft.tags = (*kept_tags, *result.tags)
         draft.retrieved = result.retrieved

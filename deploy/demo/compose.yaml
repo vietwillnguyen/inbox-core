@@ -173,7 +173,7 @@ services:
       context: ../..
       dockerfile: deploy/chatwoot/Dockerfile
       args:
-        EXTRAS: "--extra chatwoot --extra litellm --extra notify"
+        EXTRAS: "--extra chatwoot --extra litellm --extra notify --extra observability"
     image: inboxcore/inbox-core:demo
     env_file: .local/service.env
     volumes:

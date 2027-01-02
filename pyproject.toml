@@ -48,6 +48,10 @@ knowledge-sync = [
     "markitdown>=0.1.10,<0.2",
     "protego>=0.4,<1",
 ]
+# Error tracking and Sentry Logs (inbox_core.observability), off without INBOX_CORE_SENTRY_DSN.
+observability = [
+    "sentry-sdk>=2,<3",
+]
 
 [dependency-groups]
 dev = [
@@ -71,6 +75,7 @@ dev = [
     "phonenumbers>=9,<10",
     "beautifulsoup4>=4.12,<5",
     "protego>=0.4,<1",
+    "sentry-sdk>=2,<3",
 ]
 
 [build-system]

@@ -241,7 +241,7 @@ class Relay:
             refresh=pair.refresh_token,
             expires_at=self._clock() + timedelta(seconds=pair.expires_in),
         )
-        logger.info("zalo oa approved client=%s", name)
+        logger.info("zalo oa approved client=%s", name, extra={"client": name})
         return name
 
     def _need_new_name(self, name: str) -> None:
