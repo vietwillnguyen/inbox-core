@@ -166,13 +166,38 @@ variable "client_domain" {
 }
 
 variable "host_settings" {
-  description = "Non-secret host settings written to $${parameter_prefix}/host/<NAME> once (their values are yours afterwards, changed in Parameter Store): PRODUCT_NAME, PRODUCT_LOGO_URL, BRAND_URL, SUPER_ADMIN_EMAIL, LIST_BRANCH and so on (docs/hosted.md). DOMAIN, CHAT_HOST and BACKUP_BUCKET are always written, from client_domain, chat_host and the backup bucket. ALERT_URL, the webhook VN Labs reads outcomes and host alerts on, is a secret: put it in Parameter Store by hand."
+  description = "Non-secret host settings written to $${parameter_prefix}/host/<NAME> once (their values are yours afterwards, changed in Parameter Store): PRODUCT_NAME, PRODUCT_LOGO_URL, BRAND_URL, SUPER_ADMIN_EMAIL, LIST_BRANCH and so on (docs/hosted.md). DOMAIN, CHAT_HOST and BACKUP_BUCKET are always written, from client_domain, chat_host and the backup bucket. ALERT_URL, the webhook VN Labs reads outcomes and host alerts on, is a secret: alert_url writes it."
   type        = map(string)
   default     = {}
 
   validation {
     condition     = alltrue([for key in keys(var.host_settings) : can(regex("^[A-Z][A-Z0-9_]*$", key)) && !contains(["DOMAIN", "CHAT_HOST", "BACKUP_BUCKET", "TUNNEL", "ALERT_URL"], key)])
     error_message = "host_settings keys are upper-case variable names, other than DOMAIN, CHAT_HOST, BACKUP_BUCKET, TUNNEL and ALERT_URL."
+  }
+}
+
+variable "alert_url" {
+  description = "The Discord webhook VN Labs reads outcomes and host alerts on, written to $${parameter_prefix}/host/ALERT_URL as a SecureString when alert_url_version is set. A secret: export TF_VAR_alert_url for the apply that first writes or replaces it, never terraform.tfvars. It is ephemeral, so it is in no plan and no state; later applies do not need it. A parameter made by hand is taken over by that first apply, never by terraform import, which stores its value in the state."
+  type        = string
+  default     = ""
+  sensitive   = true
+  ephemeral   = true
+
+  # The forms the host posts to (deploy/hosted/ops.py).
+  validation {
+    condition     = var.alert_url == "" || can(regex("^(https://((ptb|canary)\\.)?discord(app)?\\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+|discord://[0-9]+/[A-Za-z0-9_-]+/?)$", var.alert_url))
+    error_message = "alert_url must be a Discord webhook: https://discord.com/api/webhooks/<id>/<token> or discord://<id>/<token>."
+  }
+}
+
+variable "alert_url_version" {
+  description = "0: Terraform writes no ALERT_URL, and the host sends VN Labs no alert. 1 or more: Terraform writes alert_url. Raise it by one, with TF_VAR_alert_url exported, to replace the webhook. An apply that raised it without the webhook fails and leaves the old one, but Terraform counts that version as written: raise it once more. Going back to 0 deletes the parameter."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.alert_url_version >= 0 && floor(var.alert_url_version) == var.alert_url_version
+    error_message = "alert_url_version must be a whole number, 0 or more."
   }
 }
 

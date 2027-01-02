@@ -50,6 +50,30 @@ resource "aws_ssm_parameter" "host_settings" {
   }
 }
 
+# The one secret among the host settings that Terraform writes: where VN Labs
+# reads outcomes and host alerts. The agent reads it each time it has something
+# to say, so a new value needs no restart.
+resource "aws_ssm_parameter" "alert_url" {
+  #checkov:skip=CKV_AWS_337:the AWS managed key for SSM is enough for one webhook; a customer key costs a dollar a month
+  count = var.alert_url_version > 0 ? 1 : 0
+
+  name        = "${var.parameter_prefix}/host/ALERT_URL"
+  description = "inbox-core hosted: VN Labs' alert webhook (written by Terraform)"
+  type        = "SecureString"
+  value_wo    = var.alert_url
+  # A write-only value is not compared: only a new version writes it again.
+  value_wo_version = var.alert_url_version
+  # The first apply takes over a parameter made by hand. Importing it would
+  # store its value in the state.
+  overwrite = true
+
+  lifecycle {
+    # An update that does not write a new version makes the provider read the
+    # value back into the state, so nothing but a new version updates it.
+    ignore_changes = [description, tags, tags_all]
+  }
+}
+
 resource "aws_instance" "host" {
   #checkov:skip=CKV_AWS_88:the public address is for outbound traffic only (no inbound rule); a NAT gateway would cost more than the instance
   ami                         = data.aws_ssm_parameter.ami.insecure_value

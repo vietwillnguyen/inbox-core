@@ -37,3 +37,8 @@ output "user_data_sha256" {
   description = "A digest of the rendered user data. It changes only when a place to read settings changes, never when a client is added, paused or removed: compare it across plans."
   value       = sha256(local.user_data)
 }
+
+output "alert_url_parameter" {
+  description = "The SecureString parameter holding VN Labs' alert webhook; null while alert_url_version is 0, when the host sends VN Labs no alert."
+  value       = one(aws_ssm_parameter.alert_url[*].name)
+}

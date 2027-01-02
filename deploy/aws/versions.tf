@@ -1,6 +1,6 @@
 terraform {
   # 1.11: S3 native state locking (use_lockfile) is generally available, and
-  # terraform test has mock providers. OpenTofu 1.10 or later reads this too.
+  # terraform test has mock providers. OpenTofu 1.11 or later reads this too.
   required_version = ">= 1.11"
 
   required_providers {

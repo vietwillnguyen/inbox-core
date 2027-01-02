@@ -15,20 +15,21 @@ from types import ModuleType
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "deploy" / "hosted" / "archive.py"
+DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
 
 
-def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("hosted_archive", SCRIPT)
+def _load(name: str, script: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, script)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules["hosted_archive"] = module
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
-archive = _load()
+archive = _load("hosted_archive", DEPLOY / "hosted" / "archive.py")
+demo = _load("demo_backup_archive", DEPLOY / "demo" / "backup_archive.py")
 
 
 def staged(root: Path, kind: str) -> Path:
@@ -84,6 +85,37 @@ class TestRoundTrip:
             env={"HOME": "/home/never-expanded"},
         )
         assert read.stdout == release
+
+
+class TestTheDemosArchive:
+    """An archive made by the demo's own writer, so a change to its format fails here."""
+
+    def made_by_the_demo(self, tmp_path: Path) -> Path:
+        staging = empty(tmp_path, "demo-stage")
+        for name in demo.MEMBERS:
+            (staging / name).write_bytes(f"demo:{name}".encode())
+        out = tmp_path / "demo.tar"
+        metadata = {"project": "demo", "organisation": "Alpine Club", "schema_version": "42"}
+        demo.seal(staging, out, metadata)
+        return out
+
+    def test_every_member_and_the_organisation_are_read(self, tmp_path: Path) -> None:
+        into = empty(tmp_path, "into")
+        manifest = archive.open_archive("demo", self.made_by_the_demo(tmp_path), into)
+        assert "BACKUP_ORGANISATION='Alpine Club'" in archive._shell_lines(manifest)
+        for name in demo.MEMBERS:
+            assert (into / name).read_bytes() == f"demo:{name}".encode()
+
+    @pytest.mark.parametrize("kind", ["client", "chatwoot"])
+    def test_it_is_not_one_of_the_hosts_own(self, tmp_path: Path, kind: str) -> None:
+        with pytest.raises(archive.ArchiveError, match=f"demo backup, not a {kind} one"):
+            archive.open_archive(
+                kind, self.made_by_the_demo(tmp_path), empty(tmp_path, "into"), "alpine"
+            )
+
+    def test_the_hosts_own_archive_is_not_a_demos(self, tmp_path: Path) -> None:
+        with pytest.raises(archive.ArchiveError, match="client backup, not a demo one"):
+            archive.open_archive("demo", sealed(tmp_path), empty(tmp_path, "into"))
 
 
 class TestRefusals:

@@ -1,6 +1,7 @@
 # Copy to terraform.tfvars (gitignored) and fill in. No secret belongs here:
 # the deploy key and every model key go into Parameter Store, and the
-# Cloudflare API token is exported as CLOUDFLARE_API_TOKEN at apply time only.
+# Cloudflare API token is exported as CLOUDFLARE_API_TOKEN at apply time only,
+# as the alert webhook is as TF_VAR_alert_url (docs/hosted.md#alerts-and-reports).
 
 # Required.
 budget_email          = "alerts@example.com"
@@ -19,6 +20,9 @@ cloudflare_zone_id    = "0123456789abcdef0123456789abcdef"
 #   PRODUCT_LOGO_URL  = "https://example.com/logo.png"
 #   BRAND_URL         = "https://example.com"
 # }
+
+# VN Labs' alert webhook: 1 writes TF_VAR_alert_url to Parameter Store; raise it to replace the webhook.
+# alert_url_version = 1
 
 # The defaults, for reference.
 # region           = "ap-southeast-2"   # the only region the account allows

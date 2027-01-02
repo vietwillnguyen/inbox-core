@@ -4,6 +4,11 @@
 # stand-in curl that records what would have been posted, so nothing leaves
 # this machine.
 #
+# Then the multi-client host's check, as its workflow runs it in a private client
+# repository (deploy/uptime/hosted-uptime.yml, hosted.sh): the addresses a made-up
+# client list gives, each alerted on its own. Real curl over TLS, every host name
+# led to one local server with a certificate made here.
+#
 #   ./deploy/tests/uptime_test.sh
 set -euo pipefail
 
@@ -136,5 +141,116 @@ out=$("$check" --previous success 2>&1); status=$?
 set -e
 expect_eq "$status" 2 "no URL"
 ok "it refuses an unknown previous state, or no address to check"
+
+# --- the multi-client host's check, run as its workflow runs it ------------------
+runner=$work/runner
+mkdir -p "$runner/list/clients" "$work/tls"
+ln -s "$src" "$runner/inbox-core"
+client() { # NAME HOST: a made-up client in the private list
+  mkdir -p "$runner/list/clients/$1"
+  printf '[chatwoot]\naccount_name = "%s"\nadmin_email = "admin@%s.example.com"\n\n[tab]\nhost = "%s"\n' \
+    "$1 club" "$1" "$2" > "$runner/list/clients/$1/hosting.toml"
+}
+client alpha alpha.example.com
+client bravo bravo.example.com
+client charlie charlie.example.com
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout "$work/tls/key.pem" -out "$work/tls/cert.pem" \
+  -subj "/CN=uptime test" -addext "subjectAltName=DNS:*.example.com,DNS:discord.com" 2>/dev/null
+: > "$work/broken-hosts"; : > "$work/asked"; : > "$work/hosted-posts"
+python3 -I - "$work" > "$work/port-tls" <<'PY' &
+import http.server, pathlib, ssl, sys
+work = pathlib.Path(sys.argv[1])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def answer(self, status):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    def do_GET(self):
+        host = self.headers["Host"].split(":")[0]
+        with (work / "asked").open("a") as asked:
+            asked.write(f"{host}{self.path}\n")
+        self.answer(530 if host in (work / "broken-hosts").read_text().split() else 200)
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if (work / "webhook-fails").exists():
+            return self.answer(500)
+        with (work / "hosted-posts").open("a") as posts:
+            posts.write(f"{self.headers['Host'].split(':')[0]}{self.path}\t{body}\n")
+        self.answer(204)
+    def log_message(self, *args):
+        pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain(work / "tls/cert.pem", work / "tls/key.pem")
+server.socket = tls.wrap_socket(server.socket, server_side=True)
+print(server.server_address[1], flush=True)
+server.serve_forever()
+PY
+pids+=($!)
+for _ in $(seq 50); do [ -s "$work/port-tls" ] && break; sleep 0.1; done
+[ -s "$work/port-tls" ] || fail "the TLS test server did not start"
+# curl reads this for every request of the check: any host name leads to the local server.
+mkdir -p "$work/curl"
+printf 'connect-to = "::127.0.0.1:%s"\ncacert = "%s"\n' "$(cat "$work/port-tls")" "$work/tls/cert.pem" > "$work/curl/.curlrc"
+# The step's own script, taken from the workflow file.
+python3 -I - "$src/deploy/uptime/hosted-uptime.yml" > "$runner/step.sh" <<'PY'
+import re, sys, textwrap
+text = open(sys.argv[1]).read()
+step = text[text.index("- name: Check every address"):]
+print(textwrap.dedent(re.search(r"run: \|\n((?: {10}.*\n)+)", step)[1]))
+PY
+# hosted: one run of the workflow's step: its exit status in $status, its output in $out.
+hosted() {
+  set +e
+  out=$(cd "$runner" && CURL_HOME=$work/curl CHAT_HOST=chat.example.com UPTIME_SKIP="charlie" UPTIME_WEBHOOK_URL=$hook \
+    UPTIME_RETRY_DELAY=1 UPTIME_TIMEOUT=5 bash -e step.sh 2>&1)
+  status=$?
+  set -e
+  [[ "$out" != *hook-token* ]] || fail "the webhook's token is in the output"
+}
+hosted_posts() { grep -c . "$work/hosted-posts" || true; }
+last_post() { tail -n 1 "$work/hosted-posts"; }
+
+hosted
+expect_eq "$status" 0 "the hosted check with all up: $out"
+expect_eq "$(sort "$work/asked" | paste -sd ' ')" "alpha.example.com/tab bravo.example.com/tab chat.example.com/api" "what the hosted check asked"
+expect_eq "$(hosted_posts)" 0 "posts while every client is up"
+ok "the hosted check asks the shared chat and each listed client's tab, and leaves out a client it is told to skip"
+
+echo alpha.example.com > "$work/broken-hosts"
+hosted
+expect_eq "$status" 1 "the hosted check with one client down"
+expect_eq "$(hosted_posts)" 1 "posts when one client goes down"
+[[ "$(last_post)" == discord.com/api/webhooks/42/hook-token*'inbox-core hosted is down: https://alpha.example.com/tab (530). Check the host with: sudo inbox-core-host status'* ]] \
+  || fail "the hosted alert: $(last_post)"
+echo bravo.example.com >> "$work/broken-hosts"
+hosted
+expect_eq "$(hosted_posts)" 2 "posts when a second client goes down while the first still is"
+[[ "$(last_post)" == *"is down: https://bravo.example.com/tab (530)."* && "$(last_post)" != *alpha* ]] || fail "the second outage: $(last_post)"
+hosted
+expect_eq "$(hosted_posts)" 2 "posts while both stay down"
+echo bravo.example.com > "$work/broken-hosts"
+hosted
+expect_eq "$status" 1 "the hosted check with one of two back"
+[[ "$(hosted_posts)" = 3 && "$(last_post)" == *"inbox-core hosted is back up: https://alpha.example.com/tab\""* ]] || fail "the first recovery: $(last_post)"
+ok "each address is told once when it goes down and once when it is back, whatever the others do"
+
+touch "$work/webhook-fails"
+: > "$work/broken-hosts"
+hosted
+expect_eq "$status" 0 "the hosted check with all back"
+expect_eq "$(hosted_posts)" 3 "posts while the webhook fails"
+rm "$work/webhook-fails"
+hosted
+[[ "$(hosted_posts)" = 4 && "$(last_post)" == *"is back up: https://bravo.example.com/tab\""* ]] || fail "the recovery told late: $(last_post)"
+ok "a message the webhook did not take is sent by the next check"
+
+printf '[tab]\nhost = "Not A Host"\n' > "$runner/list/clients/alpha/hosting.toml"
+: > "$work/asked"
+hosted
+expect_eq "$status" 1 "the hosted check with a hosting.toml it cannot read"
+[[ "$out" == *"clients/alpha/hosting.toml"* ]] || fail "the unreadable file is not named: $out"
+expect_eq "$(sort "$work/asked" | paste -sd ' ')" "bravo.example.com/tab chat.example.com/api" "what is asked beside an unreadable file"
+ok "a hosting.toml that cannot be read fails the run and is named, and the other clients are still checked"
 
 echo "all ${passed} uptime checks passed"
