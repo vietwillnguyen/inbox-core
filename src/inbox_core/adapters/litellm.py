@@ -566,11 +566,6 @@ class LiteLLMEmbedder:
         self._served = ""
 
     @property
-    def model(self) -> str:
-        """The route or model embedded with."""
-        return self._model
-
-    @property
     def served(self) -> str:
         """The model the gateway says made the latest vectors, empty before a call."""
         return self._served

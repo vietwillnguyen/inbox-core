@@ -21,7 +21,6 @@ LADDERS = "Ladders are lent for up to three days rather than seven"
 class ShelfEmbedder:
     """One axis per entry; a question about gutters is a question about ladders."""
 
-    model = "fake-embedding-1"
     served = "fake-embedding-1"
 
     def __init__(self, fail: bool = False) -> None:

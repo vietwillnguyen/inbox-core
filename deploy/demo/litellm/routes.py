@@ -214,8 +214,9 @@ def embedding_deployments(order: list[str]) -> list[dict[str, Any]]:
 
     The model is DEMO_GEMINI_EMBEDDING_MODEL in the gateway's environment, so the embedding
     model changes with a gateway reload and no inbox-core build: inbox-core always asks for
-    ``embedding``, and vectors made by another model are rebuilt when it restarts. Only the
-    billed Gemini key is used: a visitor's question must not reach a free tier or OpenRouter.
+    ``embedding``, and a running service notices the new model from the gateway's
+    ``x-litellm-model-name`` response header and embeds its knowledge again. Only the billed
+    Gemini key is used: a visitor's question must not reach a free tier or OpenRouter.
     """
     if "gemini" not in order:
         return []

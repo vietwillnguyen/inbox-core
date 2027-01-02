@@ -64,11 +64,6 @@ class Embedder(Protocol):
     """Turns texts into vectors, one per text, in order. Raises when the call fails."""
 
     @property
-    def model(self) -> str:
-        """The embedding model's name; vectors of two models are never compared."""
-        ...
-
-    @property
     def served(self) -> str:
         """The model that made the latest vectors, as the provider reported it; empty if unknown.
 

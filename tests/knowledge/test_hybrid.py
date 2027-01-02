@@ -49,7 +49,6 @@ VECTORS = {
 class FakeEmbedder:
     """Typed vectors by the first line of a text, and a count of calls."""
 
-    model = "fake-embedding-1"
     served = "fake-embedding-1"
 
     def __init__(self, fail: Exception | None = None) -> None:
