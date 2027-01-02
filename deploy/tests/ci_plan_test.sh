@@ -51,6 +51,8 @@ branch_with docs-hosted docs/hosted.md
 branch_with service src/inbox_core/evals/run.py
 branch_with host deploy/hosted/inbox-core-host
 branch_with host-aws deploy/hosted/aws/main.tf
+branch_with demo-command deploy/demo/demo.sh
+branch_with demo-move deploy/tests/hosted_demo_restore_e2e.sh
 branch_with backup deploy/tests/backup_e2e.sh
 branch_with workflow .github/workflows/ci.yml
 branch_with plan scripts/ci_plan.sh
@@ -91,6 +93,14 @@ ok "a service change runs the jobs that build the image, not the hosted backup s
 out=$(run host push host owner/repo owner/repo)
 expect "$out" "python shell hosted hosted_ops hosted_zalo" true
 ok "a change to the multi-client host runs the hosted jobs, the backup script included"
+
+out=$(run demo-command push demo-command owner/repo owner/repo)
+expect "$out" "python demo shell hosted hosted_ops hosted_zalo tunnel backup" true
+ok "a change to the demo's command runs the hosted backup jobs too, which move its backup onto the host"
+
+out=$(run demo-move push demo-move owner/repo owner/repo)
+expect "$out" "python shell hosted hosted_ops hosted_zalo" true
+ok "a change to the script that moves a demo onto the host runs its own job"
 
 out=$(run host-aws push host-aws owner/repo owner/repo)
 expect "$out" "python terraform" true

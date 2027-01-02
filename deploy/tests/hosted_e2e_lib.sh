@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Shared setup of the hosted end-to-end scripts (hosted_e2e.sh, hosted_ops_e2e.sh,
-# hosted_models_e2e.sh, hosted_zalo_e2e.sh), which
+# hosted_demo_restore_e2e.sh, hosted_models_e2e.sh, hosted_zalo_e2e.sh), which
 # source it. It makes a client list of made-up organisations (the caller sets
 # E2E_CLIENT_SPECS, "name:Organisation name:FACT" each, before sourcing), a release of this
 # checkout, a folder of parameters read as Parameter Store would be, and the agent's
@@ -74,6 +74,8 @@ cleanup() {
   docker rm -f "$zalo_project" >/dev/null 2>&1 || true
   docker volume rm "${zalo_project}_relay_data" >/dev/null 2>&1 || true
   docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true
+  # A single-client demo a script brought up beside the host.
+  [ -z "${demo_project:-}" ] || docker compose -p "$demo_project" down -v --remove-orphans >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   docker rmi "${image_repo}:hosted-v0.0.1" "${image_repo}:hosted-v0.0.2" "${image_repo}:hosted-v0.0.3" >/dev/null 2>&1 || true
   rm -rf "$work"

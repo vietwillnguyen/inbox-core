@@ -66,16 +66,16 @@ hosted_needs() {
   esac
 }
 
-# The backup-and-restore script (hosted_ops_e2e.sh): the host's code, the shared
+# The backup-and-restore scripts (hosted_ops_e2e.sh, hosted_demo_restore_e2e.sh): the host's code, the shared
 # helpers, and the demo modules the host runs for a client (client_info.py seeds
 # and checks it, smoke.py checks its channels, backup_archive.py makes the archive),
-# plus the Dockerfile that builds the image. The service source is left out on
+# the demo's command whose backup moves onto the host, plus the Dockerfile that builds the image. The service source is left out on
 # purpose: a service change that breaks backups shows on main only.
 hosted_ops_needs() {
   case "$1" in
     deploy/hosted/aws/*) return 1 ;;
-    deploy/hosted/* | deploy/tests/hosted_ops_e2e.sh | deploy/tests/hosted_e2e_lib.sh) return 0 ;;
-    deploy/demo/client_info.py | deploy/demo/smoke.py | deploy/demo/backup_archive.py) return 0 ;;
+    deploy/hosted/* | deploy/tests/hosted_ops_e2e.sh | deploy/tests/hosted_demo_restore_e2e.sh | deploy/tests/hosted_e2e_lib.sh) return 0 ;;
+    deploy/demo/client_info.py | deploy/demo/smoke.py | deploy/demo/backup_archive.py | deploy/demo/demo.sh) return 0 ;;
     deploy/chatwoot/Dockerfile) return 0 ;;
     *) return 1 ;;
   esac

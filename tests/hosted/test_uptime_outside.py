@@ -19,7 +19,10 @@ def test_no_workflow_reads_a_client_list_or_a_client_address() -> None:
         f"{path.name}: {line.strip()}"
         for path in WORKFLOWS
         for line in path.read_text().splitlines()
-        if re.search(r"hosting\.toml|clients/[a-z]|tab\.host|CLIENT_URLS|CLIENT_ADDRESSES", line)
+        if re.search(
+            r"hosting\.toml|clients/[a-z]|tab\.host|CLIENT_URLS|CLIENT_ADDRESSES|uptime/hosted",
+            line,
+        )
         and not line.lstrip().startswith("#")
     ]
     assert offending == []

@@ -61,6 +61,7 @@ The wildcard also sends any other name under the zone to the stack, which answer
 | --- | --- |
 | `host/CHAT_HOST`, `host/DOMAIN` | the chat host name and the wildcard's parent (Terraform writes them) |
 | `host/SUPER_ADMIN_EMAIL`, `host/PRODUCT_NAME`, `host/PRODUCT_LOGO_URL`, `host/BRAND_URL` | the installation's administrator and brand |
+| `host/ALERT_URL` | VN Labs' Discord webhook, a secret Terraform writes ([Alerts and reports](#alerts-and-reports)) |
 | `host/LIST_BRANCH`, `host/LIST_COMMIT` | which commit of the client list to read (default: newest of `main`) |
 | `host/TUNNEL` | `off` to run without the tunnel |
 | `host/GEMINI_API_KEY`, `host/OPENROUTER_API_KEY` | the billed provider keys the gateway uses for a client that has none of its own |
@@ -291,14 +292,43 @@ The host pauses it, forgets its account id and tells VN Labs; remove it, then ad
 The host also moves the account id counter past every id a client has or had, so a new client never takes an id a paused client held.
 A client removed after that moment has its account brought back by the restore; the host deletes it again.
 After the database is back the host runs Chatwoot's own migrations, so a backup from an older Chatwoot works.
+Work that Chatwoot had queued is dropped, because it names records of the database being replaced.
 A backup from a newer Chatwoot than the host's is refused before anything is stopped.
 Each restore first keeps what was there in a file of its own, `before-restore-<time>.tar` (a client's folder) or `before-restore-chatwoot-<time>.tar` (the state folder), never over an earlier one.
 When what is there cannot be kept (a damaged database is the usual reason to restore) the host asks again, and `--yes` answers it; a restore that then fails its gate cannot be undone.
 A restore that fails after the clients were stopped leaves them stopped and tells VN Labs.
 It also holds the Zalo relay stopped until `zalo reset` ([the Zalo relay](#the-zalo-relay)).
 
+### Moving a demo onto the host
+
+`inbox-core-host restore demo NAME FILE|KEY|latest [--yes]` makes a single-client demo ([demo.md](demo.md)) the client `NAME` of this host, from the archive `demo.sh backup` or the demo server's own backup wrote.
+The client then has its demo's conversations, contacts, stored files, connected inboxes, settings versions, answers and audit records, on the same website chat code and the same generated keys.
+
+A demo's conversations come only with its whole Chatwoot database, so this replaces the shared Chatwoot.
+**It is refused while any other client is on the host:** move the demo first, or `remove` the others and `add` them again afterwards, which starts them empty.
+
+1. Put the client in the list with the `client.toml` the demo ran (the organisation's name must be the same), and let the host add it.
+   Its `admin_email` must be another person than the demo's dashboard administrator, who is a super admin.
+2. On the demo's server, run `inbox-core-deploy pause`, then `inbox-core-deploy backup` ([aws.md](aws.md#replace-the-instance-keeping-its-data)).
+   Messages that arrive there afterwards are not in it, so do the next steps soon after.
+3. Copy the archive to `hosted/demo/` in the host's backup bucket, or onto the server.
+4. Run `inbox-core-host restore demo NAME latest`, or name the key or the file.
+5. Run `inbox-core-host backup`: the earlier backups are of the Chatwoot it replaced.
+
+These are refused before anything is stopped: an archive that is damaged, of another organisation, from a newer Chatwoot or with more than one account; a client that is not added or is paused; and a host where Chatwoot is still deleting what a removed client had.
+What was there is first kept in the two `before-restore` files named above, and is put back when the client does not pass its gate on the demo's data; VN Labs hears either way.
+Chatwoot's queued work is dropped and the Zalo relay is held, as by a Chatwoot restore.
+
+- The demo's administrator stays an administrator of the account and a super admin, with the demo's password, beside the one `host/SUPER_ADMIN_EMAIL` names; when they are the same person, the demo's password is the one that works.
+- The delivery mode is the host's: `hosting.toml` and `set-mode`, not the demo's `DEMO_MODE` settings.
+- The demo's settings on its server (model keys, alert address, mail) are not in its archive: the client's are its parameters.
+- A Messenger, Instagram, WhatsApp or email inbox comes with its tokens, but Meta and Google send to the chat host's name: when it is not the demo's, set their callback addresses to the new one ([chatwoot.md](chatwoot.md)).
+- Anyone erased since the backup was taken comes back with it: erase them again ([erase-one-person.md](erase-one-person.md#3-tell-them-and-record-that-you-did)).
+
+### Recovery onto a replacement server
+
 Recovery onto a replacement server is not supported yet.
-Both restores put a backup back on the host that made it.
+`restore client` and `restore chatwoot` put a backup back on the host that made it.
 A new host creates new Chatwoot accounts and new secrets, so `restore client` refuses a backup whose account id is not the client's now, and the shared database and the clients' secrets would have to come back together.
 Until that is built, a lost server means adding the clients again from the list, and every settings version and every approved-answers version saved in the console is lost with it, since each lives only on its client's data volume.
 Before a planned move, export each version you need from History as TOML (`GET /tab/assistant/settings/versions/N/export`) into the client's repository and name that commit in the list.
@@ -321,7 +351,18 @@ The other clients are still checked.
 | the client's `clients/<name>/SPEND_ALERT_URL`, else `host/SPEND_ALERT_URL` | what the gateway's spend watch sends: 50 and 80 percent alerts, its own daily summary with the cost and, on the first day of a month, the month's cost |
 | VN Labs' webhook, the secret parameter `host/ALERT_URL` | each client's deploy, backup, restore and check outcome, and the host's memory or disk above 80 percent, and when it recovers |
 
-Put `host/ALERT_URL` in Parameter Store by hand; it is a secret and Terraform does not write it.
+Terraform writes `host/ALERT_URL`, without the webhook in any file, plan or state: give it in the environment of one `terraform apply` with `alert_url_version = 1` in `terraform.tfvars`.
+
+```bash
+read -rs TF_VAR_alert_url && export TF_VAR_alert_url    # paste the webhook's address; it is not shown
+terraform apply
+unset TF_VAR_alert_url
+```
+
+A later apply needs no webhook and leaves the parameter as it is.
+To replace it, raise `alert_url_version` by one and give the new address the same way; raising it with no address stops the apply before anything is written.
+A parameter put there by hand earlier is taken over with `terraform import 'aws_ssm_parameter.alert_url[0]' /inbox-core/hosted/host/ALERT_URL` before that apply.
+
 Both addresses must be Discord webhooks (the address or the `discord://` form); the host posts Discord's JSON to them.
 A client's address of another kind is told to VN Labs once and nothing is sent to it.
 The names `chatwoot` and `zalo` are reserved for the shared Chatwoot and the Zalo relay and cannot be a client's.
@@ -339,7 +380,18 @@ The gateway's spend watch already sends each client's 50 and 80 percent alerts, 
 
 The address of a client's tab is checked by something outside this repository: the repository's Actions logs are public, and an address in one would be too.
 `UPTIME_URLS` and its workflow belong to the demo only.
-Run [`deploy/uptime/check.sh`](../deploy/uptime/check.sh) from a private runner or a hosted checker with the clients' addresses and the VN Labs webhook.
+It runs in the private client repository, whose `clients/` folders already name every tab host, so a client added to the list is checked from the next run with no setting to change.
+The repository's own workflow, a copy of [`deploy/uptime/hosted-uptime.yml`](../deploy/uptime/hosted-uptime.yml), runs [`deploy/uptime/hosted.sh`](../deploy/uptime/hosted.sh) from this repository twice an hour: it asks the shared chat host and each client's tab, and tells the Discord webhook when one goes down and when it is back, naming the address.
+Set it up once in the client repository:
+
+1. Copy the workflow to `.github/workflows/uptime.yml`.
+2. In Settings, Secrets and variables, Actions, add the variable `UPTIME_CHAT_HOST` (the chat host's name), the variable `UPTIME_INBOX_CORE_REF` (the release tag of this repository whose check runs) and the secret `UPTIME_DISCORD_WEBHOOK_URL` (VN Labs' webhook).
+3. Run it once by hand from the Actions tab.
+
+`UPTIME_SKIP`, an optional variable, names clients to leave out, separated by spaces: one in the list that is not added yet, or is paused, does not answer.
+Each address is told once when it goes down and once when it is back, and a message Discord did not take is sent again on the next run.
+A run fails while an address is down, and when a `hosting.toml` cannot be read, after the other addresses are checked.
+Two runs an hour use about 1,460 of the 2,000 free minutes a month a private repository has; the schedule is the one line to change.
 
 ## What removal leaves behind
 
@@ -356,6 +408,8 @@ In the Zalo relay a removed client is paused, not deleted: its encrypted Zalo to
 - `deploy/tests/hosted_gateway_test.sh`: the real LiteLLM gateway (v1.108.33), Postgres and Redis with a stand-in provider: each client's key limited to its group, a cap per client that fails closed with Redis down, a route and key change with no restart, a refused change that puts the old order back, records by client with a forged tag moving no cost, and no text or key in logs, records or output.
 - `deploy/tests/hosted_backup_s3_test.sh`: the backup command against a fake `aws`.
 - `deploy/tests/hosted_ops_e2e.sh`: real Docker; backups, a client restored alone, Chatwoot restored, checks, alerts, reports and removal.
+- `deploy/tests/hosted_demo_restore_e2e.sh`: real Docker; a demo that was used is backed up with its own command, deleted, and restored for its client on a host that ran another one: its conversations, files, keys, chat code and audit records come along, a new question is answered, work queued before touches nothing, each refusal stops nothing, a restore that fails is put back, and a later backup, Chatwoot restore and client added again leave it as it is.
+- `deploy/tests/uptime_test.sh`: the uptime checks against local servers, with the client repository's workflow step run as it is.
 - `deploy/tests/hosted_bootstrap_test.sh`: the bootstrap's files.
 - `deploy/tests/hosted_models_e2e.sh`: real Docker and a stand-in for OpenRouter; a model change that answers the gateway but classifies nothing is put back, held by `run` and tried again by `reload-models`, a new key put back, a change that classifies kept, and `revert-failed`.
 - `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; every Chatwoot token a client holds (its administrator's, its bot's, its history reader's and an agent's) refused on another client's account and answered on its own; each client's audit period, a person erased from one client's account only, and an email inbox's sign-in tokens stored encrypted; releases, rollbacks, followed and pinned files, a client dropped from the list; the dashboard script holding each client's own console address and, in a browser when Playwright is installed, the Settings entry and its frame.

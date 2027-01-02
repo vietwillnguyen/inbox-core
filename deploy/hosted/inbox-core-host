@@ -65,6 +65,10 @@
 #   inbox-core-host restore chatwoot FILE|KEY|latest [--yes]
 #                                         put the whole shared Chatwoot back: EVERY client's
 #                                         conversations go back to the backup's time
+#   inbox-core-host restore demo NAME FILE|KEY|latest [--yes]
+#                                         move a single-client demo here: what `demo.sh backup`
+#                                         kept becomes the shared Chatwoot and the client's data;
+#                                         refused while any other client is on the host
 #   inbox-core-host check [NAME]          ask the client's question on every channel of what
 #                                         runs; a timer runs it daily for every client
 #   inbox-core-host watch                 spend alerts, the daily summary, the monthly report,
@@ -2571,6 +2575,151 @@ restore_chatwoot() {
   return 1
 }
 
+# chatwoot_deleted: nothing is left of an account removed earlier. Chatwoot deletes a removed
+# client's conversations in the background, and a restore drops that queued work (chatwoot_forget):
+# a restore put back halfway would leave them here, in no account.
+chatwoot_deleted() {
+  local attempt left
+  for attempt in $(seq 30); do
+    left=$(shared exec -T postgres psql -U postgres -d chatwoot_production -tAc "select count(*) from
+      (select account_id from conversations union select account_id from contacts union select account_id from messages) kept
+      where account_id not in (select id from accounts)") || return 1
+    [ "$left" != 0 ] || return 0
+    [ "$attempt" != 1 ] || log "waiting for Chatwoot to finish deleting what a removed client had"
+    sleep 2
+  done
+  return 1
+}
+
+# demo_account DUMP: the id of the one account in a demo's Chatwoot database, read from its dump
+# without restoring it. Fails unless there is exactly one: another would be an account here that
+# belongs to no client.
+demo_account() {
+  local ids
+  ids=$(shared exec -T postgres pg_restore --data-only --table=accounts -f - < "$1" \
+    | awk -F'\t' '/^COPY public\.accounts \(id, /{rows = 1; next} /^\\\.$/{rows = 0} rows {print $1}') || return 1
+  [[ "$ids" =~ ^[0-9]+$ ]] && printf '%s\n' "$ids"
+}
+
+# demo_as_hosted NAME OPENED FILES: the files of an opened demo archive, in FILES, as this host keeps
+# them. The keys the demo's data was made with come along, for Chatwoot and for the service; a key
+# the demo never had stays the host's, and so do the passwords of Postgres and Redis, which the
+# running gateway uses too.
+demo_as_hosted() {
+  local name=$1 opened=$2 files=$3
+  mv "$opened/chatwoot.dump" "$opened/storage.tar" "$opened/service.tar" "$files/" || return 1
+  { cat "$STATE_DIR/shared/chatwoot.env" \
+      && { grep -E '^(SECRET_KEY_BASE|ACTIVE_RECORD_ENCRYPTION_[A-Z_]+)=.' "$opened/secrets.env" || true; }; } > "$opened/chatwoot.env" || return 1
+  keep_last "$opened/chatwoot.env" "$files/chatwoot.env" || return 1
+  { cat "$(cdir "$name")/secrets.env" \
+      && { grep -E '^INBOX_CORE_(WEBHOOK_PATH_TOKEN|TAB_SECRET|SYNC_READ_KEY|ENCRYPTION_KEYS)=.' "$opened/secrets.env" || true; }; } > "$opened/client.env" || return 1
+  keep_last "$opened/client.env" "$files/secrets.env" || return 1
+  # The demo's administrator signs in with the demo's password, also where they are this host's super admin.
+  cat "$STATE_DIR/shared/people.env" > "$opened/host-people.env" || return 1
+  if same_address "$(env_get "$opened/people.env" CHATWOOT_ADMIN_EMAIL)" "$(host_setting SUPER_ADMIN_EMAIL)"; then
+    printf 'SUPER_ADMIN_PASSWORD=%s\n' "$(env_get "$opened/people.env" CHATWOOT_ADMIN_PASSWORD)" >> "$opened/host-people.env"
+  fi
+  keep_last "$opened/host-people.env" "$files/people.env"
+}
+same_address() { [ -n "$1" ] && [ "${1,,}" = "${2,,}" ]; }
+
+# apply_demo NAME STAGING ACCOUNT: the demo's Chatwoot and service data in place, its account made
+# this client's by the same seeds that made the client, and the client running on them.
+apply_demo() {
+  local name=$1 staging=$2 account=$3 d
+  d=$(cdir "$name")
+  drop_route "$name"
+  client_compose "$name" stop || true
+  chatwoot_swap "$staging" || return 1
+  client_volume "$name" unpack-volume < "$staging/files/service.tar" || return 1
+  install -m 600 "$staging/files/secrets.env" "$d/secrets.env" || return 1
+  printf 'CHATWOOT_ACCOUNT_ID=%s\n' "$account" | write_atomic "$d/tokens.env" || return 1
+  # The demo's bot, known by the webhook path the client now has, delivers here: the account seed
+  # finds its bot by address, and would make a second one beside a bot named otherwise.
+  BOT_PATH="/chatwoot/webhook/$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)" BOT_HOST="http://$(project_of "$name"):8000" \
+    shared exec -T -e BOT_PATH -e BOT_HOST postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d chatwoot_production <<'SQL' >/dev/null || return 1
+\getenv path BOT_PATH
+\getenv host BOT_HOST
+update agent_bots set outgoing_url = :'host' || :'path' where right(outgoing_url, length(:'path')) = :'path';
+SQL
+  seed_installation
+  seed_account "$name" && write_client_env "$name" && client_up "$name"
+}
+
+restore_demo() {
+  local name=$1 what=${2:-} yes=${3:-} d staging account organisation admin other current before before_chatwoot stale
+  # shellcheck disable=SC2034 # set by eval from the archive; a demo's names no client and no release
+  local BACKUP_CREATED="" BACKUP_CLIENT="" BACKUP_ORGANISATION="" BACKUP_SCHEMA_VERSION="" BACKUP_RELEASE="" values
+  client_name "$name" || die "bad client name"
+  [ -n "$what" ] || usage "restore demo NAME FILE|KEY|latest [--yes]"
+  installed || die "the shared stack is not installed yet"
+  enrolled "$name" || die "${name} is not added: add it first, then restore the demo into it"
+  ! paused "$name" || die "${name} is paused: resume it first, then restore the demo into it"
+  # A demo's conversations can only come with its whole Chatwoot database, which has no other client in it.
+  for other in $(client_names); do
+    if [ "$other" != "$name" ] && enrolled "$other"; then
+      die "${other} is on this host too, and a demo's backup replaces the whole shared Chatwoot, ${other}'s conversations included: remove ${other} first and add it again afterwards; nothing was changed"
+    fi
+  done
+  pg_ready || die "the shared Chatwoot's database does not answer; nothing was changed"
+  chatwoot_deleted || die "Chatwoot has not finished deleting what a removed client had: try again when it has; nothing was changed"
+  d=$(cdir "$name")
+  load_hosting "$name"
+  organisation=$(values=$(python3 -I "$(hosted_dir)/../demo/client_info.py" seed-env "$d/files/client.toml" "") \
+    && eval "$values" && printf '%s' "$ORG_NAME") || die "${name}'s client.toml could not be read; nothing was changed"
+  staging=$(mktemp -d "$STATE_DIR/restore.XXXXXX")
+  mkdir "$staging/opened" "$staging/files"
+  # demo_refuse REASON: nothing has been stopped yet, and nothing of the archive stays.
+  demo_refuse() { rm -rf "$staging"; backup_note "$name" restore-failed "the demo's backup was refused before anything changed"; die "$1; nothing was changed"; }
+  fetch_archive demo "$what" "$staging/archive.tar" || { rm -rf "$staging"; die "could not read the backup ${what}"; }
+  values=$(archive open demo "$staging/archive.tar" "$staging/opened") || demo_refuse "${what} cannot be restored for ${name}"
+  rm -f "$staging/archive.tar"
+  eval "$values"
+  [ "$BACKUP_ORGANISATION" = "$organisation" ] \
+    || demo_refuse "${what} is a backup of ${BACKUP_ORGANISATION:-another organisation}, and ${name}'s client.toml names ${organisation}"
+  current=$(schema_version)
+  [ "${BACKUP_SCHEMA_VERSION:-0}" -le "${current:-0}" ] \
+    || demo_refuse "the backup was taken with a newer Chatwoot (migration ${BACKUP_SCHEMA_VERSION}) than this release's (${current})"
+  admin=$(env_get "$staging/opened/people.env" CHATWOOT_ADMIN_EMAIL)
+  ! same_address "$admin" "$H_ADMIN_EMAIL" \
+    || demo_refuse "the demo's administrator is a super admin, who cannot also be ${name}'s administrator: name another person as admin_email in its hosting.toml"
+  account=$(demo_account "$staging/opened/chatwoot.dump") || demo_refuse "the demo's Chatwoot does not hold exactly one account"
+  confirm "Replace the shared Chatwoot and ${name}'s data with the demo's backup taken ${BACKUP_CREATED}?" "$name" "$yes" \
+    || { rm -rf "$staging"; die "nothing was restored"; }
+  before=$d/before-restore-$(stamp).tar
+  before_chatwoot=$STATE_DIR/before-restore-chatwoot-$(stamp).tar
+  { seal_chatwoot "$before_chatwoot" && seal_client "$name" "$before"; } || demo_refuse "what is here now could not be kept"
+  demo_as_hosted "$name" "$staging/opened" "$staging/files" || demo_refuse "the demo's files could not be prepared"
+  log "${name}: restoring the demo's backup taken ${BACKUP_CREATED}; what is here now is kept in ${before_chatwoot} and ${before}"
+  zalo_hold "a demo's Chatwoot replaced this one, and the relay's record of inboxes and conversations is of the one before"
+  # In a shell of its own, here and below: a step that ends it (a seed, the shared settings) is a
+  # failed restore, and what was here is put back.
+  if (apply_demo "$name" "$staging" "$account"); then
+    rm -rf "$staging"
+    # A Chatwoot restore deletes the account of a client removed earlier, known by its id and name. Ids
+    # are the demo's from here on, so one that reads as this client's would delete the demo's account.
+    for stale in "$STATE_DIR"/clients/*/removed-account; do
+      if [ -f "$stale" ] && [ "$(cat "$stale")" = "$(printf '%s\t%s' "$account" "$H_ACCOUNT_NAME")" ]; then rm -f "$stale"; fi
+    done
+    same_address "$admin" "$(host_setting SUPER_ADMIN_EMAIL)" \
+      || log "the demo's administrator stays a super admin of this Chatwoot, beside the host setting SUPER_ADMIN_EMAIL's"
+    backup_note "$name" restored "the client runs on its demo's conversations, settings and data"
+    reconcile_client_files "$name" || true
+    [ "$CHECK_AFTER_CHANGE" != on ] || printf '%s\n' "$name" >> "$STATE_DIR/check-pending"
+    return 0
+  fi
+  log "${name}: the demo's backup did not pass the gate; putting back what was here"
+  rm -rf "$staging/opened" "$staging/files"; mkdir "$staging/opened" "$staging/files"
+  if (archive open chatwoot "$before_chatwoot" "$staging/files" >/dev/null && chatwoot_swap "$staging" \
+    && archive open client "$before" "$staging/opened" --client "$name" >/dev/null && apply_client "$name" "$staging/opened"); then
+    backup_note "$name" restore-failed "the demo's backup did not pass the gate; Chatwoot and the client are as they were"
+  else
+    backup_note "$name" restore-failed "the demo's backup did not pass the gate, and what was here did not come back either; it is in ${before_chatwoot##*/} and ${before##*/}"
+  fi
+  rm -rf "$staging"
+  return 1
+}
+
 # chatwoot_swap STAGING: the database and files of an opened Chatwoot archive in place, and
 # Chatwoot running on them, migrated to this release's schema.
 chatwoot_swap() {
@@ -2582,6 +2731,7 @@ chatwoot_swap() {
   shared up -d postgres redis || return 1
   for attempt in $(seq 60); do pg_ready && break; sleep 2; done
   pg_ready || return 1
+  chatwoot_forget || return 1
   # A database volume made with other secrets has another password than the restored ones.
   # shellcheck disable=SC2016 # expanded by psql
   shared exec -T -e POSTGRES_PASSWORD="$(env_get "$STATE_DIR/shared/chatwoot.env" POSTGRES_PASSWORD)" postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL' >/dev/null || true
@@ -2597,6 +2747,24 @@ SQL
   [ "$(host_setting TUNNEL)" = off ] || profile=(--profile tunnel)
   shared "${profile[@]}" up -d rails sidekiq proxy page ${profile:+tunnel} || return 1
   wait_for_chatwoot
+}
+
+# chatwoot_forget: what Chatwoot keeps in Redis about the database being replaced: its queued,
+# scheduled and retried jobs, and its cached settings and presence. They name records by id, and
+# the same id is another record in the restored database: removing a client queues the deletion of
+# its conversations, which would delete the restored ones. The gateway's counts stay.
+chatwoot_forget() {
+  local attempt
+  for attempt in $(seq 30); do
+    # shellcheck disable=SC2016 # expanded in the container
+    shared exec -T redis sh -c 'export REDISCLI_AUTH="$REDIS_PASSWORD"
+      redis-cli -e ping >/dev/null || exit 1
+      { printf "queues\nschedule\nretry\n"; redis-cli --scan --pattern "queue:*"; redis-cli --scan --pattern "alfred:*"; } \
+        | xargs redis-cli -e del' >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  log "what Chatwoot keeps in Redis could not be cleared"
+  return 1
 }
 
 # accounts_sequence_past_every_id: pg_restore sets the account id sequence back to the backup's,
@@ -2847,11 +3015,12 @@ case "$cmd" in
   backup) [ $# -le 2 ] || usage "backup [chatwoot|NAME]"; do_backup "${2:-all}" ;;
   backups) [ $# -le 2 ] || usage "backups [chatwoot|NAME]"; do_backups "${2:-}" ;;
   restore)
-    { [ $# -ge 3 ] && [ $# -le 5 ]; } || usage "restore client NAME FILE|KEY|latest [--yes] | restore chatwoot FILE|KEY|latest [--yes]"
+    { [ $# -ge 3 ] && [ $# -le 5 ]; } || usage "restore client NAME FILE|KEY|latest [--yes] | restore chatwoot FILE|KEY|latest [--yes] | restore demo NAME FILE|KEY|latest [--yes]"
     case "$2" in
       client) [ $# -ge 4 ] || usage "restore client NAME FILE|KEY|latest [--yes]"; restore_client "$3" "$4" "${5:-}" ;;
       chatwoot) restore_chatwoot "$3" "${4:-}" ;;
-      *) usage "restore client NAME ... | restore chatwoot ..." ;;
+      demo) [ $# -ge 4 ] || usage "restore demo NAME FILE|KEY|latest [--yes]"; restore_demo "$3" "$4" "${5:-}" ;;
+      *) usage "restore client NAME ... | restore chatwoot ... | restore demo NAME ..." ;;
     esac ;;
   check) [ $# -le 2 ] || usage "check [NAME]"; do_check "${2:-}" ;;
   watch) do_watch ;;

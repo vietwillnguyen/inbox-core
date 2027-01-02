@@ -1,0 +1,75 @@
+name: uptime
+
+# The multi-client host's uptime check: the shared chat and every client's tab, from GitHub's
+# runners. This file is a template for the PRIVATE client repository (the one with
+# clients/<name>/hosting.toml): copy it there as .github/workflows/uptime.yml. It must never
+# run in the public inbox-core repository, whose Actions logs would name every client's
+# address (inbox-core's docs/hosted.md, "Uptime").
+#
+# Off until configured. In the private repository, set the variables
+#   UPTIME_CHAT_HOST       the shared chat's host name, such as chat.example.com
+#   UPTIME_INBOX_CORE_REF  the inbox-core release tag or commit whose check to run: the one
+#                          the host runs
+#   UPTIME_SKIP            optional: clients not to check (paused ones), separated by spaces
+# and the secret UPTIME_DISCORD_WEBHOOK_URL (a Discord channel's webhook URL).
+#
+# A message goes out when an address goes down and when it is back, each address on its own.
+# A run fails while anything is down, so the failure shows in Actions as well.
+#
+# A private repository's runs count against its plan's minutes, each rounded up to a whole
+# one: every 30 minutes is about 1,460 a month, and GitHub's free plan includes 2,000, which
+# the clients' knowledge syncs share. Every ten minutes (about 4,380) needs a paid plan.
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: the chat and every client's tab answer
+    if: vars.UPTIME_CHAT_HOST != '' && vars.UPTIME_INBOX_CORE_REF != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Every action is pinned by commit: this job holds a secret.
+      - name: The client list
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: list
+          persist-credentials: false
+      - name: The check
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: vietwillnguyen/inbox-core
+          ref: ${{ vars.UPTIME_INBOX_CORE_REF }}
+          path: inbox-core
+          persist-credentials: false
+      - name: What was down at the last check
+        # Nothing is kept yet on the first run: whatever it finds down is then new.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: uptime-state
+          key: uptime-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: uptime-
+      - name: Check every address
+        env:
+          CHAT_HOST: ${{ vars.UPTIME_CHAT_HOST }}
+          UPTIME_SKIP: ${{ vars.UPTIME_SKIP }}
+          UPTIME_WEBHOOK_URL: ${{ secrets.UPTIME_DISCORD_WEBHOOK_URL }}
+        run: |
+          mkdir -p uptime-state
+          ./inbox-core/deploy/uptime/hosted.sh --state uptime-state/down --chat-host "$CHAT_HOST" list
+      - name: Keep what is down now
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: uptime-state
+          key: uptime-${{ github.run_id }}-${{ github.run_attempt }}

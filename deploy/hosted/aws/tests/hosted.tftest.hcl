@@ -117,6 +117,10 @@ run "defaults" {
     error_message = "the only parameters Terraform writes (besides the tunnel's token) are the two host names and the backup bucket, whatever the number of clients"
   }
   assert {
+    condition     = length(aws_ssm_parameter.alert_url) == 0 && output.alert_url_parameter == null
+    error_message = "no alert webhook is written until alert_url_version asks for it"
+  }
+  assert {
     condition     = aws_ssm_parameter.host_settings["DOMAIN"].name == "/inbox-core/hosted/host/DOMAIN" && aws_ssm_parameter.host_settings["DOMAIN"].value == "clients.example.com"
     error_message = "the client domain is a host setting the agent reads"
   }
@@ -209,6 +213,52 @@ run "moving_where_settings_are_read_changes_it" {
 }
 
 # --- refused inputs ---------------------------------------------------------------
+
+run "the_alert_webhook_is_a_secret_written_by_code" {
+  command = apply
+
+  variables {
+    alert_url         = "https://discord.com/api/webhooks/42/hook-token"
+    alert_url_version = 1
+  }
+
+  assert {
+    condition     = aws_ssm_parameter.alert_url[0].name == "/inbox-core/hosted/host/ALERT_URL" && aws_ssm_parameter.alert_url[0].type == "SecureString"
+    error_message = "VN Labs' webhook is the encrypted parameter the agent reads as the host setting ALERT_URL"
+  }
+  assert {
+    condition     = aws_ssm_parameter.alert_url[0].value_wo_version == 1 && !contains(keys(aws_ssm_parameter.host_settings), "ALERT_URL")
+    error_message = "the webhook is a write-only value, never one of the plain host settings"
+  }
+  assert {
+    condition     = output.user_data_sha256 == run.defaults.user_data_sha256
+    error_message = "writing the webhook does not change the user data, so the instance is not replaced"
+  }
+}
+
+run "a_later_apply_needs_no_webhook" {
+  command = plan
+
+  variables {
+    alert_url_version = 1
+  }
+
+  assert {
+    condition     = length(aws_ssm_parameter.alert_url) == 1
+    error_message = "an apply without the webhook keeps the parameter"
+  }
+}
+
+run "an_alert_webhook_that_is_not_discords_is_refused" {
+  command = plan
+
+  variables {
+    alert_url         = "https://hooks.example.com/services/42"
+    alert_url_version = 1
+  }
+
+  expect_failures = [var.alert_url]
+}
 
 run "only_the_project_region" {
   command = plan

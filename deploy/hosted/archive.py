@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """The multi-client host's backup archives: one per client, and one for the shared Chatwoot.
 
+It also opens the single-client demo's archives, to move a demo onto the host.
+
 inbox-core-host backup and restore call it; it never talks to Docker or a cloud.
 
   archive.py seal KIND STAGING OUT [--client NAME] [--schema-version N] [--release TAG]
   archive.py open KIND ARCHIVE STAGING [--client NAME]
 
-KIND is ``client`` or ``chatwoot``. An archive is a plain tar of the files in
-MEMBERS[KIND] and ``manifest.json``, which names the format, the kind, the
-client and each file's size and SHA-256 (the demo's backup_archive.py does the
-same for a whole demo). ``open`` refuses, before anything is restored, an
-archive of the other kind or of another client, one in a format this reader
+KIND is ``client`` or ``chatwoot``, or for ``open`` also ``demo``. An archive
+is a plain tar of the files in MEMBERS[KIND] and ``manifest.json``, which names
+the format, the kind, the client and each file's size and SHA-256 (the demo's
+backup_archive.py does the same for a whole demo). ``open`` refuses, before
+anything is restored, an archive of another kind or of another client, one in a format this reader
 does not know, a missing file, and a size or digest that does not match.
 
 A client's archive holds its service data (with its audit records), its
@@ -19,6 +21,10 @@ agent keeps for it: modes, commit and followed branch (``state.tar``). The
 Chatwoot archive holds the database, the stored files, and the secrets and
 super administrator sign-in they were made with. Both are written mode 600 and
 nothing here prints what is in them.
+
+A demo's archive is the one ``demo.sh backup`` makes (backup_archive.py): its
+Chatwoot and its service's data together, with a manifest that names a project
+and an organisation and no kind.
 """
 
 from __future__ import annotations
@@ -41,6 +47,8 @@ MANIFEST = "manifest.json"
 MEMBERS = {
     "client": ("service.tar", "state.tar", "secrets.env", "people.env", "tokens.env"),
     "chatwoot": ("chatwoot.dump", "storage.tar", "chatwoot.env", "people.env"),
+    # backup_archive.py's MEMBERS: read here, written only by the demo.
+    "demo": ("chatwoot.dump", "storage.tar", "service.tar", "secrets.env", "people.env"),
 }
 # The files of a client's folder that are run-time settings, not generated secrets.
 CLIENT_SETTINGS = ("mode", "mode-channels", "mode-inboxes", "commit", "branch")
@@ -162,10 +170,10 @@ def open_archive(kind: str, archive: Path, staging: Path, client: str = "") -> d
         raise ArchiveError(f"{archive}'s manifest cannot be read") from error
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         raise ArchiveError(f"{archive} is in a backup format this release does not restore")
-    if manifest.get("kind") != kind:
-        raise ArchiveError(
-            f"{archive} is a {manifest.get('kind') or 'different'} backup, not a {kind} one"
-        )
+    # The demo's manifest has no kind.
+    found = manifest.get("kind") or ("demo" if "project" in manifest else "different")
+    if found != kind:
+        raise ArchiveError(f"{archive} is a {found} backup, not a {kind} one")
     if kind == "client" and manifest.get("client") != client:
         raise ArchiveError(
             f"{archive} is a backup of {manifest.get('client') or 'another client'}, not {client}"
@@ -189,6 +197,7 @@ def _shell_lines(manifest: dict[str, object]) -> str:
     fields = {
         "created": "BACKUP_CREATED",
         "client": "BACKUP_CLIENT",
+        "organisation": "BACKUP_ORGANISATION",
         "schema_version": "BACKUP_SCHEMA_VERSION",
         "release": "BACKUP_RELEASE",
     }
@@ -202,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="archive.py", description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
     sealing = commands.add_parser("seal")
-    sealing.add_argument("kind", choices=sorted(MEMBERS))
+    sealing.add_argument("kind", choices=["chatwoot", "client"])
     sealing.add_argument("staging", type=Path)
     sealing.add_argument("out", type=Path)
     sealing.add_argument("--client", default="")
