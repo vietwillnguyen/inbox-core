@@ -608,6 +608,25 @@ class ChatwootApi:
             raise ChatwootError("contact conversations", int(response.status_code))
         return 0 if isinstance(parsed.payload, Unset) else len(parsed.payload)
 
+    def contact_conversation_ids(self, contact_id: int) -> tuple[int, ...]:
+        """A contact's conversations, newest first: at most 25, all Chatwoot lists at once.
+
+        An administrator's token sees every inbox's. An unknown contact is a
+        :class:`ChatwootError` with status 404.
+        """
+        response = self._check(
+            "contact conversations",
+            lambda: contact_conversations.sync_detailed(
+                self.account_id, contact_id, client=self._client
+            ),
+        )
+        parsed = response.parsed
+        if not isinstance(parsed, ContactConversationsResponse):
+            raise ChatwootError("contact conversations", int(response.status_code))
+        if isinstance(parsed.payload, Unset):
+            return ()
+        return tuple(i for item in parsed.payload if (i := _int(item.id)) is not None)
+
     def delete_contact(self, contact_id: int) -> None:
         """Delete a contact. Needs an administrator's token."""
         self._check(

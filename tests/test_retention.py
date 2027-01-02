@@ -9,7 +9,15 @@ from typing import Any
 
 import pytest
 
-from inbox_core.retention import RetentionReport, main, run_retention
+from inbox_core.pipeline import JsonlAuditSink
+from inbox_core.retention import (
+    AuditTrimReport,
+    RetentionReport,
+    audit_file_lock,
+    main,
+    run_retention,
+    trim_audit,
+)
 from tests.helpers import message
 from tests.test_pipeline import QUESTION, harness
 from tests.test_review import Clock, make_store
@@ -84,6 +92,122 @@ class TestTheJob:
             "drafts_expired": 1,
             "messages_erased": 2,
         }
+
+
+def audit_of_two_ages(tmp_path: Path) -> tuple[Path, Clock]:
+    """An audit file of the service's own records: one written 500 days ago, one now."""
+    path = tmp_path / "audit" / "audit.jsonl"
+    clock = Clock()
+    h = harness(clock=clock)
+    sink = JsonlAuditSink(path)
+    sink.emit(h.pipeline.process(message(QUESTION, message_id="old", thread="t-old")))
+    clock.now = NOW + timedelta(days=500)
+    sink.emit(h.pipeline.process(message(QUESTION, message_id="new", thread="t-new")))
+    return path, clock
+
+
+def message_ids(path: Path) -> list[str]:
+    return [json.loads(line)["message_id"] for line in path.read_text().splitlines()]
+
+
+class TestTheAuditFile:
+    """Intent: the privacy review's gap list, which found audit records never trimmed."""
+
+    def test_records_older_than_the_period_go_and_newer_ones_stay(self, tmp_path: Path) -> None:
+        path, clock = audit_of_two_ages(tmp_path)
+        report = trim_audit(path, days=400, clock=clock)
+        assert report == AuditTrimReport(
+            cutoff=(NOW + timedelta(days=100)).replace(tzinfo=None).isoformat(),
+            records_kept=1,
+            records_removed=1,
+        )
+        assert message_ids(path) == ["new"]
+        assert trim_audit(path, days=400, clock=clock).records_removed == 0
+
+    def test_the_default_period_is_400_days(self, tmp_path: Path) -> None:
+        path, clock = audit_of_two_ages(tmp_path)
+        clock.now = NOW + timedelta(days=399)
+        assert trim_audit(path, clock=clock).records_removed == 0
+        clock.now = NOW + timedelta(days=401)
+        assert trim_audit(path, clock=clock).records_removed == 1
+
+    def test_a_line_that_is_not_a_dated_record_goes_too(self, tmp_path: Path) -> None:
+        path, clock = audit_of_two_ages(tmp_path)
+        with path.open("a") as handle:
+            handle.write('{"decision": "answered"}\n{"at": "yesterday"}\n{"at": "2026-05')
+        assert trim_audit(path, days=400, clock=clock).records_removed == 4
+        assert message_ids(path) == ["new"]
+
+    def test_a_missing_file_is_left_missing(self, tmp_path: Path) -> None:
+        path = tmp_path / "audit" / "audit.jsonl"
+        assert trim_audit(path, days=400).records_kept == 0
+        assert not path.exists()
+
+    def test_the_file_keeps_its_permissions(self, tmp_path: Path) -> None:
+        path, clock = audit_of_two_ages(tmp_path)
+        path.chmod(0o640)
+        trim_audit(path, days=400, clock=clock)
+        assert path.stat().st_mode & 0o777 == 0o640
+
+    @pytest.mark.parametrize("days", [0, 61, True])
+    def test_a_period_shorter_than_two_months_is_refused(self, tmp_path: Path, days: int) -> None:
+        with pytest.raises(ValueError, match="at least 62"):
+            trim_audit(tmp_path / "audit.jsonl", days=days)
+
+    def test_the_trim_holds_the_lock_while_it_reads(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # An append between the trim's read and its rename would be lost, so the
+        # sink and the trim take the same lock; this probes it mid-trim.
+        from inbox_core import retention
+
+        path, clock = audit_of_two_ages(tmp_path)
+        real = retention._written_at
+        probes: list[bool] = []
+
+        def probing(line: str) -> object:
+            probes.append(is_locked(path))
+            return real(line)
+
+        monkeypatch.setattr(retention, "_written_at", probing)
+        trim_audit(path, days=400, clock=clock)
+        assert probes == [True, True]
+        assert not is_locked(path)
+
+    def test_the_sink_holds_the_same_lock_while_it_appends(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path, _ = audit_of_two_ages(tmp_path)
+        real_open = Path.open
+        probes: list[bool] = []
+
+        def probing(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+            if self == path and mode == "a":
+                probes.append(is_locked(path))
+            return real_open(self, mode, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", probing)
+        JsonlAuditSink(path).emit(harness().pipeline.process(message(QUESTION)))
+        assert probes == [True]
+
+    def test_while_the_lock_is_held_it_is_held(self, tmp_path: Path) -> None:
+        path = tmp_path / "audit.jsonl"
+        with audit_file_lock(path):
+            assert is_locked(path)
+        assert not is_locked(path)
+
+
+def is_locked(path: Path) -> bool:
+    """Whether another holder has the audit file's lock, asked without waiting."""
+    import fcntl
+
+    with path.with_name(path.name + ".lock").open("a") as probe:
+        try:
+            fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(probe.fileno(), fcntl.LOCK_UN)
+        return False
 
 
 class TestTheCommand:

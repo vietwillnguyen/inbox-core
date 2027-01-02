@@ -975,17 +975,18 @@ After this, an untargeted `terraform plan` still says `must be replaced` for the
 
   Like the delivery mode, the line lives on this instance only: add `INSTAGRAM_CONFIGURATION_ID` to `demo_extra_settings` at the next replacement, not before, since changing that map replaces the instance.
   The Meta app ID, secret and verify token it uses are Messenger's `FB_*` parameters, so an instance that already has those needs no new parameter.
-  The Chatwoot encryption keys Unified Login needs are generated on the instance with the other generated secrets, on the first `up` of a tag that has them, and kept across later tags; they are in every backup and come back with the rest of Chatwoot's data in a restore ([Backups](#backups)).
+  The Chatwoot encryption keys that Unified Login and the Gmail inboxes' sign-in tokens ([Connecting a Gmail mailbox](chatwoot.md#connecting-a-gmail-mailbox-one-time-by-the-owner)) need are generated on the instance with the other generated secrets, on the first `up` of a tag that has them, and kept across later tags; they are in every backup and come back with the rest of Chatwoot's data in a restore ([Backups](#backups)).
 - The LiteLLM dashboard, through a private tunnel only: the host setting `DEMO_LITELLM_UI=private`, then `sudo inbox-core-deploy redeploy` ([The LiteLLM dashboard, privately](#the-litellm-dashboard-privately)); no replacement.
 - Any other bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, `demo_client`, `optional_secret_parameters`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
   **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first, and see [Before a replacement](#before-a-replacement)).
   The old instance's conversations, generated secrets and dashboard password are lost, unless you back it up first and restore the backup onto the new one ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)).
   `terraform plan` says `must be replaced` before it happens.
-- How long conversations are kept is `DEMO_RESET_DAYS` in `demo_extra_settings`: a whole number of days (1 unless set) or `"off"`, which deletes nothing and keeps conversations until deleted on request.
+- How long conversations are kept is `DEMO_RESET_DAYS` in `demo_extra_settings`: a whole number of days (1 unless set) or `"off"`, which deletes no conversation and keeps them until deleted on request.
   The visitor's page and the widget's tagline state the period the setting gives ([demo.md](demo.md#keeping-conversations)).
+  How long the audit records are kept is `DEMO_AUDIT_DAYS` beside it, whatever `DEMO_RESET_DAYS` says: 400 days unless set, from 62 to 3650; older ones are deleted each hour, with `"off"` too.
 
   ```hcl
-  demo_extra_settings = { DEMO_RESET_DAYS = "off" }
+  demo_extra_settings = { DEMO_RESET_DAYS = "off", DEMO_AUDIT_DAYS = "730" }
   ```
 - A newer Ubuntu image does not replace the instance (`ami` is ignored); the instance updates itself. To move to a new image on purpose, `terraform apply -replace=aws_instance.demo`.
 
@@ -1218,7 +1219,7 @@ Each backup is one archive (`demo.sh backup`) of everything a restore onto a fre
 - Chatwoot's database: every conversation, message, contact, inbox and setting, the Messenger and Instagram connections among them.
 - The files Chatwoot stored: attachments and pictures.
 - The service's data volume: its database (held drafts, what it knows about each conversation, and every version of the client's settings with its history) and the audit records.
-- The secrets the bundle generated (`.local/secrets.env`): the database password, Chatwoot's `SECRET_KEY_BASE`, and its Active Record encryption keys, without which the encrypted columns (Messenger's page tokens, Instagram's tokens, the agent bot's secret) cannot be read again.
+- The secrets the bundle generated (`.local/secrets.env`): the database password, Chatwoot's `SECRET_KEY_BASE`, and its Active Record encryption keys, without which the encrypted columns (Messenger's page tokens, Instagram's tokens, Gmail and Outlook inboxes' sign-in tokens, the agent bot's secret) cannot be read again.
 - The dashboard sign-in (`.local/people.env`).
 
 The database is dumped in one transaction and the service's SQLite database copied through SQLite's backup API, so the demo keeps running while it is backed up.
@@ -1271,7 +1272,7 @@ A run missed while the instance was stopped happens when it starts again.
 
 ### Replace the instance, keeping its data
 
-A restore brings back anyone erased since that backup was taken; after it, repeat the erasure for each request still inside the backups' lifetime ([erase-one-person.md](erase-one-person.md#4-tell-them-and-record-that-you-did)).
+A restore brings back anyone erased since that backup was taken; after it, run `demo.sh erase` again for each request still inside the backups' lifetime ([erase-one-person.md](erase-one-person.md#3-tell-them-and-record-that-you-did)).
 
 Any change that replaces the instance ([Settings and secrets](#settings-and-secrets)) keeps the conversations this way:
 

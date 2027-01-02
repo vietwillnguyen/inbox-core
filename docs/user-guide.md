@@ -367,7 +367,7 @@ Both need a terminal, so this is the most technical part of the guide.
 
 The page groups each conversation's messages, and each message opens into what was decided at each step.
 To find a conversation, use its number from the dashboard's address bar (`.../conversations/<number>`).
-The records are kept across deploys and restarts, and are in every backup.
+The records are kept across deploys and restarts, and are in every backup, for 400 days; after that, each hour deletes the older ones (`DEMO_AUDIT_DAYS` in `demo_extra_settings` sets another period, [aws.md](aws.md#settings-and-secrets)).
 
 ## Something looks wrong
 

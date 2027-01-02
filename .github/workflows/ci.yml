@@ -253,6 +253,8 @@ jobs:
         run: ./deploy/tests/hosted_backup_s3_test.sh
       - name: The multi-client host takes a client's test file from its commit
         run: ./deploy/tests/hosted_test_file_test.sh
+      - name: The multi-client host reads a client's hosting.env from an older release
+        run: ./deploy/tests/hosted_hosting_env_test.sh
       - name: The CI plan's job choices, per event and changed file
         run: ./deploy/tests/ci_plan_test.sh
       - name: The multi-client host's bootstrap, in a container

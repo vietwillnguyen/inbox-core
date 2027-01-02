@@ -219,7 +219,9 @@ Private notes (sources, hand-off notes) are never emailed.
 
 These steps need someone who can sign in to the mailbox's Google account.
 Nothing here puts the mailbox's password anywhere.
-Chatwoot keeps the access Google grants (a refresh token for the whole mailbox) in its database, and v4.20.3 encrypts only mailbox passwords, not these tokens (`Channel::Email`, `provider_config`): the database and its backups can read and send the mailbox's mail, so they are kept as the client's mail itself would be.
+Chatwoot keeps the access Google grants (a refresh token for the whole mailbox) in its database.
+v4.20.3 encrypts only mailbox passwords, so every inbox-core stack loads `deploy/chatwoot/email_tokens.rb` into Chatwoot, which encrypts these tokens too (`Channel::Email`, `provider_config`) with Chatwoot's own Active Record encryption keys; the seed encrypts tokens stored before it and stops if those keys are missing.
+The keys are kept with the generated secrets and are in every backup beside the database, so a backup still reads and sends the mailbox's mail: it is kept as the client's mail itself would be.
 
 1. **A Google Cloud OAuth client.** In the Google Cloud console (https://console.cloud.google.com), in a project for the demo:
    - **APIs & Services, OAuth consent screen**: user type **External**; app name the organisation's; add the scope `https://mail.google.com/` (with `email` and `profile`).
@@ -906,9 +908,11 @@ The service's own logs carry ids, decisions, counts and exception type names, pl
 
 Chatwoot Community Edition keeps every transcript; its scheduled jobs resolve conversations but never delete them.
 `stack.sh retention DAYS` (or `python -m inbox_core.chatwoot retention --days N` with `CHATWOOT_ADMIN_TOKEN` set for that run only) deletes every conversation whose last activity is older than N days, waits for Chatwoot's background deletion to land, deletes the contacts left with no conversation, and then erases the core store's content older than N days, keeping its skeleton.
+It also trims the audit file (`INBOX_CORE_AUDIT_PATH`) to the records of the last 400 days, or of `--audit-days M` (`stack.sh retention DAYS AUDIT_DAYS`), at least 62: the reports count from those records, so they outlive the transcripts.
+`python -m inbox_core.chatwoot trim-audit --days M` trims the audit file alone and needs no token.
 Deleting is for administrators only, so the run uses an administrator's token; the service never holds one.
 Schedule it with cron or your platform's scheduler, and read its JSON report of counts.
-To erase one person on request, not by age, follow [erase-one-person.md](erase-one-person.md).
+To erase one person on request, not by age, `stack.sh erase CONTACT...` (or `python -m inbox_core.chatwoot erase --contact ID`, with the same token) deletes their conversations and contact and erases their content in the store ([erase-one-person.md](erase-one-person.md)).
 
 ## The end-to-end suite
 

@@ -9,7 +9,7 @@ Below the line is a template written from what this setup actually stores: Chatw
 Before publishing it:
 
 - Fill in every `[BRACKETED]` value.
-- Check each statement against how Vietnam Hearts actually runs it, especially the retention period: it is only true if the retention job runs on that schedule (`python -m inbox_core.chatwoot retention --days N`, which the demo bundle runs every hour; see [chatwoot.md](chatwoot.md#retention)).
+- Check each statement against how Vietnam Hearts actually runs it, especially the retention period: it is only true if the retention job runs on that schedule (`python -m inbox_core.chatwoot retention --days N`, which the demo bundle runs every hour; see [chatwoot.md](chatwoot.md#retention)), and the record of decisions is kept as long as its `--audit-days` (400 unless set).
   Without it, Chatwoot keeps conversations until someone deletes them.
 - Check the backup period against how backups are actually kept: on the AWS deployment a backup is kept 30 days and then 7 more as an old version, and S3 removes expired backups asynchronously, so about 38 days ([aws.md](aws.md#backups)).
 - Name every AI provider the deployment really sends text to (with the default `gemini,openrouter` route, both), check each one's own terms, and keep only the paragraphs that match the key's tier.
@@ -116,7 +116,7 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
 - Conversations, with their messages, attachments and your name and picture, are deleted from our message system **[N] days** after the last message in them.
   Your contact details are deleted with your last conversation.
 - The assistant's encrypted copy of your messages is deleted after **[N] days**.
-  Its record of decisions, which holds no message text and no name, is kept to count how well the assistant works.
+  Its record of decisions, which holds no message text and no name, is kept **[400] days** to count how well the assistant works, and then deleted.
 - A reply the assistant drafted for our team to check is discarded if nobody has sent it within [N] days.
 - We keep encrypted backups of the system, so that a failed server does not lose conversations.
   Something deleted from the system stays in the backups until they are deleted, at most about **[38] days** later.

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The Active Record encryption keys demo.sh and stack.sh give Chatwoot.
 #
-# Chatwoot's Instagram Unified Login needs ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY,
-# _DETERMINISTIC_KEY and _KEY_DERIVATION_SALT, and once Chatwoot has encrypted
-# a token with them, other keys cannot read it. This checks, for both scripts,
+# Chatwoot's Instagram Unified Login and the encryption of email inboxes'
+# sign-in tokens (deploy/chatwoot/email_tokens.rb) need
+# ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY, _DETERMINISTIC_KEY and
+# _KEY_DERIVATION_SALT, and once Chatwoot has encrypted a token with them,
+# other keys cannot read it. This checks, for both scripts,
 # that a first up makes all three, that a second up keeps them, that up adds
 # them to a secrets file made before they existed without touching its other
 # values, that a key already there is kept while the missing ones are added,

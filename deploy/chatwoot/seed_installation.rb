@@ -21,8 +21,7 @@
 #   INSTAGRAM_CONFIGURATION_ID (Unified Login) or INSTAGRAM_APP_ID (Instagram
 #   Login), with INSTAGRAM_APP_SECRET, INSTAGRAM_VERIFY_TOKEN,
 #   INSTAGRAM_UNIFIED_APP_ID, INSTAGRAM_UNIFIED_APP_SECRET,
-#   INSTAGRAM_API_VERSION   Instagram direct messages (docs/instagram.md); Unified
-#                           Login needs Chatwoot's Active Record encryption keys.
+#   INSTAGRAM_API_VERSION   Instagram direct messages (docs/instagram.md).
 #   GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET
 #                           the Google client for Gmail inboxes (docs/chatwoot.md);
 #                           "Sign in with Google" stays off.
@@ -38,6 +37,22 @@
 #                           back. seed_account.rb hides the widget's "Powered by"
 #                           line per account.
 # Account sign-up is always turned off.
+# Email inboxes' sign-in tokens from before email_tokens.rb are encrypted in place.
+# The seed stops, before changing anything, if Chatwoot has no Active Record
+# encryption keys.
+
+# Chatwoot's Active Record encryption keys, checked before anything is changed.
+# The sign-in tokens of Gmail and Outlook inboxes are encrypted with them
+# (email_tokens.rb, an initializer in every inbox-core stack), and would be kept
+# in plain text without them; Instagram's Unified Login keeps the sign-in it is
+# finishing encrypted and refuses to start one without them
+# (app/services/instagram/unified_login_service.rb).
+unless Chatwoot.encryption_configured?
+  raise "The seed needs Chatwoot's Active Record encryption keys (ACTIVE_RECORD_ENCRYPTION_*), which " \
+        "stack.sh up, demo.sh up and inbox-core-host add to their secrets: without them email inboxes' " \
+        'sign-in tokens would be kept in plain text, and Instagram Unified Login cannot sign in'
+end
+
 super_admin_email = ENV['SUPER_ADMIN_EMAIL'].presence || ENV.fetch('CHATWOOT_ADMIN_EMAIL')
 super_admin_password = ENV['SUPER_ADMIN_PASSWORD'].presence || ENV.fetch('CHATWOOT_ADMIN_PASSWORD')
 org_name = ENV.fetch('ORG_NAME', 'Brambleford Tool Library')
@@ -79,12 +94,6 @@ if instagram_configuration_id.present?
   end
   if instagram['INSTAGRAM_VERIFY_TOKEN'].empty?
     raise "Instagram's Unified Login needs a webhook verify token: set INSTAGRAM_VERIFY_TOKEN (or FB_VERIFY_TOKEN)"
-  end
-  # Chatwoot keeps the sign-in it is finishing encrypted and refuses to start
-  # one without these (app/services/instagram/unified_login_service.rb).
-  unless Chatwoot.encryption_configured?
-    raise "Instagram's Unified Login needs Chatwoot's Active Record encryption keys " \
-          '(ACTIVE_RECORD_ENCRYPTION_*), which stack.sh up and demo.sh up add to their secrets'
   end
 elsif instagram_app_id.present?
   # Instagram Login (Instagram Business Login), for a Meta app that still has it.
@@ -210,3 +219,6 @@ if ENV.key?('PRODUCT_LOGO_URL')
              end
   install_settings(branding)
 end
+
+# Email inboxes' sign-in tokens written before email_tokens.rb, encrypted in place.
+InboxCoreEmailTokens.encrypt_existing

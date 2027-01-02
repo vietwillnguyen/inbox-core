@@ -238,9 +238,15 @@ class FakeChatwoot:
         found = re.fullmatch(r"/contacts/(\d+)(/conversations)?", rest)
         if found:
             contact = int(found.group(1))
+            if contact not in self.contacts:
+                # Contacts::BaseController#ensure_contact: find raises RecordNotFound.
+                return httpx.Response(404, json={"error": "Resource could not be found"})
             if found.group(2):
                 left = [c for c in self.conversations.values() if c["contact"] == contact]
-                return httpx.Response(200, json={"payload": [self._show(c) for c in left]})
+                # Contacts::ConversationsController#index at v4.20.3: the 25 most
+                # recently active.
+                left.sort(key=lambda c: (c["last_activity_at"], c["id"]), reverse=True)
+                return httpx.Response(200, json={"payload": [self._show(c) for c in left[:25]]})
             if request.method == "DELETE":
                 if user is None or user.roles.get(account) != "administrator":
                     return httpx.Response(401, json={"error": "unauthorized"})

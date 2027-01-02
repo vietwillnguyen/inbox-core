@@ -18,7 +18,12 @@
 #   quick on|off       restart the service with the quick replies in quick_replies.toml on or off
 #   stop-service       stop only the inbox-core service (to see Chatwoot's fallback)
 #   start-service      start it again
-#   retention DAYS     delete Chatwoot transcripts and core content older than DAYS
+#   retention DAYS [AUDIT_DAYS]
+#                      delete Chatwoot transcripts and core content older than DAYS,
+#                      and audit records older than AUDIT_DAYS (default 400)
+#   erase CONTACT...   erase people on request, by Chatwoot contact id: each contact's
+#                      conversations and the contact, and the core's copy of their
+#                      messages (docs/erase-one-person.md)
 #   logs               every container's logs
 #   status             what is running
 #   down               stop everything, keep the volumes
@@ -45,9 +50,10 @@ require_up() {
 }
 
 # Chatwoot's Active Record encryption keys (config/application.rb), which
-# Instagram's Unified Login needs (docs/instagram.md). Each is added to the
-# file once, when it is missing, and never replaced: once Chatwoot has
-# encrypted a token with them, other keys cannot read it.
+# Instagram's Unified Login (docs/instagram.md) and email_tokens.rb need, and
+# without which the seed stops. Each is added to the file once, when it is
+# missing, and never replaced: once Chatwoot has encrypted a token with them,
+# other keys cannot read it.
 add_encryption_keys() {
   local file=$1 name
   for name in ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY \
@@ -304,12 +310,26 @@ case "${1:-help}" in
     wait_for "${SERVICE_ORIGIN}/healthz" "inbox-core" 60
     ;;
   retention)
-    days=${2:?usage: $0 retention DAYS}
+    days=${2:?usage: $0 retention DAYS [AUDIT_DAYS]}
+    audit_days=${3:-400}
     # The administrator's token is passed to this one run only; the service never holds it.
     require_up
     set -a; . .local/tokens.env; set +a
     "${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_TOKEN="${CHATWOOT_ADMIN_TOKEN}" inbox-core \
-      /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$days"
+      /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$days" --audit-days "$audit_days"
+    ;;
+  erase)
+    [ $# -ge 2 ] || { echo "usage: $0 erase CONTACT... (Chatwoot contact ids)" >&2; exit 2; }
+    contacts=()
+    for contact in "${@:2}"; do
+      case "$contact" in *[!0-9]*|'') echo "a contact id is a number, not ${contact}" >&2; exit 2 ;; esac
+      contacts+=(--contact "$contact")
+    done
+    # The administrator's token is passed to this one run only; the service never holds it.
+    require_up
+    set -a; . .local/tokens.env; set +a
+    "${COMPOSE[@]}" exec -T -e CHATWOOT_ADMIN_TOKEN="${CHATWOOT_ADMIN_TOKEN}" inbox-core \
+      /app/.venv/bin/python -m inbox_core.chatwoot erase "${contacts[@]}"
     ;;
   logs) "${COMPOSE[@]}" logs --no-color --timestamps ;;
   status) "${COMPOSE[@]}" ps ;;
@@ -321,5 +341,5 @@ case "${1:-help}" in
       *) echo "Nothing was deleted: answer y or yes to delete." ;;
     esac
     ;;
-  *) sed -n '2,20p' "$(basename "$0")" ;;
+  *) sed -n '2,/^set -euo pipefail$/p' "$(basename "$0")" | sed '$d' ;;
 esac

@@ -28,7 +28,7 @@ from datetime import UTC, datetime, timedelta
 
 from inbox_core.chatwoot.api import ChatwootApi, ChatwootError
 
-__all__ = ["ChatwootRetentionReport", "run_chatwoot_retention"]
+__all__ = ["ChatwootRetentionReport", "run_chatwoot_retention", "wait_until_deleted"]
 
 logger = logging.getLogger("inbox_core.chatwoot.retention")
 
@@ -57,6 +57,28 @@ def _still_there(admin: ChatwootApi, conversation_id: int) -> bool:
             return False
         raise
     return True
+
+
+def wait_until_deleted(
+    admin: ChatwootApi,
+    conversation_ids: list[int],
+    *,
+    sleep: Callable[[float], object] = time.sleep,
+    wait_seconds: float = 60.0,
+) -> list[int]:
+    """Wait, at most ``wait_seconds``, for Chatwoot's background deletions to land.
+
+    Returns the conversations still there when the wait ended.
+    """
+    waiting = list(conversation_ids)
+    waited = 0.0
+    while waiting:
+        waiting = [c for c in waiting if _still_there(admin, c)]
+        if not waiting or waited >= wait_seconds:
+            break
+        sleep(0.5)
+        waited += 0.5
+    return waiting
 
 
 def run_chatwoot_retention(
@@ -91,13 +113,7 @@ def run_chatwoot_retention(
         except ChatwootError as exc:
             failures += 1
             logger.warning("could not delete conversation %s: %s", conversation_id, exc.status)
-    waited = 0.0
-    while accepted:
-        accepted = [c for c in accepted if _still_there(admin, c)]
-        if not accepted or waited >= wait_seconds:
-            break
-        sleep(0.5)
-        waited += 0.5
+    accepted = wait_until_deleted(admin, accepted, sleep=sleep, wait_seconds=wait_seconds)
     deleted = len(old) - failures - len(accepted)
     failures += len(accepted)
     removed = 0

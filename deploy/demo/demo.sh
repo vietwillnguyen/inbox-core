@@ -72,8 +72,13 @@
 #   metrics         inbox-core's counters by reason (numbers only)
 #   audit           the audit records, one JSON object a line (no message text)
 #   memory          each container's memory use now, and the total
-#   reset [DAYS]    delete conversations older than DAYS (default 1) right now
+#   reset [DAYS]    delete conversations older than DAYS (default 1) right now,
+#                   and audit records older than DEMO_AUDIT_DAYS
 #                   (DAYS is required when DEMO_RESET_DAYS is off)
+#   erase CONTACT...
+#                   erase people on request, by Chatwoot contact id: each contact's
+#                   conversations and the contact, and the service's copy of their
+#                   messages (docs/erase-one-person.md)
 #   backup FILE     write one archive of everything a restore needs to FILE, mode
 #                   600: Chatwoot's database and stored files, the service's data
 #                   (its database and audit records) and the generated secrets and
@@ -243,6 +248,16 @@ load_settings() {
   DEMO_RATE_CONTACTS_BURST=${DEMO_RATE_CONTACTS_BURST:-10}
   DEMO_RESET_DAYS=${DEMO_RESET_DAYS:-1}
   DEMO_RESET_EVERY_SECONDS=${DEMO_RESET_EVERY_SECONDS:-3600}
+  # The audit records' own period, whatever DEMO_RESET_DAYS says: the reports
+  # count from them, so they outlive the conversations (inbox_core.retention's
+  # AUDIT_DAYS and MIN_AUDIT_DAYS).
+  DEMO_AUDIT_DAYS=${DEMO_AUDIT_DAYS:-400}
+  case "$DEMO_AUDIT_DAYS" in
+    *[!0-9]*|'') die "DEMO_AUDIT_DAYS must be a whole number of days, 62 to 3650" ;;
+  esac
+  [ "${#DEMO_AUDIT_DAYS}" -le 5 ] && [ "$((10#$DEMO_AUDIT_DAYS))" -ge 62 ] && [ "$((10#$DEMO_AUDIT_DAYS))" -le 3650 ] \
+    || die "DEMO_AUDIT_DAYS must be a whole number of days, 62 to 3650"
+  DEMO_AUDIT_DAYS=$((10#$DEMO_AUDIT_DAYS))
   # What the visitor's page and the widget say about keeping conversations,
   # from the reset period: off keeps them until someone deletes them.
   case "$DEMO_RESET_DAYS" in
@@ -462,9 +477,10 @@ INBOX_CORE_ENCRYPTION_KEYS=k1:$(python3 -c "import base64,secrets; print(base64.
 ENV
   fi
   # Chatwoot's Active Record encryption keys (config/application.rb), which
-  # Instagram's Unified Login needs (docs/instagram.md). Each is added once,
-  # also to a secrets file made before they existed, and never replaced: once
-  # Chatwoot has encrypted a token with them, other keys cannot read it.
+  # Instagram's Unified Login (docs/instagram.md) and email_tokens.rb need, and
+  # without which the seed stops. Each is added once, also to a secrets file
+  # made before they existed, and never replaced: once Chatwoot has encrypted a
+  # token with them, other keys cannot read it.
   local name
   for name in ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY \
     ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT; do
@@ -667,6 +683,7 @@ ENV
 CHATWOOT_ADMIN_TOKEN=${CHATWOOT_ADMIN_TOKEN}
 DEMO_RESET_DAYS=${DEMO_RESET_DAYS}
 DEMO_RESET_EVERY_SECONDS=${DEMO_RESET_EVERY_SECONDS}
+DEMO_AUDIT_DAYS=${DEMO_AUDIT_DAYS}
 ENV
 }
 
@@ -1178,7 +1195,7 @@ load_settings
 if [ "${1:-help}" = reset ] && [ "$DEMO_RESET_DAYS" = off ] && [ -z "${2:-}" ]; then
   die "DEMO_RESET_DAYS is off, so conversations are kept: name DAYS to delete those untouched for that long"
 fi
-case "${1:-help}" in status|spend|metrics|audit|memory|reset|logs|down|destroy|backup) complete_local ;; esac
+case "${1:-help}" in status|spend|metrics|audit|memory|reset|erase|logs|down|destroy|backup) complete_local ;; esac
 
 case "${1:-help}" in
   up)
@@ -1258,6 +1275,7 @@ case "${1:-help}" in
       echo "reader:          off"
     fi
     echo "retention:       ${RETENTION_NOTICE}"
+    echo "audit period:    ${DEMO_AUDIT_DAYS} days"
     case "$DEMO_LITELLM_UI" in
       private) echo "litellm ui:      private: ${LLM_ORIGIN}/ui on this host's loopback only" ;;
       *) echo "litellm ui:      ${LLM_ORIGIN:-off}${LLM_ORIGIN:+/ui}" ;;
@@ -1373,8 +1391,18 @@ print("total".ljust(40), f"{total / 2**20:.0f}MiB")'
   reset)
     days=${2:-1}
     # shellcheck disable=SC2016 # expanded by the container's shell
-    "${COMPOSE[@]}" exec -T -e DEMO_RESET_DAYS="$days" reset \
-      sh -c '/app/.venv/bin/python -m inbox_core.chatwoot retention --days "$DEMO_RESET_DAYS"'
+    "${COMPOSE[@]}" exec -T -e DEMO_RESET_DAYS="$days" -e DEMO_AUDIT_DAYS="$DEMO_AUDIT_DAYS" reset \
+      sh -c '/app/.venv/bin/python -m inbox_core.chatwoot retention --days "$DEMO_RESET_DAYS" --audit-days "$DEMO_AUDIT_DAYS"'
+    ;;
+  erase)
+    [ $# -ge 2 ] || die "usage: demo.sh erase CONTACT... (Chatwoot contact ids)"
+    contacts=()
+    for contact in "${@:2}"; do
+      case "$contact" in *[!0-9]*|'') die "a contact id is a number, not ${contact}" ;; esac
+      contacts+=(--contact "$contact")
+    done
+    # The reset container holds the administrator's token; the service never does.
+    "${COMPOSE[@]}" exec -T reset /app/.venv/bin/python -m inbox_core.chatwoot erase "${contacts[@]}"
     ;;
   backup) shift; backup "$@" ;;
   restore) shift; restore "$@" ;;

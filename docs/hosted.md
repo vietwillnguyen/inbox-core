@@ -113,6 +113,7 @@ email = "auto"
 
 [retention]
 days = 30
+audit_days = 400                            # audit records, 62 to 3650 days (400 unless set)
 
 [limits]
 daily_cap_usd = 5                           # this client's own daily model cap, in US dollars
@@ -231,6 +232,7 @@ The relay's data is not backed up; if it is lost, each client joins again.
 | `add NAME`, `pause NAME`, `resume NAME` | one client |
 | `seed NAME` | runs the client's Chatwoot account seed again, so a Messenger, Instagram, WhatsApp or email inbox connected since gets the bot; `run` also reseeds a client whenever its files or `hosting.toml` change |
 | `remove NAME [--yes]` | deletes its service, volume, route and Chatwoot account; asks first |
+| `erase NAME CONTACT...` | erases one person on request in that client alone, by Chatwoot contact id, even while it is paused ([erase-one-person.md](erase-one-person.md)) |
 | `set-mode NAME off\|draft\|auto\|default [--channel KIND \| --inbox ID]` | delivery mode from now on |
 | `set-client NAME COMMIT` | runs its files at another full commit; stops following a branch; refused while the client is paused (resume it first) |
 | `follow-client NAME BRANCH\|off\|default` | runs the newest commit of a branch, checked on every run |
@@ -356,6 +358,6 @@ In the Zalo relay a removed client is paused, not deleted: its encrypted Zalo to
 - `deploy/tests/hosted_ops_e2e.sh`: real Docker; backups, a client restored alone, Chatwoot restored, checks, alerts, reports and removal.
 - `deploy/tests/hosted_bootstrap_test.sh`: the bootstrap's files.
 - `deploy/tests/hosted_models_e2e.sh`: real Docker and a stand-in for OpenRouter; a model change that answers the gateway but classifies nothing is put back, held by `run` and tried again by `reload-models`, a new key put back, a change that classifies kept, and `revert-failed`.
-- `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; releases, rollbacks, followed and pinned files, a client dropped from the list; the dashboard script holding each client's own console address and, in a browser when Playwright is installed, the Settings entry and its frame.
+- `deploy/tests/hosted_e2e.sh`: real Docker, a real Chatwoot and proxy, made-up clients added and one removed while another answers every probe; every Chatwoot token a client holds (its administrator's, its bot's, its history reader's and an agent's) refused on another client's account and answered on its own; each client's audit period, a person erased from one client's account only, and an email inbox's sign-in tokens stored encrypted; releases, rollbacks, followed and pinned files, a client dropped from the list; the dashboard script holding each client's own console address and, in a browser when Playwright is installed, the Settings entry and its frame.
 - `deploy/tests/dashboard_entry_test.sh`: the dashboard script's text as the seed merges accounts into it (a stand-in for Chatwoot's settings table in a Ruby container), and the script in a DOM built from Chatwoot v4.20.3's sidebar markup.
 - `deploy/tests/hosted_zalo_e2e.sh`: real Docker and a stand-in Zalo over TLS (the relay's unit-test fakes); the relay's public and private routes, a client joining by its bot and one by its Official Account with nothing restarted, messages both ways, a refused setting put back, `ZALO_HOST` off and on, a release, a removal and a Chatwoot restore holding the relay until `zalo reset`.

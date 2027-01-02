@@ -137,6 +137,8 @@ default = "draft"
 [retention]
 days = 14
 TOML
+  # One client keeps its audit records for a period of its own; the others, the default.
+  [ "$name" != e2ebravo ] || printf 'audit_days = 90\n' >> "clients/$name/hosting.toml"
 done
 git add -A
 git commit --quiet -m "the made-up clients"

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# demo.sh's DEMO_RESET_DAYS: the periods it accepts, what the visitor is told
-# about keeping conversations for each, and the reset container's loop, which
-# deletes nothing with DEMO_RESET_DAYS=off. Runs `demo.sh settings` (no Docker,
-# no network) and the reset service's own command from compose.yaml with a
-# stand-in sleep.
+# demo.sh's DEMO_RESET_DAYS and DEMO_AUDIT_DAYS: the periods they accept, what
+# the visitor is told about keeping conversations for each, and the reset
+# container's loop, which deletes no conversation with DEMO_RESET_DAYS=off and
+# trims the audit records with either. Runs `demo.sh settings` (no Docker, no
+# network) and the reset service's own command from compose.yaml with a
+# stand-in sleep and python.
 #
 #   ./deploy/tests/demo_retention_test.sh
 set -euo pipefail
@@ -55,6 +56,31 @@ refuses "a word other than off" DEMO_RESET_DAYS=never
 refuses "a negative period" DEMO_RESET_DAYS=-1
 refuses "a fraction" DEMO_RESET_DAYS=1.5
 
+# The audit period: 400 days unless set, and never shorter than the 62 days a
+# month's report needs (inbox_core.retention's MIN_AUDIT_DAYS).
+audit_says() {
+  local what=$1 expected=$2; shift 2
+  local out
+  out=$(run "$@") || fail "$what: refused: $out"
+  grep -qx "audit period: *${expected} days" <<<"$out" || fail "$what: said: $out"
+  ok "$what"
+}
+audit_refuses() {
+  local what=$1; shift
+  local out
+  if out=$(run "$@"); then fail "$what: started: $out"; fi
+  [[ "$out" == *"DEMO_AUDIT_DAYS must be a whole number of days, 62 to 3650"* ]] || fail "$what: said: $out"
+  ok "$what"
+}
+audit_says "audit records kept 400 days by default" 400
+audit_says "audit records kept as long as named" 90 DEMO_AUDIT_DAYS=90
+audit_says "the shortest audit period" 62 DEMO_AUDIT_DAYS=62
+audit_says "the audit period is its own with deletion off" 400 DEMO_RESET_DAYS=off
+audit_refuses "an audit period shorter than a month's report" DEMO_AUDIT_DAYS=61
+audit_refuses "an audit period past ten years" DEMO_AUDIT_DAYS=3651
+audit_refuses "an audit period of off" DEMO_AUDIT_DAYS=off
+audit_refuses "an audit period too long to count" DEMO_AUDIT_DAYS=99999999999999999999
+
 # `reset` with no DAYS would delete everything untouched for a day: with
 # automatic deletion off it is refused before it writes or runs anything.
 out=$(env -i PATH="$PATH" HOME="$HOME" DEMO_ENV_FILE=/nonexistent/demo.env DEMO_RESET_DAYS=off \
@@ -65,9 +91,9 @@ out=$(env -i PATH="$PATH" HOME="$HOME" DEMO_ENV_FILE=/nonexistent/demo.env DEMO_
 ok "reset with automatic deletion off needs DAYS"
 
 # The reset service's command, as compose runs it ($$ is compose's escape for
-# $), with a sleep that records its argument and stops the loop: the exec'd
-# sleep of the off case is the shell itself, and the period's sleep ends the
-# loop by stopping the shell that called it.
+# $), with a python that records the job it was given and a sleep that records
+# its argument and ends the loop by stopping the shell that called it (a sleep
+# forever ends at once).
 python3 - "$demo_dir/compose.yaml" > "$work/reset.sh" <<'PY'
 import sys, yaml
 print(yaml.safe_load(open(sys.argv[1]))["services"]["reset"]["command"][0].replace("$$", "$"))
@@ -79,15 +105,33 @@ echo "sleep $1"
 [ "$1" = infinity ] || kill "$PPID"
 SH
 chmod +x "$work/bin/sleep"
-reset_loop() { env -i PATH="$work/bin:$PATH" "$@" sh "$work/reset.sh" 2>&1 || true; }
+# The job fails, as it does when Chatwoot is not up yet: the loop carries on.
+mkdir -p "$work/root/app/.venv/bin"
+cat > "$work/root/app/.venv/bin/python" <<'SH'
+#!/bin/sh
+echo "job: $*"
+exit 1
+SH
+chmod +x "$work/root/app/.venv/bin/python"
+sed "s#/app/.venv/bin/python#$work/root/app/.venv/bin/python#g" "$work/reset.sh" > "$work/reset-here.sh"
+reset_loop() { env -i PATH="$work/bin:$PATH" "$@" sh "$work/reset-here.sh" 2>&1 || true; }
 
-out=$(reset_loop DEMO_RESET_DAYS=off)
-[[ "$out" == *"automatic deletion is off"* && "$out" == *"sleep infinity"* ]] || fail "off: $out"
-[[ "$out" != *"reset failed"* ]] || fail "off ran the retention job: $out"
-ok "the reset container deletes nothing with DEMO_RESET_DAYS=off"
+out=$(reset_loop DEMO_RESET_DAYS=off DEMO_RESET_EVERY_SECONDS=5)
+[[ "$out" == *"automatic deletion is off"* ]] || fail "off: $out"
+[[ "$out" != *"job: retention"* ]] || fail "off ran the retention job: $out"
+ok "the reset container deletes no conversation with DEMO_RESET_DAYS=off"
+[[ "$out" == *"job: -m inbox_core.chatwoot trim-audit --days 400"* && "$out" == *"audit trim failed"* && "$out" == *"sleep 5"* ]] \
+  || fail "off, audit: $out"
+ok "the reset container trims the audit records with DEMO_RESET_DAYS=off"
+out=$(reset_loop DEMO_RESET_DAYS=off DEMO_AUDIT_DAYS=90 DEMO_RESET_EVERY_SECONDS=5)
+[[ "$out" == *"job: -m inbox_core.chatwoot trim-audit --days 90"* ]] || fail "off, 90: $out"
+ok "the reset container trims to the named audit period with DEMO_RESET_DAYS=off"
 out=$(reset_loop DEMO_RESET_DAYS=1 DEMO_RESET_EVERY_SECONDS=5)
-# No /app/.venv here: the job is tried, fails, and the loop sleeps the period.
-[[ "$out" == *"reset failed"* && "$out" == *"sleep 5"* ]] || fail "1: $out"
+[[ "$out" == *"job: -m inbox_core.chatwoot retention --days 1 --audit-days 400"* && "$out" == *"reset failed"* && "$out" == *"sleep 5"* ]] \
+  || fail "1: $out"
 ok "the reset container runs the job with a period"
+out=$(reset_loop DEMO_RESET_DAYS=7 DEMO_AUDIT_DAYS=90 DEMO_RESET_EVERY_SECONDS=5)
+[[ "$out" == *"job: -m inbox_core.chatwoot retention --days 7 --audit-days 90"* ]] || fail "7, 90: $out"
+ok "the reset container passes the audit period to the job"
 
 echo "passed: $passed"

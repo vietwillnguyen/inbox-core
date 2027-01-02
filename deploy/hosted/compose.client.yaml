@@ -50,8 +50,9 @@ services:
     logging: *logging
     networks: [hosted]
 
-  # Deletes this client's conversations older than its retention days, once an
-  # hour. It holds the account administrator's token; the service never does.
+  # Deletes this client's conversations older than its retention days, and its audit
+  # records older than its audit days, once an hour. It holds the account
+  # administrator's token; the service never does.
   retention:
     image: ${CLIENT_IMAGE}
     pull_policy: never
@@ -63,7 +64,7 @@ services:
     command:
       - |
         while true; do
-          /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$${RETENTION_DAYS}" || echo "retention failed; retrying next hour"
+          /app/.venv/bin/python -m inbox_core.chatwoot retention --days "$${RETENTION_DAYS}" --audit-days "$${AUDIT_DAYS:-400}" || echo "retention failed; retrying next hour"
           sleep "$${RETENTION_EVERY_SECONDS:-3600}"
         done
     volumes:

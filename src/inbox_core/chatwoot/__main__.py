@@ -3,10 +3,21 @@
 ``serve`` runs the service with uvicorn. Its access log is off: a webhook's
 URL carries the unguessable path token, which must not reach a log.
 
-``retention --days N`` deletes Chatwoot conversations inactive for N days and
-their orphaned contacts (with ``CHATWOOT_ADMIN_TOKEN``, an administrator's
-token), then erases the core store's content older than N days. It prints a
-JSON report of counts.
+``retention --days N [--audit-days M]`` deletes Chatwoot conversations
+inactive for N days and their orphaned contacts (with ``CHATWOOT_ADMIN_TOKEN``,
+an administrator's token), then erases the core store's content older than N
+days, then removes the audit file's records (``INBOX_CORE_AUDIT_PATH``) older
+than M days, 400 unless given (:func:`inbox_core.retention.trim_audit`). It
+prints a JSON report of counts. ``trim-audit --days M`` does only the last
+step, for a client that keeps its conversations until they are deleted on
+request.
+
+``erase --contact ID [--contact ID ...]`` erases people on request: each
+contact's conversations and the contact in Chatwoot, and the content the core's
+store holds from it (:func:`inbox_core.chatwoot.erase.erase_contact`), with
+``CHATWOOT_ADMIN_TOKEN``. It prints a JSON report of ids and counts, and exits
+1 when something could not be deleted (run it again) and 3 when a contact was
+found nowhere (nothing left to erase, or a wrong id).
 
 ``remind`` sends the client's reminders (``[notifications]`` with the
 ``reminder`` event) for hand-offs and held drafts still waiting, once, with a
@@ -36,6 +47,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -54,6 +66,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     serve.add_argument("--port", type=int, default=8000)
     retention = commands.add_parser("retention", help="delete old transcripts and content")
     retention.add_argument("--days", type=int, required=True)
+    retention.add_argument("--audit-days", type=int, help="keep audit records this long (400)")
+    trim = commands.add_parser("trim-audit", help="remove audit records older than N days")
+    trim.add_argument("--days", type=int, required=True)
+    erase = commands.add_parser("erase", help="erase a person on request, by contact id")
+    erase.add_argument(
+        "--contact", type=int, action="append", required=True, help="a Chatwoot contact id"
+    )
     commands.add_parser("remind", help="remind about hand-offs and drafts still waiting")
     commands.add_parser("suggest", help="write the suggested answers that are due")
     report = commands.add_parser("report", help="message counts for a window, numbers only")
@@ -83,6 +102,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _questions(parser)
     if args.command == "check-name":
         return _check_name(parser)
+    if args.command == "trim-audit":
+        days = _audit_days_or_exit(args.days, parser)
+        print(json.dumps({"audit": _trim_audit(days)}, sort_keys=True))
+        return 0
 
     from inbox_core.chatwoot.settings import ChatwootSettings
 
@@ -90,6 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "retention":
         if args.days < 1:
             parser.error("--days must be at least 1")
+        audit_days = _audit_days_or_exit(args.audit_days, parser)
         from sqlalchemy import create_engine
 
         from inbox_core.chatwoot.api import ChatwootApi
@@ -106,8 +130,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         create_schema(engine)
         core = run_retention(SqlAlchemyConversationStore(engine), days=args.days)
         engine.dispose()
-        print(json.dumps({"chatwoot": chatwoot.to_dict(), "core": core.to_dict()}, sort_keys=True))
+        done = {
+            "chatwoot": chatwoot.to_dict(),
+            "core": core.to_dict(),
+            "audit": _trim_audit(audit_days),
+        }
+        print(json.dumps(done, sort_keys=True))
         return 0
+
+    if args.command == "erase":
+        return _erase(settings, args.contact, parser)
 
     if args.command == "remind":
         return _remind(settings, parser)
@@ -125,6 +157,67 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         parts.store.close()
     return 0
+
+
+def _erase(
+    settings: ChatwootSettings, contacts: Sequence[int], parser: argparse.ArgumentParser
+) -> int:
+    from sqlalchemy import create_engine
+
+    from inbox_core.chatwoot.api import ChatwootApi
+    from inbox_core.chatwoot.erase import erase_contact
+    from inbox_core.store.sqlalchemy import SqlAlchemyConversationStore, create_schema
+
+    if any(contact < 1 for contact in contacts):
+        parser.error("--contact must be a Chatwoot contact id, at least 1")
+    admin_token = os.environ.get("CHATWOOT_ADMIN_TOKEN", "").strip()
+    if not admin_token:
+        parser.error("CHATWOOT_ADMIN_TOKEN is not set")
+    admin = ChatwootApi(settings.chatwoot_url, settings.account_id, admin_token)
+    engine = create_engine(settings.database_url)
+    create_schema(engine)
+    store = SqlAlchemyConversationStore(engine)
+    try:
+        reports = [erase_contact(admin, store, contact_id=c) for c in dict.fromkeys(contacts)]
+    finally:
+        engine.dispose()
+    print(
+        json.dumps(
+            {"account": settings.account_id, "contacts": [r.to_dict() for r in reports]},
+            sort_keys=True,
+        )
+    )
+    if any(r.failures for r in reports):
+        print("some of it could not be deleted: run the same command again", file=sys.stderr)
+        return 1
+    nowhere = [r.contact for r in reports if not r.found_in_chatwoot and not r.messages_erased]
+    if nowhere:
+        listed = ", ".join(str(c) for c in nowhere)
+        print(
+            f"contact {listed}: nothing found in Chatwoot or in the store; already erased,"
+            f" or not a contact of account {settings.account_id}",
+            file=sys.stderr,
+        )
+        return 3
+    return 0
+
+
+def _audit_days_or_exit(days: int | None, parser: argparse.ArgumentParser) -> int:
+    from inbox_core.retention import AUDIT_DAYS, MIN_AUDIT_DAYS
+
+    if days is None:
+        return AUDIT_DAYS
+    if days < MIN_AUDIT_DAYS:
+        parser.error(f"the audit period must be at least {MIN_AUDIT_DAYS} days")
+    return days
+
+
+def _trim_audit(days: int) -> dict[str, object] | None:
+    """Trim the service's audit file, or None when the service keeps no audit file."""
+    from inbox_core.retention import trim_audit
+
+    audit = os.environ.get("INBOX_CORE_AUDIT_PATH", "").strip()
+    return trim_audit(audit, days=days).to_dict() if audit else None
 
 
 def _modes(inboxes: Sequence[str], parser: argparse.ArgumentParser) -> int:

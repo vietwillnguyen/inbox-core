@@ -42,6 +42,10 @@
 #   inbox-core-host status [NAME]         the clients, their releases, files, modes, state and
 #                                         what their knowledge sync's repository sets
 #   inbox-core-host sign-in NAME          the client's Chatwoot administrator and password
+#   inbox-core-host erase NAME CONTACT... erase people on request from the client's account,
+#                                         by Chatwoot contact id: each contact's conversations
+#                                         and the contact, and the service's copy of their
+#                                         messages (docs/erase-one-person.md)
 #   inbox-core-host reload-models NAME    apply the client's model routes, daily cap and gateway
 #                                         key now, through the shared gateway's stored models:
 #                                         nothing restarts but, for a new key, this client's
@@ -606,15 +610,13 @@ client_state() {
   elif paused "$1"; then echo "paused ($(cat "$(cdir "$1")/paused"))"
   else echo running; fi
 }
-# load_hosting NAME: hosting.env's variables, namespaced H_*.
-load_hosting() {
-  local line key value
-  while IFS= read -r line; do
-    key=${line%%=*}; value=${line#*=}
-    eval "H_${key}=${value}"
-  done < "$(cdir "$1")/hosting.env"
-}
-unload_hosting() { unset H_ACCOUNT_NAME H_ADMIN_EMAIL H_HANDOFF_EMAIL H_SITE_ORIGIN H_SITE_RESTRICTED H_TAB_HOST H_SRC_REPOSITORY H_SRC_DIRECTORY H_SRC_COMMIT H_SRC_BRANCH H_KNOWLEDGE H_MODE H_MODE_CHANNELS H_MODE_INBOXES H_RETENTION_DAYS H_DAILY_CAP_USD H_ROUTES; }
+# load_hosting NAME: hosting.env's variables, namespaced H_*. The previous client's are unset
+# first: a hosting.env written by an older release lacks the newer keys, and must not inherit them.
+load_hosting() { load_hosting_file "$(cdir "$1")/hosting.env"; }
+# audit_days: the client's audit period; 400 days (inbox_core.retention's AUDIT_DAYS, as in
+# hosting.py) for a hosting.env written before it had one.
+audit_days() { printf '%s' "${H_AUDIT_DAYS:-400}"; }
+unload_hosting() { unset H_ACCOUNT_NAME H_ADMIN_EMAIL H_HANDOFF_EMAIL H_SITE_ORIGIN H_SITE_RESTRICTED H_TAB_HOST H_SRC_REPOSITORY H_SRC_DIRECTORY H_SRC_COMMIT H_SRC_BRANCH H_KNOWLEDGE H_MODE H_MODE_CHANNELS H_MODE_INBOXES H_RETENTION_DAYS H_AUDIT_DAYS H_DAILY_CAP_USD H_ROUTES; }
 
 # source_repo NAME: the URL its files are read from; the list itself unless hosting.toml names another.
 source_repo() { if [ -n "${H_SRC_REPOSITORY:-}" ]; then printf '%s' "$H_SRC_REPOSITORY"; else printf '%s' "$LIST_REPOSITORY"; fi; }
@@ -835,6 +837,7 @@ ENV
   {
     printf 'CHATWOOT_ADMIN_TOKEN=%s\n' "$(env_get "$d/tokens.env" CHATWOOT_ADMIN_TOKEN)"
     printf 'RETENTION_DAYS=%s\n' "$H_RETENTION_DAYS"
+    printf 'AUDIT_DAYS=%s\n' "$(audit_days)"
   } | write_atomic "$d/retention.env"
   # The step broker's own file (compose.client.yaml): the administrator's token and the address
   # the bot delivers to, which it finds the account's one bot by.
@@ -2214,7 +2217,7 @@ client_status() {
     [ -z "$branch" ] || printf ' (branch: %s)' "$branch"
     printf '\n'
     printf '  modes:    default=%s channels=[%s] inboxes=[%s]\n' "$mode" "$channels" "$inboxes"
-    printf '  retention: %s days\n' "$H_RETENTION_DAYS"
+    printf '  retention: %s days, audit records %s days\n' "$H_RETENTION_DAYS" "$(audit_days)"
     printf '  models:   %s, daily cap %s US dollars\n' "$(model_group "$name")" "$(client_cap)"
     sync_settings "$name"
     [ ! -s "$d/admin-swap-pending" ] || printf '  admin swap pending: %s\n' "$(cat "$d/admin-swap-pending")"
@@ -2769,6 +2772,19 @@ client_cost() {
   # shellcheck disable=SC2086 # the command is split on purpose
   $SPEND_COMMAND "$1" "$2" 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+)?$' | head -n 1
 }
+# client_erase NAME CONTACT...: in a one-off container of the client's retention job, which
+# holds the account administrator's token, so it works while the client is paused too.
+client_erase() {
+  local name=$1 contact contacts=()
+  shift
+  enrolled "$name" || die "${name} is not added"
+  for contact in "$@"; do
+    case "$contact" in *[!0-9]*|'') die "a contact id is a number, not ${contact}" ;; esac
+    contacts+=(--contact "$contact")
+  done
+  client_compose "$name" run --rm --no-deps -T --entrypoint /app/.venv/bin/python retention \
+    -m inbox_core.chatwoot erase "${contacts[@]}"
+}
 client_report() { docker exec "$(project_of "$1")" /app/.venv/bin/python -m inbox_core.chatwoot report --since "$2" --until "$3"; }
 # client_watch NAME: spend alerts at 50 and 80 percent of the daily cap, the daily summary of the
 # day before and the monthly report of the month before, each once, to the client's own webhook.
@@ -2815,7 +2831,7 @@ do_watch() {
 # --- main -------------------------------------------------------------------
 cmd=${1:-help}
 case "$cmd" in
-  help|-h|--help) sed -n '2,91p' "$0"; exit 0 ;;
+  help|-h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'; exit 0 ;;
   status|sign-in) ;;
   # The EXIT work (pending checks, the watch) is set only once the lock is held.
   *) mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
@@ -2878,11 +2894,12 @@ case "$cmd" in
   reload-models) [ $# -eq 2 ] || usage "reload-models NAME"; client_reload_models "$2" ;;
   spend) [ $# -ge 2 ] || usage "spend NAME | spend --monthly [YYYY-MM]"; client_spend "${@:2}" ;;
   status) do_status "${2:-}" ;;
+  erase) [ $# -ge 3 ] || usage "erase NAME CONTACT..."; client_erase "$2" "${@:3}" ;;
   zalo) do_zalo "${@:2}" ;;
   sign-in)
     [ $# -eq 2 ] || usage "sign-in NAME"
     d=$(cdir "$2"); [ -f "$d/hosting.env" ] || die "${2} is not known"
     load_hosting "$2"
     printf 'Chatwoot %s://%s: %s, password in %s/people.env\n' "$PUBLIC_SCHEME" "$(host_setting CHAT_HOST)" "$H_ADMIN_EMAIL" "$d" ;;
-  *) usage "run | install | add | seed | pause | resume | remove | backup | backups | restore | check | watch | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in | zalo" ;;
+  *) usage "run | install | add | seed | pause | resume | remove | backup | backups | restore | check | watch | set-mode | set-client | follow-client | set-list | follow-list | release | rollback | reload-models | spend | status | sign-in | erase | zalo" ;;
 esac
