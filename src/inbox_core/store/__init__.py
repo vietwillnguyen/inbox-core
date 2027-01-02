@@ -75,11 +75,14 @@ FIXED_KINDS = frozenset(
     {HOLDING_KIND, STILL_WAITING_KIND, IDENTITY, QUICK_REPLY_KIND, QUICK_WELCOME_KIND}
 )
 """Reply kinds that are fixed text, not a handler's answer."""
-UNCOUNTED_KINDS = frozenset({IDENTITY, QUICK_WELCOME_KIND})
+UNCOUNTED_KINDS = frozenset({HOLDING_KIND, STILL_WAITING_KIND, IDENTITY, QUICK_WELCOME_KIND})
 """Reply kinds never counted as one of the conversation's bot replies
-(``max_bot_replies_per_conversation``), sent or held: the identity answer and the welcome menu
-answer nothing from the knowledge, so neither uses up the reply a visitor's question needs.
-The send caps and the flood guard still bound them."""
+(``max_bot_replies_per_conversation``), sent or held: the holding message, the still-waiting
+note, the identity answer and the welcome menu answer nothing from the knowledge, so none uses
+up the reply a visitor's question needs, one asked when the assistant steps back into an
+unanswered hand-off included. A quick reply's fixed text answers from an entry, so it counts.
+The send caps and the flood guard still bound these kinds, and each hand-off's note is also
+bounded by the pause it starts."""
 
 ReviewOutcome = Literal["sent_as_written", "sent_edited", "discarded", "expired"]
 """What happened to a held draft once a person (or expiry) dealt with it."""
