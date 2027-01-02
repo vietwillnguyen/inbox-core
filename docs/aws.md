@@ -981,11 +981,12 @@ After this, an untargeted `terraform plan` still says `must be replaced` for the
   **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first, and see [Before a replacement](#before-a-replacement)).
   The old instance's conversations, generated secrets and dashboard password are lost, unless you back it up first and restore the backup onto the new one ([Replace the instance, keeping its data](#replace-the-instance-keeping-its-data)).
   `terraform plan` says `must be replaced` before it happens.
-- How long conversations are kept is `DEMO_RESET_DAYS` in `demo_extra_settings`: a whole number of days (1 unless set) or `"off"`, which deletes nothing and keeps conversations until deleted on request.
+- How long conversations are kept is `DEMO_RESET_DAYS` in `demo_extra_settings`: a whole number of days (1 unless set) or `"off"`, which deletes no conversation and keeps them until deleted on request.
   The visitor's page and the widget's tagline state the period the setting gives ([demo.md](demo.md#keeping-conversations)).
+  How long the audit records are kept is `DEMO_AUDIT_DAYS` beside it, whatever `DEMO_RESET_DAYS` says: 400 days unless set, from 62 to 3650; older ones are deleted each hour, with `"off"` too.
 
   ```hcl
-  demo_extra_settings = { DEMO_RESET_DAYS = "off" }
+  demo_extra_settings = { DEMO_RESET_DAYS = "off", DEMO_AUDIT_DAYS = "730" }
   ```
 - A newer Ubuntu image does not replace the instance (`ami` is ignored); the instance updates itself. To move to a new image on purpose, `terraform apply -replace=aws_instance.demo`.
 
