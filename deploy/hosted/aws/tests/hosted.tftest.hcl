@@ -231,6 +231,10 @@ run "the_alert_webhook_is_a_secret_written_by_code" {
     error_message = "the webhook is a write-only value, never one of the plain host settings"
   }
   assert {
+    condition     = aws_ssm_parameter.alert_url[0].overwrite == true
+    error_message = "a parameter made by hand is taken over by the apply, not by an import that would store its value in the state"
+  }
+  assert {
     condition     = output.user_data_sha256 == run.defaults.user_data_sha256
     error_message = "writing the webhook does not change the user data, so the instance is not replaced"
   }

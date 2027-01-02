@@ -305,22 +305,27 @@ It also holds the Zalo relay stopped until `zalo reset` ([the Zalo relay](#the-z
 The client then has its demo's conversations, contacts, stored files, connected inboxes, settings versions, answers and audit records, on the same website chat code and the same generated keys.
 
 A demo's conversations come only with its whole Chatwoot database, so this replaces the shared Chatwoot.
-**It is refused while any other client is on the host:** move the demo first, or `remove` the others and `add` them again afterwards, which starts them empty.
+**It is refused while any other client is on the host,** one whose `add` did not finish included: move the demo first, or `remove` the others and `add` them again afterwards, which starts them empty.
 
 1. Put the client in the list with the `client.toml` the demo ran (the organisation's name must be the same), and let the host add it.
-   Its `admin_email` must be another person than the demo's dashboard administrator, who is a super admin.
+   In its `hosting.toml`, set `retention.days` to at least as long as the demo's conversations must be kept: it applies as soon as the client starts on them, and 30 days are kept unless it is set, whatever the demo's `DEMO_RESET_DAYS` was.
+   A number under `[modes.inboxes]` must be the inbox's number in the demo.
 2. On the demo's server, run `inbox-core-deploy pause`, then `inbox-core-deploy backup` ([aws.md](aws.md#replace-the-instance-keeping-its-data)).
-   Messages that arrive there afterwards are not in it, so do the next steps soon after.
-3. Copy the archive to `hosted/demo/` in the host's backup bucket, or onto the server.
-4. Run `inbox-core-host restore demo NAME latest`, or name the key or the file.
-5. Run `inbox-core-host backup`: the earlier backups are of the Chatwoot it replaced.
+3. Stop the demo right after, since messages that arrive there later are not in the backup, and keep it stopped.
+   Stop its instance ([aws.md](aws.md#teardown)), or run `demo.sh down` on another kind of server; both keep its data, so starting it again is the way back.
+   `pause` only holds its deploys: a demo that still runs would fetch and answer the same Gmail inbox as the client.
+4. Copy the archive to `hosted/demo/` in the host's backup bucket, or onto the server.
+5. Run `inbox-core-host restore demo NAME latest`, or name the key or the file.
+6. Run `inbox-core-host backup`: the earlier backups are of the Chatwoot it replaced.
 
 These are refused before anything is stopped: an archive that is damaged, of another organisation, from a newer Chatwoot or with more than one account; a client that is not added or is paused; and a host where Chatwoot is still deleting what a removed client had.
 What was there is first kept in the two `before-restore` files named above, and is put back when the client does not pass its gate on the demo's data; VN Labs hears either way.
 Chatwoot's queued work is dropped and the Zalo relay is held, as by a Chatwoot restore.
 
-- The demo's administrator stays an administrator of the account and a super admin, with the demo's password, beside the one `host/SUPER_ADMIN_EMAIL` names; when they are the same person, the demo's password is the one that works.
+- The demo's administrator stays an administrator of the account, with the demo's password, and may be the client's `admin_email`.
+  They are no longer a super admin, who can reach every client, unless `host/SUPER_ADMIN_EMAIL` names them: that person is the only one, and when the demo had them, their password there is the one that works.
 - The delivery mode is the host's: `hosting.toml` and `set-mode`, not the demo's `DEMO_MODE` settings.
+  A mode `set-mode --inbox` set before the move is dropped, because the demo's inboxes have other numbers: set it again with the inbox's number in the demo.
 - The demo's settings on its server (model keys, alert address, mail) are not in its archive: the client's are its parameters.
 - A Messenger, Instagram, WhatsApp or email inbox comes with its tokens, but Meta and Google send to the chat host's name: when it is not the demo's, set their callback addresses to the new one ([chatwoot.md](chatwoot.md)).
 - Anyone erased since the backup was taken comes back with it: erase them again ([erase-one-person.md](erase-one-person.md#3-tell-them-and-record-that-you-did)).
@@ -351,7 +356,7 @@ The other clients are still checked.
 | the client's `clients/<name>/SPEND_ALERT_URL`, else `host/SPEND_ALERT_URL` | what the gateway's spend watch sends: 50 and 80 percent alerts, its own daily summary with the cost and, on the first day of a month, the month's cost |
 | VN Labs' webhook, the secret parameter `host/ALERT_URL` | each client's deploy, backup, restore and check outcome, and the host's memory or disk above 80 percent, and when it recovers |
 
-Terraform writes `host/ALERT_URL`, without the webhook in any file, plan or state: give it in the environment of one `terraform apply` with `alert_url_version = 1` in `terraform.tfvars`.
+Terraform writes `host/ALERT_URL` and keeps the webhook in no file, plan or state: give it in the environment of one `terraform apply` with `alert_url_version = 1` in `terraform.tfvars`.
 
 ```bash
 read -rs TF_VAR_alert_url && export TF_VAR_alert_url    # paste the webhook's address; it is not shown
@@ -360,8 +365,10 @@ unset TF_VAR_alert_url
 ```
 
 A later apply needs no webhook and leaves the parameter as it is.
-To replace it, raise `alert_url_version` by one and give the new address the same way; raising it with no address stops the apply before anything is written.
-A parameter put there by hand earlier is taken over with `terraform import 'aws_ssm_parameter.alert_url[0]' /inbox-core/hosted/host/ALERT_URL` before that apply.
+To replace it, raise `alert_url_version` by one and give the new address the same way.
+Raising it with no address fails and leaves the old webhook in place, but Terraform counts that version as written: raise it once more when you give the address.
+A secret parameter put there by hand earlier is taken over by the first apply.
+Do not `terraform import` it: that stores the webhook in the state.
 
 Both addresses must be Discord webhooks (the address or the `discord://` form); the host posts Discord's JSON to them.
 A client's address of another kind is told to VN Labs once and nothing is sent to it.

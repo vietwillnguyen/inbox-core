@@ -57,7 +57,7 @@ DEMO_CLIENT_DIR=$list/clients/e2emoved
 DEMO_DOMAIN=demo.localhost
 DEMO_TLS=off
 DEMO_ACME_EMAIL=owner@example.com
-DEMO_ADMIN_EMAIL=owner@example.com
+DEMO_ADMIN_EMAIL=admin@e2emoved.example.com
 DEMO_HTTP_BIND=127.0.0.1:$demo_port
 DEMO_HTTPS_BIND=127.0.0.1:$((demo_port + 1))
 DEMO_MODEL=stand-in
@@ -120,10 +120,18 @@ for _ in 1 2; do
   ask "http://chat.demo.localhost:$demo_port" "$(local_file tokens.env CHATWOOT_WEBSITE_TOKEN)" || fail "a visitor of the demo got no answer"
 done
 # And its bot is renamed in Chatwoot's settings, so the host cannot find it by the name in client.toml.
-in_rails "$demo_project" >/dev/null <<'RUBY' || fail "could not store a file in the demo's Chatwoot"
+# Its administrator, a super admin there, is the client's administrator; the host's super admin is an agent there.
+demo_inbox=$(in_rails "$demo_project" <<'RUBY' | sed -n 's/^inbox=//p'
 ActiveStorage::Blob.create_and_upload!(io: StringIO.new("a made-up attachment"), filename: "made-up.txt")
 AgentBot.sole.update!(name: "Renamed in the settings")
+agent = User.new(name: "Made-up Agent", email: "owner@example.com", password: "Agent-#{SecureRandom.hex(8)}-Aa1!")
+agent.skip_confirmation!
+agent.save!
+AccountUser.create!(account: Account.sole, user: agent, role: :agent)
+puts "inbox=#{Inbox.sole.id}"
 RUBY
+)
+[ -n "$demo_inbox" ] || fail "could not store a file and an agent in the demo's Chatwoot"
 demo_chatwoot=$(chatwoot_fingerprint "$demo_project")
 demo_ids=$(sed -n 's/^ids=//p' <<<"$demo_chatwoot")
 demo_service=$(service_fingerprint "$demo_project-inbox-core-1")
@@ -191,6 +199,8 @@ token() { sed -n "s/^$2=//p" "$state/clients/$1/tokens.env"; }
 origin=http://$chat
 export SMOKE_CONNECT_TO=127.0.0.1:$port
 ask "$origin" "$(token e2emoved CHATWOOT_WEBSITE_TOKEN)" || fail "a visitor of the host's client got no answer"
+# One inbox of the host's is off, by the number another inbox has in the demo.
+hostcmd set-mode e2emoved off --inbox "$demo_inbox" || fail "set-mode for one inbox failed"
 hostcmd backup || fail "the host's backup failed"
 host_chatwoot_archive=$store/$(cd "$store" && find chatwoot -name '*.tar')
 host_client_archive=$store/$(cd "$store" && find clients/e2emoved -name '*.tar')
@@ -222,8 +232,16 @@ refused "has not finished deleting" restore demo e2emoved "$store/demo.tar" --ye
 docker start "$project-sidekiq-1" >/dev/null
 ok "a demo is not restored while Chatwoot still deletes a removed client's conversations"
 
-# variant OUT KEY=VALUE...: the demo's archive sealed again with another organisation, schema version,
-# administrator or database.
+# With no attempt at its gate the add fails after the account was made, whose id the client keeps.
+sed 's/^GATE_ATTEMPTS=.*/GATE_ATTEMPTS=0/' "$work/host.conf" > "$work/no-gate.conf"
+if INBOX_CORE_HOST_CONF=$work/no-gate.conf hostcmd add e2eother; then fail "setup: the add passed a gate never tried"; fi
+[ -n "$(token e2eother CHATWOOT_ACCOUNT_ID)" ] && [ ! -e "$state/clients/e2eother/enrolled" ] || fail "setup: the other client is not half added"
+refused "remove e2eother first" restore demo e2emoved "$store/demo.tar" --yes
+hostcmd remove e2eother --yes || fail "the half-added client's removal failed"
+ok "a demo is not restored beside a client whose add did not finish: added again, it would take the demo's account"
+
+# variant OUT KEY=VALUE...: the demo's archive sealed again with another organisation, schema version
+# or database.
 variant() {
   local out=$1 dir organisation="Moved Mosaic Club" version=20200101000000 pair
   shift
@@ -233,7 +251,6 @@ variant() {
     case "$pair" in
       organisation=*) organisation=${pair#*=} ;;
       version=*) version=${pair#*=} ;;
-      admin=*) sed -i "s/^CHATWOOT_ADMIN_EMAIL=.*/CHATWOOT_ADMIN_EMAIL=${pair#*=}/" "$dir/people.env" ;;
       database=*) tar -xOf "${pair#*=}" chatwoot.dump > "$dir/chatwoot.dump" ;;
     esac
   done
@@ -243,7 +260,6 @@ variant() {
 }
 variant "$work/organisation.tar" organisation="Another Club"
 variant "$work/newer.tar" version=99999999999999
-variant "$work/admin.tar" admin=Admin@e2emoved.example.com
 variant "$work/two.tar" database="$host_chatwoot_archive"
 cp "$store/demo.tar" "$work/damaged.tar"
 python3 - "$work/damaged.tar" <<'PY'
@@ -257,11 +273,10 @@ with open(sys.argv[1], "r+b") as file:
 PY
 refused "is a backup of Another Club" restore demo e2emoved "$work/organisation.tar" --yes
 refused "taken with a newer Chatwoot" restore demo e2emoved "$work/newer.tar" --yes
-refused "cannot also be e2emoved's administrator" restore demo e2emoved "$work/admin.tar" --yes
 refused "does not hold exactly one account" restore demo e2emoved "$work/two.tar" --yes
 refused "cannot be restored for e2emoved" restore demo e2emoved "$work/damaged.tar" --yes
 refused "add --yes" restore demo e2emoved "$store/demo.tar"
-ok "another organisation's archive, one from a newer Chatwoot, one with two accounts, one whose administrator is the client's, a damaged one and a missing yes are refused before anything is stopped"
+ok "another organisation's archive, one from a newer Chatwoot, one with two accounts, a damaged one and a missing yes are refused before anything is stopped"
 refused "is a demo backup" restore client e2emoved "$store/demo.tar" --yes
 refused "is a demo backup" restore chatwoot "$store/demo.tar" --yes
 refused "cannot be restored for e2emoved" restore demo e2emoved "$host_client_archive" --yes
@@ -284,6 +299,7 @@ if PATH=$work/shim:$PATH hostcmd restore demo e2emoved "$store/demo.tar" --yes; 
 [ "$(chatwoot_fingerprint "$project")" = "$host_chatwoot" ] || fail "Chatwoot is not as it was after a failed restore"
 [ "$(service_fingerprint ic-e2emoved)" = "$host_service" ] || fail "the service's data is not as it was after a failed restore"
 [ "$(sha256sum "$state/clients/e2emoved/secrets.env" "$state/shared/chatwoot.env")" = "$before_secrets" ] || fail "the secrets are not as they were after a failed restore"
+[ "$(cat "$state/clients/e2emoved/mode-inboxes")" = "$demo_inbox=off" ] || fail "the inbox's own mode is not as it was after a failed restore"
 [ "$(status "e2emoved.$domain" /tab)" = 200 ] || fail "the client does not answer after a failed restore"
 grep -q 'client e2emoved: restore-failed\..*are as they were' "$hooks/vnlabs.log" || fail "the webhook did not hear that what was here came back: $(tail -n 2 "$hooks/vnlabs.log")"
 [ -z "$(find "$state" -maxdepth 1 -name 'restore.*')" ] || fail "a failed restore left its opened archive"
@@ -324,11 +340,12 @@ done <<<"$demo_service"
 ok "the client keeps its demo's account, website chat code, service data and audit records"
 
 ask "$origin" "$demo_website" || fail "a new visitor got no answer through the demo's website chat code"
+[ ! -e "$state/clients/e2emoved/mode-inboxes" ] || fail "a mode set for an inbox of the Chatwoot before is kept for the demo's"
 hostcmd check e2emoved || fail "the client's check failed after the restore"
 ok "a new question on the demo's website chat is answered, and the client passes its gate and its channel check"
 signed_in=$(OWNER_PASSWORD=$demo_password python3 -I - "$port" "$chat" <<'PY'
 import json, os, sys, urllib.error, urllib.request
-body = json.dumps({"email": "owner@example.com", "password": os.environ["OWNER_PASSWORD"]}).encode()
+body = json.dumps({"email": "admin@e2emoved.example.com", "password": os.environ["OWNER_PASSWORD"]}).encode()
 request = urllib.request.Request(f"http://127.0.0.1:{sys.argv[1]}/auth/sign_in", body, {"Host": sys.argv[2], "Content-Type": "application/json"})
 try:
     print(urllib.request.urlopen(request, timeout=30).status)
@@ -337,6 +354,13 @@ except urllib.error.HTTPError as refused:
 PY
 )
 [ "$signed_in" = 200 ] || fail "the demo's administrator cannot sign in with the demo's password: $signed_in"
+people=$(in_rails "$project" <<'RUBY'
+puts "super admins: #{SuperAdmin.order(:email).pluck(:email).join(' ')}"
+puts "administrators: #{AccountUser.administrator.map { |member| member.user.email }.sort.join(' ')}"
+RUBY
+)
+[ "$people" = $'super admins: owner@example.com\nadministrators: admin@e2emoved.example.com' ] || fail "the people of the restored Chatwoot: $people"
+ok "the demo's administrator signs in with the demo's password, administers the client's account and is no super admin: the host's own is the only one"
 cap=$(docker exec -i "$project-litellm-1" python - <<'PY'
 import json, os, urllib.request
 request = urllib.request.Request("http://127.0.0.1:4000/key/list?return_full_object=true", headers={"Authorization": "Bearer " + os.environ["LITELLM_MASTER_KEY"]})
@@ -345,7 +369,7 @@ print(len(keys), *(key["metadata"].get("daily_cap_usd") for key in keys))
 PY
 )
 [ "$cap" = "1 1" ] || [ "$cap" = "1 1.0" ] || fail "the gateway's key and cap of the client: $cap"
-ok "the demo's administrator signs in with the demo's password, and the gateway still holds the client's one key with its daily cap"
+ok "the gateway still holds the client's one key with its daily cap"
 
 # --- life goes on: a backup, a Chatwoot restore, and the other client again --------------------------
 echo "--- after the move"

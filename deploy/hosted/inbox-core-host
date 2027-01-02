@@ -2636,18 +2636,27 @@ apply_demo() {
   printf 'CHATWOOT_ACCOUNT_ID=%s\n' "$account" | write_atomic "$d/tokens.env" || return 1
   # The demo's bot, known by the webhook path the client now has, delivers here: the account seed
   # finds its bot by address, and would make a second one beside a bot named otherwise.
-  BOT_PATH="/chatwoot/webhook/$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)" BOT_HOST="http://$(project_of "$name"):8000" \
-    shared exec -T -e BOT_PATH -e BOT_HOST postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d chatwoot_production <<'SQL' >/dev/null || return 1
+  # A demo's administrator is a super admin, who would reach every client added later: here only the
+  # person SUPER_ADMIN_EMAIL names is one, and the others keep their place in the account.
+  SUPER_ADMIN=$(host_setting SUPER_ADMIN_EMAIL) BOT_PATH="/chatwoot/webhook/$(env_get "$d/secrets.env" INBOX_CORE_WEBHOOK_PATH_TOKEN)" BOT_HOST="http://$(project_of "$name"):8000" \
+    shared exec -T -e SUPER_ADMIN -e BOT_PATH -e BOT_HOST postgres psql -q -v ON_ERROR_STOP=1 -U postgres -d chatwoot_production <<'SQL' >/dev/null || return 1
 \getenv path BOT_PATH
 \getenv host BOT_HOST
+\getenv super_admin SUPER_ADMIN
 update agent_bots set outgoing_url = :'host' || :'path' where right(outgoing_url, length(:'path')) = :'path';
+update users set type = case when lower(email) = lower(:'super_admin') then 'SuperAdmin' end
+  where type = 'SuperAdmin' or lower(email) = lower(:'super_admin');
 SQL
+  # Modes set for an inbox's number were for the Chatwoot replaced; its copy of the client has them still.
+  [ ! -s "$d/mode-inboxes" ] \
+    || log "${name}: the modes set for single inboxes are dropped, since the demo's inboxes have other numbers; set them again with set-mode --inbox"
+  rm -f "$d/mode-inboxes" || return 1
   seed_installation
   seed_account "$name" && write_client_env "$name" && client_up "$name"
 }
 
 restore_demo() {
-  local name=$1 what=${2:-} yes=${3:-} d staging account organisation admin other current before before_chatwoot stale
+  local name=$1 what=${2:-} yes=${3:-} d staging account organisation other current before before_chatwoot stale
   # shellcheck disable=SC2034 # set by eval from the archive; a demo's names no client and no release
   local BACKUP_CREATED="" BACKUP_CLIENT="" BACKUP_ORGANISATION="" BACKUP_SCHEMA_VERSION="" BACKUP_RELEASE="" values
   client_name "$name" || die "bad client name"
@@ -2656,9 +2665,11 @@ restore_demo() {
   enrolled "$name" || die "${name} is not added: add it first, then restore the demo into it"
   ! paused "$name" || die "${name} is paused: resume it first, then restore the demo into it"
   # A demo's conversations can only come with its whole Chatwoot database, which has no other client in it.
+  # A client whose add did not finish has an account too: added again, it would take the demo's account of that id.
   for other in $(client_names); do
-    if [ "$other" != "$name" ] && enrolled "$other"; then
-      die "${other} is on this host too, and a demo's backup replaces the whole shared Chatwoot, ${other}'s conversations included: remove ${other} first and add it again afterwards; nothing was changed"
+    [ "$other" != "$name" ] || continue
+    if enrolled "$other" || [ -n "$(env_get "$(cdir "$other")/tokens.env" CHATWOOT_ACCOUNT_ID)" ]; then
+      die "${other} is on this host too, or its add did not finish, and a demo's backup replaces the whole shared Chatwoot, ${other}'s conversations included: remove ${other} first and add it again afterwards; nothing was changed"
     fi
   done
   pg_ready || die "the shared Chatwoot's database does not answer; nothing was changed"
@@ -2680,9 +2691,6 @@ restore_demo() {
   current=$(schema_version)
   [ "${BACKUP_SCHEMA_VERSION:-0}" -le "${current:-0}" ] \
     || demo_refuse "the backup was taken with a newer Chatwoot (migration ${BACKUP_SCHEMA_VERSION}) than this release's (${current})"
-  admin=$(env_get "$staging/opened/people.env" CHATWOOT_ADMIN_EMAIL)
-  ! same_address "$admin" "$H_ADMIN_EMAIL" \
-    || demo_refuse "the demo's administrator is a super admin, who cannot also be ${name}'s administrator: name another person as admin_email in its hosting.toml"
   account=$(demo_account "$staging/opened/chatwoot.dump") || demo_refuse "the demo's Chatwoot does not hold exactly one account"
   confirm "Replace the shared Chatwoot and ${name}'s data with the demo's backup taken ${BACKUP_CREATED}?" "$name" "$yes" \
     || { rm -rf "$staging"; die "nothing was restored"; }
@@ -2701,8 +2709,6 @@ restore_demo() {
     for stale in "$STATE_DIR"/clients/*/removed-account; do
       if [ -f "$stale" ] && [ "$(cat "$stale")" = "$(printf '%s\t%s' "$account" "$H_ACCOUNT_NAME")" ]; then rm -f "$stale"; fi
     done
-    same_address "$admin" "$(host_setting SUPER_ADMIN_EMAIL)" \
-      || log "the demo's administrator stays a super admin of this Chatwoot, beside the host setting SUPER_ADMIN_EMAIL's"
     backup_note "$name" restored "the client runs on its demo's conversations, settings and data"
     reconcile_client_files "$name" || true
     [ "$CHECK_AFTER_CHANGE" != on ] || printf '%s\n' "$name" >> "$STATE_DIR/check-pending"

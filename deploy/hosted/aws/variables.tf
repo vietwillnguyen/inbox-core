@@ -177,7 +177,7 @@ variable "host_settings" {
 }
 
 variable "alert_url" {
-  description = "The Discord webhook VN Labs reads outcomes and host alerts on, written to $${parameter_prefix}/host/ALERT_URL as a SecureString when alert_url_version is set. A secret: export TF_VAR_alert_url for the apply that first writes or replaces it, never terraform.tfvars. It is ephemeral, so it is in no plan and no state; later applies do not need it."
+  description = "The Discord webhook VN Labs reads outcomes and host alerts on, written to $${parameter_prefix}/host/ALERT_URL as a SecureString when alert_url_version is set. A secret: export TF_VAR_alert_url for the apply that first writes or replaces it, never terraform.tfvars. It is ephemeral, so it is in no plan and no state; later applies do not need it. A parameter made by hand is taken over by that first apply, never by terraform import, which stores its value in the state."
   type        = string
   default     = ""
   sensitive   = true
@@ -191,7 +191,7 @@ variable "alert_url" {
 }
 
 variable "alert_url_version" {
-  description = "0: Terraform writes no ALERT_URL, and the host sends VN Labs no alert. 1 or more: Terraform writes alert_url. Raise it by one, with TF_VAR_alert_url exported, to replace the webhook; going back to 0 deletes the parameter."
+  description = "0: Terraform writes no ALERT_URL, and the host sends VN Labs no alert. 1 or more: Terraform writes alert_url. Raise it by one, with TF_VAR_alert_url exported, to replace the webhook. An apply that raised it without the webhook fails and leaves the old one, but Terraform counts that version as written: raise it once more. Going back to 0 deletes the parameter."
   type        = number
   default     = 0
 
