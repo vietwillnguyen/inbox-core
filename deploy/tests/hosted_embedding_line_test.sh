@@ -4,6 +4,8 @@
 # embedding group. Runs the host's own embedding_line on made-up settings: no Docker, no network.
 #
 #   ./deploy/tests/hosted_embedding_line_test.sh
+# shellcheck disable=SC2034 # H_ROUTES, HOST_ROUTES and HOST_GEMINI are read by the eval'd embedding_line and host_setting
+
 set -euo pipefail
 
 host=$(cd "$(dirname "$0")/../hosted" && pwd)/inbox-core-host
