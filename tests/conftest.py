@@ -4,7 +4,11 @@ from collections.abc import Iterator
 
 import pytest
 
-from tests.helpers import OPEN_STORES
+# Checks shared by two end-to-end suites, outside a test module: their asserts
+# report the values compared only when rewritten, as a test module's are.
+pytest.register_assert_rewrite("tests.email_tokens")
+
+from tests.helpers import OPEN_STORES  # noqa: E402 - after the rewrite is registered
 
 pytest_plugins = ["inbox_core.testing.pytest_plugin"]
 
