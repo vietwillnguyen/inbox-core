@@ -71,6 +71,55 @@ def rails(ruby: str) -> str:
     return compose("exec", "-T", "rails", "bundle", "exec", "rails", "runner", ruby, timeout=180)
 
 
+def seed_stops(env: dict[str, str]) -> str:
+    """The seed's reason for stopping at its checks with ``env``; fails if it runs on.
+
+    It runs as ``stack.sh seed`` runs it, in the rails container, but reads nothing
+    from ``.local``: a value in ``env``, such as an empty encryption key, wins over
+    the container's own. The names the seed needs once past its checks get values
+    that are never used.
+    """
+    names = {
+        "CHATWOOT_ADMIN_EMAIL": "unused@example.com",
+        "CHATWOOT_ADMIN_PASSWORD": "unused",
+        "TEST_FIXTURES": "false",
+        "BOT_OUTGOING_URL": "http://unused.example",
+        "DASHBOARD_APP_URL": "http://unused.example",
+        "WIDGET_ORIGIN": "http://unused.example",
+        "FALLBACK_TEXT": "unused",
+        **env,
+    }
+    done = subprocess.run(  # noqa: S603 - the stack's own project and seed
+        [  # noqa: S607
+            "docker",
+            "compose",
+            "-p",
+            PROJECT,
+            "-f",
+            str(DEPLOY / "compose.yaml"),
+            "exec",
+            "-T",
+            *[arg for name, value in names.items() for arg in ("-e", f"{name}={value}")],
+            "rails",
+            "bundle",
+            "exec",
+            "rails",
+            "runner",
+            "-",
+        ],
+        input="".join(
+            (DEPLOY / name).read_text()
+            for name in ("seed_common.rb", "seed_installation.rb", "seed_account.rb")
+        ),
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    assert done.returncode != 0, "the seed ran to its end"
+    return done.stderr
+
+
 def until[T](check: Callable[[], T | None], *, timeout: float = 30, every: float = 0.5) -> T:
     deadline = time.monotonic() + timeout
     while True:

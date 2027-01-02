@@ -199,6 +199,19 @@ for _ in $(seq 30); do [ "$(rails "puts Contact.where(id: $erase_contact).count"
   || fail "bravo's visitor's conversation is still there"
 ok "one command erases a person from its own client's account, and another client's command finds nothing"
 
+# A Gmail inbox's sign-in tokens, made up, as Chatwoot's Google sign-in leaves them: the shared
+# Chatwoot stores them encrypted (deploy/chatwoot/email_tokens.rb), and its jobs read them back.
+gmail=$(rails "puts Channel::Email.create!(account_id: $b_account, email: 'tokens@e2ebravo.example.com', provider: 'google', provider_config: { access_token: 'made-up-access-e2e', refresh_token: 'made-up-refresh-e2e' }).id")
+[[ "$gmail" =~ ^[0-9]+$ ]] || fail "could not make bravo's made-up Gmail inbox: $gmail"
+# Read as text under another name, so Rails does not decrypt it as the model's column.
+stored=$(rails "puts Channel::Email.where(id: $gmail).pick(Arel.sql('provider_config::text AS stored_text'))")
+if grep -q 'made-up-' <<<"$stored"; then fail "the Gmail inbox's tokens are stored in plain text"; fi
+grep -q '"p"' <<<"$stored" || fail "the Gmail inbox's tokens are not Active Record's encrypted message: $stored"
+[ "$(docker compose -p "$project" exec -T sidekiq bundle exec rails runner "puts Channel::Email.find($gmail).provider_config['refresh_token']" 2>/dev/null | tail -n 1)" = made-up-refresh-e2e ] \
+  || fail "Chatwoot's jobs cannot read the Gmail inbox's tokens"
+rails "Channel::Email.find($gmail).destroy!" > /dev/null
+ok "a Gmail inbox's sign-in tokens are stored encrypted, and Chatwoot's jobs read them"
+
 # The Settings entry (seed_common.rb, DashboardEntry): one script holding each account's console address.
 entries() {
   rails "puts JSON.parse(InstallationConfig.find_by(name: 'DASHBOARD_SCRIPTS').value[%r{/\*inbox-core-entries\*/(.*?)/\*end}m, 1]).sort.map { |k, v| k + '=' + v }.join(' ')"

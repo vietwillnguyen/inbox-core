@@ -477,9 +477,10 @@ INBOX_CORE_ENCRYPTION_KEYS=k1:$(python3 -c "import base64,secrets; print(base64.
 ENV
   fi
   # Chatwoot's Active Record encryption keys (config/application.rb), which
-  # Instagram's Unified Login needs (docs/instagram.md). Each is added once,
-  # also to a secrets file made before they existed, and never replaced: once
-  # Chatwoot has encrypted a token with them, other keys cannot read it.
+  # Instagram's Unified Login (docs/instagram.md) and email_tokens.rb need, and
+  # without which the seed stops. Each is added once, also to a secrets file
+  # made before they existed, and never replaced: once Chatwoot has encrypted a
+  # token with them, other keys cannot read it.
   local name
   for name in ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY \
     ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT; do

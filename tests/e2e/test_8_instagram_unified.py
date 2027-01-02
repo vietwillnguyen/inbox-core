@@ -28,7 +28,7 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.e2e.stack import CHATWOOT, DEPLOY, PROJECT, audit_for, compose, rails, stack, until
+from tests.e2e.stack import CHATWOOT, audit_for, compose, rails, seed_stops, stack, until
 from tests.e2e.test_7_instagram import (
     Instagram,
     body,
@@ -168,50 +168,9 @@ def test_the_seed_refuses_what_unified_login_cannot_use_and_changes_nothing(
 def test_the_seed_refuses_without_chatwoots_encryption_keys_and_changes_nothing(
     seeded: None,
 ) -> None:
-    # The seed as stack.sh runs it, in a rails process whose encryption keys
-    # are empty; it stops at its checks, before the names below are used.
     before = loaded()
-    names = {
-        "CHATWOOT_ADMIN_EMAIL": "unused@example.com",
-        "CHATWOOT_ADMIN_PASSWORD": "unused",
-        "TEST_FIXTURES": "false",
-        "BOT_OUTGOING_URL": "http://unused.example",
-        "DASHBOARD_APP_URL": "http://unused.example",
-        "WIDGET_ORIGIN": "http://unused.example",
-        "FALLBACK_TEXT": "unused",
-        "ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY": "",
-        **SETTINGS,
-    }
-    command = [
-        "docker",
-        "compose",
-        "-p",
-        PROJECT,
-        "-f",
-        str(DEPLOY / "compose.yaml"),
-        "exec",
-        "-T",
-        *[arg for name, value in names.items() for arg in ("-e", f"{name}={value}")],
-        "rails",
-        "bundle",
-        "exec",
-        "rails",
-        "runner",
-        "-",
-    ]
-    done = subprocess.run(  # noqa: S603 - the stack's own project and seed
-        command,
-        input="".join(
-            (DEPLOY / name).read_text()
-            for name in ("seed_common.rb", "seed_installation.rb", "seed_account.rb")
-        ),
-        capture_output=True,
-        text=True,
-        timeout=180,
-        check=False,
-    )
-    assert done.returncode != 0
-    assert "needs Chatwoot's Active Record encryption keys" in done.stderr
+    reason = seed_stops({"ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY": "", **SETTINGS})
+    assert "needs Chatwoot's Active Record encryption keys" in reason
     assert loaded() == before
 
 

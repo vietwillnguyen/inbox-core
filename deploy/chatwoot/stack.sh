@@ -50,9 +50,10 @@ require_up() {
 }
 
 # Chatwoot's Active Record encryption keys (config/application.rb), which
-# Instagram's Unified Login needs (docs/instagram.md). Each is added to the
-# file once, when it is missing, and never replaced: once Chatwoot has
-# encrypted a token with them, other keys cannot read it.
+# Instagram's Unified Login (docs/instagram.md) and email_tokens.rb need, and
+# without which the seed stops. Each is added to the file once, when it is
+# missing, and never replaced: once Chatwoot has encrypted a token with them,
+# other keys cannot read it.
 add_encryption_keys() {
   local file=$1 name
   for name in ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY \

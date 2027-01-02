@@ -219,7 +219,9 @@ Private notes (sources, hand-off notes) are never emailed.
 
 These steps need someone who can sign in to the mailbox's Google account.
 Nothing here puts the mailbox's password anywhere.
-Chatwoot keeps the access Google grants (a refresh token for the whole mailbox) in its database, and v4.20.3 encrypts only mailbox passwords, not these tokens (`Channel::Email`, `provider_config`): the database and its backups can read and send the mailbox's mail, so they are kept as the client's mail itself would be.
+Chatwoot keeps the access Google grants (a refresh token for the whole mailbox) in its database.
+v4.20.3 encrypts only mailbox passwords, so every inbox-core stack loads `deploy/chatwoot/email_tokens.rb` into Chatwoot, which encrypts these tokens too (`Channel::Email`, `provider_config`) with Chatwoot's own Active Record encryption keys; the seed encrypts tokens stored before it and stops if those keys are missing.
+The keys are kept with the generated secrets and are in every backup beside the database, so a backup still reads and sends the mailbox's mail: it is kept as the client's mail itself would be.
 
 1. **A Google Cloud OAuth client.** In the Google Cloud console (https://console.cloud.google.com), in a project for the demo:
    - **APIs & Services, OAuth consent screen**: user type **External**; app name the organisation's; add the scope `https://mail.google.com/` (with `email` and `profile`).

@@ -975,7 +975,7 @@ After this, an untargeted `terraform plan` still says `must be replaced` for the
 
   Like the delivery mode, the line lives on this instance only: add `INSTAGRAM_CONFIGURATION_ID` to `demo_extra_settings` at the next replacement, not before, since changing that map replaces the instance.
   The Meta app ID, secret and verify token it uses are Messenger's `FB_*` parameters, so an instance that already has those needs no new parameter.
-  The Chatwoot encryption keys Unified Login needs are generated on the instance with the other generated secrets, on the first `up` of a tag that has them, and kept across later tags; they are in every backup and come back with the rest of Chatwoot's data in a restore ([Backups](#backups)).
+  The Chatwoot encryption keys that Unified Login and the Gmail inboxes' sign-in tokens ([Connecting a Gmail mailbox](chatwoot.md#connecting-a-gmail-mailbox-one-time-by-the-owner)) need are generated on the instance with the other generated secrets, on the first `up` of a tag that has them, and kept across later tags; they are in every backup and come back with the rest of Chatwoot's data in a restore ([Backups](#backups)).
 - The LiteLLM dashboard, through a private tunnel only: the host setting `DEMO_LITELLM_UI=private`, then `sudo inbox-core-deploy redeploy` ([The LiteLLM dashboard, privately](#the-litellm-dashboard-privately)); no replacement.
 - Any other bundle setting (`demo_daily_budget_usd`, `demo_extra_settings`, `demo_client`, `optional_secret_parameters`, the host names, the region, the instance type) is changed in `terraform.tfvars`, followed by `terraform apply`.
   **This replaces the instance**: the settings are in the user data, so `apply` destroys the old instance and creates a new one, which boots fresh at `initial_tag` (set that to the current tag first, and see [Before a replacement](#before-a-replacement)).
@@ -1219,7 +1219,7 @@ Each backup is one archive (`demo.sh backup`) of everything a restore onto a fre
 - Chatwoot's database: every conversation, message, contact, inbox and setting, the Messenger and Instagram connections among them.
 - The files Chatwoot stored: attachments and pictures.
 - The service's data volume: its database (held drafts, what it knows about each conversation, and every version of the client's settings with its history) and the audit records.
-- The secrets the bundle generated (`.local/secrets.env`): the database password, Chatwoot's `SECRET_KEY_BASE`, and its Active Record encryption keys, without which the encrypted columns (Messenger's page tokens, Instagram's tokens, the agent bot's secret) cannot be read again.
+- The secrets the bundle generated (`.local/secrets.env`): the database password, Chatwoot's `SECRET_KEY_BASE`, and its Active Record encryption keys, without which the encrypted columns (Messenger's page tokens, Instagram's tokens, Gmail and Outlook inboxes' sign-in tokens, the agent bot's secret) cannot be read again.
 - The dashboard sign-in (`.local/people.env`).
 
 The database is dumped in one transaction and the service's SQLite database copied through SQLite's backup API, so the demo keeps running while it is backed up.
