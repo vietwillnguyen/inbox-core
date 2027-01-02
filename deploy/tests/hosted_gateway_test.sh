@@ -82,20 +82,24 @@ mkdir -p "$work/routes"
 
 prompt_marker="visitor-says-$(secret)"
 reply_marker="model-replies-$(secret)"
+embed_marker="text-to-embed-$(secret)"
 gemini_key="AIza-test-$(secret)"
 openrouter_key="sk-or-test-$(secret)"
 key_alpha="sk-alpha-$(secret)"
 key_bravo="sk-bravo-$(secret)"
 key_bravo_next="sk-bravo-next-$(secret)"
+key_carol="sk-carol-$(secret)"
 
-# A server that answers like Gemini's generateContent and OpenRouter's chat
-# completions, with the status /control last set for each, 1000 prompt tokens
+# A server that answers like Gemini's generateContent and batchEmbedContents and OpenRouter's chat
+# completions, a 4-number vector for each text embedded (whatever the model is called, so two model
+# names give vectors of one size), with the status /control last set for each, 1000 prompt tokens
 # and 100 reply tokens a call (0.0009 US dollars at the gateway's prices).
 docker run -d --name "$project-provider" --network "$net" --network-alias provider \
   -e REPLY="$reply_marker" python:3.12-alpine python -u -c '
 import json, os, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 status = {"openrouter": 200, "gemini": 200}
+seen_models = []
 class H(BaseHTTPRequestHandler):
     def reply(self, code, body):
         out = json.dumps(body).encode()
@@ -104,11 +108,21 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
+    def do_GET(self):
+        self.reply(200, {"models": seen_models})
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"])) or b"{}"
         if self.path == "/control":
             status.update(json.loads(raw))
             return self.reply(200, status)
+        if ":batchEmbedContents" in self.path or ":embedContent" in self.path:
+            seen_models.append(self.path.split("/models/")[1].split(":")[0])
+            body = json.loads(raw)
+            texts = body.get("requests") or [body]
+            vectors = [{"values": [float(len(str(t))), 1.0, 2.0, 3.0]} for t in texts]
+            if ":embedContent" in self.path:
+                return self.reply(200, {"embedding": vectors[0]})
+            return self.reply(200, {"embeddings": vectors})
         provider = "gemini" if ":generateContent" in self.path else "openrouter"
         code = status[provider]
         if code == 418:
@@ -126,6 +140,13 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 ThreadingHTTPServer(("", 8080), H).serve_forever()
 ' >/dev/null
+# models_asked: the Gemini model names the provider was asked for, in order.
+models_asked() {
+  compose exec -T litellm python -c '
+import json, urllib.request
+print(" ".join(json.load(urllib.request.urlopen("http://provider:8080/", timeout=10))["models"]))
+'
+}
 provider_answers() {
   compose exec -T litellm python -c '
 import json, sys, urllib.request
@@ -164,8 +185,11 @@ spec() {
   python3 -I - "$@" <<PYTHON
 import json, sys
 name, cap, key, *routes = sys.argv[1:]
-print(json.dumps({"client": name, "cap_usd": float(cap), "client_key": key, "routes": routes,
-    "provider_keys": {r: {"gemini": "$gemini_key", "openrouter": "$openrouter_key"}[r] for r in routes}}))
+spec = {"client": name, "cap_usd": float(cap), "client_key": key, "routes": routes,
+    "provider_keys": {r: {"gemini": "$gemini_key", "openrouter": "$openrouter_key"}[r] for r in routes}}
+if "${EMBEDDING_MODEL:-}":
+    spec["embedding_model"] = "${EMBEDDING_MODEL:-}"
+print(json.dumps(spec))
 PYTHON
 }
 # payload SPEC STATE: what check and abort take, as the agent's gateway_payload makes it.
@@ -201,6 +225,23 @@ except urllib.error.HTTPError as error:
     print(error.code, "refused")
 '
 }
+# embed KEY GROUP [TAGS_JSON] [REPEAT]: one embedding call as inbox-core makes it. Prints the status and the
+# vector's size, then the headers that name what served it (or "refused").
+embed() {
+  compose exec -T -e K="$1" -e G="$2" -e T="${3:-[]}" -e M="$embed_marker" -e R="${4:-1}" litellm python -c '
+import json, os, urllib.error, urllib.request
+body = {"model": os.environ["G"], "input": [os.environ["M"] * int(os.environ["R"])],
+        "metadata": {"tags": json.loads(os.environ["T"])}}
+req = urllib.request.Request("http://127.0.0.1:4000/v1/embeddings", json.dumps(body).encode(),
+    {"Authorization": "Bearer " + os.environ["K"], "Content-Type": "application/json"})
+try:
+    reply = urllib.request.urlopen(req, timeout=60)
+    data = json.load(reply)
+    print(reply.status, len(data["data"][0]["embedding"]), data.get("model"), reply.headers.get("x-litellm-model-id"), reply.headers.get("x-litellm-model-name"))
+except urllib.error.HTTPError as error:
+    print(error.code, "refused")
+'
+}
 redis() { compose exec -T redis redis-cli -a "$redis_password" --no-auth-warning "$@"; }
 report() { compose exec -T litellm python /etc/litellm/spend_report.py "$@"; }
 rows() { compose exec -T postgres psql -q -X -At -U postgres -d litellm -c "$1"; }
@@ -216,6 +257,8 @@ alpha=$(spec alpha 0.002 "$key_alpha" gemini openrouter)
 bravo=$(spec bravo 1 "$key_bravo" gemini openrouter)
 stage "$alpha" || fail "could not add alpha"
 stage "$bravo" || fail "could not add bravo"
+carol=$(spec carol 1 "$key_carol" gemini)
+stage "$carol" || fail "could not add carol"
 [ "$(routes_of alpha)" = "gemini,openrouter" ] || fail "alpha's routes: $(routes_of alpha)"
 ok "two clients are added through stored models, each with a group and a key"
 
@@ -306,6 +349,44 @@ untagged=$(rows "SELECT count(*) FROM \"LiteLLM_SpendLogs\" WHERE model_id <> ''
 [ "$untagged" = 0 ] || fail "$untagged calls that reached a route are recorded under no client"
 ok "calls are recorded under their key's client, a forged tag moves no cost, and the report and the monthly cost count per client"
 
+# --- embeddings on the client's own group -----------------------------------
+# carol has the gemini route, so the host gave her an embedding group beside her chat group.
+[ "$(embed "$key_carol" embedding-carol | cut -d' ' -f1,2)" = "200 4" ] || fail "carol's key did not embed on her own group: $(embed "$key_carol" embedding-carol)"
+[ "$(ask "$key_carol" assistant-carol)" = "200 gemini" ] || fail "carol's key lost her chat group"
+[ "$(embed "$key_carol" embedding-bravo)" = "403 refused" ] || fail "carol's key embedded on bravo's group"
+[ "$(embed "$key_bravo_next" embedding-carol)" = "403 refused" ] || fail "bravo's key embedded on carol's group"
+ok "a client's key embeds on its own embedding group and is refused on another client's"
+
+# The cost lands in the client's own count, the call is tagged with the client whatever tag it sent,
+# and it is recorded under that client.
+spent_before=$(redis get inbox-core:spend:1d:carol | tr -d '\r')
+[ "$(embed "$key_carol" embedding-carol '["client:bravo"]' 2000 | cut -d' ' -f1)" = 200 ] || fail "carol's long embedding was refused"
+for _ in $(seq 30); do
+  spent_after=$(redis get inbox-core:spend:1d:carol | tr -d '\r')
+  python3 -I -c 'import sys; b, a = map(float, sys.argv[1:]); sys.exit(0 if a - b > 0.001 else 1)' "${spent_before:-0}" "${spent_after:-0}" && break
+  sleep 1
+done
+python3 -I -c 'import sys; b, a = map(float, sys.argv[1:]); assert a - b > 0.001, (b, a)' "${spent_before:-0}" "${spent_after:-0}" \
+  || fail "the embedding's cost was not counted for carol: $spent_before to $spent_after"
+for _ in $(seq 30); do
+  [ "$(rows "SELECT count(*) FROM \"LiteLLM_SpendLogs\" WHERE model_group = 'embedding-carol' AND request_tags::text LIKE '%client:carol%'")" -ge 2 ] && break
+  sleep 1
+done
+[ "$(rows "SELECT count(*) FROM \"LiteLLM_SpendLogs\" WHERE model_group = 'embedding-carol' AND request_tags::text LIKE '%client:carol%'")" -ge 2 ] || fail "carol's embeddings are not recorded under her"
+[ "$(rows "SELECT count(*) FROM \"LiteLLM_SpendLogs\" WHERE model_group = 'embedding-carol' AND request_tags::text LIKE '%client:bravo%'")" = 0 ] || fail "an embedding carried another client's tag"
+ok "an embedding's cost counts in its client's cap, and it is tagged and recorded under its client"
+
+# The service tells a change of embedding model by the model the gateway names in a header: the
+# response's own model field always repeats the group's name.
+first=$(embed "$key_carol" embedding-carol)
+[ "$(cut -d' ' -f3 <<<"$first")" = embedding-carol ] || fail "the response model field is not the group's name: $first"
+[ "$(cut -d' ' -f5 <<<"$first")" = gemini/gemini-embedding-2 ] || fail "the header does not name the model: $first"
+EMBEDDING_MODEL=gemini/gemini-embedding-3 stage "$(EMBEDDING_MODEL=gemini/gemini-embedding-3 spec carol 1 "$key_carol" gemini)" || fail "could not change carol's embedding model"
+second=$(embed "$key_carol" embedding-carol)
+[ "$(cut -d' ' -f2,3,5 <<<"$second")" = "4 embedding-carol gemini/gemini-embedding-3" ] || fail "the header did not follow the model change: $second"
+[ "$(models_asked | tr ' ' '\n' | tail -n 1)" = gemini-embedding-3 ] || fail "the provider was not asked for the new model"
+ok "a change of embedding model keeps the vector size and the response's model field but changes the header"
+
 # --- no text and no key anywhere --------------------------------------------
 provider_answers 418 418
 ask "$key_bravo_next" assistant-bravo >/dev/null || true
@@ -319,7 +400,7 @@ for _ in $(seq 30); do
 done
 grep -q "(text withheld)" <<<"$gateway_log" || fail "the provider's refusal never reached the gateway's log"
 leaks=""
-for needle in "$prompt_marker" "$reply_marker" "$gemini_key" "$openrouter_key" "$key_alpha" "$key_bravo" "$key_bravo_next"; do
+for needle in "$prompt_marker" "$reply_marker" "$embed_marker" "$gemini_key" "$openrouter_key" "$key_alpha" "$key_bravo" "$key_bravo_next"; do
   grep -qF -- "$needle" "$outputs" && leaks+=" output:${needle:0:12}"
   ! grep -qF -- "$needle" <<<"$gateway_log" || leaks+=" log:${needle:0:12}"
   [ "$(rows "SELECT count(*) FROM \"LiteLLM_SpendLogs\" t WHERE t::text LIKE '%${needle}%'")" = 0 ] || leaks+=" records:${needle:0:12}"

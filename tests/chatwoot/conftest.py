@@ -22,6 +22,7 @@ from inbox_core.chatwoot.webhook import signature_for
 from inbox_core.config import ClientConfig, load_config
 from inbox_core.crypto import generate_key_entry
 from inbox_core.handlers import Generator
+from inbox_core.knowledge.hybrid import Embedder
 from inbox_core.pipeline import InMemoryAuditSink
 from inbox_core.suggestions import Suggester
 from inbox_core.triage import TriageClassifier
@@ -214,6 +215,7 @@ def build_stack(
     host_steps: HostSteps | None = None,
     suggester: Suggester | None = None,
     suggestions: bool | None = None,
+    embedder: Embedder | None = None,
     **changes: Any,
 ) -> Stack:
     """The service over a fake Chatwoot, with the example's keyword classifier.
@@ -274,6 +276,7 @@ def build_stack(
         parameter_store=parameter_store,
         host_steps=host_steps,
         suggester=suggester,
+        embedder=embedder,
         **wiring,
     )
     track(parts.store)

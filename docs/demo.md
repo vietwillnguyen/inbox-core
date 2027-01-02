@@ -124,7 +124,7 @@ Add `--extra-body` to either command to send the demo's provider preferences (`d
 The default judge, `gemini-3.5-flash`, is a second paid model from the family that writes the answers.
 For an independent judge that also meets zero data retention, name `openrouter/openai/gpt-4.1-mini` with `--judge-model`: on 2026-12-18 OpenRouter's public list of zero-data-retention endpoints (`GET https://openrouter.ai/api/v1/endpoints/zdr`) held two for it, and it accepts structured output.
 It is a different model family, so it does not grade its own answers, but its agreement with the default judge on this golden set has not been measured: compare one run with each before relying on its scores.
-To score the route the demo runs through a gateway instead, send the triage through a gateway started from the bundle's LiteLLM image with `deploy/demo/litellm/config.yaml`, the routes file for OpenRouter alone (`python3 -I deploy/demo/litellm/routes.py openrouter`, written to `routes/assistant.yaml` beside the config) and the same `OPENROUTER_API_KEY`, using the model name `assistant` and its address:
+To score the route the demo runs through a gateway instead, send the triage through a gateway started from the bundle's LiteLLM image with `deploy/demo/litellm/config.yaml`, the routes file for OpenRouter alone (`python3 -I deploy/demo/litellm/routes.py openrouter`, written to `routes/assistant.yaml` beside the config) and its empty embedding routes file (`python3 -I deploy/demo/litellm/routes.py embedding openrouter`, written to `routes/embedding.yaml`, which the config also includes) and the same `OPENROUTER_API_KEY`, using the model name `assistant` and its address:
 
 ```sh
 export LITELLM_PROXY_API_KEY=...    # the gateway's master key
@@ -591,7 +591,7 @@ To switch the model or change the order, change `DEMO_MODELS` (or a key) in the 
 ./deploy/demo/demo.sh reload-models
 ```
 
-It writes the gateway's routes again (`deploy/demo/.local/litellm/assistant.yaml`, from `deploy/demo/litellm/routes.py`) and restarts the gateway's container alone: nothing is rebuilt, inbox-core and Chatwoot keep running, and it takes seconds to a minute.
+It writes the gateway's routes again (`deploy/demo/.local/litellm/assistant.yaml` and `embedding.yaml`, from `deploy/demo/litellm/routes.py`) and restarts the gateway's container alone: nothing is rebuilt, inbox-core and Chatwoot keep running, and it takes seconds to a minute.
 It then prints what the gateway serves, first route first; `./deploy/demo/demo.sh models` prints the same at any time:
 
 ```text
@@ -697,6 +697,11 @@ The gateway can also call Gemini straight from Google, with `GEMINI_API_KEY=...`
 ```
 
 The key is handled like OpenRouter's, and must be able to call `DEMO_GEMINI_MODEL` (`gemini/gemini-3.5-flash-lite` by default) within its project's quota or billing; if it cannot, the demo fails closed in the same way.
+
+With the `gemini` route, the gateway also serves an `embedding` model group (`DEMO_GEMINI_EMBEDDING_MODEL`, `gemini/gemini-embedding-2` by default) on the same key, and the service sets `INBOX_CORE_EMBEDDING_MODEL=litellm_proxy/embedding`, so retrieval answers are hybrid search ([knowledge-sync.md](knowledge-sync.md#hybrid-search)).
+Each question's text then goes to Google's embedding model as well as the answer model, so use it with the billed key only, and publish wording that names it first ([privacy-policy-draft.md](privacy-policy-draft.md)).
+Without the `gemini` route there is no embedding group and retrieval is keyword search alone.
+To change the embedding model, change `DEMO_GEMINI_EMBEDDING_MODEL` and run `./deploy/demo/demo.sh reload-models`, and inbox-core notices the new model (from the gateway's `x-litellm-model-name` response header) and embeds the knowledge again within about a minute, answering from keyword passages meanwhile.
 
 ### With a free OpenRouter model
 

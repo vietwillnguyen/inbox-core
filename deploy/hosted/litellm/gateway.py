@@ -75,6 +75,16 @@ def group_of(client: str) -> str:
     return f"assistant-{client}"
 
 
+def embedding_group_of(client: str) -> str:
+    """The client's embedding group, beside its chat group, on the billed Gemini key only."""
+    return f"embedding-{group_of(client)[len('assistant-') :]}"
+
+
+def wants_embedding(spec: dict[str, Any]) -> bool:
+    """A client that has the gemini route gets an embedding group, as the demo does."""
+    return "gemini" in spec["routes"]
+
+
 def key_alias(client: str, key: str) -> str:
     """The alias of this value of the client's key; the digest is not reversible to the key."""
     return f"{client}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
@@ -86,6 +96,8 @@ def _digest(spec: dict[str, Any]) -> str:
         [route, (spec.get("models") or {}).get(route, ""), keys.get(route, "")]
         for route in spec["routes"]
     ]
+    if wants_embedding(spec):
+        parts.append(["embedding", spec.get("embedding_model") or "", keys.get("gemini", "")])
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:12]
 
 
@@ -108,6 +120,17 @@ def check_spec(spec: dict[str, Any]) -> None:
             )
         except ValueError as error:
             raise GatewayError(str(error)) from None
+    if wants_embedding(spec):
+        try:
+            route_table.stored_embedding(
+                group="g",
+                deployment_id="i",
+                order=1,
+                api_key=(spec.get("provider_keys") or {}).get("gemini", ""),
+                model=spec.get("embedding_model"),
+            )
+        except ValueError as error:
+            raise GatewayError(str(error)) from None
     if not KEY.fullmatch(str(spec.get("client_key", ""))):
         raise GatewayError("the client's key must look like sk-... (at least 16 characters)")
     cap = spec.get("cap_usd")
@@ -123,14 +146,15 @@ class Gateway:
 
     # --- reading ---------------------------------------------------------
     def deployments(self, client: str) -> list[dict[str, Any]]:
-        """The client's deployments as (id, generation, digest, route), first served first."""
-        group = group_of(client)
+        """The client's deployments, first served first: id, generation, digest, route and kind."""
+        group, embedding = group_of(client), embedding_group_of(client)
         data = self._request("GET", "/v1/model/info", None)["data"]
         found = []
         for model in data:
             ident = str((model.get("model_info") or {}).get("id") or "")
             matched = DEPLOYMENT.search(ident)
-            if model.get("model_name") != group or not matched or not ident.startswith(group):
+            name = model.get("model_name")
+            if name not in (group, embedding) or not matched or not ident.startswith(str(name)):
                 continue
             order = (model.get("litellm_params") or {}).get("order") or 0
             found.append(
@@ -139,6 +163,7 @@ class Gateway:
                     "generation": int(matched[1]),
                     "digest": matched[2],
                     "route": matched[3],
+                    "embedding": name == embedding,
                     "order": order,
                     "model": (model.get("litellm_params") or {}).get("model") or "",
                 }
@@ -163,6 +188,7 @@ class Gateway:
                 "alias": str(row.get("key_alias")),
                 "token": str(row.get("token")),
                 "cap": (row.get("metadata") or {}).get("daily_cap_usd"),
+                "models": sorted(row.get("models") or []),
                 "client": (row.get("metadata") or {}).get("client"),
             }
             for row in rows
@@ -179,10 +205,12 @@ class Gateway:
         digest = _digest(spec)
         newest = max((row["generation"] for row in current), default=0)
         latest = [row for row in current if row["generation"] == newest]
+        chat = [row for row in latest if not row["embedding"]]
         same = (
             bool(latest)
             and all(row["digest"] == digest for row in latest)
-            and [row["route"] for row in latest] == spec["routes"]
+            and [row["route"] for row in chat] == spec["routes"]
+            and any(row["embedding"] for row in latest) == wants_embedding(spec)
         )
         added: list[str] = []
         if not same:
@@ -206,10 +234,25 @@ class Gateway:
                     )
                     self._request("POST", "/model/new", body)
                     added.append(ident)
+                if wants_embedding(spec):
+                    ident = f"{embedding_group_of(client)}--g{generation:04d}-{digest}-gemini"
+                    self._request(
+                        "POST",
+                        "/model/new",
+                        route_table.stored_embedding(
+                            group=embedding_group_of(client),
+                            deployment_id=ident,
+                            order=base,
+                            api_key=(spec.get("provider_keys") or {}).get("gemini", ""),
+                            model=spec.get("embedding_model"),
+                        ),
+                    )
+                    added.append(ident)
             except GatewayError:
                 self.abort(client, added, "")
                 raise
         alias = key_alias(client, spec["client_key"])
+        models = sorted([group, embedding_group_of(client)] if wants_embedding(spec) else [group])
         existing = self.keys(client)
         wanted = next((row for row in existing if row["alias"] == alias), None)
         created = ""
@@ -221,17 +264,18 @@ class Gateway:
                     {
                         "key": spec["client_key"],
                         "key_alias": alias,
-                        "models": [group],
+                        "models": models,
                         "metadata": {"client": client, "daily_cap_usd": spec["cap_usd"]},
                     },
                 )
                 created = alias
-            elif wanted["cap"] != spec["cap_usd"]:
+            elif wanted["cap"] != spec["cap_usd"] or wanted["models"] != models:
                 self._request(
                     "POST",
                     "/key/update",
                     {
                         "key": wanted["token"],
+                        "models": models,
                         "metadata": {"client": client, "daily_cap_usd": spec["cap_usd"]},
                     },
                 )
@@ -242,6 +286,7 @@ class Gateway:
             "routes_changed": not same,
             "key_changed": wanted is None,
             "cap_changed": wanted is not None and wanted["cap"] != spec["cap_usd"],
+            "models_changed": wanted is not None and wanted["models"] != models,
             "added": added,
             "created_key": created,
         }
@@ -256,15 +301,18 @@ class Gateway:
         failed = []
         for ident in ids:
             matched = DEPLOYMENT.search(ident)
-            if not ident.startswith(group_of(client)) or not matched:
+            embedding = ident.startswith(embedding_group_of(client))
+            if not (embedding or ident.startswith(group_of(client))) or not matched:
                 raise GatewayError("not one of the client's deployments")
             try:
-                self._ping(ident, client, self._request)
+                self._ping(ident, client, self._request, embedding)
             except GatewayError:
-                failed.append(matched[3])
+                failed.append("embedding" if embedding else matched[3])
         if key and not failed:
             try:
                 self._ping(group_of(client), client, self._request_with(key))
+                if any(ident.startswith(embedding_group_of(client)) for ident in ids):
+                    self._ping(embedding_group_of(client), client, self._request_with(key), True)
             except GatewayError:
                 failed.append("the client's key")
         return failed
@@ -276,7 +324,18 @@ class Gateway:
         return http_request(method, path, body, key)
 
     @staticmethod
-    def _ping(model: str, client: str, request: Request) -> None:
+    def _ping(model: str, client: str, request: Request, embedding: bool = False) -> None:
+        if embedding:
+            request(
+                "POST",
+                "/v1/embeddings",
+                {
+                    "model": model,
+                    "input": "ping",
+                    "metadata": {"tags": [f"client:{client}", "purpose:check"]},
+                },
+            )
+            return
         request(
             "POST",
             "/v1/chat/completions",
@@ -323,7 +382,7 @@ class Gateway:
 
     def listing(self, client: str) -> str:
         """The routes served, in ``demo.sh reload-models``' words: one line per route."""
-        rows = self.deployments(client)
+        rows = [row for row in self.deployments(client) if not row["embedding"]]
         if not rows:
             return "  none: the gateway serves no route for this client\n"
         newest = max(row["generation"] for row in rows)

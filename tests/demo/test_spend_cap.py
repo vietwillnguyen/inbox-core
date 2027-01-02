@@ -224,12 +224,33 @@ def test_the_clients_own_tag_replaces_any_the_caller_sent(cap_module: ModuleType
     assert "tags" not in out
 
 
-@pytest.mark.parametrize("call_type", ["responses", "anthropic_messages", "embedding"])
-def test_a_client_key_may_only_make_chat_calls_so_none_escapes_its_cap(
+@pytest.mark.parametrize("call_type", ["embedding", "aembedding"])
+def test_a_client_key_may_embed_and_the_call_is_tagged_and_capped(
     cap_module: ModuleType, call_type: str
 ) -> None:
     capped = hook(cap_module, FakeRedis())
-    with pytest.raises(BadRequestError, match="chat completion"):
+    out = asyncio.run(
+        capped.async_pre_call_hook(key(client="alpha", daily_cap_usd=5), None, {}, call_type)
+    )
+    assert out["metadata"]["tags"] == ["client:alpha"]
+
+
+def test_an_embedding_is_refused_once_the_client_has_spent_its_cap(cap_module: ModuleType) -> None:
+    redis = FakeRedis()
+    capped = hook(cap_module, redis)
+    success(capped, 5.0, client="alpha")
+    with pytest.raises(BudgetExceededError):
+        asyncio.run(
+            capped.async_pre_call_hook(key(client="alpha", daily_cap_usd=5), None, {}, "embedding")
+        )
+
+
+@pytest.mark.parametrize("call_type", ["responses", "anthropic_messages"])
+def test_a_client_key_may_only_make_chat_and_embedding_calls_so_none_escapes_its_cap(
+    cap_module: ModuleType, call_type: str
+) -> None:
+    capped = hook(cap_module, FakeRedis())
+    with pytest.raises(BadRequestError, match="chat completion and embedding"):
         asyncio.run(
             capped.async_pre_call_hook(key(client="alpha", daily_cap_usd=5), None, {}, call_type)
         )

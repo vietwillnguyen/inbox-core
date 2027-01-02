@@ -53,9 +53,11 @@ from typing import Any, TextIO
 from inbox_core.adapters.litellm import (
     DEFAULT_MODEL,
     LiteLLMClassifier,
+    LiteLLMEmbedder,
     LiteLLMGenerator,
     client_id,
     load_completion,
+    load_embedding,
 )
 from inbox_core.config import load_config, load_voice
 from inbox_core.evals.golden import GoldenCase, answerable_cases, load_golden_set
@@ -78,11 +80,18 @@ from inbox_core.evals.runners import (
     groundedness_summary,
     sweep_answer_threshold,
     sweep_triage_threshold,
+    top3_hit_rate,
     triage_summary,
 )
 from inbox_core.evals.trace import load_run, pair_triage, render_page
 from inbox_core.handlers import GroundedAnswer
-from inbox_core.knowledge import InMemoryRetriever, WholeKnowledge, load_markdown_knowledge
+from inbox_core.knowledge import (
+    InMemoryRetriever,
+    Retriever,
+    WholeKnowledge,
+    load_markdown_knowledge,
+)
+from inbox_core.knowledge.hybrid import HybridView, VectorStore
 from inbox_core.triage import RetryingClassifier, TriageSignals
 
 __all__ = ["main"]
@@ -143,6 +152,20 @@ def _parser() -> argparse.ArgumentParser:
         help="fail when fewer answerable cases than this share (0 to 1) are answered",
     )
     grounded.add_argument(
+        "--max-answer-rate",
+        type=_share,
+        default=None,
+        help="for a set of questions the knowledge cannot answer: fail when more than this "
+        "share (0 to 1) are answered instead of handed to a person; replaces the "
+        "correctness gate",
+    )
+    grounded.add_argument(
+        "--embedding-model",
+        default=None,
+        help="answer by hybrid search, embedding with this LiteLLM model (a gateway route "
+        "such as litellm_proxy/embedding, or a provider's); omit for keyword search alone",
+    )
+    grounded.add_argument(
         "--voice",
         type=Path,
         default=None,
@@ -170,6 +193,10 @@ def _parser() -> argparse.ArgumentParser:
         help="a knowledge file, to show titles for the entry ids in audit records",
     )
     return parser
+
+
+def _rounded_share(value: float | None) -> float | None:
+    return None if value is None else round(value, 4)
 
 
 def _share(text: str) -> float:
@@ -277,10 +304,15 @@ def main(
     completion: Callable[..., Any] | None = None,
     sleep: Callable[[float], object] = time.sleep,
     stdout: TextIO | None = None,
+    embedding: Callable[..., Any] | None = None,
 ) -> int:
-    """Run one evaluation command. ``completion`` replaces ``litellm.completion`` (for tests)."""
+    """Run one evaluation command.
+
+    ``completion`` replaces ``litellm.completion`` and ``embedding`` replaces
+    ``litellm.embedding`` (for tests).
+    """
     try:
-        return _main(argv, completion=completion, sleep=sleep, stdout=stdout)
+        return _main(argv, completion=completion, sleep=sleep, stdout=stdout, embedding=embedding)
     except OutOfCredits as exc:
         # A billing error ends the run: every later case would hit it too.
         print(f"eval stopped: the provider is {exc}", file=sys.stderr)
@@ -294,6 +326,7 @@ def _main(
     completion: Callable[..., Any] | None,
     sleep: Callable[[float], object],
     stdout: TextIO | None,
+    embedding: Callable[..., Any] | None = None,
 ) -> int:
     out = stdout or sys.stdout
     args = _parser().parse_args(argv)
@@ -375,14 +408,39 @@ def _main(
             min_score, chosen_by = config.knowledge.min_score, "knowledge.min_score"
         else:
             min_score, chosen_by = DEFAULT_MIN_SCORE, "the default"
-        retriever = RecordingRetriever(InMemoryRetriever(entries))
+        whole = config.knowledge.answering == "whole"
+        keyword = InMemoryRetriever(entries)
+        inner: Retriever = keyword
+        vectors: VectorStore | None = None
+        if args.embedding_model and not whole:
+            try:
+                raw_embedding = embedding if embedding is not None else load_embedding()
+            except ImportError as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
+            vectors = VectorStore(
+                LiteLLMEmbedder(
+                    model=args.embedding_model,
+                    embedding=RateLimitRetry(raw_embedding, sleep=sleep),
+                    api_base=args.api_base,
+                    client_id=client_id(config),
+                )
+            )
+            unembedded = vectors.sync(entries)
+            if unembedded:
+                print(
+                    f"eval stopped: {unembedded} knowledge entries could not be embedded",
+                    file=sys.stderr,
+                )
+                return 2
+            inner = HybridView(keyword, vectors, min_score)
+        retriever = RecordingRetriever(inner)
         generator = LiteLLMGenerator(
             model=args.model,
             completion=call,
             api_base=args.api_base,
             client_id=client_id(config),
         )
-        whole = config.knowledge.answering == "whole"
         if whole:
             # Every entry is the context: nothing is retrieved, so nothing is recorded.
             handler = GroundedAnswer.whole_knowledge(config, entries, generator)
@@ -399,6 +457,8 @@ def _main(
                 "judge_model": args.judge_model,
                 "min_score": min_score,
                 "answering": config.knowledge.answering,
+                "retrieval": "whole" if whole else "hybrid" if vectors else "keyword",
+                "embedding_model": args.embedding_model if vectors else None,
                 "voice": voice_from,
                 "knowledge": args.knowledge.name,
                 "knowledge_entries": len(entries),
@@ -406,7 +466,13 @@ def _main(
             },
         )
 
+        hits: list[bool] = []
+
         def keep_answer(outcome: GroundednessCase) -> None:
+            if outcome.case.entries and not whole:
+                # The entries the model was given: current, cleared, and within the limit.
+                given = {r.id for r in outcome.result.retrieved if r.used}
+                hits.append(bool(given & set(outcome.case.entries)))
             answer_records.append(
                 groundedness_record(outcome, retriever.last, min_score, meter.take(), config=config)
             )
@@ -427,7 +493,18 @@ def _main(
             say(f"answering from the whole knowledge (about {tokens} tokens, knowledge.answering)")
         else:
             say(f"min score {min_score:.2f} ({chosen_by})")
-        say(f"correctness {percentage(grounded.correctness)} (the gate: 90.0%)")
+        hit_rate = top3_hit_rate(hits)
+        if not whole:
+            say(
+                f"top-3 hit rate {percentage(hit_rate)} "
+                f"({sum(hits)} of {len(hits)} labelled cases had a right entry among the "
+                "passages given to the model)"
+            )
+        fallbacks = vectors.fallbacks if vectors is not None else 0
+        if fallbacks:
+            say(f"embedding fallbacks {fallbacks}: those questions were answered by keyword alone")
+        gate_text = "" if args.max_answer_rate is not None else " (the gate: 90.0%)"
+        say(f"correctness {percentage(grounded.correctness)}{gate_text}")
         say(f"judged {grounded.judged}, grounded {grounded.grounded}, refused {grounded.refused}")
         gate = "" if args.min_answer_rate is None else f" (the gate: {args.min_answer_rate:.1%})"
         say(
@@ -438,10 +515,26 @@ def _main(
         rate_passed = args.min_answer_rate is None or (
             rate is not None and rate >= args.min_answer_rate
         )
+        too_many = (
+            args.max_answer_rate is not None and rate is not None and rate > args.max_answer_rate
+        )
+        if args.max_answer_rate is not None:
+            say(
+                f"hand-off gate: at most {args.max_answer_rate:.1%} answered, "
+                f"{'failed' if too_many else 'passed'}"
+            )
         summary = {
             **summary,
             "min_answer_rate": args.min_answer_rate,
             "answer_rate_gate_passed": rate_passed,
+            "max_answer_rate": args.max_answer_rate,
+            "hand_off_gate_passed": None if args.max_answer_rate is None else not too_many,
+            "retrieval": "whole" if whole else "hybrid" if vectors else "keyword",
+            "embedding_model": args.embedding_model if vectors else None,
+            "embedding_fallbacks": fallbacks,
+            "top3_hit_rate": _rounded_share(hit_rate),
+            "top3_labelled": len(hits),
+            "top3_hits": sum(hits),
         }
         _report_errors(say, grounded.errors, len(answerable_cases(cases)), "correctness")
         not_passed = [*grounded.ungrounded, *grounded.failures]
@@ -466,7 +559,9 @@ def _main(
         )
         if args.records is not None:
             write_records(args.records, header, answer_records)
-        return 0 if grounded.passes_gate() and rate_passed else 1
+        if args.max_answer_rate is not None:
+            return 0 if not too_many and not grounded.errors and not fallbacks else 1
+        return 0 if grounded.passes_gate() and rate_passed and not fallbacks else 1
 
     plain = LiteLLMClassifier(config, model=args.model, completion=call, api_base=args.api_base)
     answered, errors = classify_once(plain, cases)

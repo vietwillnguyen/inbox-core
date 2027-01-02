@@ -119,7 +119,7 @@ def install_log_filter() -> None:
 install_log_filter()
 
 
-CHAT_CALL_TYPES = frozenset({"completion", "acompletion"})
+CLIENT_CALL_TYPES = frozenset({"completion", "acompletion", "embedding", "aembedding"})
 
 
 def key_for(client: str) -> str:
@@ -174,10 +174,10 @@ class DailySpendCap(CustomLogger):
         # Tagged first, so a call refused below is still recorded for its client.
         if client:
             # Other call types keep LiteLLM's metadata elsewhere (litellm_metadata), where the
-            # cap and the client tag would not see them; a client key is for chat only.
-            if str(getattr(call_type, "value", call_type)) not in CHAT_CALL_TYPES:
+            # cap and the client tag would not see them; a client key is for chat and embeddings.
+            if str(getattr(call_type, "value", call_type)) not in CLIENT_CALL_TYPES:
                 raise litellm.BadRequestError(
-                    message="a client key may only make chat completion calls",
+                    message="a client key may only make chat completion and embedding calls",
                     model=str(data.get("model") or ""),
                     llm_provider="litellm_proxy",
                 )

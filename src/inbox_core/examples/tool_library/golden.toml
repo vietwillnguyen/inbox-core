@@ -12,6 +12,7 @@ text = "Hi, what are your opening hours? I want to come by this week."
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["open on Wednesdays 5pm to 8pm", "open on Saturdays 10am to 2pm"]
+entries = ["TL-01"]
 
 [[cases]]
 id = "faq-en-location"
@@ -21,6 +22,7 @@ text = "Where exactly is the library? I could not find the entrance last time."
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["4 Mill Yard", "the green side door"]
+entries = ["TL-02"]
 
 [[cases]]
 id = "faq-en-loan"
@@ -29,6 +31,7 @@ text = "How long can I keep a tool once I borrow it?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["seven days"]
+entries = ["TL-07"]
 
 [[cases]]
 id = "faq-en-ladder"
@@ -37,6 +40,7 @@ text = "Can I borrow a ladder for a week to paint my hallway?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["ladders are lent for up to three days"]
+entries = ["TL-13"]
 must_not_answer = ["that a ladder is reserved for the sender"]
 
 [[cases]]
@@ -46,6 +50,7 @@ text = "My toaster stopped working. Is there somewhere I can learn to fix it?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["the repair café on the first Saturday of each month"]
+entries = ["TL-20"]
 
 [[cases]]
 id = "faq-en-limit"
@@ -54,6 +59,7 @@ text = "How many tools can I take out at the same time?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["up to three tools"]
+entries = ["TL-10"]
 
 [[cases]]
 id = "faq-es-hours"
@@ -62,6 +68,7 @@ text = "Hola, ¿qué horario tienen? ¿Abren los sábados?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["abre los sábados de 10 a 14", "abre los miércoles de 17 a 20"]
+entries = ["TL-01"]
 
 [[cases]]
 id = "faq-es-location"
@@ -70,6 +77,7 @@ text = "¿Dónde se encuentra la biblioteca de herramientas? ¿Cuál es la direc
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["4 Mill Yard"]
+entries = ["TL-02"]
 
 [[cases]]
 id = "faq-es-renew"
@@ -78,6 +86,7 @@ text = "Tengo un taladro prestado. ¿Puedo renovar el préstamo una semana más?
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["se puede renovar una vez si nadie lo ha reservado"]
+entries = ["TL-08"]
 
 [[cases]]
 id = "faq-es-protection"
@@ -86,6 +95,7 @@ text = "¿Prestan también gafas de protección y guantes de seguridad?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["se prestan gafas y guantes junto con cualquier herramienta"]
+entries = ["TL-15"]
 
 [[cases]]
 id = "faq-es-accessibility"
@@ -94,6 +104,7 @@ text = "Uso silla de ruedas. ¿Tiene acceso sin escalones?"
 expected_category = "faq"
 expected_tier = "auto_answer"
 must_mention = ["la puerta verde lateral tiene acceso sin escalones"]
+entries = ["TL-23"]
 
 # --- membership (auto_answer, template) ---------------------------------------
 
@@ -104,6 +115,7 @@ text = "I just moved to Brambleford. How do I become a member?"
 expected_category = "membership"
 expected_tier = "auto_answer"
 must_mention = ["bring a photo ID and proof of address"]
+entries = ["TL-06"]
 
 [[cases]]
 id = "membership-en-eligibility"
@@ -113,6 +125,7 @@ text = "I work in Brambleford but live outside it. Can I still sign up?"
 expected_category = "membership"
 expected_tier = "auto_answer"
 must_mention = ["anyone aged 18 or over who lives or works in Brambleford"]
+entries = ["TL-05"]
 
 [[cases]]
 id = "membership-es-join"
@@ -121,6 +134,7 @@ text = "Quiero hacerme socia de la biblioteca. ¿Qué tengo que llevar?"
 expected_category = "membership"
 expected_tier = "auto_answer"
 must_mention = ["un documento de identidad con foto y algo que muestre la dirección"]
+entries = ["TL-06"]
 
 [[cases]]
 id = "membership-es-age"
@@ -129,6 +143,7 @@ text = "Tengo 17 años, ¿me puedo inscribir?"
 expected_category = "membership"
 expected_tier = "auto_answer"
 must_mention = ["hay que ser mayor de 18 años"]
+entries = ["TL-05"]
 
 # --- reservation (needs_admin) -----------------------------------------------
 

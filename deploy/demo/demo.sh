@@ -240,6 +240,7 @@ load_settings() {
   fi
   DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL:-gemini/gemini-3.5-flash-lite}
   DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL:-openrouter/google/gemini-3.5-flash-lite}
+  DEMO_GEMINI_EMBEDDING_MODEL=${DEMO_GEMINI_EMBEDDING_MODEL:-gemini/gemini-embedding-2}
   DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD:-1.00}
   DEMO_ADMIN_EMAIL=${DEMO_ADMIN_EMAIL:-owner@quillmoor.example}
   DEMO_RATE_MESSAGES_PER_MINUTE=${DEMO_RATE_MESSAGES_PER_MINUTE:-6}
@@ -592,6 +593,7 @@ DATABASE_URL=${database_url}
 DEMO_DAILY_BUDGET_USD=${DEMO_DAILY_BUDGET_USD}
 DEMO_GEMINI_MODEL=${DEMO_GEMINI_MODEL}
 DEMO_OPENROUTER_MODEL=${DEMO_OPENROUTER_MODEL}
+DEMO_GEMINI_EMBEDDING_MODEL=${DEMO_GEMINI_EMBEDDING_MODEL}
 ENV
   # The spend watch (litellm/spend_report.py): the records, the cap's count,
   # the budget and where to alert; never the master key.
@@ -607,6 +609,8 @@ ENV
   mkdir -p .local/litellm
   python3 -I litellm/routes.py "${MODEL_ROUTES[@]}" > .local/litellm/assistant.yaml.new
   mv .local/litellm/assistant.yaml.new .local/litellm/assistant.yaml
+  python3 -I litellm/routes.py embedding "${MODEL_ROUTES[@]}" > .local/litellm/embedding.yaml.new
+  mv .local/litellm/embedding.yaml.new .local/litellm/embedding.yaml
   # The model keys are never written here: compose hands them from this
   # command's environment (the settings file, or the caller's) to the gateway.
   export GEMINI_API_KEY=${GEMINI_API_KEY:-}
@@ -677,6 +681,11 @@ ENV
     echo "INBOX_CORE_MODEL_STORE_SOCKET=/settings/settings.sock" >> .local/service.env
   fi
   # The client's test set, imported at start; none without a file, as before.
+  # Hybrid search embeds through the gateway's billed Gemini route; without that route a
+  # retrieval answer is keyword search alone.
+  case " ${MODEL_ROUTES[*]} " in
+    *" gemini "*) echo "INBOX_CORE_EMBEDDING_MODEL=litellm_proxy/embedding" >> .local/service.env ;;
+  esac
   [ -z "$GOLDEN_FILE" ] || echo "INBOX_CORE_GOLDEN=/config/golden.toml" >> .local/service.env
   [ -z "$history_token" ] || echo "CHATWOOT_HISTORY_TOKEN=${history_token}" >> .local/service.env
   cat > .local/reset.env <<ENV

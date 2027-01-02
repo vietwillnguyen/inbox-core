@@ -88,11 +88,18 @@ class FakeGateway:
             assert body is not None
             alias = body["key"].removeprefix("hashed-")
             self.keys[alias]["metadata"] = body["metadata"]
+            self.keys[alias]["models"] = body.get("models", self.keys[alias]["models"])
             return {}
         if route == "/key/delete":
             assert body is not None
             for alias in body["key_aliases"]:
                 del self.keys[alias]
+            return {}
+        if route == "/v1/embeddings":
+            assert body is not None
+            self.pings.append(body["model"])
+            if body["model"] in self.refuse:
+                raise gateway.GatewayError("POST /v1/embeddings answered 500")
             return {}
         if route == "/v1/chat/completions":
             assert body is not None
@@ -136,9 +143,12 @@ def test_a_new_client_gets_its_routes_in_order_and_a_key_limited_to_its_group(
     result = gateway.Gateway(api).apply(spec(["gemini", "openrouter"], cap=0.5))
 
     assert api.served() == ["gemini", "openrouter"]
-    assert {row["model_name"] for row in api.models.values()} == {"assistant-alpha"}
+    assert {row["model_name"] for row in api.models.values()} == {
+        "assistant-alpha",
+        "embedding-alpha",
+    }
     (alias, key) = next(iter(api.keys.items()))
-    assert key["models"] == ["assistant-alpha"]
+    assert key["models"] == ["assistant-alpha", "embedding-alpha"]
     assert key["metadata"] == {"client": "alpha", "daily_cap_usd": 0.5}
     assert alias == gateway.key_alias("alpha", CLIENT_KEY)
     assert result["routes_changed"]
@@ -158,6 +168,7 @@ def test_applying_the_same_state_again_changes_nothing(api: FakeGateway) -> None
         "routes_changed": False,
         "key_changed": False,
         "cap_changed": False,
+        "models_changed": False,
         "added": [],
         "created_key": "",
     }
@@ -172,7 +183,7 @@ def test_a_changed_order_is_added_ahead_of_the_old_one_and_the_old_one_stays_beh
     result = gw.apply(spec(["openrouter", "gemini"]))
 
     assert api.served() == ["openrouter", "gemini", "gemini", "openrouter"]
-    assert len(result["added"]) == 2
+    assert len(result["added"]) == 3
 
 
 def test_settling_drops_the_earlier_generation_and_leaves_the_new_order(api: FakeGateway) -> None:
@@ -370,3 +381,90 @@ def test_the_command_line_reports_a_refused_step_without_a_traceback(
 
     assert code == 1
     assert "routes must be a list" in capsys.readouterr().err
+
+
+def test_a_client_with_the_gemini_route_gets_an_embedding_group_on_the_gemini_key(
+    api: FakeGateway,
+) -> None:
+    gateway.Gateway(api).apply(spec(["gemini", "openrouter"], embedding_model="gemini/other-1"))
+
+    (row,) = (r for r in api.models.values() if r["model_name"] == "embedding-alpha")
+    assert row["litellm_params"]["model"] == "gemini/other-1"
+    assert row["litellm_params"]["api_key"] == GEMINI_KEY
+    assert row["litellm_params"]["input_cost_per_token"] > 0
+
+
+def test_the_embedding_model_defaults_to_the_one_the_demo_measured_best(api: FakeGateway) -> None:
+    gateway.Gateway(api).apply(spec(["gemini"]))
+
+    (row,) = (r for r in api.models.values() if r["model_name"] == "embedding-alpha")
+    assert row["litellm_params"]["model"] == "gemini/gemini-embedding-2"
+
+
+def test_a_client_without_the_gemini_route_gets_no_embedding_group_and_its_key_is_chat_only(
+    api: FakeGateway,
+) -> None:
+    gateway.Gateway(api).apply(spec(["openrouter"]))
+
+    assert {row["model_name"] for row in api.models.values()} == {"assistant-alpha"}
+    assert next(iter(api.keys.values()))["models"] == ["assistant-alpha"]
+
+
+def test_a_new_embedding_model_is_a_new_generation_and_the_old_one_is_settled_away(
+    api: FakeGateway,
+) -> None:
+    gw = gateway.Gateway(api)
+    gw.apply(spec(["gemini"]))
+    changed = gw.apply(spec(["gemini"], embedding_model="gemini/other-1"))
+    gw.settle("alpha", CLIENT_KEY)
+
+    assert changed["routes_changed"]
+    (row,) = (r for r in api.models.values() if r["model_name"] == "embedding-alpha")
+    assert row["litellm_params"]["model"] == "gemini/other-1"
+
+
+def test_a_client_that_gains_the_gemini_route_has_its_existing_key_widened(
+    api: FakeGateway,
+) -> None:
+    gw = gateway.Gateway(api)
+    gw.apply(spec(["openrouter"]))
+    result = gw.apply(spec(["gemini", "openrouter"]))
+
+    assert result["models_changed"]
+    assert next(iter(api.keys.values()))["models"] == ["assistant-alpha", "embedding-alpha"]
+
+
+def test_the_check_embeds_once_by_id_and_again_through_the_clients_key(
+    api: FakeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gw = gateway.Gateway(api)
+    applied = gw.apply(spec(["gemini"]))
+    monkeypatch.setattr(
+        gateway.Gateway, "_keyed", lambda self, key, method, path, body: api(method, path, body)
+    )
+
+    assert gw.check("alpha", applied["added"], CLIENT_KEY) == []
+    assert api.pings == [*applied["added"], "assistant-alpha", "embedding-alpha"]
+
+
+def test_a_failing_embedding_deployment_is_named_by_the_check(api: FakeGateway) -> None:
+    gw = gateway.Gateway(api)
+    applied = gw.apply(spec(["gemini"]))
+    api.refuse.add(next(i for i in applied["added"] if i.startswith("embedding-alpha")))
+
+    assert gw.check("alpha", applied["added"]) == ["embedding"]
+
+
+def test_a_non_gemini_embedding_model_is_refused_before_anything_is_added(
+    api: FakeGateway,
+) -> None:
+    with pytest.raises(gateway.GatewayError, match="gemini/"):
+        gateway.Gateway(api).apply(spec(["gemini"], embedding_model="openrouter/x"))
+    assert api.models == {}
+
+
+def test_the_listing_shows_chat_routes_only(api: FakeGateway) -> None:
+    gw = gateway.Gateway(api)
+    gw.apply(spec(["gemini", "openrouter"]))
+
+    assert "embedding" not in gw.listing("alpha")

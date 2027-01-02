@@ -33,6 +33,7 @@ docker rm -f "${containers[@]}" >/dev/null 2>&1 || true
 docker network rm "$net" >/dev/null 2>&1 || true
 # The routes file demo.sh writes for DEMO_MODELS=openrouter.
 python3 -I "$demo/litellm/routes.py" openrouter > "$routes/assistant.yaml"
+python3 -I "$demo/litellm/routes.py" embedding openrouter > "$routes/embedding.yaml"
 passed=0
 fail() {
   echo "FAIL: $*" >&2

@@ -63,6 +63,7 @@ _KEYS = {
     "expected_repeats_question",
     "must_mention",
     "must_not_answer",
+    "entries",
     "note",
 }
 
@@ -90,6 +91,11 @@ class GoldenCase:
     expected_repeats_question: bool = False
     must_mention: tuple[str, ...] = ()
     must_not_answer: tuple[str, ...] = ()
+    entries: tuple[str, ...] = ()
+    """Ids of the knowledge entries that answer the case, any one of which is a retrieval hit.
+
+    Labelled by hand for answerable cases; the groundedness eval counts how many labelled
+    cases have one of them in the top 3 passages an answer is written from."""
     note: str = ""
 
     def expected_signals(self) -> TriageSignals:
@@ -396,6 +402,7 @@ def _build(entry: object, index: int, config: ClientConfig) -> GoldenCase:
         expected_repeats_question=_flag(data, "expected_repeats_question", where),
         must_mention=_strings(data, "must_mention", where),
         must_not_answer=_strings(data, "must_not_answer", where),
+        entries=_strings(data, "entries", where),
         note=str(data.get("note", "")),
     )
     derived = derive_tier(case.expected_signals(), policy)

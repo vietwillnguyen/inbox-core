@@ -171,6 +171,76 @@ def stored_deployment(
     }
 
 
+EMBEDDING_GROUP = "embedding"
+"""The model name inbox-core asks for to embed a question or a knowledge entry."""
+
+EMBEDDING_PRICE: dict[str, Any] = {"input_cost_per_token": 0.0000004}
+"""Priced at or above Gemini Embedding 2's 0.20 US dollars per million tokens, so the daily
+cap counts embeddings; an embedding has no output."""
+
+
+DEFAULT_EMBEDDING_MODEL = "gemini/gemini-embedding-2"
+"""The model an embedding group serves when nothing names another (measured best in INC-277)."""
+
+
+def stored_embedding(
+    *, group: str, deployment_id: str, order: int, api_key: str, model: str | None = None
+) -> dict[str, Any]:
+    """One embedding deployment as /model/new takes it, on the billed Gemini key.
+
+    Priced like the demo's group so a client's daily cap counts embeddings. Only a Gemini
+    model is taken: a visitor's question must not reach another provider.
+    """
+    chosen = model or DEFAULT_EMBEDDING_MODEL
+    if not chosen.startswith("gemini/"):
+        raise ValueError("the embedding model must be a gemini/<model>")
+    if not api_key:
+        raise ValueError("the embedding group needs the gemini key")
+    return {
+        "model_name": group,
+        "litellm_params": {
+            "model": chosen,
+            "api_key": api_key,
+            "timeout": ROUTE_TIMEOUT,
+            "order": order,
+            **EMBEDDING_PRICE,
+        },
+        "model_info": {"id": deployment_id},
+    }
+
+
+def embedding_deployments(order: list[str]) -> list[dict[str, Any]]:
+    """The embedding group's deployment: Gemini on the billed key, if ``order`` has ``gemini``.
+
+    The model is DEMO_GEMINI_EMBEDDING_MODEL in the gateway's environment, so the embedding
+    model changes with a gateway reload and no inbox-core build: inbox-core always asks for
+    ``embedding``, and a running service notices the new model from the gateway's
+    ``x-litellm-model-name`` response header and embeds its knowledge again. Only the billed
+    Gemini key is used: a visitor's question must not reach a free tier or OpenRouter.
+    """
+    if "gemini" not in order:
+        return []
+    return [
+        {
+            "model_name": EMBEDDING_GROUP,
+            "litellm_params": {
+                "model": "os.environ/DEMO_GEMINI_EMBEDDING_MODEL",
+                "api_key": "os.environ/GEMINI_API_KEY",
+                "timeout": ROUTE_TIMEOUT,
+                "rpm": 60,
+                **EMBEDDING_PRICE,
+            },
+            "model_info": {"id": f"{EMBEDDING_GROUP}-gemini"},
+        }
+    ]
+
+
+def render_embedding(order: list[str]) -> str:
+    """The file config.yaml includes for the embedding group, empty of models without Gemini."""
+    header = "# Written by demo.sh (litellm/routes.py embedding); not edited by hand.\n"
+    return header + json.dumps({"model_list": embedding_deployments(order)}, indent=2) + "\n"
+
+
 def render(order: list[str]) -> str:
     """The file config.yaml includes, for these routes in this order."""
     header = (
@@ -183,7 +253,10 @@ def render(order: list[str]) -> str:
 def main(argv: list[str]) -> int:
     """Print the file for the routes named, or say why not (exit status 2)."""
     try:
-        sys.stdout.write(render(argv))
+        if argv[:1] == ["embedding"]:
+            sys.stdout.write(render_embedding(argv[1:]))
+        else:
+            sys.stdout.write(render(argv))
     except ValueError as error:
         print(f"routes.py: {error}", file=sys.stderr)
         return 2

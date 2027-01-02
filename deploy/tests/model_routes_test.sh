@@ -92,14 +92,14 @@ provider=http://$(docker port "$provider_name" 8080/tcp | head -n 1)
 
 # The routes file, as demo.sh writes it, in the directory the gateway reads.
 mkdir -p "$work/routes"
-routes() { python3 -I "$demo/litellm/routes.py" "$@" > "$work/routes/assistant.yaml"; }
+routes() { python3 -I "$demo/litellm/routes.py" "$@" > "$work/routes/assistant.yaml"; python3 -I "$demo/litellm/routes.py" embedding "$@" > "$work/routes/embedding.yaml"; }
 
 # start_gateway BUDGET: the gateway as compose runs it, with both keys.
 start_gateway() {
   docker rm -f "$gateway_name" >/dev/null 2>&1 || true
   docker run -d --name "$gateway_name" --network "$net" -p 127.0.0.1::4000 \
     -e LITELLM_MASTER_KEY="$master_key" -e REDIS_PASSWORD="$redis_password" \
-    -e DEMO_DAILY_BUDGET_USD="$1" -e DEMO_GEMINI_MODEL=gemini/gemini-3.5-flash-lite \
+    -e DEMO_DAILY_BUDGET_USD="$1" -e DEMO_GEMINI_MODEL=gemini/gemini-3.5-flash-lite -e DEMO_GEMINI_EMBEDDING_MODEL=gemini/gemini-embedding-2 \
     -e DEMO_OPENROUTER_MODEL=openrouter/google/gemini-3.5-flash-lite \
     -e GEMINI_API_KEY=dummy -e GEMINI_API_BASE=http://provider:8080 \
     -e OPENROUTER_API_KEY=dummy -e OPENROUTER_API_BASE=http://provider:8080 \

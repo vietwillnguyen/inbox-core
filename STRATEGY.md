@@ -36,7 +36,7 @@ inbox-core does not copy Captain's code; this comparison describes Captain from 
 | Help center | Built | Built | Not needed |
 | Editor AI for staff | Built, on the account's own OpenAI key | Copilot | Not planned |
 | Learning from a website, Drive and Instagram | No | Crawl and PDFs, model-written question and answer pairs, live and unreviewed | Built: a nightly sync into reviewed pull requests |
-| Finding a rule in a long document | No | Embeddings, top five, no score floor | Keyword search today; hybrid search planned |
+| Finding a rule in a long document | No | Embeddings, top five, no score floor | Hybrid keyword and embedding search (built; on when an embedding model is set) |
 | Deciding the hand-off | No | The model calls a hand-off tool | Decided in code from the client's table (built) |
 | Never stating a price the reply cannot cite | No | Not checked in customer replies | Checked in code on every reply (built) |
 | Holding drafts for a person | No | Copilot suggests on request | Held drafts with sources, send, edit and discard, and a Draft a reply button for a conversation a person has open (built) |

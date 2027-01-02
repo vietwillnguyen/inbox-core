@@ -12,7 +12,7 @@ Before publishing it:
 - Check each statement against how Vietnam Hearts actually runs it, especially the retention period: it is only true if the retention job runs on that schedule (`python -m inbox_core.chatwoot retention --days N`, which the demo bundle runs every hour; see [chatwoot.md](chatwoot.md#retention)), and the record of decisions is kept as long as its `--audit-days` (400 unless set).
   Without it, Chatwoot keeps conversations until someone deletes them.
 - Check the backup period against how backups are actually kept: on the AWS deployment a backup is kept 30 days and then 7 more as an old version, and S3 removes expired backups asynchronously, so about 38 days ([aws.md](aws.md#backups)).
-- Name every AI provider the deployment really sends text to (with the default `gemini,openrouter` route, both), check each one's own terms, and keep only the paragraphs that match the key's tier.
+- Name every AI provider the deployment really sends text to (with the default `gemini,openrouter` route, both; the embedding call for hybrid search goes to Google only), check each one's own terms, and keep only the paragraphs that match the key's tier.
   A policy that says the provider does not keep or train on messages is false for Google's free tier.
 - Delete every bracketed editor note, such as the variant labels, once you have chosen.
 - Have someone who knows the law where Vietnam Hearts operates read it.
@@ -69,6 +69,12 @@ We use your messages only to answer your questions about Vietnam Hearts and its 
 - **To read your message, the assistant sends its text to an AI model provider**, [PROVIDER, e.g. "Google's Gemini model, reached through OpenRouter"].
   [EDITOR NOTE: keep the Google variant that matches the key the deployment really uses and delete the other; if the deployment also uses OpenRouter, keep that paragraph too and name both recipients above. Delete this note. See "Which wording fits your model key" in the checklist section.]
   Photos and files are never sent to the AI provider.
+  [EMBEDDING PARAGRAPH, keep it when the deployment has an embedding model set, as the demo bundle does with its Gemini route:]
+  To find the information that answers your message, the assistant also sends your message's text, and the text of our written answers, to Google's Gemini embedding model, which turns each into a list of numbers so that the closest answers can be found by meaning.
+  This is a separate call from the one that writes the reply, and it is made on the same paid Google key, so the paid terms in the next paragraph apply to it too.
+  Google returns only the numbers; the assistant keeps the numbers for our written answers in its memory while it runs and does not store the numbers for your message.
+  If this call fails, the assistant searches by words alone and still replies or passes you to a person.
+  [EDITOR NOTE: keep the paragraph above only for the billed Google key (variant A). Use it with variant B only for a demo or trial. Never route embeddings through the free tier or OpenRouter for a live client. Delete this note.]
   [VARIANT A, A BILLED GOOGLE KEY (a Cloud project with billing turned on):]
   Google processes the text to produce the answer.
   Under its paid terms it does not use your messages or the answers to improve its products, and it logs them for a limited time only, to detect misuse: [LINK TO GOOGLE'S PAID-SERVICES TERMS].
