@@ -521,9 +521,9 @@ The owner's reports and the console count from those records, so they are kept l
 ### Backup and restore
 
 `demo.sh backup FILE` writes one archive, mode 600, of everything a restore onto a new server needs: Chatwoot's database and stored files, the service's data volume with its audit records, and the generated `.local/secrets.env` and `.local/people.env`.
-The secrets matter as much as the database: Chatwoot encrypts the Messenger and Instagram tokens and the agent bot's secret with the Active Record keys in `secrets.env`, and a database restored without them cannot read those columns.
+The secrets matter as much as the database: Chatwoot encrypts the Messenger and Instagram tokens, Gmail and Outlook inboxes' sign-in tokens and the agent bot's secret with the Active Record keys in `secrets.env`, and a database restored without them cannot read those columns.
 The knowledge sync's read key is in `secrets.env` too, so a restore keeps the key the client's repository holds; an archive made before the key existed gets a new one at the next `up`, and the repository's secret `KNOWLEDGE_SYNC_READ_KEY` then needs the new value.
-A Gmail inbox's Google tokens are the exception: Chatwoot v4.20.3 keeps them unencrypted ([chatwoot.md, "Email"](chatwoot.md#email)), so an archive from a demo with one can read and send that mailbox's mail.
+The archive holds those keys beside the database, so an archive from a demo with a Gmail inbox can still read and send that mailbox's mail ([chatwoot.md, "Connecting a Gmail mailbox"](chatwoot.md#connecting-a-gmail-mailbox-one-time-by-the-owner)): keep it as the client's mail itself would be kept.
 The demo keeps running while it is backed up.
 With no generated secrets or no running database there is nothing to back up, and it exits with status 3.
 The gateway's records are left out on purpose ([Spend and usage](#spend-and-usage)): a restore keeps the ones on the server, and the next `up` gives the gateway's role the restored `LITELLM_DB_PASSWORD`.
