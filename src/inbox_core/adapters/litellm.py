@@ -572,7 +572,7 @@ class LiteLLMEmbedder:
 
     @property
     def served(self) -> str:
-        """The model the latest response says made its vectors, empty before a call."""
+        """The model the gateway says made the latest vectors, empty before a call."""
         return self._served
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
@@ -589,10 +589,27 @@ class LiteLLMEmbedder:
         if self._api_base:
             kwargs["api_base"] = self._api_base
         response = call(**kwargs)
-        model = response.get("model") if hasattr(response, "get") else None
-        self._served = model if isinstance(model, str) else ""
+        self._served = self._serving_model(response)
         data = response["data"]
         return [[float(x) for x in item["embedding"]] for item in data]
+
+    @staticmethod
+    def _serving_model(response: Any) -> str:
+        """The model that made the vectors, as the gateway names it in its response header.
+
+        The gateway overwrites the response's own ``model`` field with the group name the caller
+        asked for, so that field never shows a change of model behind the group; the
+        ``x-litellm-model-name`` header names the deployment's model. Empty when neither is there.
+        """
+        hidden = getattr(response, "_hidden_params", None) or {}
+        headers = hidden.get("additional_headers") or {}
+        named = headers.get("llm_provider-x-litellm-model-name") or headers.get(
+            "x-litellm-model-name"
+        )
+        if isinstance(named, str) and named:
+            return named
+        model = response.get("model") if hasattr(response, "get") else None
+        return model if isinstance(model, str) else ""
 
 
 SUGGESTER_TIMEOUT = 30.0

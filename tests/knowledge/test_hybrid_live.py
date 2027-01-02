@@ -178,6 +178,42 @@ def test_the_embedder_sends_one_gateway_call_with_tags_and_no_visitor_text_in_th
     assert sent[1]["timeout"] == 3.0
 
 
+def test_the_embedder_reads_the_serving_model_from_the_gateways_header_not_the_group_name() -> None:
+    """The real gateway (hosted_gateway_test.sh) answers model=<group> whatever serves it."""
+
+    class Response(dict):  # type: ignore[type-arg]
+        def __init__(self, model_name: str) -> None:
+            super().__init__(model="embedding", data=[{"embedding": [1, 0]}])
+            self._hidden_params = {
+                "additional_headers": {"llm_provider-x-litellm-model-name": model_name}
+            }
+
+    def answer(model_name: str) -> Response:
+        return Response(model_name)
+
+    models = iter(["gemini/gemini-embedding-2", "gemini/gemini-embedding-3"])
+    embedder = LiteLLMEmbedder(
+        model="litellm_proxy/embedding", embedding=lambda **_: answer(next(models))
+    )
+
+    embedder.embed(["a question"])
+    first = embedder.served
+    embedder.embed(["a question"])
+
+    assert (first, embedder.served) == ("gemini/gemini-embedding-2", "gemini/gemini-embedding-3")
+
+
+def test_the_embedder_without_the_header_falls_back_to_the_response_model() -> None:
+    embedder = LiteLLMEmbedder(
+        model="litellm_proxy/embedding",
+        embedding=lambda **_: {"model": "m-1", "data": [{"embedding": [1, 0]}]},
+    )
+
+    embedder.embed(["q"])
+
+    assert embedder.served == "m-1"
+
+
 def test_a_follow_up_no_keyword_backs_is_searched_again_with_the_question_it_follows() -> None:
     import dataclasses
 

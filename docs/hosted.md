@@ -168,7 +168,7 @@ One LiteLLM gateway runs beside the shared Chatwoot.
 Each client has one model group, `assistant-<name>`, whose routes are the client's `limits.routes`, and one gateway key limited to that group.
 A client whose routes include `gemini` also has an embedding group, `embedding-<name>`, on the billed Gemini key only, and its key may use both groups.
 `inbox-core-host` writes `INBOX_CORE_EMBEDDING_MODEL=litellm_proxy/embedding-<name>` into that client's `service.env`, so the client's retrieval answers use hybrid search ([knowledge-sync.md](knowledge-sync.md#hybrid-search)); a client without the `gemini` route, or with no Gemini key, keeps keyword search.
-The model is `gemini/gemini-embedding-2` unless `host/GEMINI_EMBEDDING_MODEL` names another; changing it is a new generation of the group like any route change, and the service remakes its vectors within about a minute.
+The model is `gemini/gemini-embedding-2` unless `host/GEMINI_EMBEDDING_MODEL` names another; changing it is a new generation of the group like any route change, and the service notices the new model from the gateway's `x-litellm-model-name` response header and remakes its vectors within about a minute.
 The gateway's spend cap counts embedding calls in the client's daily cap and tags them with the client, as it does chat calls; a key may still make no other kind of call.
 The key is the client's `INBOX_CORE_MODEL_API_KEY` from Parameter Store, so a client's service never holds a provider key, and a key can reach no other client's group.
 
@@ -358,7 +358,7 @@ In the Zalo relay a removed client is paused, not deleted: its encrypted Zalo to
 
 - `terraform test` in `deploy/hosted/aws`: fixed user data, no per-client resource, region, role and the bucket's rules.
 - `tests/hosted`: the `hosting.toml` checks, the gateway's admin module (`gateway.py`) against a fake of LiteLLM's stored-model and key API, the alert and report decisions, the archives, and that no workflow names a client address.
-- `deploy/tests/hosted_gateway_test.sh`: the real LiteLLM gateway (v1.108.33), Postgres and Redis with a stand-in provider: each client's key limited to its group, a cap per client that fails closed with Redis down, a route and key change with no restart, a refused change that puts the old order back, records by client with a forged tag moving no cost, and no text or key in logs, records or output.
+- `deploy/tests/hosted_gateway_test.sh`: the real LiteLLM gateway (v1.108.33), Postgres and Redis with a stand-in provider: each client's key limited to its group, a cap per client that fails closed with Redis down, a route and key change with no restart, a refused change that puts the old order back, records by client with a forged tag moving no cost, a client with the gemini route embedding on its own embedding group only (its cost counted in its cap, tagged and recorded under it, and the model named in a response header following a change of model), and no text or key in logs, records or output.
 - `deploy/tests/hosted_backup_s3_test.sh`: the backup command against a fake `aws`.
 - `deploy/tests/hosted_ops_e2e.sh`: real Docker; backups, a client restored alone, Chatwoot restored, checks, alerts, reports and removal.
 - `deploy/tests/hosted_bootstrap_test.sh`: the bootstrap's files.

@@ -224,8 +224,7 @@ def _tag_client(data: dict, client: str) -> None:
 def _client_from_call(kwargs: dict) -> str:
     """The client whose key made the call, from the metadata LiteLLM keeps for the call."""
     params = kwargs.get("litellm_params") or {}
-    # An embedding call keeps the key's metadata in litellm_metadata, as other non-chat calls do.
-    metadata = params.get("metadata") or params.get("litellm_metadata") or {}
+    metadata = params.get("metadata") or {}
     key_metadata = metadata.get("user_api_key_metadata") or {}
     client = str(key_metadata.get("client") or "")
     return client if CLIENT.fullmatch(client) else ""

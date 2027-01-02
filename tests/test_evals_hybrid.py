@@ -168,6 +168,19 @@ def test_a_question_embedding_failure_fails_the_run_and_says_so(files: dict[str,
     assert "embedding fallbacks 2" in printed
 
 
+def test_the_hand_off_gate_fails_a_run_whose_question_embeddings_fell_back(
+    files: dict[str, Path],
+) -> None:
+    code, printed = run(
+        files, "--max-answer-rate", "0", "--embedding-model", "fake/embed",
+        fake=Hands(), embedder=Embedder(fail_after=2),
+    )  # fmt: skip
+
+    assert "hand-off gate: at most 0.0% answered, passed" in printed
+    assert "embedding fallbacks" in printed
+    assert code == 1
+
+
 def test_the_hand_off_gate_passes_when_every_question_is_handed_to_a_person(
     files: dict[str, Path],
 ) -> None:

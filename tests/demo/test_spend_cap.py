@@ -245,27 +245,6 @@ def test_an_embedding_is_refused_once_the_client_has_spent_its_cap(cap_module: M
         )
 
 
-def test_an_embeddings_cost_is_counted_for_the_client_in_litellm_metadata(
-    cap_module: ModuleType,
-) -> None:
-    redis = FakeRedis()
-    capped = hook(cap_module, redis)
-    asyncio.run(
-        capped.async_log_success_event(
-            {
-                "standard_logging_object": {"response_cost": 0.25},
-                "litellm_params": {
-                    "litellm_metadata": {"user_api_key_metadata": {"client": "alpha"}}
-                },
-            },
-            None,
-            None,
-            None,
-        )
-    )
-    assert float(redis.values[cap_module.key_for("alpha")]) == 0.25
-
-
 @pytest.mark.parametrize("call_type", ["responses", "anthropic_messages"])
 def test_a_client_key_may_only_make_chat_and_embedding_calls_so_none_escapes_its_cap(
     cap_module: ModuleType, call_type: str
