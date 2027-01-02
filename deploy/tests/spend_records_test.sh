@@ -169,7 +169,7 @@ chmod 644 "$work/config.yaml" "$work/routes/assistant.yaml" "$work/routes/embedd
 
 docker run -d --name "$prefix-gateway" --network "$net" -p 127.0.0.1::4000 \
   -e LITELLM_MASTER_KEY="$master_key" -e REDIS_PASSWORD="$redis_password" -e DATABASE_URL="$database_url" \
-  -e DEMO_DAILY_BUDGET_USD=1.00 -e DEMO_GEMINI_MODEL=gemini/gemini-3.5-flash-lite \
+  -e DEMO_DAILY_BUDGET_USD=1.00 -e DEMO_GEMINI_MODEL=gemini/gemini-3.5-flash-lite -e DEMO_GEMINI_EMBEDDING_MODEL=gemini/gemini-embedding-2 \
   -e DEMO_OPENROUTER_MODEL=openrouter/google/gemini-3.5-flash-lite \
   -e GEMINI_API_KEY=dummy -e GEMINI_API_BASE=http://provider:8080 \
   -e OPENROUTER_API_KEY=dummy -e OPENROUTER_API_BASE=http://provider:8080 \

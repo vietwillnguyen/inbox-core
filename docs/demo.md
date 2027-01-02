@@ -124,7 +124,7 @@ Add `--extra-body` to either command to send the demo's provider preferences (`d
 The default judge, `gemini-3.5-flash`, is a second paid model from the family that writes the answers.
 For an independent judge that also meets zero data retention, name `openrouter/openai/gpt-4.1-mini` with `--judge-model`: on 2026-12-18 OpenRouter's public list of zero-data-retention endpoints (`GET https://openrouter.ai/api/v1/endpoints/zdr`) held two for it, and it accepts structured output.
 It is a different model family, so it does not grade its own answers, but its agreement with the default judge on this golden set has not been measured: compare one run with each before relying on its scores.
-To score the route the demo runs through a gateway instead, send the triage through a gateway started from the bundle's LiteLLM image with `deploy/demo/litellm/config.yaml`, the routes file for OpenRouter alone (`python3 -I deploy/demo/litellm/routes.py openrouter`, written to `routes/assistant.yaml` beside the config) and the same `OPENROUTER_API_KEY`, using the model name `assistant` and its address:
+To score the route the demo runs through a gateway instead, send the triage through a gateway started from the bundle's LiteLLM image with `deploy/demo/litellm/config.yaml`, the routes file for OpenRouter alone (`python3 -I deploy/demo/litellm/routes.py openrouter`, written to `routes/assistant.yaml` beside the config) and its empty embedding routes file (`python3 -I deploy/demo/litellm/routes.py embedding openrouter`, written to `routes/embedding.yaml`, which the config also includes) and the same `OPENROUTER_API_KEY`, using the model name `assistant` and its address:
 
 ```sh
 export LITELLM_PROXY_API_KEY=...    # the gateway's master key
@@ -591,7 +591,7 @@ To switch the model or change the order, change `DEMO_MODELS` (or a key) in the 
 ./deploy/demo/demo.sh reload-models
 ```
 
-It writes the gateway's routes again (`deploy/demo/.local/litellm/assistant.yaml`, from `deploy/demo/litellm/routes.py`) and restarts the gateway's container alone: nothing is rebuilt, inbox-core and Chatwoot keep running, and it takes seconds to a minute.
+It writes the gateway's routes again (`deploy/demo/.local/litellm/assistant.yaml` and `embedding.yaml`, from `deploy/demo/litellm/routes.py`) and restarts the gateway's container alone: nothing is rebuilt, inbox-core and Chatwoot keep running, and it takes seconds to a minute.
 It then prints what the gateway serves, first route first; `./deploy/demo/demo.sh models` prints the same at any time:
 
 ```text
