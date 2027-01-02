@@ -322,7 +322,7 @@ Set it once the first deploy is up: before that the addresses answer Cloudflare'
 
 ### 9. Bug reports to Sentry (optional, any time)
 
-A bug, an unexpected exception that the service catches and hands to a person, is sent to Sentry's free plan with its stack trace, and the Discord channel of step 8 gets an `internal_error` alert once a UTC day for each exception type.
+A bug, an unexpected exception that the service catches (a message it cannot handle, or a reply it cannot deliver, a record it cannot store or a person it cannot notify), is sent to Sentry's free plan with its stack trace, and the Discord channel of step 8 gets an `internal_error` alert once a UTC day for each exception type.
 Sentry's free plan alerts by email only, which is why the Discord alert is the service's own.
 Create a Sentry project for Python, copy its DSN (the address errors are sent to), and put it in Parameter Store at `/inbox-core/demo/sentry-dsn` with `put_secret` from step 6, which keeps it off the command line.
 The service reads it from `INBOX_CORE_SENTRY_DSN` when it starts (a hosted client sets the same name as a client parameter); without it nothing is sent.

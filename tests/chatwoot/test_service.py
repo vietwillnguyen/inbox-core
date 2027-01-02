@@ -664,6 +664,30 @@ class TestWhenTheCoreCannotFinish:
         assert len(stack.chatwoot.public_messages(16)) == 1
         stack.parts.store.close()
 
+    def test_a_failed_fallback_holding_message_and_resume_report_a_bug(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reported: list[str] = []
+        monkeypatch.setattr(
+            "inbox_core.chatwoot.service.report_bug",
+            lambda error, alerts=None: reported.append(type(error).__name__),
+        )
+        stack = build_stack(tmp_path)
+        stack.chatwoot.conversation(17)
+        stack.chatwoot.message(1, 17, QUESTION)
+        stack.chatwoot.down = True
+        stack.webhook(message_payload(17, 1, QUESTION))
+        # The last failed attempt, then the fallback's holding message.
+        assert len(reported) == 2
+
+        def down(*args: object, **kwargs: object) -> object:
+            raise ConnectionError("database unavailable")
+
+        stack.parts.store.find_conversation = down  # type: ignore[method-assign,assignment]
+        stack.webhook(resolved_payload(17))
+        assert reported[2:] == ["ConnectionError"]
+        stack.parts.store.close()
+
     def test_chatwoot_down_ends_in_a_quiet_fallback(self, tmp_path: Path) -> None:
         stack = build_stack(tmp_path)
         stack.chatwoot.conversation(17)
